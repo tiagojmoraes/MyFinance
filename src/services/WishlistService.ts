@@ -30,7 +30,7 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { nowIso, monthAdd, todaySP, monthOf } from '../lib/dates';
+import { nowIso, monthAdd, todaySP, monthOf, spDateOfIso } from '../lib/dates';
 import { TransactionService } from './TransactionService';
 import { BalanceService } from './BalanceService';
 import type { BudgetMonthSummary } from './BudgetService';
@@ -69,6 +69,8 @@ export interface WishlistItemView extends WishlistItemRow {
   pct: number;
   faltaCents: number;
   pronto: boolean;
+  /** v38 — mês ('YYYY-MM') da última reserva do item (null = sem reservas). */
+  lastReserveMonth: string | null;
 }
 
 export interface WishlistClassView {
@@ -300,10 +302,21 @@ export class WishlistService {
           ORDER BY CASE classificacao WHEN 'PRIORIDADE' THEN 1 WHEN 'NECESSARIO' THEN 2 ELSE 3 END,
                    created_at ASC`
       );
+      const resRows = await this.db.getAllAsync<{ item_id: string; occurred_on: string | null; created_at: string }>(
+        `SELECT r.item_id, t.occurred_on, r.created_at
+           FROM wishlist_reserves r
+           LEFT JOIN transactions t ON t.id = r.transaction_id`
+      );
+      const lastMonth = new Map<string, string>();
+      for (const r of resRows) {
+        const m = r.occurred_on ? r.occurred_on.slice(0, 7) : monthOf(spDateOfIso(r.created_at));
+        const cur = lastMonth.get(r.item_id);
+        if (!cur || m > cur) lastMonth.set(r.item_id, m);
+      }
       return WISHLIST_CLASSES.map((cls) => {
         const items = rows
           .filter((r) => r.classificacao === cls)
-          .map((r) => toItemView(r));
+          .map((r) => toItemView(r, lastMonth.get(r.id) ?? null));
         return {
           cls,
           label: CLASS_LABELS[cls],
@@ -695,13 +708,14 @@ function restanteMesagem(capacity: number, c: { cls: WishlistClass; totalCents: 
   return `Para comprar tudo de ${CLASS_LABELS[c.cls]}, você demora ${meses} ${pluralMes(meses)}.`;
 }
 
-function toItemView(r: WishlistItemRow): WishlistItemView {
+function toItemView(r: WishlistItemRow, lastReserveMonth: string | null = null): WishlistItemView {
   const pct = r.target_cents > 0 ? Math.round((r.reserved_cents / r.target_cents) * 100) : 0;
   return {
     ...r,
     pct,
     faltaCents: Math.max(0, r.target_cents - r.reserved_cents),
     pronto: r.reserved_cents >= r.target_cents,
+    lastReserveMonth,
   };
 }
 

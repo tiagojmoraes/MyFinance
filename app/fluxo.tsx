@@ -1352,7 +1352,10 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   //    do grupo) e "cabe R$ …" (o plano daquela classificação no mês visto,
   //    na ordem P → N → D);
   //  · o botão dentro do card virou "Cadastrar / alterar programação ›".
-  const wishTotalItens = wishClasses.reduce((a, c) => a + c.itemCount, 0);
+  const wishTotalItens = wishClasses.reduce(
+    (a, c) => a + c.items.filter((it) => !(it.pronto && it.lastReserveMonth && it.lastReserveMonth < month)).length,
+    0
+  );
   const wishCardSubtitle =
     wishTotalItens === 0
       ? 'Nenhum item cadastrado'
@@ -1371,7 +1374,14 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
         <View className="gap-1.5">
           {/* v94: a barra de progress\u00e3o por m\u00eas (v90) saiu do rodap\u00e9
               (o saldo din\u00e2mico do cabe\u00e7alho j\u00e1 mostra o resultado). */}
-          {wishClasses.filter((c) => c.itemCount > 0).map((c) => {
+          {wishClasses.map((cOrig) => {
+            // v38 — item 100% reservado some do card nos meses SEGUINTES ao da
+            // última reserva (a lista corrida segue na tela de cadastro).
+            const visItems = cOrig.items.filter(
+              (it) => !(it.pronto && it.lastReserveMonth && it.lastReserveMonth < month)
+            );
+            if (visItems.length === 0) return null;
+            const c = { ...cOrig, items: visItems, itemCount: visItems.length };
             const clsOpen = !!wishClassOpen[c.cls];
             // v97: o subcard mostra o que AINDA FALTA PAGAR no grupo e quanto
             // CABE NESTE MÊS (`abatidoCents` da cascata) — o total planejado
