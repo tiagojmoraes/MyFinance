@@ -48,6 +48,8 @@ export interface LancamentoRowProps {
   footerOpen?: boolean;
   /** Lançamento liquidado (pago/recebido): card inteiro em cinza. */
   settled?: boolean;
+  /** v42: botões Alterar/Excluir visíveis no CABEÇALHO (grupo consolidado). */
+  headerActions?: boolean;
 }
 
 export function LancamentoRowBase(a: LancamentoRowProps) {
@@ -117,6 +119,30 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`}>{a.amount}</Text>
           </View>
         </View>
+        {a.headerActions && !a.disabled && (a.onAlterar || a.onExcluir) ? (
+          <View className={`flex-row gap-2 mt-2 ${a.arrow ? 'ml-10' : ''}`}>
+            {a.onAlterar ? (
+              <Pressable
+                onPress={a.onAlterar}
+                accessibilityRole="button"
+                accessibilityLabel={`Alterar ${a.title}`}
+                className="border border-slate-300 rounded-lg px-3 py-1.5"
+              >
+                <Text className="text-xs font-semibold text-slate-700">Alterar</Text>
+              </Pressable>
+            ) : null}
+            {a.onExcluir ? (
+              <Pressable
+                onPress={a.onExcluir}
+                accessibilityRole="button"
+                accessibilityLabel={`Excluir ${a.title}`}
+                className="border border-rose-300 rounded-lg px-3 py-1.5"
+              >
+                <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
         {sheet ? (
           <ConfirmDialog visible title={a.title} hint={null} buttons={sheetButtons} onClose={() => setSheet(false)} />
         ) : null}

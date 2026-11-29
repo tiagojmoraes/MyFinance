@@ -961,9 +961,12 @@ export default function FluxoScreen() {
     onExcluir?: (() => void) | null;
     /** Liquidado (pago/recebido): card em cinza. */
     settled?: boolean;
+    /** v42: Alterar/Excluir visíveis no cabeçalho do grupo. */
+    headerActions?: boolean;
   }) => (
     <LancamentoRow
       key={a.key}
+      headerActions={a.headerActions}
       settled={a.settled}
       dashed={a.dashed}
       longPress={a.longPress}
@@ -1093,9 +1096,6 @@ export default function FluxoScreen() {
           subtitle: `${ymdToBr(groupMonthDate(grp))} · ${itemCount} item(ns) neste mês`,
           chips: (
             <>
-              <Text className="text-xs text-violet-600 bg-violet-50 px-1.5 py-0.5 rounded font-semibold">
-                {ICONS.consolidado} CONSOLIDADO
-              </Text>
               {tx.source_system !== 'MANUAL' ? (
                 <Text className="text-xs text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">{sourceLabel(tx.source_system)}</Text>
               ) : null}
@@ -1108,6 +1108,7 @@ export default function FluxoScreen() {
           amountClass: saldoCor,
           onAlterar: () => router.push({ pathname: '/lancamento', params: { edit: tx.id } }),
           onExcluir: () => setConfirm({ kind: 'group', tx }),
+          headerActions: true,
         })}
         {isOpen ? (
           <View className="gap-1.5">
@@ -1154,7 +1155,6 @@ export default function FluxoScreen() {
         chips={
           <>
             <Badge status={inv.liveStatus} />
-            <Text className="text-xs text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">FATURA</Text>
           </>
         }
         amount={`−${formatBRL(inv.dueCents)}`}
