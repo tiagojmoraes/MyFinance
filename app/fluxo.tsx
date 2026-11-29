@@ -710,16 +710,23 @@ export default function FluxoScreen() {
             {ymdToBr(item.day).slice(0, 5)} · {weekdayOf(item.day)}
           </Text>
           {showDaily && item.prev != null ? (
-            <View className="items-end gap-0.5 shrink">
-              <Text className={`text-xs font-bold ${item.prev < 0 ? 'text-rose-600' : 'text-slate-700'}`}>
-                Saldo do dia Previsto: {formatBRL(item.prev)}
+            // v45: Previsto e Efetivado na MESMA linha, separados por um ponto
+            // (rótulos abreviados para caber; o número continua inteiro).
+            <Text
+              className="text-xs shrink mt-0.5 text-right"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+            >
+              <Text className={`font-bold ${item.prev < 0 ? 'text-rose-600' : 'text-slate-700'}`}>
+                Prev. {formatBRL(item.prev)}
               </Text>
               {item.efet != null ? (
-                <Text className={`text-xs font-semibold ${item.efet < 0 ? 'text-rose-500' : 'text-slate-500'}`}>
-                  Saldo do dia Efetivado: {formatBRL(item.efet)}
+                <Text className={`font-semibold ${item.efet < 0 ? 'text-rose-500' : 'text-slate-500'}`}>
+                  {' · '}Efet. {formatBRL(item.efet)}
                 </Text>
               ) : null}
-            </View>
+            </Text>
           ) : null}
         </View>
       );
