@@ -84,7 +84,8 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
               onPress={a.arrow?.onPress}
               accessibilityLabel={a.arrow?.label}
               disabled={!a.arrow}
-              className={`w-8 h-8 rounded-lg items-center justify-center ${a.arrow ? arrowBoxClass : ''}`}
+              hitSlop={8}
+              className={`w-6 h-6 rounded-md items-center justify-center ${a.arrow ? arrowBoxClass : ''}`}
             >
               <Text className={`text-sm font-bold ${a.arrow ? arrowTextClass : 'text-slate-700'}`}>
                 {a.arrow ? (a.arrow.open ? ICONS.recolher : ICONS.expandir) : (a.icon ?? '')}
@@ -108,9 +109,9 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
         </View>
         {/* v46: LINHA ÚNICA de detalhes na LARGURA TODA do card — subtítulo à
             esquerda e status (chips) no canto direito. No grupo consolidado
-            (headerActions): [status] [Alterar] [Excluir], nessa ordem. */}
+            (headerActions): [Alterar] [Excluir] à esquerda e o status no canto direito, como nos demais cards. */}
         {a.subtitle || a.chips || a.subLeading || showHeaderActions ? (
-          <View className={`flex-row items-center gap-1.5 mt-1 ${a.arrow || a.icon ? 'ml-10' : ''}`}>
+          <View className={`flex-row items-center gap-1.5 ${a.arrow || a.icon ? 'ml-8 mt-1' : 'mt-1'}`}>
             {a.subLeading}
             {a.subtitle ? (
               <Pressable onPress={bodyPress} disabled={!bodyPress} className={showHeaderActions ? 'flex-shrink' : 'flex-1'}>
@@ -119,7 +120,6 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             ) : showHeaderActions ? null : (
               <View className="flex-1" />
             )}
-            {a.chips ? <View className="flex-row items-center gap-1 flex-shrink-0">{a.chips}</View> : null}
             {showHeaderActions && a.onAlterar ? (
               <Pressable
                 onPress={a.onAlterar}
@@ -140,6 +140,8 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
               </Pressable>
             ) : null}
+            {showHeaderActions ? <View className="flex-1" /> : null}
+            {a.chips ? <View className="flex-row items-center gap-1 flex-shrink-0">{a.chips}</View> : null}
           </View>
         ) : null}
         {sheet ? (
