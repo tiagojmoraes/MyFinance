@@ -6,6 +6,7 @@
 import type { DbDriver } from './types';
 import { SCHEMA_V1_SQL, PRESET_CATEGORIES } from './schema';
 import { productKey } from '../lib/productName';
+import { spDateOfIso } from '../lib/dates';
 
 export interface Migration {
   version: number;
@@ -1211,6 +1212,32 @@ END;
         ];
         for (const [name, target] of idx) {
           await driver.execAsync(`CREATE INDEX IF NOT EXISTS ${name} ON ${target};`);
+        }
+      },
+    },
+    // v35 — poupança SEM retroativo: apaga as entries MONTHLY cujo dia é
+    // anterior à data de inclusão do plano (SP), com a transação e os
+    // movimentos. Não toca em CLOSING nem em transferência avulsa.
+    {
+      version: 68,
+      name: 'v35_poupanca_sem_retroativo',
+      sql: '',
+      fn: async (driver) => {
+        const rows = await driver.getAllAsync<{
+          entry_id: string; transaction_id: string | null; occurred_on: string; created_at: string;
+        }>(
+          `SELECT se.id AS entry_id, se.transaction_id AS transaction_id,
+                  t.occurred_on AS occurred_on, sp.created_at AS created_at
+             FROM savings_entries se
+             JOIN savings_plans sp ON sp.id = se.plan_id
+             JOIN transactions t ON t.id = se.transaction_id
+            WHERE se.kind = 'MONTHLY' AND sp.mode = 'MONTHLY'`
+        );
+        for (const r of rows) {
+          if (!(r.occurred_on < spDateOfIso(r.created_at))) continue;
+          await driver.runAsync('DELETE FROM financial_moves WHERE transaction_id = ?', [r.transaction_id]);
+          await driver.runAsync('DELETE FROM savings_entries WHERE id = ?', [r.entry_id]);
+          await driver.runAsync('DELETE FROM transactions WHERE id = ?', [r.transaction_id]);
         }
       },
     },

@@ -278,6 +278,44 @@ export class SavingsService {
     return created;
   }
 
+  /**
+   * v35 — Poupança MENSAL do mês: soma das entries MONTHLY (plano ativo ou
+   * órfã). Sem entry, cai nos planos MONTHLY ativos, mas respeitando a data
+   * de inclusão: no mês CORRENTE só conta o plano cujo dia ainda não passou
+   * (`dia >= hoje`) — o dia passado não retroage; meses futuros contam inteiro.
+   * Planos criados DEPOIS do mês consultado não entram. Fonte única do
+   * MonthLedgerService (mata o fallback que descontava plano de dia já passado).
+   */
+  async monthlyTotalForMonth(month: string): Promise<number> {
+    const savingsOn = await this.settings.getBool(SETTING_KEYS.poupancaAtivado, false);
+    if (!savingsOn) return 0;
+    const row = await this.db.getFirstAsync<{ total: number | null }>(
+      `SELECT COALESCE(SUM(se.amount_cents), 0) AS total
+         FROM savings_entries se
+         LEFT JOIN savings_plans sp ON sp.id = se.plan_id
+        WHERE se.month = ? AND se.kind = 'MONTHLY'
+          AND (se.plan_id IS NULL OR sp.is_active = 1)`,
+      [month]
+    );
+    if (row?.total && row.total > 0) return row.total;
+    const todayYmd = todaySP();
+    const curMonth = monthOf(todayYmd);
+    const plans = await this.db.getAllAsync<{ amount_cents: number | null; day_of_month: number | null; created_at: string }>(
+      `SELECT amount_cents, day_of_month, created_at FROM savings_plans
+        WHERE mode = 'MONTHLY' AND is_active = 1 AND amount_cents IS NOT NULL`
+    );
+    let total = 0;
+    for (const pl of plans) {
+      if (monthOf(spDateOfIso(pl.created_at)) > month) continue;
+      if (month === curMonth) {
+        const day = Math.min(31, Math.max(1, pl.day_of_month ?? 1));
+        if (dayInMonth(month, day) < todayYmd) continue;
+      }
+      total += pl.amount_cents ?? 0;
+    }
+    return total;
+  }
+
   private async planAccount(planId: string): Promise<{ source_account_id: string; target_account_id: string }> {
     const row = await this.db.getFirstAsync<{ source_account_id: string; target_account_id: string }>(
       'SELECT source_account_id, target_account_id FROM savings_plans WHERE id = ?',
@@ -369,7 +407,8 @@ export class SavingsService {
       `SELECT created_at FROM savings_plans WHERE mode = 'CLOSING' AND is_active = 1 ORDER BY created_at ASC LIMIT 1`
     );
     if (!row) return null;
-    return row.created_at.slice(0, 10).slice(0, 7);
+    // v35 — mês de criação no fuso de SP (slice(0,10) do ISO-UTC errava perto da virada).
+    return monthOf(spDateOfIso(row.created_at));
   }
 
   /**

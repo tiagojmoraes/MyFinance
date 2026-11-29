@@ -763,24 +763,8 @@ export class MonthLedgerService {
    * do v87 do SavingsService: entries de plano ativo (ou órfãs).
    */
   private async resolveMonthlySavings(month: Ym): Promise<number> {
-    const savingsOn = await this.settings.getBool('poupanca_ativado');
-    if (!savingsOn) return 0;
-    const row = await this.db.getFirstAsync<{ total: number | null }>(
-      `SELECT COALESCE(SUM(se.amount_cents), 0) AS total
-         FROM savings_entries se
-         LEFT JOIN savings_plans sp ON sp.id = se.plan_id
-        WHERE se.month = ? AND se.kind = 'MONTHLY'
-          AND (se.plan_id IS NULL OR sp.is_active = 1)`,
-      [month]
-    );
-    if (row?.total && row.total > 0) return row.total;
-    // Sem entry no mês: usa os planos ATIVOS (modo MONTHLY) como previsão.
-    const plan = await this.db.getFirstAsync<{ total: number | null }>(
-      `SELECT COALESCE(SUM(amount_cents), 0) AS total FROM savings_plans
-        WHERE mode = 'MONTHLY' AND is_active = 1
-          AND amount_cents IS NOT NULL`
-    );
-    return plan?.total ?? 0;
+    // v35 — delega ao SavingsService (respeita a data de inclusão do plano).
+    return this.savings.monthlyTotalForMonth(month);
   }
 
   // ---------------------------------------------------- inspeção --------

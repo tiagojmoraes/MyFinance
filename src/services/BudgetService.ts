@@ -519,6 +519,29 @@ export class BudgetService {
     );
   }
 
+  /** v35 — ids dos orçamentos + todos os descendentes (BFS em categories.parent_id). */
+  private async expandBudgetSubtree(rootIds: string[]): Promise<string[]> {
+    const cats = await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
+      'SELECT id, parent_id FROM categories'
+    );
+    const childrenOf = new Map<string, string[]>();
+    for (const c of cats) {
+      if (!c.parent_id) continue;
+      const arr = childrenOf.get(c.parent_id) ?? [];
+      arr.push(c.id);
+      childrenOf.set(c.parent_id, arr);
+    }
+    const seen = new Set<string>(rootIds);
+    const queue = [...rootIds];
+    while (queue.length) {
+      const id = queue.shift()!;
+      for (const ch of childrenOf.get(id) ?? []) {
+        if (!seen.has(ch)) { seen.add(ch); queue.push(ch); }
+      }
+    }
+    return [...seen];
+  }
+
   private async computeMonthFluxAdjust(
     month: string,
     scopeAccountIds: string[]
@@ -526,7 +549,9 @@ export class BudgetService {
     const budgets = (await this.list()).filter((b) => b.is_active === 1);
     const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
     if (budgets.length === 0) return out;
-    const ids = budgets.map((b) => b.category_id);
+    // v35 — categorias do ajuste = subárvore de cada orçamento (igual ao resumo):
+    // a compra no cartão numa SUBcategoria também reserva o orçamento do pai.
+    const ids = await this.expandBudgetSubtree(budgets.map((b) => b.category_id));
     const marks = ids.map(() => '?').join(',');
     const lastDay = lastDayNumberOf(month);
     const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
@@ -546,13 +571,22 @@ export class BudgetService {
     // cada, deixando `getMonthFluxAdjust` em ~2 s com histórico cheio.
     const rows = await this.db.getAllAsync<{
       d: string; type: string; status: string; card_id: string | null; account_id: string | null; amount: number; invoice_due: string | null;
+      paid_on: string | null; inv_total: number | null; inv_paid: number | null;
     }>(
       `SELECT t.occurred_on AS d,
               t.type, t.status, t.card_id, t.account_id, t.amount_cents AS amount,
-              MAX(i.due_date) AS invoice_due
+              MAX(i.due_date) AS invoice_due,
+              MIN(pp.first_paid) AS paid_on,
+              MAX(i.total_cents) AS inv_total,
+              MAX(pp.paid) AS inv_paid
          FROM transactions t
          LEFT JOIN invoice_items ii ON ii.transaction_id = t.id
          LEFT JOIN invoices i ON i.id = ii.invoice_id
+         LEFT JOIN (
+           SELECT invoice_id, MIN(paid_on) AS first_paid, SUM(amount_cents) AS paid
+             FROM invoice_payments WHERE status = 'CONFIRMED' AND paid_on IS NOT NULL
+            GROUP BY invoice_id
+         ) pp ON pp.invoice_id = i.id
         WHERE t.kind = 'SIMPLE' AND t.status != 'VOIDED'
           AND t.source_system != 'INSTALLMENT'
           AND t.category_id IN (${marks})
@@ -587,6 +621,15 @@ export class BudgetService {
         // vencer, o saldo base já sente a fatura inteira, sem dupla contagem).
         const iv = r.status === 'PENDING' ? prevIv : efetIv;
         iv.push({ s: r.d, e: r.invoice_due, v: net });
+        // v35 — fatura PAGA ANTES do vencimento: a partir do pagamento o saldo
+        // base já sente a parte paga; sem o contra-intervalo a janela
+        // [pagamento, vencimento) contava a compra em dobro.
+        if (r.paid_on && r.invoice_due && r.paid_on < r.invoice_due && r.inv_total && r.inv_total > 0) {
+          const ratio = Math.min(1, (r.inv_paid ?? 0) / r.inv_total);
+          if (ratio > 0) {
+            iv.push({ s: r.paid_on > r.d ? r.paid_on : r.d, e: r.invoice_due, v: -Math.round(net * ratio) });
+          }
+        }
       } else if (inScopeAccount) {
         // Conta do escopo: o saldo base já inclui — nada a ajustar.
         continue;
