@@ -366,17 +366,20 @@ export default function LancamentoScreen() {
     // conseguiria nem mostrar o nome.
     let accList = accs.map((a) => ({ id: a.id, label: a.name }));
     if (params.edit) {
-      const originalAccId = await svc.db.getFirstAsync<{ account_id: string | null }>(
-        'SELECT account_id FROM transactions WHERE id = ?',
+      // v40 — transferência: origem E DESTINO originais entram na lista (a
+      // caixinha de reserva é CASH e ficava de fora — o "Para" aparecia vazio).
+      const originalAccId = await svc.db.getFirstAsync<{ account_id: string | null; transfer_account_id: string | null }>(
+        'SELECT account_id, transfer_account_id FROM transactions WHERE id = ?',
         [String(params.edit)]
       );
-      const oid = originalAccId?.account_id;
-      if (oid && !accList.some((a) => a.id === oid)) {
-        const orig = await svc.db.getFirstAsync<{ name: string }>(
-          'SELECT name FROM accounts WHERE id = ?',
-          [oid]
-        );
-        if (orig) accList = [...accList, { id: oid, label: `${orig.name} (orig.)` }];
+      for (const oid of [originalAccId?.account_id, originalAccId?.transfer_account_id]) {
+        if (oid && !accList.some((a) => a.id === oid)) {
+          const orig = await svc.db.getFirstAsync<{ name: string }>(
+            'SELECT name FROM accounts WHERE id = ?',
+            [oid]
+          );
+          if (orig) accList = [...accList, { id: oid, label: `${orig.name} (orig.)` }];
+        }
       }
     }
     // v39 — COMPRAR da Programação de Compra: a caixinha de reserva (CASH) não
@@ -990,7 +993,8 @@ export default function LancamentoScreen() {
             amountCents: cents,
             date,
             categoryId,
-            accountId: accountId ?? undefined,
+            // v40 — transferência: a origem editada é fromId (antes ia accountId, vazio)
+            accountId: (kind === 'TRANSFER' ? fromId : accountId) ?? undefined,
             toAccountId: toId ?? undefined,
             referenceMonth: target === 'CARD' && kind !== 'TRANSFER' && invoiceMonth ? invoiceMonth : undefined,
           });
