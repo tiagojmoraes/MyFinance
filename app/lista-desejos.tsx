@@ -33,6 +33,7 @@
  */
 
 import React from 'react';
+import { useLocalSearchParams } from 'expo-router';
 import { View, Text, Pressable, Linking, Modal } from 'react-native';
 import {
   Screen, Card, Button, EmptyState, Select, TextField, ProgressBar,
@@ -60,6 +61,9 @@ export default function ListaDesejosScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
   const month = monthOf(todaySP());
+  // v36 — mês que o Fluxo estava mostrando: o item novo entra na fila dele.
+  const { month: fluxoMonthParam } = useLocalSearchParams<{ month?: string }>();
+  const fluxoMonth = typeof fluxoMonthParam === 'string' && /^\d{4}-\d{2}$/.test(fluxoMonthParam) ? fluxoMonthParam : null;
 
   const [classes, setClasses] = React.useState<WishlistClassView[]>([]);
   const [method, setMethod] = React.useState<WishlistMethodology | null>(null);
@@ -161,7 +165,7 @@ export default function ListaDesejosScreen() {
           link: formLink,
         });
       } else {
-        await services.wishlist.addItem({ classificacao: formCls, description: formDesc, targetCents: formCents, link: formLink });
+        await services.wishlist.addItem({ classificacao: formCls, description: formDesc, targetCents: formCents, link: formLink, startMonth: fluxoMonth });
       }
       resetForm();
       bump();

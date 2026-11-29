@@ -1379,6 +1379,8 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             const faltaGrupoCents = c.items.reduce((a, it) => a + it.faltaCents, 0);
             const clsPlan = wishMonthPlan.classes.find((x) => x.cls === c.cls);
             const cabeCents = clsPlan?.abatidoCents ?? 0;
+            // v36 — grupo sem nada a abater neste mês (cabe 0,00) não aparece.
+            if (cabeCents <= 0) return null;
             return (
               <View key={c.cls} className="gap-1">
                 <LancamentoRow
@@ -1417,7 +1419,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           })}
           {/* v94: "Cadastrar / alterar" agora vive dentro do footer (o link
               verde do LancamentoRow saiu — regra geral dos cards aqui). */}
-          <Button label="Cadastrar / alterar programação ›" variant="outline" onPress={() => router.push('/lista-desejos')} />
+          <Button label="Cadastrar / alterar programação ›" variant="outline" onPress={() => router.push({ pathname: '/lista-desejos', params: { month } })} />
         </View>
       }
       footerOpen={wishOpen}

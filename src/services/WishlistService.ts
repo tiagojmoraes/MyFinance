@@ -60,6 +60,8 @@ export interface WishlistItemRow {
   status: 'OPEN' | 'BOUGHT';
   bought_transaction_id: string | null;
   created_at: string;
+  /** v36 — mês ('YYYY-MM') em que o item entra na fila; null = mês corrente. */
+  start_month: string | null;
 }
 
 export interface WishlistItemView extends WishlistItemRow {
@@ -227,16 +229,22 @@ export class WishlistService {
     description: string;
     targetCents: number;
     link?: string | null;
+    /** v36 — mês visto no Fluxo ao incluir; só vale se for FUTURO. */
+    startMonth?: string | null;
   }): Promise<string> {
     if (!input.description.trim()) throw new Error('Informe a descrição do item');
     if (!input.targetCents || input.targetCents <= 0) throw new Error('Informe o valor do item');
     if (!input.classificacao || !WISHLIST_CLASSES.includes(input.classificacao))
       throw new Error('Escolha a classificação (Prioridade, Necessário ou Desejo)');
     const id = genId();
+    // v36 — o item nasce no mês em que foi incluído: mês futuro vira o início
+    // da fila; mês corrente/passado/ausente = null (entra no mês corrente).
+    const startMonth =
+      input.startMonth && input.startMonth > monthOf(todaySP()) ? input.startMonth : null;
     await this.db.runAsync(
-      `INSERT INTO wishlist_items (id, classificacao, description, target_cents, link, reserved_cents, status, created_at)
-       VALUES (?, ?, ?, ?, ?, 0, 'OPEN', ?)`,
-      [id, input.classificacao, input.description.trim(), input.targetCents, input.link?.trim() || null, nowIso()]
+      `INSERT INTO wishlist_items (id, classificacao, description, target_cents, link, reserved_cents, status, created_at, start_month)
+       VALUES (?, ?, ?, ?, ?, 0, 'OPEN', ?, ?)`,
+      [id, input.classificacao, input.description.trim(), input.targetCents, input.link?.trim() || null, nowIso(), startMonth]
     );
     this.invalidateListOpen();
     return id;

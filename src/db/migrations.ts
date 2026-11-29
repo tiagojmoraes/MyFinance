@@ -1241,6 +1241,15 @@ END;
         }
       },
     },
+    // v36 — Programação de Compra: mês em que o item ENTRA na fila. Item
+    // incluído pelo Fluxo de um mês futuro (ex.: DEZ) só concorre à sobra a
+    // partir daquele mês; antes caía no mês corrente (NOV) e já debitava lá.
+    // NULL = comportamento antigo (entra no mês corrente).
+    {
+      version: 69,
+      name: 'v36_wishlist_start_month',
+      sql: 'ALTER TABLE wishlist_items ADD COLUMN start_month TEXT;',
+    },
 ];
 
 /**

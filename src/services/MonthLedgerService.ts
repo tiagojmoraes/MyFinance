@@ -736,8 +736,14 @@ export class MonthLedgerService {
         const reserved = item.reserved_cents;
         const fresh = Math.max(0, target_ - reserved);
         const carry = prevByItem.get(item.id);
+        // v36 — item incluído num mês FUTURO só entra na fila a partir dele:
+        // antes disso não concorre à sobra; no mês de entrada usa a falta
+        // fresca; depois, o carry. Sem start_month = mês corrente (antigo).
+        const entryMonth =
+          item.start_month && item.start_month > ctx.todayMonth ? item.start_month : ctx.todayMonth;
+        if (month < entryMonth) continue;
         const faltaInicio =
-          month === ctx.todayMonth
+          month === entryMonth
             ? fresh
             : (carry != null ? carry : 0);
         if (faltaInicio <= 0) continue;

@@ -21,7 +21,7 @@ Fora do git: `.gitignore` (`node_modules/`, `.expo/`, `.jest-coverage/`, `dist/`
 
 ## 2. Produto e invariantes
 - Dinheiro em **centavos** (`*_cents`). Datas via `todaySP()`.
-- Banco: `src/db/migrations.ts` (`PRAGMA user_version`, esquema 67). Mudança de schema só por migração nova.
+- Banco: `src/db/migrations.ts` (`PRAGMA user_version`, esquema 69). Mudança de schema só por migração nova.
 - Categorias: o app não cria nenhuma; o usuário cadastra em Cadastro › Categorias.
 - Ações rápidas da Home (OFX, Despensa, Notificações do banco): vêm TODAS DESLIGADAS; liga em Ajustes › Preferencias (fica salvo).
 - Limpar tudo: só o botão "Começar do zero agora" (com confirmação) em Ajustes › Dados.
