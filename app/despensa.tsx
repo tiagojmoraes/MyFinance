@@ -589,6 +589,8 @@ function ListPreview(props: {
   onRemoveItem: (productId: string) => Promise<void>;
   onSetQty: (productId: string, qtyBase: number) => Promise<void>;
 }) {
+  const totalLista = props.porCategoria.reduce((a, b) => a + b.totalCents, 0);
+  const semPreco = props.data.filter((p) => p.offers.length === 0).length;
   return (
     <>
       <Card className="gap-2">
@@ -616,6 +618,19 @@ function ListPreview(props: {
         <EmptyState icon="🛒" title="Lista vazia" hint="Esta lista não tem itens. Crie uma nova lista ou inclua produtos na Lista de Compra." />
       ) : (
         <>
+          {/* v47: TOTAL DA LISTA sempre visível, igual nas duas visões */}
+          <Card className="!py-3 flex-row justify-between items-center">
+            <View className="flex-1">
+              <Text className="text-xs text-slate-500">Total da lista</Text>
+              <Text className="text-xs text-slate-400">
+                {props.data.length} item(ns) · melhor preço de cada um
+                {semPreco > 0 ? ` · ${semPreco} sem preço` : ''}
+              </Text>
+            </View>
+            <Text className="text-xl font-bold text-emerald-700">
+              {props.formatBRL(Math.round(totalLista * 100) / 100)}
+            </Text>
+          </Card>
           <View className="flex-row gap-1.5">
             <Pressable
               onPress={() => props.setVisao('CATEGORIA')}
@@ -637,7 +652,12 @@ function ListPreview(props: {
             <>
               {props.porCategoria.map((gCat) => (
                 <View key={gCat.cat} className="gap-1.5">
-                  <Text className="font-semibold text-slate-900 mt-1">{gCat.cat}</Text>
+                  <View className="flex-row justify-between items-center mt-1 px-1">
+                    <Text className="font-semibold text-slate-900 flex-1">{gCat.cat}</Text>
+                    <Text className="text-sm font-bold text-slate-700">
+                      {props.formatBRL(Math.round(gCat.totalCents * 100) / 100)}
+                    </Text>
+                  </View>
                   {gCat.items.map(({ p, melhor, subtotalCents }) => (
                     <PreviewItemCard
                       key={p.productId}
@@ -653,7 +673,7 @@ function ListPreview(props: {
                 </View>
               ))}
               <Text className="text-xs text-slate-400 px-1">
-                Total desta lista = soma de (quantidade × melhor preço entre lojas) por item. Peso vale por kg, volume por L, unidade por un — nunca mistura.
+                Soma de quantidade × melhor preço entre lojas, por item.
               </Text>
             </>
           ) : (
@@ -686,11 +706,15 @@ function ListPreviewPorLoja(props: {
     <>
       {props.porLoja.map(({ loja, cats, total, faltam }) => (
         <Card key={loja} className="gap-1.5">
-          <View className="flex-row justify-between items-center">
-            <Text className="font-semibold text-slate-900" numberOfLines={1}>{loja}</Text>
-            <View className="items-end">
-              <Text className="text-sm font-bold text-slate-900">{props.formatBRL(Math.round(total * 100) / 100)}</Text>
-              <Text className="text-xs text-slate-400">total da lista nesta loja</Text>
+          {/* v47: nome da loja QUEBRA em até 2 linhas (flex-1) e o total fica
+              fixo à direita — antes o nome estourava e cortava o total. */}
+          <View className="flex-row justify-between items-start gap-2">
+            <Text className="flex-1 font-semibold text-slate-900" numberOfLines={2}>{loja}</Text>
+            <View className="items-end flex-shrink-0">
+              <Text className="text-base font-bold text-emerald-700">{props.formatBRL(Math.round(total * 100) / 100)}</Text>
+              <Text className="text-xs text-slate-400">
+                {props.data.length - faltam} de {props.data.length} item(ns)
+              </Text>
             </View>
           </View>
           {cats.map(([cat, prods]) => (
@@ -735,7 +759,7 @@ function ListPreviewPorLoja(props: {
         </Card>
       ) : null}
       <Text className="text-xs text-slate-400 px-1">
-        Total da loja = soma de (quantidade × preço na loja) de cada item. Lojas ordenadas da mais barata para a mais cara.
+        Total de cada loja = quantidade × preço naquela loja. Da mais barata para a mais cara.
       </Text>
     </>
   );
@@ -759,14 +783,19 @@ function PreviewItemCard(props: {
   React.useEffect(() => { setQtyText(toQtyText(props.p.qtyBase, isKg)); }, [props.p.qtyBase, isKg]);
   return (
     <Card className="!py-2 !px-3 border-slate-100">
-      <View className="flex-row justify-between items-start">
-        <Text className="flex-1 text-sm text-slate-700" numberOfLines={1}>{props.p.name}</Text>
-        <View className="items-end ml-2">
-          <Text className={`text-sm font-bold ${props.rightLabel === 'sem preço em notas lidas' ? 'text-slate-400' : 'text-emerald-700'}`}>{props.rightLabel}</Text>
-          {props.rightSubLabel ? <Text className="text-xs text-slate-400">{props.rightSubLabel}</Text> : null}
-          {props.subtotalLabel ? <Text className="text-xs text-slate-700 font-semibold">{props.subtotalLabel}</Text> : null}
-        </View>
+      {/* v47: nome por inteiro (quebra se precisar) + SUBTOTAL do item à
+          direita; preço unitário e loja/data numa linha de detalhe embaixo,
+          na largura toda — nada de nome cortado em "ALF…". */}
+      <View className="flex-row justify-between items-start gap-2">
+        <Text className="flex-1 text-sm font-medium text-slate-800">{props.p.name}</Text>
+        {props.subtotalLabel ? (
+          <Text className="text-sm font-bold text-slate-900">{props.subtotalLabel}</Text>
+        ) : null}
       </View>
+      <Text className={`text-xs mt-0.5 ${props.rightLabel === 'sem preço em notas lidas' ? 'text-slate-400' : 'text-slate-500'}`}>
+        {props.rightLabel}
+        {props.rightSubLabel ? ` · ${props.rightSubLabel}` : ''}
+      </Text>
       <View className="flex-row items-center justify-between mt-2">
         <View className="flex-row items-center gap-1.5">
           <Pressable
