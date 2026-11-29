@@ -18,7 +18,7 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { nowIso, todaySP, monthOf, monthAdd, dayInMonth, lastDayNumberOf, monthRange } from '../lib/dates';
+import { nowIso, todaySP, spDateOfIso, monthOf, monthAdd, dayInMonth, lastDayNumberOf, monthRange } from '../lib/dates';
 import { BalanceService } from './BalanceService';
 import { TransactionService } from './TransactionService';
 import { BudgetService } from './BudgetService';
@@ -227,12 +227,16 @@ export class SavingsService {
   // ------------------------------------------------- previsão mensal ----
 
   /**
-   * v90 — Gera as PREVISÕES dos planos MENSAL ativos (idempotente — UNIQUE por
-   * plano/mês). Janela: do mês CORRENTE (sempre nasce um lançamento, mesmo
-   * que o dia escolhido já tenha passado neste mês — o usuário pode QUERER
-   * transferir o valor retroativamente; antes da v90 o lançamento só nascia
-   * a partir do mês seguinte e o mês corrente sumia) até +24 meses, igual ao
-   * padrão das contas fixas. Dias 29/30/31 em mês curto caem no ÚLTIMO dia.
+   * v35 — Gera as PREVISÕES dos planos MENSAL ativos (idempotente — UNIQUE por
+   * plano/mês). Janela: do mês CORRENTE até +24 meses, igual ao padrão das
+   * contas fixas. Dias 29/30/31 em mês curto caem no ÚLTIMO dia.
+   *
+   * v35 (bug do usuário: plano criado em 29/11 com dias 2, 16 e 29 criava TRÊS
+   * transferências no mesmo dia — as dos dias 2 e 16 retroativas e já
+   * EFETIVADAS, porque `createTransfer` marca data passada como CONFIRMED):
+   * a data de inclusão do plano manda. No MÊS CORRENTE só nasce a previsão
+   * cujo dia ainda não passou (`date >= today`); os dias anteriores começam a
+   * valer no mês SEGUINTE. Antes da v35 o mês corrente sempre recebia as três.
    */
   async generateForecast(today?: string): Promise<number> {
     const todayYmd = today ?? todaySP();
@@ -246,13 +250,11 @@ export class SavingsService {
     for (const plan of plans) {
       const day = Math.min(31, Math.max(1, plan.day_of_month ?? 1));
       const accounts = await this.planAccount(plan.id);
-      // v90 — mês corrente SEMPRE recebe uma previsão (mesmo se o dia já
-      // passou). Antes (v89) o início era 1 quando o dia já passou — o mês
-      // corrente sumia e só aparecia nos meses seguintes.
-      const startOffset = 0;
-      for (let i = startOffset; i <= FORECAST_MONTHS_AHEAD; i++) {
+      for (let i = 0; i <= FORECAST_MONTHS_AHEAD; i++) {
         const month = monthAdd(curMonth, i);
         const date = dayInMonth(month, day);
+        // v35 — data de inclusão: dia já passado no mês corrente não retroage.
+        if (month === curMonth && date < todayYmd) continue;
         const exists = await this.db.getFirstAsync<{ id: string }>(
           `SELECT id FROM savings_entries WHERE plan_id = ? AND month = ? AND kind = 'MONTHLY'`,
           [plan.id, month]
