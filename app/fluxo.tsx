@@ -1100,15 +1100,17 @@ export default function FluxoScreen() {
           title: tx.description,
           // v88 (BUG): a data exibida é a DO MÊS VISTO (não a do lançamento) —
           // antes, ao passar os meses, a data ficava presa na data original.
-          subtitle: `${ymdToBr(groupMonthDate(grp)).slice(0, 5)} · ${itemCount} item(ns)`,
+          // v46: cabeçalho do consolidado numa linha só: [status] [Alterar] [Excluir]
+          // — sem subtítulo (a data já está no cabeçalho do dia; os itens abrem na setinha).
+          subtitle: '',
           chips: (
             <>
-              {tx.source_system !== 'MANUAL' ? (
-                <Text className="text-xs text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">{sourceLabel(tx.source_system)}</Text>
-              ) : null}
               {/* Status do grupo visível MESMO com a setinha RECOLHIDA —
                   tocar alterna Pago/Não pago para TODO o agrupamento do card */}
               {tx.status === 'VOIDED' ? <Badge status="VOIDED" /> : renderGroupStatusChip(grp)}
+              {tx.source_system !== 'MANUAL' ? (
+                <Text className="text-xs text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">{sourceLabel(tx.source_system)}</Text>
+              ) : null}
             </>
           ),
           amount: `Saldo: ${formatBRL(groupSaldo)}`,

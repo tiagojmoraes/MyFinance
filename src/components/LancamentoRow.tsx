@@ -67,6 +67,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   if (a.onExcluir) sheetButtons.push({ label: 'Excluir', color: 'red', onPress: () => run(a.onExcluir) });
   const bodyPress =
     a.onBodyPress ?? (hasActions ? (onlyAlterar ? a.onAlterar! : () => setSheet(true)) : undefined);
+  const showHeaderActions = !!a.headerActions && !a.disabled && !!(a.onAlterar || a.onExcluir);
   const arrowBoxClass = a.arrow?.tone === 'rose' ? 'bg-rose-50' : 'bg-violet-50';
   const arrowTextClass = a.arrow?.tone === 'rose' ? 'text-rose-700' : 'text-violet-700';
   return (
@@ -100,42 +101,41 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             <Text className={`font-semibold ${a.settled ? 'text-slate-400' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}>
               {a.title}
             </Text>
-            {/* v19: nos itens internos do consolidado o marcador fica ANTES da
-                linha de detalhes, alinhado ao texto — nunca mais solto numa
-                linha de chips órfã */}
-            {/* v43: detalhes + status (chips) na MESMA linha — o card ganha uma
-                linha a menos; só quebra quando não couber. */}
-            {/* v44: SEM flex-wrap (o wrap do Yoga jogava os chips para a linha
-                de baixo mesmo sobrando espaço): o subtítulo encolhe/quebra
-                dentro da sua caixa e o status fica fixo ao lado. */}
-            <View className="flex-row items-center gap-1.5 mt-0.5">
-              {a.subLeading}
-              <Text className={`text-xs flex-shrink ${a.settled ? 'text-slate-400' : 'text-slate-500'}`}>{a.subtitle}</Text>
-              {a.chips ? <View className="flex-row items-center gap-1 flex-shrink-0">{a.chips}</View> : null}
-            </View>
           </Pressable>
           <View className="items-end gap-1">
             <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`}>{a.amount}</Text>
           </View>
         </View>
-        {a.headerActions && !a.disabled && (a.onAlterar || a.onExcluir) ? (
-          <View className={`flex-row gap-2 mt-2 ${a.arrow ? 'ml-10' : ''}`}>
-            {a.onAlterar ? (
+        {/* v46: LINHA ÚNICA de detalhes na LARGURA TODA do card — subtítulo à
+            esquerda e status (chips) no canto direito. No grupo consolidado
+            (headerActions): [status] [Alterar] [Excluir], nessa ordem. */}
+        {a.subtitle || a.chips || a.subLeading || showHeaderActions ? (
+          <View className={`flex-row items-center gap-1.5 mt-1 ${a.arrow || a.icon ? 'ml-10' : ''}`}>
+            {a.subLeading}
+            {a.subtitle ? (
+              <Pressable onPress={bodyPress} disabled={!bodyPress} className={showHeaderActions ? 'flex-shrink' : 'flex-1'}>
+                <Text className={`text-xs ${a.settled ? 'text-slate-400' : 'text-slate-500'}`}>{a.subtitle}</Text>
+              </Pressable>
+            ) : showHeaderActions ? null : (
+              <View className="flex-1" />
+            )}
+            {a.chips ? <View className="flex-row items-center gap-1 flex-shrink-0">{a.chips}</View> : null}
+            {showHeaderActions && a.onAlterar ? (
               <Pressable
                 onPress={a.onAlterar}
                 accessibilityRole="button"
                 accessibilityLabel={`Alterar ${a.title}`}
-                className="border border-slate-300 rounded-lg px-3 py-1.5"
+                className="border border-slate-300 rounded-lg px-2.5 py-1"
               >
                 <Text className="text-xs font-semibold text-slate-700">Alterar</Text>
               </Pressable>
             ) : null}
-            {a.onExcluir ? (
+            {showHeaderActions && a.onExcluir ? (
               <Pressable
                 onPress={a.onExcluir}
                 accessibilityRole="button"
                 accessibilityLabel={`Excluir ${a.title}`}
-                className="border border-rose-300 rounded-lg px-3 py-1.5"
+                className="border border-rose-300 rounded-lg px-2.5 py-1"
               >
                 <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
               </Pressable>
