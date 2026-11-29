@@ -53,7 +53,7 @@ import {
   type WishItemRef,
   type WishItemResult,
 } from '../lib/monthLedger';
-import { monthAdd, monthOf, todaySP } from '../lib/dates';
+import { monthAdd, monthOf, todaySP, spDateOfIso } from '../lib/dates';
 import type { BalanceService } from './BalanceService';
 import type { BudgetService } from './BudgetService';
 import type { SavingsService } from './SavingsService';
@@ -729,12 +729,39 @@ export class MonthLedgerService {
     // item já tinha saído da fila (falta zerou) → 0, nunca volta para a
     // falta fresca — a falta fresca só vale para o mês corrente (estado
     // real de hoje).
+    // v37 — reservas datadas num mês FUTURO (feitas pelo Fluxo daquele mês)
+    // só abatem a falta a partir dele: item → mês → centavos.
+    const futureReserves = new Map<string, Map<string, number>>();
+    const resRows = await this.db.getAllAsync<{
+      item_id: string; amount_cents: number; occurred_on: string | null; created_at: string;
+    }>(
+      `SELECT r.item_id, r.amount_cents, t.occurred_on, r.created_at
+         FROM wishlist_reserves r
+         LEFT JOIN transactions t ON t.id = r.transaction_id`
+    );
+    for (const r of resRows) {
+      const rm = r.occurred_on ? r.occurred_on.slice(0, 7) : monthOf(spDateOfIso(r.created_at));
+      if (rm <= ctx.todayMonth) continue;
+      const byMonth = futureReserves.get(r.item_id) ?? new Map<string, number>();
+      byMonth.set(rm, (byMonth.get(rm) ?? 0) + r.amount_cents);
+      futureReserves.set(r.item_id, byMonth);
+    }
     const items: WishItemRef[] = [];
     for (const cl of classes) {
       for (const item of cl.items) {
         const target_ = item.target_cents;
         const reserved = item.reserved_cents;
-        const fresh = Math.max(0, target_ - reserved);
+        const futRes = futureReserves.get(item.id);
+        let futAfterEntry = 0;
+        let futThisMonth = 0;
+        if (futRes) {
+          for (const [rm, v] of futRes) {
+            if (rm > (item.start_month && item.start_month > ctx.todayMonth ? item.start_month : ctx.todayMonth)) futAfterEntry += v;
+            if (rm === month) futThisMonth += v;
+          }
+        }
+        // fresh (mês de entrada) não conta reservas de meses POSTERIORES.
+        const fresh = Math.max(0, target_ - (reserved - futAfterEntry));
         const carry = prevByItem.get(item.id);
         // v36 — item incluído num mês FUTURO só entra na fila a partir dele:
         // antes disso não concorre à sobra; no mês de entrada usa a falta
@@ -745,7 +772,7 @@ export class MonthLedgerService {
         const faltaInicio =
           month === entryMonth
             ? fresh
-            : (carry != null ? carry : 0);
+            : (carry != null ? Math.max(0, carry - futThisMonth) : 0);
         if (faltaInicio <= 0) continue;
         items.push({
           itemId: item.id,

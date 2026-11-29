@@ -354,6 +354,8 @@ export class WishlistService {
     amountCents: number;
     fromAccountId: string;
     destination: { kind: 'BOX' } | { kind: 'POUPANCA'; accountId: string };
+    /** v37 — mês visto no Fluxo: mês FUTURO data a reserva nele (previsão), não em hoje. */
+    month?: string | null;
   }): Promise<{ transactionId: string; destinationAccountId: string }> {
     const item = await this.getById(input.itemId);
     if (!item || item.status !== 'OPEN') throw new Error('Item não está mais na lista');
@@ -381,6 +383,9 @@ export class WishlistService {
         toAccountId,
         amountCents: input.amountCents,
         description: `Reserva: ${item.description}`,
+        // v37 — a reserva fica DENTRO do mês em que foi feita: mês futuro =
+        // transferência prevista no dia 1 dele (antes debitava hoje).
+        date: input.month && input.month > monthOf(todaySP()) ? `${input.month}-01` : undefined,
       });
       await this.db.runAsync(
         `INSERT INTO wishlist_reserves (id, item_id, from_account_id, to_account_id, amount_cents, is_poupanca, transaction_id, created_at)

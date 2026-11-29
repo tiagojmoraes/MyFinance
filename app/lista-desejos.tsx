@@ -199,6 +199,7 @@ export default function ListaDesejosScreen() {
         amountCents: reserveCents,
         fromAccountId: origem,
         destination,
+        month: fluxoMonth,
       });
       showToast(`Reserva de ${formatBRL(reserveCents)} feita — o dinheiro saiu do Saldo para a caixinha`);
       setReserving(null);
