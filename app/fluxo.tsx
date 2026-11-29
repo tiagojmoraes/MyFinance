@@ -298,6 +298,25 @@ export default function FluxoScreen() {
       }
       if (!isCurrent()) return;
       perf.lap('manutenção');
+      // v41 (DESEMPENHO): a LISTA (lançamentos, faturas, parcelas e grupos) não
+      // depende dos cards — carrega EM PARALELO com a cadeia de cards/saldo, em
+      // vez de esperar todas as etapas dela. Só depende da manutenção acima.
+      const listPromise = (async () => {
+        const [rows, invRows, instRows] = await Promise.all([
+          svc.transactions.listFlow(month),
+          svc.invoices.listInvoicesDueInMonth(month),
+          svc.installments.listAccountInstallmentsDueInMonth(month),
+        ]);
+        const allRows = rows as unknown as FlowTx[];
+        // v13 (bug 1.A): agregação mensal dos consolidados
+        const built = await buildGroupMonths(svc.db, month, allRows);
+        return { allRows, invRows, instRows, built };
+      })();
+      listPromise.catch(() => undefined); // o erro (se houver) sobe no await abaixo
+      // v41: nada é pintado pela metade — as etapas abaixo só ENFILEIRAM os
+      // setState e tudo é aplicado de uma vez quando a lista também chegou
+      // (antes: cards apareciam um a um e empurravam a lista; valores pulavam).
+      const commits: Array<() => void> = [];
       // v86 (DESEMPENHO): as preferências são lidas PRIMEIRO (leituras baratas) e
       // o saldo por dia só é calculado quando vai ser exibido — ou quando a
       // Programação de Compra depende dele. Antes, a rotina pesada (5 agregações
@@ -325,11 +344,11 @@ export default function FluxoScreen() {
         budgetsFlag = bFlag;
         savingsFlag = sFlag;
         wishlistFlag = wFlag;
-        setShowDaily(show);
-        setBudgetsOn(bFlag);
-        setSavingsOn(sFlag);
-        setWishlistOn(wFlag);
-        setLastActivityDate(lastDate);
+        commits.push(() => setShowDaily(show));
+        commits.push(() => setBudgetsOn(bFlag));
+        commits.push(() => setSavingsOn(sFlag));
+        commits.push(() => setWishlistOn(wFlag));
+        commits.push(() => setLastActivityDate(lastDate));
       } catch (err) {
         console.warn('[Fluxo] preferências falharam:', err);
       }
@@ -361,10 +380,10 @@ export default function FluxoScreen() {
             }
           }
           if (!isCurrent()) return;
-          setDailyBal(dailyDual);
+          { const dd = dailyDual; commits.push(() => setDailyBal(dd)); }
         } else {
           // Sem exibição e sem dependência: não recalcula nada.
-          setDailyBal({ efetivado: {}, previsto: {} });
+          commits.push(() => setDailyBal({ efetivado: {}, previsto: {} }));
         }
       } catch (err) {
         console.warn('[Fluxo] saldo do dia falhou:', err);
@@ -379,9 +398,9 @@ export default function FluxoScreen() {
         if (showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag) {
           monthRow = await svc.monthLedger.getMonthLedgerSummary(month);
           if (!isCurrent()) return;
-          setMonthLedgerRow(monthRow);
+          commits.push(() => setMonthLedgerRow(monthRow));
         } else {
-          setMonthLedgerRow(null);
+          commits.push(() => setMonthLedgerRow(null));
         }
       } catch (err) {
         console.warn('[Fluxo] livro-razão falhou:', err);
@@ -395,8 +414,8 @@ export default function FluxoScreen() {
           savingsFlag ? svc.savings.getMonthOverview(month, dataVersion) : Promise.resolve(null),
         ]);
         if (!isCurrent()) return;
-        setBudgetSum(bSum);
-        setSavingsSum(sSum);
+        commits.push(() => setBudgetSum(bSum));
+        commits.push(() => setSavingsSum(sSum));
         perf.lap('cards:orçamento/poupança');
 
         // v70 (BUG 1.1) - Programação de Compra: quando ativa, é um BLOCO PRÓPRIO do
@@ -408,16 +427,16 @@ export default function FluxoScreen() {
           try {
             wishItems = await svc.wishlist.listOpen(dataVersion);
             if (!isCurrent()) return;
-            setWishClasses(wishItems);
+            commits.push(() => setWishClasses(wishItems));
           } catch {
             if (isCurrent()) {
-              setWishMethod(null);
-              setWishClasses([]);
+              commits.push(() => setWishMethod(null));
+              commits.push(() => setWishClasses([]));
             }
           }
         } else {
-          setWishMethod(null);
-          setWishClasses([]);
+          commits.push(() => setWishMethod(null));
+          commits.push(() => setWishClasses([]));
         }
 
         // v68 - ajustes do SALDO DO DIA: os módulos ativos entram no número
@@ -435,12 +454,12 @@ export default function FluxoScreen() {
             savingsFlag ? svc.savings.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
           ]);
           if (!isCurrent()) return;
-          setBudAdj(ba);
-          setSavAdj(sa);
+          commits.push(() => setBudAdj(ba));
+          commits.push(() => setSavAdj(sa));
           perf.lap('cards:ajustes');
         } else {
-          setBudAdj(null);
-          setSavAdj(null);
+          commits.push(() => setBudAdj(null));
+          commits.push(() => setSavAdj(null));
         }
 
         if (wishlistFlag) {
@@ -454,17 +473,17 @@ export default function FluxoScreen() {
               dataVersion,
             });
             if (!isCurrent()) return;
-            setWishMethod(wm);
+            commits.push(() => setWishMethod(wm));
             // v17 — projeção mês a mês lê entries de `month_ledger_wishlist`
             // para cada mês (do corrente até o visto).
             const wp = await svc.wishlist.getProjection(month, {
               dataVersion,
             });
             if (!isCurrent()) return;
-            setWishProjection(wp);
+            commits.push(() => setWishProjection(wp));
             perf.lap('cards:programação');
           } catch {
-            if (isCurrent()) setWishMethod(null);
+            if (isCurrent()) commits.push(() => setWishMethod(null));
           }
         }
       } catch (err) {
@@ -472,17 +491,12 @@ export default function FluxoScreen() {
       }
       perf.lap('cards');
 
-      const [rows, invRows, instRows] = await Promise.all([
-        svc.transactions.listFlow(month),
-        svc.invoices.listInvoicesDueInMonth(month),
-        svc.installments.listAccountInstallmentsDueInMonth(month),
-      ]);
+      const { allRows, invRows, instRows, built } = await listPromise;
       if (!isCurrent()) return;
-      const allRows = rows as unknown as FlowTx[];
-      // v13 (bug 1.A): agregação mensal dos consolidados — cabeçalhos em outros
-      // meses são buscados direto do banco (o grupo PERPETUA nos meses seguintes).
-      const { gm, occIds, instIds, childrenByGroup } = await buildGroupMonths(svc.db, month, allRows);
-      if (!isCurrent()) return;
+      const { gm, occIds, instIds, childrenByGroup } = built;
+      // v41: aplica TUDO de uma vez (um único render) — setState síncronos em
+      // sequência são agrupados pelo React.
+      commits.forEach((fn) => fn());
     const isGroupHeader = (t: FlowTx) => t.kind === 'CONSOLIDATED' && t.source_system !== 'INSTALLMENT';
     // v11 (bug 3.3): lançamentos no CARTÃO (à vista, fixa ou parcela) ficam
     // ESTRITAMENTE atrelados à fatura — não aparecem como despesa comum.
