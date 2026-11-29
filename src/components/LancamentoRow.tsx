@@ -103,17 +103,13 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             {/* v19: nos itens internos do consolidado o marcador fica ANTES da
                 linha de detalhes, alinhado ao texto — nunca mais solto numa
                 linha de chips órfã */}
-            {a.subLeading ? (
-              <View className="flex-row items-center gap-1.5 mt-0.5">
-                {a.subLeading}
-                <Text className={`text-xs flex-shrink ${a.settled ? 'text-slate-400' : 'text-slate-500'}`}>{a.subtitle}</Text>
-              </View>
-            ) : (
-              <Text className={`text-xs mt-0.5 ${a.settled ? 'text-slate-400' : 'text-slate-500'}`}>{a.subtitle}</Text>
-            )}
-            {a.chips ? (
-              <View className="flex-row gap-1 mt-1 items-center flex-wrap">{a.chips}</View>
-            ) : null}
+            {/* v43: detalhes + status (chips) na MESMA linha — o card ganha uma
+                linha a menos; só quebra quando não couber. */}
+            <View className="flex-row items-center gap-1.5 mt-0.5 flex-wrap">
+              {a.subLeading}
+              <Text className={`text-xs flex-shrink ${a.settled ? 'text-slate-400' : 'text-slate-500'}`}>{a.subtitle}</Text>
+              {a.chips}
+            </View>
           </Pressable>
           <View className="items-end gap-1">
             <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`}>{a.amount}</Text>

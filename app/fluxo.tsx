@@ -1012,7 +1012,7 @@ export default function FluxoScreen() {
       title: tx.description,
       voided: tx.status === 'VOIDED',
       subtitle:
-        `${ymdToBr(tx.occurred_on)}` +
+        `${ymdToBr(tx.occurred_on).slice(0, 5)}` +
         `${tx.category_name ? ` · ${tx.category_name}` : ''}` +
         `${tx.card_name ? ` · ${tx.card_name}` : ''}` +
         `${tx.account_name && tx.type === 'TRANSFER' ? ` · ${tx.account_name} → ${tx.transfer_account_name}` : tx.account_name && multiAccount ? ` · ${tx.account_name}` : ''}`,
@@ -1093,7 +1093,7 @@ export default function FluxoScreen() {
           title: tx.description,
           // v88 (BUG): a data exibida é a DO MÊS VISTO (não a do lançamento) —
           // antes, ao passar os meses, a data ficava presa na data original.
-          subtitle: `${ymdToBr(groupMonthDate(grp))} · ${itemCount} item(ns) neste mês`,
+          subtitle: `${ymdToBr(groupMonthDate(grp)).slice(0, 5)} · ${itemCount} item(ns)`,
           chips: (
             <>
               {tx.source_system !== 'MANUAL' ? (
@@ -1151,7 +1151,7 @@ export default function FluxoScreen() {
         onBodyPress={() => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`)}
         title={`${ICONS.cartoes} Fatura ${inv.cardName}`}
         settled={paid}
-        subtitle={`Vence ${ymdToBr(inv.dueDate)} · ${inv.items.length} lançamento(s) ${paid ? '· quitada' : '· total − antecipados'}`}
+        subtitle={`Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} lançamento(s)${paid ? ' · quitada' : ''}`}
         chips={
           <>
             <Badge status={inv.liveStatus} />
@@ -1236,7 +1236,7 @@ export default function FluxoScreen() {
       settled: paid,
       title: inst.description,
       subtitle:
-        `${ymdToBr(inst.dueDate)} · parcela em conta` +
+        `${ymdToBr(inst.dueDate).slice(0, 5)} · parcela em conta` +
         `${inst.accountName ? ` · ${inst.accountName}` : ''}` +
         `${paid ? ' · paga' : ' · previsão'}`,
       // v19: pill X/N ANTES da linha de detalhes nos itens internos do grupo
