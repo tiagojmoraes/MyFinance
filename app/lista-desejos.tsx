@@ -33,7 +33,7 @@
  */
 
 import React from 'react';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { View, Text, Pressable, Linking, Modal } from 'react-native';
 import {
   Screen, Card, Button, EmptyState, Select, TextField, ProgressBar,
@@ -85,7 +85,6 @@ export default function ListaDesejosScreen() {
   const [origem, setOrigem] = React.useState<string | null>(null);
   // excluir / comprar
   const [deleting, setDeleting] = React.useState<WishlistItemView | null>(null);
-  const [buying, setBuying] = React.useState<WishlistItemView | null>(null);
   const [busy, setBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
@@ -224,22 +223,6 @@ export default function ListaDesejosScreen() {
     }
   };
 
-  const comprar = async () => {
-    if (!buying) return;
-    setBusy(true);
-    try {
-      await services.wishlist.buy({ itemId: buying.id });
-      showToast('Compra lançada — o item saiu da Lista e virou lançamento normal');
-      setBuying(null);
-      bump();
-      await load();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const renderItem = (it: WishlistItemView) => (
     <Card key={it.id} className="!py-3 gap-1.5 ml-3">
       <View className="flex-row justify-between items-start gap-2">
@@ -283,7 +266,7 @@ export default function ListaDesejosScreen() {
           </Pressable>
         ) : (
           <Pressable
-            onPress={() => setBuying(it)}
+            onPress={() => router.push({ pathname: '/lancamento', params: { wish: it.id } })}
             accessibilityRole="button"
             accessibilityLabel={`Comprar ${it.description} (virar lançamento)`}
             className="bg-violet-600 rounded-lg px-3 py-2"
@@ -486,16 +469,6 @@ export default function ListaDesejosScreen() {
           { label: 'Cancelar', color: 'green', onPress: () => setDeleting(null) },
         ]}
         onClose={() => setDeleting(null)}
-      />
-      <ConfirmDialog
-        visible={buying != null}
-        title="Comprar e virar lançamento?"
-        message={buying ? `"${buying.description}" de ${formatBRL(buying.target_cents)} sai da Lista e vira um lançamento normal (despesa pela caixinha de reserva).` : undefined}
-        buttons={[
-          { label: 'Comprar', color: 'red', onPress: comprar },
-          { label: 'Cancelar', color: 'green', onPress: () => setBuying(null) },
-        ]}
-        onClose={() => setBuying(null)}
       />
     </Screen>
   );

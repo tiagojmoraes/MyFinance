@@ -651,12 +651,18 @@ export class TransactionService {
       if (daPoupanca) {
         throw new Error('Esta transferência vem do plano de poupança. Altere o plano de poupança para removê-la.');
       }
-      const daReserva = await this.db.getFirstAsync<{ id: string }>(
-        'SELECT id FROM wishlist_reserves WHERE transaction_id = ? LIMIT 1',
+      // v39 — reserva da Programação de Compra PODE ser excluída: o vínculo
+      // sai e o valor volta a faltar no item (reserved_cents acompanha).
+      const daReserva = await this.db.getFirstAsync<{ id: string; item_id: string; amount_cents: number }>(
+        'SELECT id, item_id, amount_cents FROM wishlist_reserves WHERE transaction_id = ? LIMIT 1',
         [transactionId]
       );
       if (daReserva) {
-        throw new Error('Esta transferência é uma reserva da Programação de Compra. Exclua o item na Programação de Compra para removê-la.');
+        await this.db.runAsync('DELETE FROM wishlist_reserves WHERE id = ?', [daReserva.id]);
+        await this.db.runAsync(
+          'UPDATE wishlist_items SET reserved_cents = MAX(0, reserved_cents - ?) WHERE id = ?',
+          [daReserva.amount_cents, daReserva.item_id]
+        );
       }
 
       // 0. Ocorrência de conta fixa: impede que a regra recrie esta ocorrência
@@ -1036,6 +1042,22 @@ export class TransactionService {
             amount_cents: newAmount,
             effective_date: newDate,
           });
+        }
+        // v39 — transferência que é RESERVA da Programação de Compra: a
+        // reserva (valor/contas) e o reservado do item acompanham a edição.
+        const reserva = await this.db.getFirstAsync<{ id: string; item_id: string; amount_cents: number }>(
+          'SELECT id, item_id, amount_cents FROM wishlist_reserves WHERE transaction_id = ? LIMIT 1',
+          [transactionId]
+        );
+        if (reserva) {
+          await this.db.runAsync(
+            'UPDATE wishlist_reserves SET amount_cents = ?, from_account_id = ?, to_account_id = ? WHERE id = ?',
+            [newAmount, from, to, reserva.id]
+          );
+          await this.db.runAsync(
+            'UPDATE wishlist_items SET reserved_cents = MAX(0, reserved_cents + ?) WHERE id = ?',
+            [newAmount - reserva.amount_cents, reserva.item_id]
+          );
         }
         return;
       }

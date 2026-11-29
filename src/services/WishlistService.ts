@@ -416,6 +416,29 @@ export class WishlistService {
   // ------------------------------------------------------------ comprar ----
 
   /**
+   * v39 — rascunho do "Comprar": a tela de Lançamento abre preenchida (descrição,
+   * valor do item, conta = caixinha de reserva) e o usuário ajusta o valor
+   * real (reservou 100, gastou 150) antes de salvar.
+   */
+  async getBuyDraft(itemId: string): Promise<{ description: string; targetCents: number; accountId: string | null; accountName: string }> {
+    const item = await this.getById(itemId);
+    if (!item || item.status !== 'OPEN') throw new Error('Item não está mais na lista');
+    const box = await this.db.getFirstAsync<{ id: string }>(
+      'SELECT id FROM accounts WHERE name = ? AND archived_at IS NULL LIMIT 1',
+      [RESERVA_ACCOUNT_NAME]
+    );
+    return { description: item.description, targetCents: item.target_cents, accountId: box?.id ?? null, accountName: RESERVA_ACCOUNT_NAME };
+  }
+
+  /** v39 — o lançamento da compra já foi criado pela tela de Lançamento: baixa o item. */
+  async markBought(itemId: string, transactionId: string): Promise<void> {
+    await this.db.runAsync(
+      `UPDATE wishlist_items SET status = 'BOUGHT', bought_transaction_id = ? WHERE id = ? AND status = 'OPEN'`,
+      [transactionId, itemId]
+    );
+  }
+
+  /**
    * "Comprar" (item 100% reservado) — tira da lista e vira LANÇAMENTO NORMAL:
    * despesa em conta pelo valor integral do item. A origem padrão é a própria
    * caixinha de reserva (o dinheiro já estava lá guardado).

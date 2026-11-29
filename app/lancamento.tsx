@@ -211,7 +211,7 @@ function suggestInvoiceMonth(closingDay: number, dateYmd: string): string {
 }
 
 export default function LancamentoScreen() {
-  const params = useLocalSearchParams<{ card?: string; dup?: string; edit?: string; msg?: string; nfce?: string }>();
+  const params = useLocalSearchParams<{ card?: string; dup?: string; edit?: string; msg?: string; nfce?: string; wish?: string }>();
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
 
@@ -377,6 +377,18 @@ export default function LancamentoScreen() {
           [oid]
         );
         if (orig) accList = [...accList, { id: oid, label: `${orig.name} (orig.)` }];
+      }
+    }
+    // v39 — COMPRAR da Programação de Compra: a caixinha de reserva (CASH) não
+    // está na lista de contas correntes; entra para ser a origem padrão.
+    if (params.wish) {
+      try {
+        const draft = await svc.wishlist.getBuyDraft(String(params.wish));
+        if (draft.accountId && !accList.some((a) => a.id === draft.accountId)) {
+          accList = [...accList, { id: draft.accountId, label: draft.accountName }];
+        }
+      } catch {
+        // item já baixado — a tela segue como lançamento comum
       }
     }
     setAccounts(accList);
@@ -555,6 +567,22 @@ export default function LancamentoScreen() {
         }
       }
       return;
+    }
+
+    // v39 — COMPRAR (Programação de Compra): preenche com o item; o valor é
+    // editável (reservou 100, gastou 150) e ao salvar o item sai da lista.
+    if (params.wish) {
+      try {
+        const draft = await svc.wishlist.getBuyDraft(String(params.wish));
+        setKind('EXPENSE');
+        setTarget('ACCOUNT');
+        setDescription(draft.description);
+        setCents(draft.targetCents);
+        setDate(todaySP());
+        if (draft.accountId) setAccountId(draft.accountId);
+      } catch {
+        // item não está mais OPEN
+      }
     }
 
     // Duplicar (v7.0.4): preenche o formulário com os dados do lançamento de origem.
@@ -1225,6 +1253,10 @@ export default function LancamentoScreen() {
             ? await services.transactions.createAccountExpense(input)
             : await services.transactions.createAccountIncome(input);
           await attachNfceNote(tx.id);
+          // v39 — compra vinda da Programação de Compra: baixa o item.
+          if (params.wish && kind === 'EXPENSE') {
+            await services.wishlist.markBought(String(params.wish), tx.id);
+          }
           // v69: mensagem bancária lançada — marca na lista e CONCILIA o OFX já
           // importado automaticamente por data + valor (sem duplicar).
           if (msgId) {
