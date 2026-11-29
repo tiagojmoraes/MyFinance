@@ -530,6 +530,13 @@ export class BudgetService {
     const marks = ids.map(() => '?').join(',');
     const lastDay = lastDayNumberOf(month);
     const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
+    // v34 — ESCOPO DE UM MÊS: a linha só pode influenciar um dia deste mês se
+    //   · começou até o fim dele (não-card: vale da compra em diante), E
+    //   · no cartão, a fatura ainda vence DEPOIS do dia 1 (o ajuste vale da
+    //     compra até a véspera do vencimento). Compra antiga com fatura já
+    //     vencida antes do mês não contribui para nenhum dia — sai da consulta.
+    // Antes a consulta não tinha limite inferior e lia o histórico inteiro.
+    const monthStart = `${month}-01`;
 
     // v98 — SEM SUBCONSULTA CORRELATA por linha: trocado por `LEFT JOIN` em
     // `invoice_items + invoices`, agrupado por transaction_id e pegando a MAIOR
@@ -557,8 +564,9 @@ export class BudgetService {
           AND NOT EXISTS (
             SELECT 1 FROM transactions ch WHERE ch.parent_transaction_id = t.id
           )
-        GROUP BY t.id`,
-      [...ids, endDate] as never
+        GROUP BY t.id
+        HAVING MAX(i.due_date) IS NULL OR MAX(i.due_date) > ?`,
+      [...ids, endDate, monthStart] as never
     );
 
     const scopeSet = new Set(scopeAccountIds);

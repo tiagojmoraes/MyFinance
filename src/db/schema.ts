@@ -384,6 +384,20 @@ CREATE INDEX IF NOT EXISTS idx_inv_card_month ON invoices(card_id, reference_mon
 CREATE INDEX IF NOT EXISTS idx_inv_item_tx ON invoice_items(transaction_id);
 CREATE INDEX IF NOT EXISTS idx_inv_item_invoice ON invoice_items(invoice_id);
 CREATE INDEX IF NOT EXISTS idx_inst_plan_status ON installments(plan_id, status);
+
+-- v34 (DESEMPENHO): índices das consultas do EXTRATO e dos ajustes do saldo.
+--   · financial_moves(transaction_id) — sem ele o ajuste da Poupança abria um
+--     SCAN da tabela inteira por entry (subconsulta correlata);
+--   · financial_moves(installment_id) — o NOT EXISTS de parcela em aberto;
+--   · invoices(due_date, status) — faturas não quitadas por vencimento;
+--   · installments(status, due_date) — parcelas EM ABERTO (o índice existente
+--     começa por plan_id e não servia);
+--   · transactions(status, occurred_on) — PENDING do mês.
+CREATE INDEX IF NOT EXISTS idx_fm_transaction ON financial_moves(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_fm_installment ON financial_moves(installment_id);
+CREATE INDEX IF NOT EXISTS idx_inv_due_status ON invoices(due_date, status);
+CREATE INDEX IF NOT EXISTS idx_inst_status_due ON installments(status, due_date);
+CREATE INDEX IF NOT EXISTS idx_tx_status_date ON transactions(status, occurred_on);
 `;
 
 /**

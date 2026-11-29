@@ -24,6 +24,7 @@ import { BankMessageService } from './BankMessageService';
 import { WishlistService } from './WishlistService';
 import { ShoppingListService } from './ShoppingListService';
 import { MonthLedgerService } from './MonthLedgerService';
+import { StatementService } from './StatementService';
 
 /** Driver proxy que delega ao driver real assim que o bootstrap terminar. */
 class DeferredDriver implements DbDriver {
@@ -99,6 +100,9 @@ export interface Services {
    *  ENCADEADOS — o resultado de cada mês persiste e é a abertura do
    *  mês seguinte). */
   monthLedger: MonthLedgerService;
+  /** v34: extrato do mês — saldo por dia (Previsto/Efetivado) em 2 idas ao
+   *  banco, com escopo de UM mês; abertura vem do livro-razão. */
+  statement: StatementService;
   ready: Promise<void>;
 }
 
@@ -139,6 +143,8 @@ export function buildServices(db: DbDriver): Omit<Services, 'ready'> {
   const shoppingList = new ShoppingListService(db, pantry);
   // v17: livro-razão mensal (mantém a hierarquia encadeada em SQLite).
   const monthLedger = new MonthLedgerService(db, settings, balance, budgets, savings, wishlist);
+  // v34: extrato escopado ao mês (lê a abertura do livro-razão sem recalcular).
+  const statement = new StatementService(db, monthLedger);
   // v17: late-binding — o WishlistService consulta o MonthLedgerService para
   // a cascata persistida (getMonthWishlistEntries). Sem o setter, o ciclo
   // de construção quebraria.
@@ -146,7 +152,7 @@ export function buildServices(db: DbDriver): Omit<Services, 'ready'> {
   // v17: o Savings agora LÊ o livro-razão (computeMonthEndRemainderBefore-
   // Closing usa o ledger em vez de recalcular hierarquia).
   savings.hydrateLedger(monthLedger);
-  return { db, balance, invoices, transactions, installments, recurrences, products, pantry, nfce, ofx, backup, categories, settings, budgets, savings, dashboard, search, bankMessages, wishlist, shoppingList, monthLedger };
+  return { db, balance, invoices, transactions, installments, recurrences, products, pantry, nfce, ofx, backup, categories, settings, budgets, savings, dashboard, search, bankMessages, wishlist, shoppingList, monthLedger, statement };
 }
 
 let singleton: Services | null = null;

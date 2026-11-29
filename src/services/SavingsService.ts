@@ -799,21 +799,32 @@ export class SavingsService {
         ...scopeAccountIds, ...scopeAccountIds, month,
       ] as never
     );
+    // v34 — acumulação por INTERVALO: cada entry contribui do seu dia até o
+    // fim do mês. Antes era um laço de 31 dias POR entry; o resultado é o
+    // mesmo (soma acumulada) com 31 operações no total.
+    const monthEnd = `${month}-${String(lastDay).padStart(2, '0')}`;
+    const prevDelta = new Array<number>(lastDay + 2).fill(0);
+    const efetDelta = new Array<number>(lastDay + 2).fill(0);
     for (const r of rows) {
       if (!r.tx_date) continue;
+      // entry anterior ao mês vale desde o dia 1; posterior ao mês não aparece
+      const day = r.tx_date < `${month}-01` ? 1 : r.tx_date > monthEnd ? 0 : Number(r.tx_date.slice(8, 10));
+      if (day < 1) continue;
       const pendingImpact = r.impact_prev ?? 0;
       const efetImpact = r.impact_efet ?? 0;
       // Compensa só o que a transferência TIROU do escopo (impacto negativo).
       const back = (v: number) => (v < 0 ? -v : 0);
-      for (let day = 1; day <= lastDay; day++) {
-        const ymd = `${month}-${String(day).padStart(2, '0')}`;
-        if (ymd < r.tx_date) continue;
-        if (r.tx_status === 'PENDING') {
-          out.previsto[ymd] += back(pendingImpact);
-        } else if (r.tx_status === 'CONFIRMED') {
-          out.efetivado[ymd] += back(efetImpact);
-        }
-      }
+      if (r.tx_status === 'PENDING') prevDelta[day] += back(pendingImpact);
+      else if (r.tx_status === 'CONFIRMED') efetDelta[day] += back(efetImpact);
+    }
+    let accPrev = 0;
+    let accEfet = 0;
+    for (let day = 1; day <= lastDay; day++) {
+      const ymd = `${month}-${String(day).padStart(2, '0')}`;
+      accPrev += prevDelta[day];
+      accEfet += efetDelta[day];
+      out.previsto[ymd] = accPrev;
+      out.efetivado[ymd] = accEfet;
     }
     return out;
   }

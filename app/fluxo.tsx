@@ -126,6 +126,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { orcadoPrevistoGastoLinha, orcadoGastoLinha } from '../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../src/lib/monthEndBalance';
+import { diffExtrato } from '../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
 import { sourceLabel } from '../src/lib/text';
 import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf } from '../src/lib/dates';
 import {
@@ -340,7 +341,25 @@ export default function FluxoScreen() {
       let dailyDual: DailyDual | null = null;
       try {
         if (showDailyFlag || wishlistFlag) {
-          dailyDual = (await svc.balance.getDailyBalancesDual(month, dataVersion)) ?? null; // v49: mesma versão=cache, versão nova=recalcula
+          // v34 — EXTRATO ESCOPADO AO MÊS: abertura do livro-razão + 1 consulta
+          // de deltas (≤ 31 dias), no lugar das 5 agregações sobre o histórico
+          // inteiro. Contrato de saída idêntico (dia → centavos + abertura).
+          dailyDual = (await svc.statement.getDailyBalancesDual(month, dataVersion)) ?? null; // v49: mesma versão=cache, versão nova=recalcula
+          if (__DEV__ && dailyDual) {
+            // v34 — PARIDADE (temporário): compara com o caminho antigo e, em
+            // qualquer divergência, MANTÉM o número antigo na tela. Zero
+            // diferença no log = pode remover este bloco.
+            try {
+              const legacy = await svc.balance.getDailyBalancesDual(month, dataVersion);
+              const diffs = diffExtrato(dailyDual, legacy);
+              if (diffs.length > 0) {
+                console.warn(`[paridade] ${month}: extrato != balance`, diffs);
+                dailyDual = legacy;
+              }
+            } catch {
+              // diagnóstico best-effort: nunca derruba a carga da tela
+            }
+          }
           if (!isCurrent()) return;
           setDailyBal(dailyDual);
         } else {

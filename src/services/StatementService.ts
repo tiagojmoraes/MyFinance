@@ -1,0 +1,310 @@
+/**
+ * v34 — StatementService: o extrato do mês em DUAS idas ao banco.
+ *
+ * ANTES (BalanceService.getDailyBalancesDual): 5 consultas agrupadas sobre o
+ * HISTÓRICO INTEIRO a cada carga do Fluxo (`effective_date <= fim do mês`),
+ * somadas em JS por dia. O custo cresce com o tamanho do histórico mesmo para
+ * ver um mês.
+ *
+ * AGORA:
+ *   1) ABERTURA — 1 leitura do livro-razão (`month_ledger.opening_prev/efet`,
+ *      já encadeado e persistido). Só quando o mês não tem linha (antes do
+ *      limite do livro) cai no cálculo bruto, e aí é 1 consulta de agregação,
+ *      não 5.
+ *   2) DELTAS DO MÊS — 1 UNION ALL com as mesmas fontes de sempre, todas
+ *      escopadas a [dia 1 .. último dia]: CONFIRMED em conta, PENDING em
+ *      conta, transferência PENDING, parcela em aberto e fatura não quitada.
+ *      A acumulação (≤ 31 dias) é JS puro em `src/lib/extrato.ts`.
+ *
+ * REGRAS PRESERVADAS (idênticas ao BalanceService — não reescritas):
+ *   · âncora do saldo inicial por conta (`initial_balance_date`): movimento
+ *     anterior à âncora já está DENTRO do saldo inicial;
+ *   · parcela EM ABERTO não conta no efetivado (o dinheiro ainda não saiu);
+ *   · fatura de cartão entra no previsto pelo VENCIMENTO e só o que falta
+ *     (`total − crédito anterior − pago`);
+ *   · mês sem conta no escopo = 0,00 em todos os dias.
+ *
+ * A abertura devolvida pode ser a LÍQUIDA (livro) em vez da BRUTA: a tela
+ * re-baseia os dias pelo delta da abertura (`app/fluxo.tsx`), então a série
+ * exibida é a mesma. Ver `diffExtrato` (paridade em __DEV__).
+ */
+
+import type { DbDriver } from '../db/types';
+import { lastDayOfMonth } from '../lib/dates';
+import { buildExtrato, type ExtratoDual } from '../lib/extrato';
+import type { MonthLedgerService } from './MonthLedgerService';
+
+/** Mesmo filtro do BalanceService: só conta da âncora da própria conta em diante. */
+const ANCHOR_FM = `AND fm.effective_date >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')`;
+/** v22: parcela EM ABERTO é previsão — o movimento dela não entra no efetivado. */
+const PARCELA_ABERTA_FORA =
+  " AND NOT EXISTS (SELECT 1 FROM installments i WHERE i.id = fm.installment_id AND i.status = 'PENDING')";
+
+interface ScopeAccount {
+  id: string;
+  initial_balance_cents: number;
+  initial_balance_date: string | null;
+}
+
+interface DeltaRow {
+  kind: 'efet' | 'prev';
+  d: string;
+  net: number;
+}
+
+export class StatementService {
+  constructor(
+    private db: DbDriver,
+    private monthLedger: MonthLedgerService
+  ) {}
+
+  /** v49 — mesmo contrato de cache do BalanceService (dataVersion). */
+  private cache = new Map<string, { version: number; dual: ExtratoDual }>();
+  private inFlight = new Map<string, Promise<ExtratoDual>>();
+
+  invalidate(month: string): void {
+    this.cache.delete(month);
+    this.inFlight.delete(month);
+  }
+
+  /** Saldo por dia do mês (Previsto/Efetivado) + abertura. */
+  async getDailyBalancesDual(month: string, dataVersion?: number): Promise<ExtratoDual> {
+    if (typeof dataVersion === 'number') {
+      const hit = this.cache.get(month);
+      if (hit && hit.version === dataVersion) return this.clone(hit.dual);
+      const inflight = this.inFlight.get(month);
+      if (inflight) return inflight.then((v) => this.clone(v));
+      const promise = this.compute(month)
+        .then((v) => {
+          this.cache.set(month, { version: dataVersion, dual: this.clone(v) });
+          this.inFlight.delete(month);
+          return v;
+        })
+        .catch((e) => {
+          this.inFlight.delete(month);
+          throw e;
+        });
+      this.inFlight.set(month, promise);
+      return promise.then((v) => this.clone(v));
+    }
+    return this.compute(month);
+  }
+
+  private clone(v: ExtratoDual): ExtratoDual {
+    return {
+      efetivado: { ...v.efetivado },
+      previsto: { ...v.previsto },
+      openingEfetivado: v.openingEfetivado,
+      openingPrevisto: v.openingPrevisto,
+    };
+  }
+
+  private async compute(month: string): Promise<ExtratoDual> {
+    const [ys, ms] = month.split('-');
+    const lastDay = lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10));
+    const monthStart = `${month}-01`;
+    const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
+
+    const contas = await this.db.getAllAsync<ScopeAccount>(
+      `SELECT id, initial_balance_cents, initial_balance_date FROM accounts
+        WHERE include_in_general_balance = 1 AND archived_at IS NULL`
+    );
+
+    // ---------- ESCOPO VAZIO: 0,00 em todos os dias (igual ao BalanceService) ----------
+    if (contas.length === 0) {
+      const zeros: Record<string, number> = {};
+      for (let d = 1; d <= lastDay; d++) {
+        zeros[`${month}-${String(d).padStart(2, '0')}`] = 0;
+      }
+      return {
+        efetivado: { ...zeros },
+        previsto: { ...zeros },
+        openingEfetivado: 0,
+        openingPrevisto: 0,
+      };
+    }
+
+    // ---------- ÂNCORA DO SALDO INICIAL (mesma divisão do BalanceService) ----------
+    let s0Pre = 0;
+    const initialByDay: Record<string, number> = {};
+    for (const c of contas) {
+      if (!c.initial_balance_date || c.initial_balance_date < monthStart) {
+        s0Pre += c.initial_balance_cents;
+      } else if (c.initial_balance_date <= endDate) {
+        initialByDay[c.initial_balance_date] =
+          (initialByDay[c.initial_balance_date] ?? 0) + c.initial_balance_cents;
+      }
+    }
+
+    // ---------- 1) ABERTURA: livro-razão (O(1)) ou agregação bruta ----------
+    const ledgerOpening = await this.monthLedger.getMonthOpening(month).catch(() => null);
+    let openingEfetivado: number;
+    let openingPrevisto: number;
+    if (ledgerOpening) {
+      openingEfetivado = ledgerOpening.efetCents;
+      openingPrevisto = ledgerOpening.prevCents;
+    } else {
+      const raw = await this.rawOpening(monthStart, contas, s0Pre);
+      openingEfetivado = raw.efet;
+      openingPrevisto = raw.prev;
+    }
+
+    // ---------- 2) DELTAS DO MÊS (1 ida ao banco) ----------
+    const rows = await this.monthDeltas(monthStart, endDate, contas);
+    const efetivado: Record<string, number> = {};
+    const previsto: Record<string, number> = {};
+    for (const r of rows) {
+      if (r.kind === 'efet') efetivado[r.d] = (efetivado[r.d] ?? 0) + r.net;
+      else previsto[r.d] = (previsto[r.d] ?? 0) + r.net;
+    }
+
+    return buildExtrato({
+      month,
+      lastDay,
+      openingEfetivado,
+      openingPrevisto,
+      initialByDay,
+      deltas: { efetivado, previsto },
+    });
+  }
+
+  /**
+   * Deltas por dia DENTRO do mês. As cinco fontes do BalanceService, com
+   * `effective_date/occurred_on` presos a [dia 1 .. último dia].
+   */
+  private async monthDeltas(
+    monthStart: string,
+    endDate: string,
+    contas: ScopeAccount[]
+  ): Promise<DeltaRow[]> {
+    const ids = contas.map((c) => c.id);
+    const marks = ids.map(() => '?').join(',');
+    const p = [...ids, monthStart, endDate];
+    return this.db.getAllAsync<DeltaRow>(
+      `SELECT 'efet' AS kind, fm.effective_date AS d,
+              SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END) AS net
+         FROM financial_moves fm
+         LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
+         LEFT JOIN installments inst_excl
+                ON inst_excl.id = fm.installment_id AND inst_excl.status = 'PENDING'
+        WHERE fm.account_id IN (${marks})
+          AND fm.status = 'CONFIRMED'
+          AND fm.effective_date >= ? AND fm.effective_date <= ?
+          ${ANCHOR_FM}
+          AND inst_excl.id IS NULL
+        GROUP BY fm.effective_date
+       UNION ALL
+       SELECT 'prev', t.occurred_on,
+              SUM(CASE WHEN t.type = 'INCOME' THEN t.amount_cents ELSE -t.amount_cents END)
+         FROM transactions t
+         LEFT JOIN accounts a_anchor ON a_anchor.id = t.account_id
+        WHERE t.status = 'PENDING' AND t.card_id IS NULL AND t.type IN ('INCOME','EXPENSE')
+          AND t.account_id IN (${marks})
+          AND t.occurred_on >= ? AND t.occurred_on <= ?
+          AND t.occurred_on >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')
+        GROUP BY t.occurred_on
+       UNION ALL
+       SELECT 'prev', fm.effective_date,
+              SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END)
+         FROM transactions t
+         JOIN financial_moves fm ON fm.transaction_id = t.id
+         LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
+        WHERE t.status = 'PENDING' AND t.type = 'TRANSFER'
+          AND fm.account_id IN (${marks})
+          AND fm.effective_date >= ? AND fm.effective_date <= ?
+          ${ANCHOR_FM}
+        GROUP BY fm.effective_date
+       UNION ALL
+       SELECT 'prev', fm.effective_date,
+              SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END)
+         FROM installments i
+         JOIN installment_plans p ON p.id = i.plan_id
+         JOIN financial_moves fm ON fm.installment_id = i.id
+         LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
+        WHERE p.account_id IN (${marks}) AND p.card_id IS NULL
+          AND i.status = 'PENDING' AND fm.status = 'CONFIRMED'
+          AND fm.effective_date >= ? AND fm.effective_date <= ?
+          ${ANCHOR_FM}
+        GROUP BY fm.effective_date
+       UNION ALL
+       SELECT 'prev', due_date,
+              -SUM(MAX(0, total_cents - credit_from_prev_cents - paid_cents))
+         FROM invoices
+        WHERE due_date >= ? AND due_date <= ? AND status != 'PAID'
+          AND MAX(0, total_cents - credit_from_prev_cents - paid_cents) > 0
+        GROUP BY due_date`,
+      [...p, ...p, ...p, ...p, monthStart, endDate] as never
+    );
+  }
+
+  /**
+   * Abertura BRUTA (só quando o livro-razão não tem linha do mês): 1 consulta
+   * com as mesmas cinco fontes, tudo ANTES do dia 1.
+   */
+  private async rawOpening(
+    monthStart: string,
+    contas: ScopeAccount[],
+    s0Pre: number
+  ): Promise<{ efet: number; prev: number }> {
+    const ids = contas.map((c) => c.id);
+    const marks = ids.map(() => '?').join(',');
+    const p = [...ids, monthStart];
+    const rows = await this.db.getAllAsync<{ kind: string; v: number }>(
+      `SELECT 'efet' AS kind,
+              COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END), 0) AS v
+         FROM financial_moves fm
+         LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
+        WHERE fm.account_id IN (${marks})
+          AND fm.status = 'CONFIRMED' AND fm.effective_date < ?
+          ${ANCHOR_FM}${PARCELA_ABERTA_FORA}
+       UNION ALL
+       SELECT 'prev',
+              COALESCE(SUM(CASE WHEN t.type = 'INCOME' THEN t.amount_cents ELSE -t.amount_cents END), 0)
+         FROM transactions t
+         LEFT JOIN accounts a_anchor ON a_anchor.id = t.account_id
+        WHERE t.status = 'PENDING' AND t.card_id IS NULL AND t.type IN ('INCOME','EXPENSE')
+          AND t.account_id IN (${marks})
+          AND t.occurred_on < ?
+          AND t.occurred_on >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')
+       UNION ALL
+       SELECT 'prev',
+              COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END), 0)
+         FROM transactions t
+         JOIN financial_moves fm ON fm.transaction_id = t.id
+         LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
+        WHERE t.status = 'PENDING' AND t.type = 'TRANSFER'
+          AND fm.account_id IN (${marks})
+          AND fm.effective_date < ?
+          ${ANCHOR_FM}
+       UNION ALL
+       SELECT 'prev',
+              COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END), 0)
+         FROM installments i
+         JOIN installment_plans p ON p.id = i.plan_id
+         JOIN financial_moves fm ON fm.installment_id = i.id
+         LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
+        WHERE p.account_id IN (${marks}) AND p.card_id IS NULL
+          AND i.status = 'PENDING' AND fm.status = 'CONFIRMED'
+          AND fm.effective_date < ?
+          ${ANCHOR_FM}
+       UNION ALL
+       SELECT 'prev',
+              -COALESCE(SUM(MAX(0, total_cents - credit_from_prev_cents - paid_cents)), 0)
+         FROM invoices
+        WHERE due_date < ? AND status != 'PAID'
+          AND MAX(0, total_cents - credit_from_prev_cents - paid_cents) > 0`,
+      [...p, ...p, ...p, ...p, monthStart] as never
+    );
+    let efet = s0Pre;
+    let prev = s0Pre;
+    for (const r of rows) {
+      if (r.kind === 'efet') {
+        efet += r.v;
+        prev += r.v;
+      } else {
+        prev += r.v;
+      }
+    }
+    return { efet, prev };
+  }
+}

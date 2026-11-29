@@ -292,6 +292,29 @@ export class MonthLedgerService {
     return row;
   }
 
+  /**
+   * v34 — ABERTURA já PERSISTIDA do mês, sem disparar recálculo.
+   *
+   * O extrato (`StatementService`) precisa da abertura do mês para acumular
+   * os dias, mas NÃO pode pagar a cascata do livro (que abre o dual do mês
+   * `fromMonth` e varre o histórico). A linha do mês, ou o `closing` do mês
+   * anterior, é a mesma abertura que a tela já usa em `dailyShown`
+   * (`app/fluxo.tsx`) — e a tela re-baseia os dias pelo delta da abertura,
+   * então uma linha levemente desatualizada não muda o número exibido.
+   *
+   * Devolve `null` quando não há linha (mês antes do limite do livro): aí o
+   * extrato cai na agregação bruta.
+   */
+  async getMonthOpening(
+    month: Ym
+  ): Promise<{ prevCents: number; efetCents: number } | null> {
+    const row = await this.readRow(month);
+    if (row) return { prevCents: row.openingPrevCents, efetCents: row.openingEfetCents };
+    const prev = await this.readRow(monthAdd(month, -1));
+    if (prev) return { prevCents: prev.closingPrevCents, efetCents: prev.closingEfetCents };
+    return null;
+  }
+
   /** Lê a linha do banco, ou null se não existir. */
   private async readRow(month: Ym): Promise<MonthLedgerRow | null> {
     const row = await this.db.getFirstAsync<{

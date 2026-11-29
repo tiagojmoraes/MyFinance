@@ -1191,6 +1191,29 @@ END;
       name: 'v33_nfce_items_discount',
       sql: 'ALTER TABLE nfce_items ADD COLUMN discount_cents INTEGER;',
     },
+    // v34 — índices das consultas do extrato escopado ao mês e dos ajustes do
+    // saldo do dia. Só CREATE INDEX IF NOT EXISTS (idempotente, sem ALTER):
+    // o índice de `financial_moves(transaction_id)` é o que tirava o ajuste da
+    // Poupança do caminho de SCAN por entry; `invoices(due_date, status)` e
+    // `installments(status, due_date)` sustentam as pendências do mês.
+    {
+      version: 67,
+      name: 'v34_indices_extrato',
+      sql: '',
+      fn: async (driver) => {
+        const idx: Array<[string, string]> = [
+          ['idx_fm_transaction', 'financial_moves(transaction_id)'],
+          ['idx_fm_installment', 'financial_moves(installment_id)'],
+          ['idx_inv_due_status', 'invoices(due_date, status)'],
+          ['idx_inst_status_due', 'installments(status, due_date)'],
+          ['idx_tx_status_date', 'transactions(status, occurred_on)'],
+          ['idx_savings_tx', 'savings_entries(transaction_id)'],
+        ];
+        for (const [name, target] of idx) {
+          await driver.execAsync(`CREATE INDEX IF NOT EXISTS ${name} ON ${target};`);
+        }
+      },
+    },
 ];
 
 /**
