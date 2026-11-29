@@ -105,10 +105,13 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 linha de chips órfã */}
             {/* v43: detalhes + status (chips) na MESMA linha — o card ganha uma
                 linha a menos; só quebra quando não couber. */}
-            <View className="flex-row items-center gap-1.5 mt-0.5 flex-wrap">
+            {/* v44: SEM flex-wrap (o wrap do Yoga jogava os chips para a linha
+                de baixo mesmo sobrando espaço): o subtítulo encolhe/quebra
+                dentro da sua caixa e o status fica fixo ao lado. */}
+            <View className="flex-row items-center gap-1.5 mt-0.5">
               {a.subLeading}
               <Text className={`text-xs flex-shrink ${a.settled ? 'text-slate-400' : 'text-slate-500'}`}>{a.subtitle}</Text>
-              {a.chips}
+              {a.chips ? <View className="flex-row items-center gap-1 flex-shrink-0">{a.chips}</View> : null}
             </View>
           </Pressable>
           <View className="items-end gap-1">
