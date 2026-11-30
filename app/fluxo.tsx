@@ -1000,8 +1000,10 @@ export default function FluxoScreen() {
     // v19: item interno leva o marcador (bolinha ✓ de conta fixa / pill X/N de
     // parcela) para a LINHA DE DETALHES, alinhado ao texto — e não tem linha de
     // chips própria (o status é comandado pelo cabeçalho do grupo, v16).
+    // v50: o marcador (✓ fixa / parcela X/N) fica À ESQUERDA da data tanto no
+    // lançamento avulso quanto dentro do consolidado — um layout só.
     const childMarker =
-      opts.child && (tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id || hasPill) ? (
+      tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id || hasPill ? (
         <>
           {tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id ? <FixedDot size={14} /> : null}
           {hasPill ? <InstallmentPill current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} /> : null}
@@ -1026,13 +1028,6 @@ export default function FluxoScreen() {
       subLeading: childMarker,
       chips: (
         <>
-          {!opts.child && (tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id) ? <FixedDot /> : null}
-          {!opts.child && hasPill ? (
-            <InstallmentPill
-              current={(tx.plan_paid_count ?? 0) + 1}
-              total={tx.plan_total_installments ?? 1}
-            />
-          ) : null}
           {!opts.child && (tx.source_system === 'OFX_BANK' || tx.source_system === 'OFX_CARD' || tx.source_system === 'NFCE') ? (
             <Text className="text-xs text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">{sourceLabel(tx.source_system)}</Text>
           ) : null}
