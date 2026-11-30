@@ -61,17 +61,12 @@ export default function PlanoEditScreen() {
   const [firstPendingSeq, setFirstPendingSeq] = React.useState<number | null>(null);
   const [totalInstOriginal, setTotalInstOriginal] = React.useState(0);
 
-  // v54 — ESTA PARCELA (quando aberto a partir de uma parcela do Fluxo): valor e
-  // vencimento com escopo "só esta" ou "esta e as próximas" (datas recalibradas).
+  // v56 — PARCELA-ALVO: a parcela aberta a partir do Fluxo (ou a 1ª em aberto).
+  // Os campos "Valor" e "Vencimento" desta MESMA tela valem para ela; a confirmação
+  // pergunta se a alteração é só nela ou nela e nas próximas (datas recalibradas).
   const seqNum = seq ? parseInt(String(seq), 10) : null;
-  const [pCents, setPCents] = React.useState(0);
-  const [pDue, setPDue] = React.useState('');
-  const [pOrigCents, setPOrigCents] = React.useState(0);
-  const [pOrigDue, setPOrigDue] = React.useState('');
-  const [pEditable, setPEditable] = React.useState(false);
   const [parcelSeq, setParcelSeq] = React.useState<number | null>(seqNum);
-  const [pScope, setPScope] = React.useState<'ONE' | 'FROM_HERE'>('ONE');
-  const [pSaving, setPSaving] = React.useState(false);
+  const [targetDueOrig, setTargetDueOrig] = React.useState<string | null>(null);
 
   // v21 (bug 4): confirmação antes de salvar
   const [confirmOpen, setConfirmOpen] = React.useState(false);
@@ -105,19 +100,16 @@ export default function PlanoEditScreen() {
     setFirstPendingDue(data.firstPending?.due_date ?? null);
     setFirstPendingSeq(data.firstPending?.sequence_number ?? null);
     const alvoSeq = seqNum ?? data.firstPending?.sequence_number ?? null;
-    setParcelSeq(alvoSeq);
-    if (alvoSeq != null) {
-      const inst = data.installments.find((i) => i.sequence === alvoSeq);
-      if (inst && inst.status === 'PENDING') {
-        setPCents(inst.amountCents);
-        setPOrigCents(inst.amountCents);
-        setPDue(inst.dueDate);
-        setPOrigDue(inst.dueDate);
-        setPEditable(true);
+    const alvo = alvoSeq != null ? data.installments.find((i) => i.sequence === alvoSeq && i.status === 'PENDING') : undefined;
+    if (alvo) {
+      setParcelSeq(alvo.sequence);
+      setFirstPendingDue(alvo.dueDate);
+      setTargetDueOrig(alvo.dueDate);
+      if (data.plan.mode === 'FIXED_PER_MONTH') {
+        setFixedCents(alvo.amountCents);
+        setFixedOriginal(alvo.amountCents);
       }
     }
-    setPaidCount(data.paidCount);
-    setPendingCount(data.pendingCount);
     if (data.plan.card_id) {
       setDestino('CARD');
       setCardId(data.plan.card_id);
@@ -156,7 +148,10 @@ export default function PlanoEditScreen() {
     return `Cada parcela: ${formatBRL(parts[0])}${resto ? ` · última ${formatBRL(parts[parts.length - 1])} (ajuste de centavos)` : ` × ${cnt}`} — as ${paidCount} paga(s) ficam intactas.`;
   })();
 
-  const save = async () => {
+  /** Parcela-alvo existe e está em aberto → a confirmação pergunta o escopo. */
+  const temAlvo = parcelSeq != null && targetDueOrig != null && firstPendingSeq != null;
+
+  const save = async (scope: 'ONE' | 'FROM_HERE' = 'FROM_HERE') => {
     setSaving(true);
     try {
       const n = parseInt(totalInst, 10);
@@ -165,15 +160,27 @@ export default function PlanoEditScreen() {
       patch.categoryId = categoryId;
       if (purchaseDate) patch.purchaseDate = purchaseDate;
       patch.mode = mode;
-      // v87: só envia o valor se o usuário MUDOU — assim o restante REAL
-      // (que pode ter mudado em outra tela) é preservado.
-      if (mode === 'FIXED_PER_MONTH') {
-        if (fixedCents !== fixedOriginal) patch.fixedAmountCents = fixedCents;
-      } else if (divideTotalCents !== divideOriginal) {
-        patch.divideTotalCents = divideTotalCents;
+
+      const valueChanged = mode === 'FIXED_PER_MONTH' ? fixedCents !== fixedOriginal : divideTotalCents !== divideOriginal;
+      const dueChanged = temAlvo && firstPendingDue != null && firstPendingDue !== targetDueOrig;
+      // "Esta e as próximas" a partir da 1ª parcela em aberto = comportamento de sempre
+      // (valores e vencimentos vão no mesmo updatePlanFields). Qualquer outra
+      // combinação (parcela mais à frente, ou "só esta") é por PARCELA.
+      const porParcela = temAlvo && !(scope === 'FROM_HERE' && parcelSeq === firstPendingSeq);
+      if (porParcela && valueChanged && mode !== 'FIXED_PER_MONTH') {
+        throw new Error('Para alterar o valor só desta parcela (ou a partir de uma parcela mais à frente), use o modo "Parcela fixa".');
+      }
+      if (!porParcela) {
+        // v87: só envia o valor se o usuário MUDOU — assim o restante REAL
+        // (que pode ter mudado em outra tela) é preservado.
+        if (mode === 'FIXED_PER_MONTH') {
+          if (fixedCents !== fixedOriginal) patch.fixedAmountCents = fixedCents;
+        } else if (divideTotalCents !== divideOriginal) {
+          patch.divideTotalCents = divideTotalCents;
+        }
+        if (firstPendingDue) patch.firstPendingDueDate = firstPendingDue;
       }
       if (Number.isInteger(n) && n >= 1 && n !== totalInstOriginal) patch.totalInstallments = n;
-      if (firstPendingDue) patch.firstPendingDueDate = firstPendingDue;
       if (destino === 'ACCOUNT') {
         if (!accountId) throw new Error('Selecione a conta');
         patch.accountId = accountId;
@@ -184,6 +191,13 @@ export default function PlanoEditScreen() {
         patch.accountId = null;
       }
       await services.installments.updatePlanFields(id, patch);
+      if (porParcela && (valueChanged || dueChanged)) {
+        await services.installments.updateParcel(id, parcelSeq as number, {
+          amountCents: valueChanged ? fixedCents : undefined,
+          dueDate: dueChanged ? (firstPendingDue as string) : undefined,
+          scope,
+        });
+      }
       bump();
       router.replace('/fluxo');
     } catch (err) {
@@ -196,27 +210,6 @@ export default function PlanoEditScreen() {
 
   const isIncome = type === 'INCOME';
 
-  const saveParcel = async () => {
-    if (parcelSeq == null) return;
-    setPSaving(true);
-    try {
-      await services.installments.updateParcel(id, parcelSeq, {
-        amountCents: pCents !== pOrigCents ? pCents : undefined,
-        dueDate: pDue !== pOrigDue ? pDue : undefined,
-        scope: pScope,
-      });
-      bump();
-      showToast(pScope === 'ONE' ? 'Parcela alterada' : 'Parcela e próximas alteradas', 'ok');
-      router.back();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    } finally {
-      setPSaving(false);
-    }
-  };
-
-  const parcelChanged = pCents !== pOrigCents || pDue !== pOrigDue;
-
   return (
     <Screen
       title="Alterar parcelamento"
@@ -226,47 +219,6 @@ export default function PlanoEditScreen() {
         <Card><Text className="text-slate-500">Carregando...</Text></Card>
       ) : (
         <>
-          {pEditable ? (
-            <Card className="gap-3 mb-3 border-violet-200">
-              <Text className="text-xs font-semibold uppercase text-violet-700">
-                Parcela {parcelSeq}/{totalInstOriginal || '?'}
-              </Text>
-              <View className="flex-row gap-3">
-                <View className="flex-1">
-                  <MoneyInput
-                    label="Valor da parcela"
-                    cents={pCents}
-                    onChangeCents={setPCents}
-                    accentTextClass={isIncome ? 'text-emerald-700' : 'text-rose-700'}
-                  />
-                </View>
-                <View className="flex-1">
-                  <DateField label="Vencimento" value={pDue} onChange={setPDue} />
-                </View>
-              </View>
-              <Segmented<'ONE' | 'FROM_HERE'>
-                value={pScope}
-                onChange={setPScope}
-                options={[
-                  { value: 'ONE', label: 'Esta parcela' },
-                  { value: 'FROM_HERE', label: 'Esta e as próximas' },
-                ]}
-                activeBg="bg-violet-600"
-              />
-              <Text className="text-xs text-slate-500">
-                {pScope === 'ONE'
-                  ? 'Alteração pontual: as demais parcelas não mudam.'
-                  : 'O valor vale para esta e as próximas, e os vencimentos seguintes são recalibrados em sequência a partir da data nova.'}
-              </Text>
-              <Button
-                label={pScope === 'ONE' ? 'Alterar esta parcela' : 'Alterar esta e as próximas'}
-                onPress={saveParcel}
-                loading={pSaving}
-                disabled={!parcelChanged}
-                bg="bg-violet-600"
-              />
-            </Card>
-          ) : null}
           <Card className="gap-3">
             <Segmented<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>
               value={mode}
@@ -290,12 +242,14 @@ export default function PlanoEditScreen() {
             {/* v22 (bug 2): deixa claro qual campo move os vencimentos — a data
                 da compra é o registro histórico; o vencimento fica no bloco abaixo */}
             <Text className="text-xs text-slate-500">
-              A data da compra é o registro histórico do parcelamento. Para mudar os vencimentos das parcelas em aberto, use o campo "Vencimento da 1ª parcela em aberto" mais abaixo — a nova data vale no mesmo mês (mudando o dia) ou em outro mês.
+              A data da compra é o registro histórico do parcelamento. Para mudar os vencimentos das parcelas em aberto, use o campo "Vencimento da parcela" mais abaixo — a nova data vale no mesmo mês (mudando o dia) ou em outro mês.
             </Text>
           </Card>
 
           <Card className="gap-3 mt-3">
-            <Text className="text-sm font-semibold text-slate-900">Valores — valem das parcelas em aberto em diante</Text>
+            <Text className="text-sm font-semibold text-slate-900">
+              {temAlvo ? `Valor da parcela ${parcelSeq}/${totalInstOriginal || '?'}` : 'Valores — valem das parcelas em aberto em diante'}
+            </Text>
             {mode === 'FIXED_PER_MONTH' ? (
               <MoneyInput label="Valor da parcela (R$)" cents={fixedCents} onChangeCents={setFixedCents} />
             ) : (
@@ -313,14 +267,16 @@ export default function PlanoEditScreen() {
               {'\n'}Parcelas JÁ PAGAS nunca são alteradas.
             </Text>
             <DateField
-              label="Vencimento da 1ª parcela em aberto"
+              label={temAlvo ? `Vencimento da parcela ${parcelSeq}` : 'Vencimento da 1ª parcela em aberto'}
               value={firstPendingDue ?? ''}
               onChange={(v) => setFirstPendingDue(v)}
             />
             <Text className="text-xs text-slate-500">
-              {firstPendingSeq
-                ? `Desloca os vencimentos da ${firstPendingSeq}º parcela em diante (fatura e conta acompanham).`
-                : 'Todas as parcelas já foram pagas.'}
+              {temAlvo
+                ? `Na confirmação você escolhe: só a parcela ${parcelSeq}, ou ela e as próximas — os vencimentos seguintes são recalibrados em sequência a partir desta data (fatura e conta acompanham).`
+                : firstPendingSeq
+                  ? `Desloca os vencimentos da ${firstPendingSeq}º parcela em diante (fatura e conta acompanham).`
+                  : 'Todas as parcelas já foram pagas.'}
             </Text>
           </Card>
 
@@ -365,13 +321,22 @@ export default function PlanoEditScreen() {
         visible={confirmOpen}
         title="Confirmar alterações?"
         message={
-          `"${description.trim() || 'Parcelamento'}" será atualizado com os campos que você mudou.` +
-          `\nParcelas pagas (${paidCount}) ficam intactas.`
+          temAlvo
+            ? `"${description.trim() || 'Parcelamento'}": alterar só a parcela ${parcelSeq} (as demais ficam como estão) ou ela e as próximas?\nParcelas pagas (${paidCount}) ficam intactas.`
+            : `"${description.trim() || 'Parcelamento'}" será atualizado com os campos que você mudou.\nParcelas pagas (${paidCount}) ficam intactas.`
         }
-        buttons={[
-          { label: 'Salvar alterações', color: 'green', onPress: save },
-          { label: 'Cancelar', color: 'red', onPress: () => setConfirmOpen(false) },
-        ]}
+        buttons={
+          temAlvo
+            ? [
+                { label: 'Alterar esta parcela', color: 'green', onPress: () => save('ONE') },
+                { label: 'Alterar esta e as próximas', color: 'green', onPress: () => save('FROM_HERE') },
+                { label: 'Cancelar', color: 'red', onPress: () => setConfirmOpen(false) },
+              ]
+            : [
+                { label: 'Salvar alterações', color: 'green', onPress: () => save() },
+                { label: 'Cancelar', color: 'red', onPress: () => setConfirmOpen(false) },
+              ]
+        }
         onClose={() => setConfirmOpen(false)}
       />
     </Screen>
