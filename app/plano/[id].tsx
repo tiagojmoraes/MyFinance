@@ -27,6 +27,7 @@ import { useDataEffect } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { showToast } from '../../lib/toast';
 import { formatBRL, divideCents } from '../../src/lib/money';
+import { todaySP, monthOf, dayInMonth, lastDayNumberOf, ymdToBr } from '../../src/lib/dates';
 
 type CategoryOption = { id: string; name: string; parent_id: string | null; icon: string | null; direction: string };
 
@@ -72,6 +73,14 @@ export default function PlanoEditScreen() {
   const [pScope, setPScope] = React.useState<'ONE' | 'FROM_HERE'>('ONE');
   const [pSaving, setPSaving] = React.useState(false);
 
+  // v55 — ANTECIPAR: "Próxima" traz a próxima parcela futura para a data escolhida
+  // (as seguintes avançam em sequência); "Última" antecipa só a última parcela
+  // (nada mais muda).
+  const [parcelList, setParcelList] = React.useState<Array<{ sequence: number; dueDate: string; status: string }>>([]);
+  const [antMode, setAntMode] = React.useState<'NEXT' | 'LAST'>('NEXT');
+  const [antDate, setAntDate] = React.useState('');
+  const [antSaving, setAntSaving] = React.useState(false);
+
   // v21 (bug 4): confirmação antes de salvar
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -103,6 +112,7 @@ export default function PlanoEditScreen() {
     setTotalInstOriginal(data.installments.length);
     setFirstPendingDue(data.firstPending?.due_date ?? null);
     setFirstPendingSeq(data.firstPending?.sequence_number ?? null);
+    setParcelList(data.installments.map((i) => ({ sequence: i.sequence, dueDate: i.dueDate, status: i.status })));
     if (seqNum != null) {
       const inst = data.installments.find((i) => i.sequence === seqNum);
       if (inst && inst.status === 'PENDING') {
@@ -214,6 +224,39 @@ export default function PlanoEditScreen() {
 
   const parcelChanged = pCents !== pOrigCents || pDue !== pOrigDue;
 
+  // ---- antecipar: parcela-alvo e data padrão (o mesmo dia, no mês corrente) ----
+  const curMonthNow = monthOf(todaySP());
+  const pendList = parcelList.filter((i) => i.status === 'PENDING').sort((a, b) => a.sequence - b.sequence);
+  const nextFuture = pendList.find((i) => i.dueDate.slice(0, 7) > curMonthNow) ?? null;
+  const lastPend = pendList.length > 0 ? pendList[pendList.length - 1] : null;
+  const antTarget = antMode === 'NEXT' ? nextFuture : lastPend;
+  const antDefault = antTarget
+    ? dayInMonth(curMonthNow, Math.min(parseInt(antTarget.dueDate.slice(8, 10), 10), lastDayNumberOf(curMonthNow)))
+    : '';
+  const antValue = antDate || antDefault;
+
+  const saveAntecipar = async () => {
+    if (!antTarget || !antValue) return;
+    if (antValue >= antTarget.dueDate) {
+      showToast('Escolha uma data anterior ao vencimento atual da parcela', 'err');
+      return;
+    }
+    setAntSaving(true);
+    try {
+      await services.installments.updateParcel(id, antTarget.sequence, {
+        dueDate: antValue,
+        scope: antMode === 'NEXT' ? 'FROM_HERE' : 'ONE',
+      });
+      bump();
+      showToast(antMode === 'NEXT' ? 'Parcela antecipada — as seguintes avançaram' : 'Última parcela antecipada', 'ok');
+      router.back();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setAntSaving(false);
+    }
+  };
+
   return (
     <Screen
       title="Alterar parcelamento"
@@ -262,6 +305,36 @@ export default function PlanoEditScreen() {
                 disabled={!parcelChanged}
                 bg="bg-violet-600"
               />
+            </Card>
+          ) : null}
+          {pendList.length > 0 ? (
+            <Card className="gap-3 mb-3">
+              <Text className="text-xs font-semibold uppercase text-slate-500">Antecipar parcela</Text>
+              <Segmented<'NEXT' | 'LAST'>
+                value={antMode}
+                onChange={(v) => { setAntMode(v); setAntDate(''); }}
+                options={[
+                  { value: 'NEXT', label: 'Próxima' },
+                  { value: 'LAST', label: 'Última' },
+                ]}
+                activeBg="bg-violet-600"
+              />
+              {antTarget ? (
+                <>
+                  <Text className="text-sm text-slate-700">
+                    Parcela {antTarget.sequence}/{totalInstOriginal || '?'} · vence {ymdToBr(antTarget.dueDate)}
+                  </Text>
+                  <DateField label="Trazer para" value={antValue} onChange={setAntDate} />
+                  <Text className="text-xs text-slate-500">
+                    {antMode === 'NEXT'
+                      ? `A parcela ${antTarget.sequence} vem para a data escolhida e as seguintes avançam em sequência (${antTarget.sequence + 1} no período seguinte, ${antTarget.sequence + 2} depois...). O plano termina antes.`
+                      : 'Só a última parcela muda de data. As demais ficam como estão.'}
+                  </Text>
+                  <Button label="Antecipar" onPress={saveAntecipar} loading={antSaving} bg="bg-violet-600" />
+                </>
+              ) : (
+                <Text className="text-xs text-slate-500">Não há parcelas futuras em aberto para antecipar.</Text>
+              )}
             </Card>
           ) : null}
           <Card className="gap-3">
