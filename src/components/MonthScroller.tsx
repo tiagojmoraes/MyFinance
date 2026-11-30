@@ -47,6 +47,7 @@ export function MonthScroller({ value, onChange }: {
   onChange: (ym: Ym) => void;
 }) {
   const current = monthOf(todaySP());
+  const currentYear = current.slice(0, 4);
   const months: Ym[] = [];
   for (let i = -PAST_MONTHS; i <= FUTURE_MONTHS; i++) months.push(monthAdd(current, i));
   const selectedIndex = months.indexOf(value);
@@ -119,12 +120,15 @@ export function MonthScroller({ value, onChange }: {
                     : `${theme.surface} ${theme.border} border`
               }`}
             >
-              <Text className={`text-sm font-bold ${active ? 'text-white' : isCurrent ? 'text-emerald-700' : theme.text}`}>
-                {shortMonthLabel(ym)}
+              {/* v48: mês numa linha e, embaixo, "atual" ou o ANO (outro ano) —
+                  "jan/2027" numa linha só não cabia no chip e o Android quebrava
+                  depois da barra, deixando só "jan/" visível. */}
+              <Text numberOfLines={1} className={`text-sm font-bold ${active ? 'text-white' : isCurrent ? 'text-emerald-700' : theme.text}`}>
+                {shortMonthName(ym)}
               </Text>
-              {isCurrent ? (
-                <Text className={`text-[11px] font-semibold ${active ? 'text-emerald-50' : 'text-emerald-600'}`}>
-                  atual
+              {isCurrent || ym.slice(0, 4) !== currentYear ? (
+                <Text numberOfLines={1} className={`text-[11px] font-semibold ${active ? 'text-emerald-50' : isCurrent ? 'text-emerald-600' : 'text-slate-400'}`}>
+                  {isCurrent ? 'atual' : ym.slice(0, 4)}
                 </Text>
               ) : null}
             </Pressable>
