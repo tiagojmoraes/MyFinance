@@ -68,6 +68,22 @@ type Repeat = 'SEMANAL' | 'MENSAL' | 'BIMESTRAL' | 'TRIMESTRAL' | 'SEMESTRAL' | 
 
 /** v68: mapa Repetir → cadência do banco (step_days para semanal;
  *  step_months para as demais). */
+/** v52 — parcela inicial da linha parcelada (vazio/inválido = 1). */
+function lineStartSeq(l: { parcelas: string; parcelaAtual?: string }): number {
+  const n = parseInt(l.parcelas, 10);
+  const a = (l.parcelaAtual ?? '').trim() === '' ? 1 : parseInt(l.parcelaAtual as string, 10);
+  return Number.isInteger(a) && a >= 1 && (!Number.isInteger(n) || a <= n) ? a : 1;
+}
+function lineStartError(l: { parcelas: string; parcelaAtual?: string }): string | null {
+  const n = parseInt(l.parcelas, 10);
+  const raw = (l.parcelaAtual ?? '').trim();
+  if (raw === '') return null;
+  const a = parseInt(raw, 10);
+  if (!Number.isInteger(a) || a < 1) return 'A parcela atual precisa ser 1 ou mais';
+  if (Number.isInteger(n) && a > n) return 'A parcela atual não pode ser maior que o número de parcelas';
+  return null;
+}
+
 function repeatToStep(r: Repeat): { stepMonths: number; stepDays: number | null } {
   if (r === 'SEMANAL') return { stepMonths: 1, stepDays: 7 };
   const months: Record<Exclude<Repeat, 'SEMANAL'>, number> = {
@@ -106,6 +122,8 @@ interface ConsolidatedLine {
   cents: number;
   modality: 'AVISTA' | 'FIXO' | 'PARCELADO';
   parcelas: string;
+  /** v52: "Parcela atual" da linha parcelada (vazio = 1) — parcelamento já em andamento. */
+  parcelaAtual?: string;
   categoryId: string | null;
   /** v13: destino da linha Fixo/Parcelado (À vista fica sempre na conta do grupo). */
   target: 'ACCOUNT' | 'CARD';
@@ -831,6 +849,7 @@ export default function LancamentoScreen() {
       await services.installments.createPlan({
         description: l.description.trim(),
         ...planBase,
+        startSequence: lineStartSeq(l),
         firstDueDate: date,
         purchaseDate: date,
         categoryId: l.categoryId,
@@ -857,6 +876,10 @@ export default function LancamentoScreen() {
             if (!l.description.trim()) throw new Error('Informe a descrição de cada linha');
             if (l.modality === 'PARCELADO' && (!Number.isInteger(parseInt(l.parcelas, 10)) || parseInt(l.parcelas, 10) < 2)) {
               throw new Error('Informe o número de parcelas (2 ou mais) nas linhas parceladas');
+            }
+            if (l.modality === 'PARCELADO' && !l.persistedId) {
+              const e = lineStartError(l);
+              if (e) throw new Error(e);
             }
             if (l.modality !== 'AVISTA' && l.target === 'CARD' && !l.cardId) {
               throw new Error(`A linha "${l.description.trim()}" vai para o CARTÃO — selecione o cartão de crédito`);
@@ -1031,6 +1054,7 @@ export default function LancamentoScreen() {
             // item negativo na fatura (abate o total).
             const n = parseInt(l.parcelas, 10);
             if (!Number.isInteger(n) || n < 2) throw new Error('Informe o número de parcelas (2 ou mais) nas linhas parceladas');
+            { const e = lineStartError(l); if (e) throw new Error(e); }
             if (l.target === 'CARD' && !l.cardId) throw new Error(`A linha "${l.description.trim()}" vai para o CARTÃO — selecione o cartão de crédito`);
           }
           if (l.modality === 'FIXO' && l.target === 'CARD' && !l.cardId) {
@@ -1124,6 +1148,7 @@ export default function LancamentoScreen() {
             await services.installments.createPlan({
               description: l.description.trim(),
               ...planBase,
+        startSequence: lineStartSeq(l),
               firstDueDate: date,
               purchaseDate: date,
               categoryId: l.categoryId,
@@ -1138,6 +1163,7 @@ export default function LancamentoScreen() {
             await services.installments.createPlan({
               description: l.description.trim(),
               ...planBase,
+        startSequence: lineStartSeq(l),
               firstDueDate: date,
               purchaseDate: date,
               accountId,
@@ -1835,7 +1861,7 @@ export default function LancamentoScreen() {
                     </Text>
                   ) : (
                     <MoneyInput
-                      label={l.modality === 'PARCELADO' && l.planMode === 'FIXED_PER_MONTH' ? 'Valor da parcela (R$)' : l.modality === 'PARCELADO' ? 'Valor total (R$)' : 'Valor'}
+                      label={l.modality === 'PARCELADO' && l.planMode === 'FIXED_PER_MONTH' ? 'Valor da parcela (R$)' : l.modality === 'PARCELADO' ? (lineStartSeq(l) > 1 ? 'Valor restante (R$)' : 'Valor total (R$)') : 'Valor'}
                       cents={l.cents}
                       onChangeCents={(c) => updateLine(l.key, { cents: c })}
                       accentTextClass={l.dir === 'DEBIT' ? 'text-rose-700' : 'text-emerald-700'}
@@ -1857,21 +1883,38 @@ export default function LancamentoScreen() {
                           Parcelas: {l.parcelas} · sem parcelas em aberto.
                         </Text>
                       ) : (
-                        <TextField
-                          label="Número de parcelas (2 ou mais)"
-                          value={l.parcelas}
-                          onChangeText={(v) => updateLine(l.key, { parcelas: v })}
-                          keyboardType="numeric"
-                          placeholder="Ex.: 12"
-                        />
+                        <View className="flex-row gap-3">
+                          <View className="flex-1">
+                            <TextField
+                              label="Nº de parcelas"
+                              value={l.parcelas}
+                              onChangeText={(v) => updateLine(l.key, { parcelas: v })}
+                              keyboardType="numeric"
+                              placeholder="Ex.: 12"
+                            />
+                          </View>
+                          {!l.persistedId ? (
+                            <View className="flex-1">
+                              <TextField
+                                label="Parcela atual"
+                                value={l.parcelaAtual ?? ''}
+                                onChangeText={(t) => updateLine(l.key, { parcelaAtual: t.replace(/\D/g, '') })}
+                                keyboardType="numeric"
+                                placeholder="1"
+                              />
+                            </View>
+                          ) : null}
+                        </View>
                       )}
                       {/* v17 (melhoria 1): "Dividir total" mostra o VALOR EXATO de
                           cada parcela enquanto o usuário digita (resto na última).
                           v21 (melhoria 1): na linha do consolidado vale para os DOIS
                           modos (Dividir total e Parcela fixa). */}
                       {(() => {
-                        const n = parseInt(l.parcelas, 10);
-                        if (!Number.isInteger(n) || n < 2 || l.cents <= 0) return null;
+                        const nTotal = parseInt(l.parcelas, 10);
+                        if (!Number.isInteger(nTotal) || nTotal < 2 || l.cents <= 0) return null;
+                        // v52: com "Parcela atual" > 1 só as parcelas restantes entram na conta
+                        const n = nTotal - lineStartSeq(l) + 1;
                         if (l.planMode === 'FIXED_PER_MONTH') {
                           return (
                             <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">
@@ -1992,22 +2035,29 @@ export default function LancamentoScreen() {
             )}
             {modality === 'PARCELADO' ? (
               <>
-                <TextField
-                  label="Número de parcelas (2 ou mais)"
-                  value={installments}
-                  onChangeText={setInstallments}
-                  keyboardType="numeric"
-                  placeholder="Ex.: 12"
-                />
-                {!isEdit ? (
-                  <TextField
-                    label="Parcela atual (opcional)"
-                    value={parcelaAtual}
-                    onChangeText={(t) => setParcelaAtual(t.replace(/\D/g, ''))}
-                    keyboardType="numeric"
-                    placeholder="1"
-                  />
-                ) : null}
+                {/* v52: Nº de parcelas e Parcela atual LADO A LADO (mesmo formato do consolidado) */}
+                <View className="flex-row gap-3">
+                  <View className="flex-1">
+                    <TextField
+                      label="Nº de parcelas"
+                      value={installments}
+                      onChangeText={setInstallments}
+                      keyboardType="numeric"
+                      placeholder="Ex.: 12"
+                    />
+                  </View>
+                  {!isEdit ? (
+                    <View className="flex-1">
+                      <TextField
+                        label="Parcela atual"
+                        value={parcelaAtual}
+                        onChangeText={(t) => setParcelaAtual(t.replace(/\D/g, ''))}
+                        keyboardType="numeric"
+                        placeholder="1"
+                      />
+                    </View>
+                  ) : null}
+                </View>
                 {emAndamento ? (
                   <Text className="text-xs font-semibold text-slate-600 -mt-1">
                     Começa na parcela {atualParc}/{nParc} · {restantes} parcela(s) restante(s)
