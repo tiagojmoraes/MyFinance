@@ -125,9 +125,10 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 onPress={a.onAlterar}
                 accessibilityRole="button"
                 accessibilityLabel={`Alterar ${a.title}`}
-                className="bg-white border border-emerald-600 rounded-lg px-3 py-1.5"
+                hitSlop={8}
+                className="bg-emerald-600 rounded-full px-3 py-0.5"
               >
-                <Text className="text-xs font-semibold text-emerald-700">Alterar</Text>
+                <Text className="text-xs font-bold text-white">Alterar</Text>
               </Pressable>
             ) : null}
             {showHeaderActions && a.onExcluir ? (
@@ -135,9 +136,10 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 onPress={a.onExcluir}
                 accessibilityRole="button"
                 accessibilityLabel={`Excluir ${a.title}`}
-                className="bg-white border border-rose-500 rounded-lg px-3 py-1.5"
+                hitSlop={8}
+                className="bg-rose-600 rounded-full px-3 py-0.5"
               >
-                <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
+                <Text className="text-xs font-bold text-white">Excluir</Text>
               </Pressable>
             ) : null}
             {showHeaderActions ? <View className="flex-1" /> : null}
