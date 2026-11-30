@@ -1261,7 +1261,7 @@ export default function FluxoScreen() {
       amount: `${isIncome ? '+' : '−'}${formatBRL(inst.amountCents)}`,
       amountClass: paid ? 'text-slate-400' : isIncome ? 'text-emerald-600' : 'text-rose-600',
       // v21 (bug 1): "Alterar" abre a TELA do plano (todos os campos)
-      onAlterar: opts.child ? null : () => router.push({ pathname: '/plano/[id]', params: { id: inst.planId } }),
+      onAlterar: opts.child ? null : () => router.push({ pathname: '/plano/[id]', params: { id: inst.planId, seq: String(inst.sequenceNumber) } }),
       // v18 (bug 4): parcela PAGA não oferece Excluir (pagas nunca são excluídas —
       // era a fonte do erro "Não há parcelas em aberto" ao excluir pagamento)
       // v21 (bug 4): exclusão pede confirmação (modal com escopo)

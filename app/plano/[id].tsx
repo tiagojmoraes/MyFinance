@@ -31,7 +31,7 @@ import { formatBRL, divideCents } from '../../src/lib/money';
 type CategoryOption = { id: string; name: string; parent_id: string | null; icon: string | null; direction: string };
 
 export default function PlanoEditScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, seq } = useLocalSearchParams<{ id: string; seq?: string }>();
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
 
@@ -60,6 +60,17 @@ export default function PlanoEditScreen() {
   const [pendingCount, setPendingCount] = React.useState(0);
   const [firstPendingSeq, setFirstPendingSeq] = React.useState<number | null>(null);
   const [totalInstOriginal, setTotalInstOriginal] = React.useState(0);
+
+  // v54 — ESTA PARCELA (quando aberto a partir de uma parcela do Fluxo): valor e
+  // vencimento com escopo "só esta" ou "esta e as próximas" (datas recalibradas).
+  const seqNum = seq ? parseInt(String(seq), 10) : null;
+  const [pCents, setPCents] = React.useState(0);
+  const [pDue, setPDue] = React.useState('');
+  const [pOrigCents, setPOrigCents] = React.useState(0);
+  const [pOrigDue, setPOrigDue] = React.useState('');
+  const [pEditable, setPEditable] = React.useState(false);
+  const [pScope, setPScope] = React.useState<'ONE' | 'FROM_HERE'>('ONE');
+  const [pSaving, setPSaving] = React.useState(false);
 
   // v21 (bug 4): confirmação antes de salvar
   const [confirmOpen, setConfirmOpen] = React.useState(false);
@@ -92,6 +103,16 @@ export default function PlanoEditScreen() {
     setTotalInstOriginal(data.installments.length);
     setFirstPendingDue(data.firstPending?.due_date ?? null);
     setFirstPendingSeq(data.firstPending?.sequence_number ?? null);
+    if (seqNum != null) {
+      const inst = data.installments.find((i) => i.sequence === seqNum);
+      if (inst && inst.status === 'PENDING') {
+        setPCents(inst.amountCents);
+        setPOrigCents(inst.amountCents);
+        setPDue(inst.dueDate);
+        setPOrigDue(inst.dueDate);
+        setPEditable(true);
+      }
+    }
     setPaidCount(data.paidCount);
     setPendingCount(data.pendingCount);
     if (data.plan.card_id) {
@@ -172,6 +193,27 @@ export default function PlanoEditScreen() {
 
   const isIncome = type === 'INCOME';
 
+  const saveParcel = async () => {
+    if (seqNum == null) return;
+    setPSaving(true);
+    try {
+      await services.installments.updateParcel(id, seqNum, {
+        amountCents: pCents !== pOrigCents ? pCents : undefined,
+        dueDate: pDue !== pOrigDue ? pDue : undefined,
+        scope: pScope,
+      });
+      bump();
+      showToast(pScope === 'ONE' ? 'Parcela alterada' : 'Parcela e próximas alteradas', 'ok');
+      router.back();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setPSaving(false);
+    }
+  };
+
+  const parcelChanged = pCents !== pOrigCents || pDue !== pOrigDue;
+
   return (
     <Screen
       title="Alterar parcelamento"
@@ -181,6 +223,47 @@ export default function PlanoEditScreen() {
         <Card><Text className="text-slate-500">Carregando...</Text></Card>
       ) : (
         <>
+          {pEditable ? (
+            <Card className="gap-3 mb-3 border-violet-200">
+              <Text className="text-xs font-semibold uppercase text-violet-700">
+                Parcela {seqNum}/{totalInstOriginal || '?'}
+              </Text>
+              <View className="flex-row gap-3">
+                <View className="flex-1">
+                  <MoneyInput
+                    label="Valor da parcela"
+                    cents={pCents}
+                    onChangeCents={setPCents}
+                    accentTextClass={isIncome ? 'text-emerald-700' : 'text-rose-700'}
+                  />
+                </View>
+                <View className="flex-1">
+                  <DateField label="Vencimento" value={pDue} onChange={setPDue} />
+                </View>
+              </View>
+              <Segmented<'ONE' | 'FROM_HERE'>
+                value={pScope}
+                onChange={setPScope}
+                options={[
+                  { value: 'ONE', label: 'Só esta parcela' },
+                  { value: 'FROM_HERE', label: 'Esta e as próximas' },
+                ]}
+                activeBg="bg-violet-600"
+              />
+              <Text className="text-xs text-slate-500">
+                {pScope === 'ONE'
+                  ? 'Alteração pontual: as demais parcelas não mudam.'
+                  : 'O valor vale para esta e as próximas, e os vencimentos seguintes são recalibrados em sequência a partir da data nova.'}
+              </Text>
+              <Button
+                label={pScope === 'ONE' ? 'Salvar só esta parcela' : 'Salvar esta e as próximas'}
+                onPress={saveParcel}
+                loading={pSaving}
+                disabled={!parcelChanged}
+                bg="bg-violet-600"
+              />
+            </Card>
+          ) : null}
           <Card className="gap-3">
             <Segmented<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>
               value={mode}

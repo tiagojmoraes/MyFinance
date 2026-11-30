@@ -548,6 +548,11 @@ export class RecurrenceService {
     amountCents?: number;
     dayOfMonth?: number;
     description?: string;
+    /** v54 — categoria nova da regra (e das ocorrências a partir de `fromMonth`). */
+    categoryId?: string | null;
+    /** v54 — "este e os próximos": a alteração vale a partir DESTA competência
+     *  (default = mês corrente). Competências anteriores não são tocadas. */
+    fromMonth?: string;
     applyToCurrentMonth?: boolean;
     today?: string; // injeção para testes/consistência com runDueRecurrences
   }): Promise<void> {
@@ -562,10 +567,11 @@ export class RecurrenceService {
       amount_cents: input.amountCents,
       day_of_month: input.dayOfMonth,
       description: input.description?.trim() || undefined,
+      category_id: input.categoryId,
     });
 
     const todayYmd = input.today ?? todaySP();
-    const curMonth = monthOf(todayYmd);
+    const curMonth = input.fromMonth ?? monthOf(todayYmd);
     const newAmount = input.amountCents ?? rule.amount_cents;
     const newDay = input.dayOfMonth ?? rule.day_of_month;
     const newDescription = input.description?.trim() || rule.description;
@@ -622,6 +628,16 @@ export class RecurrenceService {
           );
         }
       }
+    }
+
+    // 1b) v54 — categoria nova: ocorrência da competência + previsões seguintes.
+    if (input.categoryId !== undefined) {
+      await this.db.runAsync(
+        `UPDATE transactions SET category_id = ?
+          WHERE recurrence_rule_id = ? AND status != 'VOIDED'
+            AND (occurred_on >= ?)`,
+        [input.categoryId, id, dayInMonth(curMonth, 1)]
+      );
     }
 
     // 2) PREVISÕES DOS MESES SEGUINTES (PENDING) — novo valor/dia/descrição.

@@ -250,6 +250,9 @@ export default function LancamentoScreen() {
    *  DESCRIÇÃO propaga para a regra e para os meses seguintes. */
   const [editRuleId, setEditRuleId] = React.useState<string | null>(null);
   const [editOrigDescription, setEditOrigDescription] = React.useState<string>('');
+  // v54 — conta fixa: data original da ocorrência (competência de partida do "este e os próximos")
+  const [editOrigDate, setEditOrigDate] = React.useState<string>('');
+  const editScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('ONE');
   /** v10: tipo do lançamento em edição (grupo consolidado tem edição própria). */
   const [editKind, setEditKind] = React.useState<'SIMPLE' | 'CONSOLIDATED' | null>(null);
   const [cents, setCents] = React.useState(0);
@@ -562,6 +565,7 @@ export default function LancamentoScreen() {
         setEditIsRecurrence(row.source_system === 'RECURRENCE');
         setEditRuleId(row.recurrence_rule_id ?? null);
         setEditOrigDescription(row.description ?? '');
+        setEditOrigDate(row.occurred_on);
         setKind(row.type === 'TRANSFER' ? 'TRANSFER' : row.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
         setCents(row.amount_cents);
         setDescription(row.description ?? '');
@@ -999,17 +1003,21 @@ export default function LancamentoScreen() {
             await createGroupLines(editId, valid.filter((l) => !l.persistedId));
           });
         } else {
-          // v21 (bug 3): CONTA FIXA — a alteração de DESCRIÇÃO propaga para a
-          // regra e para as ocorrências da competência atual em diante (meses
-          // seguintes passam a nascer com a descrição nova). Valor/data/categoria
-          // continuam valendo só para ESTE mês (histórico e flexibilidade).
-          if (
-            editIsRecurrence &&
-            editRuleId &&
-            description.trim() &&
-            description.trim() !== editOrigDescription.trim()
-          ) {
-            await services.recurrences.updateRule(editRuleId, { description: description.trim() });
+          // v54 — CONTA FIXA com ESCOPO (o usuário escolhe na confirmação):
+          //  · "Só este lançamento": alteração pontual — a regra e os meses
+          //    seguintes NÃO mudam (o mês seguinte volta ao normal);
+          //  · "Este e os próximos": valor, dia, descrição e categoria passam
+          //    para a regra e valem a partir DESTA competência.
+          //  A regra é atualizada ANTES, para a data/valor digitados nesta
+          //  ocorrência prevalecerem (updateSimple abaixo grava por cima).
+          if (editIsRecurrence && editRuleId && editScopeRef.current === 'FROM_HERE') {
+            await services.recurrences.updateRule(editRuleId, {
+              amountCents: cents,
+              dayOfMonth: parseInt(date.slice(8, 10), 10),
+              description: description.trim() || undefined,
+              categoryId,
+              fromMonth: (editOrigDate || date).slice(0, 7),
+            });
           }
           await services.transactions.updateSimple(editId, {
             description,
@@ -2118,11 +2126,23 @@ export default function LancamentoScreen() {
       <ConfirmDialog
         visible={confirmEditOpen}
         title="Confirmar alterações?"
-        message={`As mudanças em "${editLabel ?? (description || 'lançamento')}" serão gravadas.${editIsRecurrence && description.trim() !== editOrigDescription.trim() ? '\nA descrição nova vale para a conta fixa inteira (meses seguintes incluídos).' : ''}`}
-        buttons={[
-          { label: 'Salvar alterações', color: 'green', onPress: save },
-          { label: 'Cancelar', color: 'red', onPress: () => setConfirmEditOpen(false) },
-        ]}
+        message={
+          editIsRecurrence && editRuleId
+            ? `"${editLabel ?? (description || 'Conta fixa')}" é uma conta fixa. Alterar só este lançamento (o mês seguinte segue o normal) ou também os próximos?`
+            : `As mudanças em "${editLabel ?? (description || 'lançamento')}" serão gravadas.`
+        }
+        buttons={
+          editIsRecurrence && editRuleId
+            ? [
+                { label: 'Só este lançamento', color: 'green', onPress: () => { editScopeRef.current = 'ONE'; save(); } },
+                { label: 'Este e os próximos', color: 'green', onPress: () => { editScopeRef.current = 'FROM_HERE'; save(); } },
+                { label: 'Cancelar', color: 'red', onPress: () => setConfirmEditOpen(false) },
+              ]
+            : [
+                { label: 'Salvar alterações', color: 'green', onPress: save },
+                { label: 'Cancelar', color: 'red', onPress: () => setConfirmEditOpen(false) },
+              ]
+        }
         onClose={() => setConfirmEditOpen(false)}
       />
     </Screen>

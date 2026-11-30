@@ -285,6 +285,90 @@ export class InstallmentService {
   }
 
   /**
+   * v54 — ALTERA UMA PARCELA (valor e/ou vencimento) com ESCOPO:
+   *  · scope 'ONE'       → só esta parcela (alteração pontual; as demais ficam);
+   *  · scope 'FROM_HERE' → esta e as próximas EM ABERTO: o valor vale para todas
+   *    e os vencimentos são RECALIBRADOS em sequência a partir da nova data
+   *    (parcela n = nova data, n+1 = +1 período da cadência do plano, ...).
+   *  Pagas nunca são tocadas. Tudo numa transação.
+   */
+  async updateParcel(
+    planId: string,
+    sequence: number,
+    input: { amountCents?: number; dueDate?: string; scope: 'ONE' | 'FROM_HERE' }
+  ): Promise<{ updatedCount: number }> {
+    return this.db.transactionAsync(async () => {
+      const plan = await this.plans.getById(planId);
+      if (!plan) throw new Error('Plano não encontrado');
+      const income = (await this.planTypeOf(plan)) === 'INCOME';
+      let all = await this.installments.getByPlan(planId);
+      const target = all.find((i) => i.sequence_number === sequence && i.status === 'PENDING');
+      if (!target) throw new Error('Esta parcela não está em aberto');
+      const pickGroup = () =>
+        all
+          .filter((i) => i.status === 'PENDING' && (input.scope === 'ONE' ? i.id === target.id : i.sequence_number >= sequence))
+          .sort((a, b) => a.sequence_number - b.sequence_number);
+
+      // ---- 1) VALOR (primeiro: a data abaixo regrava o item com o valor novo) ----
+      if (input.amountCents != null) {
+        const amt = input.amountCents;
+        if (!Number.isInteger(amt) || amt <= 0) throw new Error('Informe o valor da parcela');
+        for (const inst of pickGroup()) {
+          await this.installments.updateAmount(inst.id, amt);
+          if (plan.card_id) {
+            await this.invoiceService.updateInstallmentAmount(inst.id, income ? -amt : amt);
+          } else if (plan.account_id) {
+            await this.moves.updateAmountByInstallment(inst.id, amt);
+          }
+        }
+        all = await this.installments.getByPlan(planId);
+        const paidSum = all.filter((i) => i.status === 'PAID').reduce((a, b) => a + b.amount_cents, 0);
+        const pendSum = all.filter((i) => i.status === 'PENDING').reduce((a, b) => a + b.amount_cents, 0);
+        const grand = paidSum + pendSum;
+        if (plan.mode === 'DIVIDE_TOTAL') {
+          await this.plans.updateAmounts(planId, grand, null);
+        } else {
+          await this.plans.updateAmounts(planId, null, input.scope === 'FROM_HERE' ? amt : plan.fixed_amount_cents ?? null);
+        }
+        if (plan.original_transaction_id) {
+          await this.transactions.updateAmount(plan.original_transaction_id, grand);
+        }
+      }
+
+      // ---- 2) VENCIMENTO (recalibra as seguintes na cadência do plano) ----
+      const stepDays = plan.step_days && plan.step_days > 0 ? Math.trunc(plan.step_days) : null;
+      const stepMonths = Math.max(1, plan.step_months ?? 1);
+      const dueOf = (base: string, k: number): string =>
+        stepDays ? addDays(base, k * stepDays) : addMonths(base, k * stepMonths);
+      let moved = 0;
+      if (input.dueDate && input.dueDate !== target.due_date) {
+        const group = pickGroup();
+        for (let k = 0; k < group.length; k++) {
+          const inst = group[k];
+          const novoVenc = input.scope === 'ONE' ? input.dueDate : dueOf(input.dueDate, k);
+          if (novoVenc === inst.due_date) continue;
+          if (plan.card_id) {
+            const affected = await this.db.getAllAsync<{ invoice_id: string }>(
+              'SELECT DISTINCT invoice_id FROM invoice_items WHERE installment_id = ?',
+              [inst.id]
+            );
+            await this.invoiceItems.deleteByInstallments([inst.id]);
+            await this.invoiceService.rebuildTotalsMany(affected.map((inv) => inv.invoice_id));
+            await this.installments.setInvoiceId(inst.id, null);
+            const signed = income ? -inst.amount_cents : inst.amount_cents;
+            await this.invoiceService.registerInstallment(plan.card_id, inst.id, signed, novoVenc);
+          } else {
+            await this.moves.updateDateByInstallment(inst.id, novoVenc);
+          }
+          await this.installments.updateDueDate(inst.id, novoVenc);
+          moved++;
+        }
+      }
+      return { updatedCount: Math.max(moved, input.amountCents != null ? pickGroup().length : 0) };
+    });
+  }
+
+  /**
    * v21 (bug 1) — EDIÇÃO COMPLETA DO PLANO (tela específica do parcelamento):
    *  o "Alterar" de um lançamento parcelado abre a tela do PRÓPRIO plano e cada
    *  campo alterado reflete estritamente nele, SEM tocar no que não mudou:

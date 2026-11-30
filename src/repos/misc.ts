@@ -63,12 +63,13 @@ export class RecurrenceRepo {
   }
 
   /** Edita a regra — vale só para as competências geradas a partir de agora (v7.0.5). */
-  updateRule(id: string, fields: { amount_cents?: number; day_of_month?: number; description?: string }): Promise<unknown> {
+  updateRule(id: string, fields: { amount_cents?: number; day_of_month?: number; description?: string; category_id?: string | null }): Promise<unknown> {
     const sets: string[] = [];
     const params: SqlValue[] = [];
     if (fields.amount_cents != null) { sets.push('amount_cents = ?'); params.push(fields.amount_cents); }
     if (fields.day_of_month != null) { sets.push('day_of_month = ?'); params.push(fields.day_of_month); }
     if (fields.description != null) { sets.push('description = ?'); params.push(fields.description); }
+    if (fields.category_id !== undefined) { sets.push('category_id = ?'); params.push(fields.category_id); }
     if (sets.length === 0) return Promise.resolve();
     params.push(id);
     return this.db.runAsync(`UPDATE recurrence_rules SET ${sets.join(', ')} WHERE id = ?`, params);
