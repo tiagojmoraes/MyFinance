@@ -116,7 +116,7 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
-import { Screen, Card, Button, EmptyState, Badge, Segmented, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
+import { Screen, Card, Button, EmptyState, Badge, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { LancamentoRow } from '../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
 import { showToast } from '../lib/toast';
@@ -179,6 +179,8 @@ export default function FluxoScreen() {
   const dataVersion = useAppStore((s) => s.dataVersion); // v49 — GARANTIA: qualquer alteração chama bump() -> dataVersion++ -> cache invalidado
   const [month, setMonth] = React.useState(monthOf(todaySP()));
   const [filter, setFilter] = React.useState<Filter>('ALL');
+  // v51: filtros (Tudo/Entradas/Saídas) saíram da tela e moraram no menu ⋮ do cabeçalho
+  const [filterOpen, setFilterOpen] = React.useState(false);
   const [txs, setTxs] = React.useState<FlowTx[]>([]);
   const [invoicesDue, setInvoicesDue] = React.useState<InvoiceAgg[]>([]);
   const [accountInst, setAccountInst] = React.useState<InstAgg[]>([]);
@@ -1575,6 +1577,20 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   return (
     <Screen
       title="Fluxo"
+      action={
+        <Pressable
+          onPress={() => setFilterOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`Opções e filtros${filter === 'ALL' ? '' : ' (filtro ativo)'}`}
+          hitSlop={8}
+          className="bg-slate-100 rounded-xl min-w-[44px] min-h-[44px] items-center justify-center"
+        >
+          <Text className="text-2xl font-bold text-slate-600 leading-7">⋮</Text>
+          {filter !== 'ALL' ? (
+            <View className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-emerald-600 border border-white" />
+          ) : null}
+        </Pressable>
+      }
       headerArea={headerArea}
       // v86 (DESEMPENHO): LISTA VIRTUALIZADA — antes o mês inteiro (dias +
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
@@ -1590,15 +1606,6 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 32 }}
           ListHeaderComponent={
             <View className="gap-3 pb-3">
-              <Segmented<Filter>
-                value={filter}
-                onChange={setFilter}
-                options={[
-                  { value: 'ALL', label: 'Tudo' },
-                  { value: 'INCOME', label: 'Entradas' },
-                  { value: 'EXPENSE', label: 'Saídas' },
-                ]}
-              />
               {resumoMes}
               {loading ? (
                 <Card>
@@ -1616,7 +1623,29 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           }
         />
       }
-    >{/* v21 (bug 4): CONFIRMAÇÃO de exclusão/alteração - modal antes de efetivar */}
+    >
+      <ConfirmDialog
+        visible={filterOpen}
+        title="Filtrar lançamentos"
+        message={`Mostrando: ${filter === 'ALL' ? 'Tudo' : filter === 'INCOME' ? 'Entradas' : 'Saídas'}`}
+        hint="Toque fora da caixa para fechar."
+        buttons={(
+          [
+            { value: 'ALL', label: 'Tudo' },
+            { value: 'INCOME', label: 'Entradas' },
+            { value: 'EXPENSE', label: 'Saídas' },
+          ] as Array<{ value: Filter; label: string }>
+        ).map((o) => ({
+          label: o.label,
+          color: filter === o.value ? ('green' as const) : ('gray' as const),
+          onPress: () => {
+            setFilter(o.value);
+            setFilterOpen(false);
+          },
+        }))}
+        onClose={() => setFilterOpen(false)}
+      />
+      {/* v21 (bug 4): CONFIRMAÇÃO de exclusão/alteração - modal antes de efetivar */}
       <ConfirmDialog
         visible={confirm?.kind === 'tx'}
         title="Excluir lançamento?"
