@@ -181,13 +181,11 @@ export class RecurrenceService {
               continue;
             }
             const ex = existing.get(c.ref);
-            // v60 — RECEITA fixa nunca é efetivada sozinha: na data ela nasce como
-            // previsão ("Não recebido") e só vira saldo quando o usuário marca
-            // "Recebido". (Despesa fixa avulsa segue efetivando na data, como antes.)
-            // Linhas de CONSOLIDADO (ex.: Salário Bruto/IRRF/INSS) também ficam
-            // manuais: o grupo é marcado "Recebido/Pago" de uma vez, e efetivar só
-            // as deduções sozinhas deixaria o saldo torto.
-            const receitaConta = !rule.card_id && (rule.type === 'INCOME' || !!rule.group_transaction_id);
+            // v61 — NADA em CONTA é efetivado sozinho na data: a ocorrência da fixa
+            // (receita ou despesa, avulsa ou linha de consolidado) nasce como
+            // previsão ("Não recebido"/"Não pago") e só vira saldo quando o usuário
+            // marca. Fixa em CARTÃO segue entrando na fatura (não mexe em saldo).
+            const receitaConta = !rule.card_id;
             if (!ex) {
               await this.createOccurrence(rule, c.ymd, c.ref, receitaConta);
               result.createdTransactions++;

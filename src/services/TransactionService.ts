@@ -335,7 +335,7 @@ export class TransactionService {
       `SELECT id, type, amount_cents, account_id, card_id, occurred_on FROM transactions
         WHERE status = 'PENDING' AND kind = 'SIMPLE' AND source_system != 'RECURRENCE'
           AND COALESCE(payment_hold, 0) = 0
-          AND type != 'INCOME'   -- v60: RECEITA nunca é efetivada sozinha — só o usuário marca "Recebido"
+          AND card_id IS NOT NULL   -- v61: NADA em conta é efetivado sozinho (receita, despesa, transferência) — só o usuário marca Pago/Recebido/Transferido; compra futura no CARTÃO só efetiva o evento (sem saldo)
           AND occurred_on <= ?`,
       [t]
     );
