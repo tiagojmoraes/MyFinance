@@ -1112,7 +1112,7 @@ export default function FluxoScreen() {
           ),
           amount: `Saldo: ${formatBRL(groupSaldo)}`,
           amountClass: saldoCor,
-          onAlterar: () => router.push({ pathname: '/lancamento', params: { edit: tx.id } }),
+          onAlterar: () => router.push({ pathname: '/lancamento', params: { edit: tx.id, month } }),
           onExcluir: () => setConfirm({ kind: 'group', tx }),
           headerActions: true,
         })}

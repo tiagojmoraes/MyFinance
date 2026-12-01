@@ -616,7 +616,18 @@ export class RecurrenceService {
     };
 
     // 1) COMPETÊNCIA DO MÊS CORRENTE — valor/dia/descrição novos na tela Fluxo.
-    const cur = await this.transactions.findByExternalRef('RECURRENCE', `REC:${id}:${curMonth}`);
+    let cur = await this.transactions.findByExternalRef('RECURRENCE', `REC:${id}:${curMonth}`);
+    if (!cur && this.stepOf(rule).stepDays) {
+      // v62 — regra SEMANAL: a ocorrência não tem a chave por mês (REC:id:D:ymd);
+      // a da competência é a 1ª não anulada do mês.
+      const sem = await this.db.getFirstAsync<{ id: string }>(
+        `SELECT id FROM transactions
+          WHERE recurrence_rule_id = ? AND status != 'VOIDED' AND substr(occurred_on, 1, 7) = ?
+          ORDER BY occurred_on LIMIT 1`,
+        [id, curMonth]
+      );
+      if (sem) cur = await this.transactions.getById(sem.id);
+    }
     if (cur && cur.status !== 'VOIDED') {
       const novoYmd = reposiciona(curMonth);
       const confirmed = cur.status === 'CONFIRMED';
@@ -690,6 +701,47 @@ export class RecurrenceService {
         }
       }
     }
+  }
+
+  /**
+   * v62 — ALTERA SÓ A OCORRÊNCIA de uma competência ("só este mês"): valor,
+   * descrição e/ou categoria mudam apenas nas ocorrências da regra daquele mês;
+   * a regra e os outros meses NÃO são tocados. Efetivada: o movimento acompanha;
+   * cartão: o item da fatura acompanha.
+   */
+  async updateOccurrence(
+    ruleId: string,
+    month: string,
+    patch: { amountCents?: number; description?: string; categoryId?: string | null }
+  ): Promise<number> {
+    const rule = await this.rules.getById(ruleId);
+    if (!rule) throw new Error('Regra não encontrada');
+    if (patch.amountCents != null && patch.amountCents <= 0) throw new Error('Valor deve ser maior que zero');
+    const rows = await this.db.getAllAsync<{ id: string; status: string; occurred_on: string }>(
+      `SELECT id, status, occurred_on FROM transactions
+        WHERE recurrence_rule_id = ? AND status != 'VOIDED' AND substr(occurred_on, 1, 7) = ?`,
+      [ruleId, month]
+    );
+    for (const row of rows) {
+      if (patch.amountCents != null) {
+        if (row.status === 'CONFIRMED') {
+          await this.transactions.updateAmount(row.id, patch.amountCents);
+          await this.moves.updateAmountByTransaction(row.id, patch.amountCents);
+        } else {
+          await this.db.runAsync('UPDATE transactions SET amount_cents = ? WHERE id = ?', [patch.amountCents, row.id]);
+        }
+      }
+      if (patch.description != null && patch.description.trim()) {
+        await this.db.runAsync('UPDATE transactions SET description = ? WHERE id = ?', [patch.description.trim(), row.id]);
+      }
+      if (patch.categoryId !== undefined) {
+        await this.db.runAsync('UPDATE transactions SET category_id = ? WHERE id = ?', [patch.categoryId, row.id]);
+      }
+      if (rule.card_id && patch.amountCents != null) {
+        await this.registerCardOccurrence({ ...rule, amount_cents: patch.amountCents }, row.id, row.occurred_on);
+      }
+    }
+    return rows.length;
   }
 
   async listRules(): Promise<RecurrenceRuleRow[]> {

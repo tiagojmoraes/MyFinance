@@ -229,7 +229,7 @@ function suggestInvoiceMonth(closingDay: number, dateYmd: string): string {
 }
 
 export default function LancamentoScreen() {
-  const params = useLocalSearchParams<{ card?: string; dup?: string; edit?: string; msg?: string; nfce?: string; wish?: string }>();
+  const params = useLocalSearchParams<{ card?: string; dup?: string; edit?: string; msg?: string; nfce?: string; wish?: string; month?: string }>();
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
 
@@ -253,6 +253,8 @@ export default function LancamentoScreen() {
   // v54 — conta fixa: data original da ocorrência (competência de partida do "este e os próximos")
   const [editOrigDate, setEditOrigDate] = React.useState<string>('');
   const editScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('ONE');
+  // v62 — consolidado: o escopo (só este mês / este e os próximos) vale para as linhas Fixas e Parceladas
+  const groupScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('FROM_HERE');
   /** v10: tipo do lançamento em edição (grupo consolidado tem edição própria). */
   const [editKind, setEditKind] = React.useState<'SIMPLE' | 'CONSOLIDATED' | null>(null);
   const [cents, setCents] = React.useState(0);
@@ -805,6 +807,15 @@ export default function LancamentoScreen() {
   const fixoCount = grupoTotais.fixoCount;
   const parceladoCount = grupoTotais.parceladoCount;
 
+  /** v62 — o consolidado tem linha Fixa ou Parcela fixa já salva → a confirmação pergunta o escopo. */
+  const grupoComEscopo =
+    editKind === 'CONSOLIDATED' &&
+    lines.some(
+      (l) =>
+        l.persistedKind === 'FIXO' ||
+        (l.persistedKind === 'PARCELADO' && l.planMode === 'FIXED_PER_MONTH' && (l.pendingInstallments ?? 0) > 0)
+    );
+
   const createGroupLines = async (groupId: string, groupLines: ConsolidatedLine[]) => {
     const avista = groupLines.filter((l) => l.modality === 'AVISTA');
     const fixas = groupLines.filter((l) => l.modality === 'FIXO');
@@ -926,6 +937,8 @@ export default function LancamentoScreen() {
               type: groupDebit >= groupCredit ? 'EXPENSE' : 'INCOME',
             });
 
+            // v62 — mês que o Fluxo mostrava ao abrir (ou o do cabeçalho do grupo)
+            const groupMonth = params.month && /^\d{4}-\d{2}$/.test(String(params.month)) ? String(params.month) : date.slice(0, 7);
             for (const l of valid) {
               if (l.persistedKind === 'AVISTA' && l.persistedId) {
                 await services.transactions.updateSimple(l.persistedId, {
@@ -937,22 +950,30 @@ export default function LancamentoScreen() {
                   accountId: accountId ?? undefined,
                 });
               } else if (l.persistedKind === 'FIXO' && l.persistedId) {
-                await services.recurrences.updateRule(l.persistedId, {
-                  description: l.description,
-                  amountCents: l.cents,
-                  dayOfMonth: parseInt(date.slice(8, 10), 10),
-                });
-                await services.db.runAsync(
-                  'UPDATE recurrence_rules SET category_id = ? WHERE id = ?',
-                  [l.categoryId, l.persistedId]
-                );
-                await services.db.runAsync(
-                  'UPDATE transactions SET category_id = ? WHERE recurrence_rule_id = ? AND status != ?',
-                  [l.categoryId, l.persistedId, 'VOIDED']
-                );
+                // v62 — ESCOPO do consolidado (escolhido na confirmação). O mês é o
+                // que o Fluxo estava mostrando (antes valia do mês de HOJE em diante).
+                if (groupScopeRef.current === 'ONE') {
+                  await services.recurrences.updateOccurrence(l.persistedId, groupMonth, {
+                    description: l.description,
+                    amountCents: l.cents,
+                    categoryId: l.categoryId,
+                  });
+                } else {
+                  await services.recurrences.updateRule(l.persistedId, {
+                    description: l.description,
+                    amountCents: l.cents,
+                    dayOfMonth: parseInt(date.slice(8, 10), 10),
+                    categoryId: l.categoryId,
+                    fromMonth: groupMonth,
+                  });
+                }
               } else if (l.persistedKind === 'PARCELADO' && l.persistedPlanId) {
                 if ((l.pendingInstallments ?? 0) > 0) {
                   const newMode = l.planMode;
+                  // v62 — "Parcela fixa" mantida: o valor da parcela segue o ESCOPO
+                  // (só a parcela deste mês, ou ela e as próximas) via updateParcel.
+                  const porParcela = newMode === 'FIXED_PER_MONTH' && l.persistedPlanMode === 'FIXED_PER_MONTH';
+                  const valorMudou = l.cents !== l.persistedCents;
                   await services.installments.updatePlanFields(l.persistedPlanId, {
                     description: l.description,
                     categoryId: l.categoryId,
@@ -961,11 +982,28 @@ export default function LancamentoScreen() {
                     divideTotalCents: newMode === 'DIVIDE_TOTAL' && (newMode !== l.persistedPlanMode || l.cents !== l.persistedCents)
                       ? l.cents - (l.paidCents ?? 0)
                       : undefined,
-                    fixedAmountCents: newMode === 'FIXED_PER_MONTH' ? l.cents : undefined,
+                    fixedAmountCents: newMode === 'FIXED_PER_MONTH' && !(porParcela && valorMudou) ? l.cents : undefined,
                     totalInstallments: parseInt(l.parcelas, 10),
                     accountId: l.target === 'ACCOUNT' ? accountId : null,
                     cardId: l.target === 'CARD' ? l.cardId : null,
                   });
+                  if (porParcela && valorMudou) {
+                    const doMes = await services.db.getFirstAsync<{ sequence_number: number }>(
+                      "SELECT sequence_number FROM installments WHERE plan_id = ? AND status = 'PENDING' AND substr(due_date, 1, 7) = ? ORDER BY due_date LIMIT 1",
+                      [l.persistedPlanId, groupMonth]
+                    );
+                    const seqAlvo = doMes?.sequence_number
+                      ?? (await services.db.getFirstAsync<{ sequence_number: number }>(
+                        "SELECT MIN(sequence_number) AS sequence_number FROM installments WHERE plan_id = ? AND status = 'PENDING'",
+                        [l.persistedPlanId]
+                      ))?.sequence_number;
+                    if (seqAlvo != null) {
+                      await services.installments.updateParcel(l.persistedPlanId, seqAlvo, {
+                        amountCents: l.cents,
+                        scope: groupScopeRef.current,
+                      });
+                    }
+                  }
                   if (l.persistedAnchorId) {
                     await services.db.runAsync('UPDATE transactions SET category_id = ? WHERE id = ?', [l.categoryId, l.persistedAnchorId]);
                   }
@@ -2129,10 +2167,18 @@ export default function LancamentoScreen() {
         message={
           editIsRecurrence && editRuleId
             ? `"${editLabel ?? (description || 'Conta fixa')}" é uma conta fixa. Alterar só este lançamento (o mês seguinte segue o normal) ou também os próximos?`
-            : `As mudanças em "${editLabel ?? (description || 'lançamento')}" serão gravadas.`
+            : grupoComEscopo
+              ? `"${groupDescription.trim() || 'Consolidado'}" tem linhas fixas ou parceladas. Alterar só este mês (os próximos seguem o normal) ou também os próximos?`
+              : `As mudanças em "${editLabel ?? (description || 'lançamento')}" serão gravadas.`
         }
         buttons={
-          editIsRecurrence && editRuleId
+          grupoComEscopo
+            ? [
+                { label: 'Só este mês', color: 'green', onPress: () => { groupScopeRef.current = 'ONE'; save(); } },
+                { label: 'Este e os próximos', color: 'green', onPress: () => { groupScopeRef.current = 'FROM_HERE'; save(); } },
+                { label: 'Cancelar', color: 'red', onPress: () => setConfirmEditOpen(false) },
+              ]
+            : editIsRecurrence && editRuleId
             ? [
                 { label: 'Só este lançamento', color: 'green', onPress: () => { editScopeRef.current = 'ONE'; save(); } },
                 { label: 'Este e os próximos', color: 'green', onPress: () => { editScopeRef.current = 'FROM_HERE'; save(); } },
