@@ -47,7 +47,7 @@ import { monthAdd, monthOf } from './dates';
  *  linha no mês anterior voltava com `target − reserved` inteiro) — os
  *  meses futuros já persistidos com a fila recomeçada ficam stale. Bump
  *  ZERA o livro: os meses futuros recalculam com a fila contínua. */
-export const LEDGER_RULES_VERSION = 4;
+export const LEDGER_RULES_VERSION = 5; // v58: mês fechado não desconta o restante do orçamento
 
 /** Marca d'água que significa "tudo sujo, recalcular do zero". */
 export const DIRTY_ALL = '0000-00';

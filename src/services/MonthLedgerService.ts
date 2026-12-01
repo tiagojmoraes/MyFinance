@@ -634,6 +634,13 @@ export class MonthLedgerService {
       const dueCommitment = await this.budgets.getFutureDueCommitmentCents(month);
       budgetRemainingRaw = Math.max(0, budgetSummary.remainingCents - dueCommitment);
     }
+    // v58 — MÊS FECHADO NÃO CARREGA ORÇAMENTO: o "restante" do orçamento é uma
+    // RESERVA para o que ainda vai ser gasto (mês corrente em diante). Em mês
+    // passado o que sobrou do orçamento não foi gasto — não é dívida. Antes o
+    // livro descontava o limite inteiro em TODO mês da cadeia (inclusive os
+    // anteriores à criação do orçamento) e o saldo afundava R$ 1.600 por mês
+    // (jun→nov = −R$ 9.563 na abertura de dezembro).
+    if (!isCurrentOrFuture) budgetRemainingRaw = 0;
     const budgetRemaining = Math.max(0, budgetRemainingRaw);
     const wishlistCapacity = Math.max(0, balancePrev - budgetRemaining);
 

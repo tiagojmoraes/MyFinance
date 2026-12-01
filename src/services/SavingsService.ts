@@ -306,7 +306,15 @@ export class SavingsService {
     );
     let total = 0;
     for (const pl of plans) {
-      if (monthOf(spDateOfIso(pl.created_at)) > month) continue;
+      const createdYmd = spDateOfIso(pl.created_at);
+      if (monthOf(createdYmd) > month) continue;
+      // v58 — no MÊS DE CRIAÇÃO do plano só conta o dia a partir da inclusão
+      // (plano criado em 30/11 com dias 2 e 16 NÃO existe em novembro, nem depois
+      // que novembro virou mês passado).
+      if (monthOf(createdYmd) === month) {
+        const dayC = Math.min(31, Math.max(1, pl.day_of_month ?? 1));
+        if (dayInMonth(month, dayC) < createdYmd) continue;
+      }
       if (month === curMonth) {
         const day = Math.min(31, Math.max(1, pl.day_of_month ?? 1));
         if (dayInMonth(month, day) < todayYmd) continue;
@@ -548,7 +556,8 @@ export class SavingsService {
         + (budgetAdjust?.efetivado[targetDate] ?? 0)
         + (savingsAdjust?.efetivado[targetDate] ?? 0)
         + closingTransferRestore,
-      budgetRemainingCents: budgetSummary?.remainingCents ?? 0,
+      // v58 — mês fechado não carrega o restante do orçamento (ver MonthLedgerService)
+      budgetRemainingCents: month >= monthOf(todaySP()) ? (budgetSummary?.remainingCents ?? 0) : 0,
       monthlySavingsCents: monthlySavings?.total ?? 0,
       wishlistOutstandingCents,
     });
