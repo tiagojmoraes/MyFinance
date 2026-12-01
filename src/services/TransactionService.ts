@@ -335,6 +335,7 @@ export class TransactionService {
       `SELECT id, type, amount_cents, account_id, card_id, occurred_on FROM transactions
         WHERE status = 'PENDING' AND kind = 'SIMPLE' AND source_system != 'RECURRENCE'
           AND COALESCE(payment_hold, 0) = 0
+          AND type != 'INCOME'   -- v60: RECEITA nunca é efetivada sozinha — só o usuário marca "Recebido"
           AND occurred_on <= ?`,
       [t]
     );
