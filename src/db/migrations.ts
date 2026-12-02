@@ -1250,6 +1250,19 @@ END;
       name: 'v36_wishlist_start_month',
       sql: 'ALTER TABLE wishlist_items ADD COLUMN start_month TEXT;',
     },
+    // v65 — Antecipação de parcelas: o lançamento da antecipação carrega a
+    // QUANTIDADE de parcelas quitadas de uma vez e o DESCONTO obtido
+    // (negativo = acréscimo de juros/multa). Só informação — todo lançamento
+    // anterior nasce com NULL.
+    {
+      version: 70,
+      name: 'v65_antecipacao_parcelas',
+      sql: '',
+      fn: async (driver) => {
+        await driver.execAsync('ALTER TABLE transactions ADD COLUMN anticipated_installments INTEGER;');
+        await driver.execAsync('ALTER TABLE transactions ADD COLUMN anticipated_discount_cents INTEGER;');
+      },
+    },
 ];
 
 /**

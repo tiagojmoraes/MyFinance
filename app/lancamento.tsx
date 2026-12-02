@@ -246,6 +246,8 @@ export default function LancamentoScreen() {
   const [editId, setEditId] = React.useState<string | null>(null);
   const [editLabel, setEditLabel] = React.useState<string | null>(null);
   const [editIsRecurrence, setEditIsRecurrence] = React.useState(false);
+  /** v65 — antecipação de parcelas: quantidade quitada e desconto gravados no lançamento. */
+  const [editAntecipacao, setEditAntecipacao] = React.useState<{ qtd: number; descontoCents: number } | null>(null);
   /** v21 (bug 3): regra da conta fixa da ocorrência em edição — a alteração de
    *  DESCRIÇÃO propaga para a regra e para os meses seguintes. */
   const [editRuleId, setEditRuleId] = React.useState<string | null>(null);
@@ -428,7 +430,8 @@ export default function LancamentoScreen() {
         occurred_on: string; category_id: string | null; account_id: string | null;
         transfer_account_id: string | null; card_id: string | null; source_system: string;
         status: string; recurrence_rule_id: string | null;
-      }>('SELECT kind, type, amount_cents, description, occurred_on, category_id, account_id, transfer_account_id, card_id, source_system, status, recurrence_rule_id FROM transactions WHERE id = ?', [params.edit]);
+        anticipated_installments: number | null; anticipated_discount_cents: number | null;
+      }>('SELECT kind, type, amount_cents, description, occurred_on, category_id, account_id, transfer_account_id, card_id, source_system, status, recurrence_rule_id, anticipated_installments, anticipated_discount_cents FROM transactions WHERE id = ?', [params.edit]);
       // v10: GRUPO CONSOLIDADO — edição do cabeçalho (Descrição do Grupo Geral + data)
       if (row && row.kind === 'CONSOLIDATED') {
         const [children, rules, plans] = await Promise.all([
@@ -567,6 +570,12 @@ export default function LancamentoScreen() {
         setEditLabel(row.description);
         setEditIsRecurrence(row.source_system === 'RECURRENCE');
         setEditRuleId(row.recurrence_rule_id ?? null);
+        // v65 — antecipação de parcelas: o chip conta a história do lançamento
+        setEditAntecipacao(
+          row.anticipated_installments != null
+            ? { qtd: row.anticipated_installments, descontoCents: row.anticipated_discount_cents ?? 0 }
+            : null
+        );
         if (row.recurrence_rule_id) {
           const rr = await svc.db.getFirstAsync<{ step_months: number | null; step_days: number | null }>(
             'SELECT step_months, step_days FROM recurrence_rules WHERE id = ?',
@@ -1617,6 +1626,17 @@ export default function LancamentoScreen() {
                   : 'Ao salvar você escolhe: só este lançamento ou este e os próximos.'}
               </Text>
             </>
+          ) : null}
+          {isEdit && editAntecipacao ? (
+            <Text className="text-xs text-slate-600 bg-slate-100 rounded-lg px-2.5 py-2">
+              {`Antecipação: ${editAntecipacao.qtd} parcela(s)${
+                editAntecipacao.descontoCents > 0
+                  ? ` · desconto ${formatBRL(editAntecipacao.descontoCents)}`
+                  : editAntecipacao.descontoCents < 0
+                    ? ` · acréscimo ${formatBRL(-editAntecipacao.descontoCents)}`
+                    : ''
+              }. As parcelas antecipadas saíram do parcelamento — excluir este lançamento não as devolve.`}
+            </Text>
           ) : null}
 
           <View className="flex-row items-end gap-2">

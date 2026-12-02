@@ -21,6 +21,10 @@ export interface TransactionRow {
   status: 'PENDING' | 'CONFIRMED' | 'VOIDED';
   /** v7.1: lançamento-filho de um grupo consolidado manual (aponta para o cabeçalho). */
   parent_transaction_id?: string | null;
+  /** v65 — antecipação de parcelas: quantidade quitada de uma vez (NULL fora da antecipação). */
+  anticipated_installments?: number | null;
+  /** v65 — desconto da antecipação em centavos (negativo = acréscimo de juros/multa). */
+  anticipated_discount_cents?: number | null;
 }
 
 export interface FinancialMoveRow {
@@ -95,13 +99,15 @@ export class TransactionRepo {
     return this.db.runAsync(
       `INSERT INTO transactions
         (id, kind, type, amount_cents, occurred_on, occurred_at, description, category_id,
-         account_id, transfer_account_id, card_id, source_system, external_ref_id, recurrence_rule_id, status, parent_transaction_id)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         account_id, transfer_account_id, card_id, source_system, external_ref_id, recurrence_rule_id, status, parent_transaction_id,
+         anticipated_installments, anticipated_discount_cents)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         row.id, row.kind, row.type, row.amount_cents, row.occurred_on, row.occurred_at,
         row.description, row.category_id, row.account_id, row.transfer_account_id,
         row.card_id, row.source_system, row.external_ref_id, row.recurrence_rule_id, row.status,
         row.parent_transaction_id ?? null,
+        row.anticipated_installments ?? null, row.anticipated_discount_cents ?? null,
       ]
     );
   }

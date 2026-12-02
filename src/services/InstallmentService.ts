@@ -17,6 +17,7 @@ import { InstallmentPlanRepo, InstallmentRepo, TransactionRepo, FinancialMoveRep
 import { InvoiceItemRepo } from '../repos/invoices';
 import type { InstallmentRow, InstallmentPlanRow } from '../repos/finance';
 import { CardInvoiceService } from './CardInvoiceService';
+import { TransactionService } from './TransactionService';
 
 export interface CreatePlanInput {
   description: string;
@@ -72,7 +73,7 @@ export class InstallmentService {
   private moves: FinancialMoveRepo;
   private invoiceItems: InvoiceItemRepo;
 
-  constructor(private db: DbDriver, private invoiceService: CardInvoiceService) {
+  constructor(private db: DbDriver, private invoiceService: CardInvoiceService, private txService: TransactionService) {
     this.plans = new InstallmentPlanRepo(db);
     this.installments = new InstallmentRepo(db);
     this.transactions = new TransactionRepo(db);
@@ -679,6 +680,15 @@ export class InstallmentService {
     const paidSum = all.filter((i) => i.status === 'PAID').reduce((a, b) => a + b.amount_cents, 0);
     const restante = all.filter((i) => i.status === 'PENDING').reduce((a, b) => a + b.amount_cents, 0);
     const newGrandTotal = paidSum + restante;
+    // v65: o TOTAL do plano acompanha a maior sequência viva. Reduzir 360 → 330
+    // passa a mostrar 330 (antes o campo cancelava as parcelas mas deixava o
+    // plano em 360) e aumentar de volta restaura o total.
+    const maiorSeq = all
+      .filter((i) => i.status !== 'CANCELED')
+      .reduce((m, i) => Math.max(m, i.sequence_number), 0);
+    if (maiorSeq > 0) {
+      await this.db.runAsync('UPDATE installment_plans SET total_installments = ? WHERE id = ?', [maiorSeq, planId]);
+    }
     await this.plans.updateAmounts(
       planId,
       mode === 'DIVIDE_TOTAL' ? newGrandTotal : null,
@@ -912,6 +922,115 @@ export class InstallmentService {
       remainingCount: remainingAfter.length,
       newTotalCents: newTotal,
     };
+  }
+
+  /**
+   * v65 — ANTECIPAR PARCELAS (sempre as ÚLTIMAS do plano para cá):
+   *  · remove as N últimas parcelas EM ABERTO — itens de fatura e movimentos
+   *    saem junto (mesma mecânica da exclusão v10/v18); as que ficam não
+   *    mudam valor nem data, em qualquer modo;
+   *  · o total do plano CAI (360 → 330) — o Fluxo passa a contar 113/330;
+   *  · o custo total regravado = âncora − nominal das que saem + valor pago
+   *    (o desconto não é custo; o valor pago não pode sumir do relatório);
+   *  · cria UMA despesa pelo valor pago, com a quantidade antecipada e o
+   *    desconto gravados no PRÓPRIO lançamento (negativo = acréscimo).
+   *  Antecipou tudo? Vira quitação: o plano sai do Fluxo (e, sem nenhuma
+   *  paga, plano e cabeçalho da compra são apagados — regra da v18 bug 4).
+   *  Excluir o lançamento depois NÃO devolve as parcelas (a tela avisa);
+   *  para voltar atrás, aumente o nº de parcelas na edição do plano.
+   */
+  async anticipateFromEnd(planId: string, input: {
+    quantity: number;
+    paidCents: number;
+    date: string;
+    accountId: string;
+  }): Promise<{ nominalCents: number; discountCents: number; remainingCount: number; newTotalInstallments: number }> {
+    if (!Number.isInteger(input.quantity) || input.quantity < 1) throw new Error('Informe a quantidade de parcelas');
+    if (!input.paidCents || input.paidCents <= 0) throw new Error('Informe o valor que você está pagando');
+    if (!input.accountId) throw new Error('Escolha a conta do pagamento');
+    const plan = await this.plans.getById(planId);
+    if (!plan) throw new Error('Plano não encontrado');
+    if ((await this.planTypeOf(plan)) === 'INCOME') throw new Error('Antecipação vale para plano de despesa');
+    const all = await this.installments.getByPlan(planId);
+    const pendings = all.filter((i) => i.status === 'PENDING').sort((a, b) => a.sequence_number - b.sequence_number);
+    if (pendings.length === 0) throw new Error('Não há parcelas em aberto para antecipar');
+    if (input.quantity > pendings.length) throw new Error(`Só há ${pendings.length} parcela(s) em aberto`);
+
+    const targets = pendings.slice(-input.quantity); // as últimas para cá
+    // nominal = soma dos valores REAIS das parcelas que saem (com reajuste, entra o valor real)
+    const nominal = targets.reduce((a, b) => a + b.amount_cents, 0);
+    const discount = nominal - input.paidCents; // negativo = acréscimo (juros/multa)
+    const targetIds = targets.map((i) => i.id);
+
+    return this.db.transactionAsync(async () => {
+      // despesa do pagamento (data futura segue a regra geral: nasce previsão)
+      const anchor = plan.original_transaction_id ? await this.transactions.getById(plan.original_transaction_id) : null;
+      await this.txService.createAccountExpense({
+        description: `Antecipação de ${targets.length} parcela(s)`,
+        amountCents: input.paidCents,
+        date: input.date,
+        categoryId: anchor?.category_id ?? null,
+        accountId: input.accountId,
+        // MANUAL (e não INSTALLMENT): este é um pagamento real em conta e
+        // precisa aparecer no Fluxo/orçamento — o app esconde da raiz tudo
+        // com source INSTALLMENT (é a âncora interna do plano).
+        source: 'MANUAL',
+        anticipatedInstallments: targets.length,
+        anticipatedDiscountCents: discount,
+      });
+
+      // parcelas saem de vez — moves apagados e itens de fatura removidos
+      for (const inst of targets) {
+        await this.installments.setStatus(inst.id, 'CANCELED');
+        await this.moves.deleteByInstallment(inst.id);
+      }
+      if (plan.card_id && targetIds.length) {
+        const affected = await this.db.getAllAsync<{ invoice_id: string }>(
+          `SELECT DISTINCT invoice_id FROM invoice_items WHERE installment_id IN (${targetIds.map(() => '?').join(',')})`,
+          targetIds as never
+        );
+        await this.invoiceItems.deleteByInstallments(targetIds);
+        await this.invoiceService.rebuildTotalsMany(affected.map((inv) => inv.invoice_id));
+      }
+
+      const restantes = all.filter((i) => i.status !== 'CANCELED' && !targetIds.includes(i.id));
+      // total do plano = maior sequência que sobrou (360 → 330; quitação total → 112/112)
+      const novoTotal = restantes.reduce((m, i) => Math.max(m, i.sequence_number), 0);
+      await this.db.runAsync('UPDATE installment_plans SET total_installments = ? WHERE id = ?', [novoTotal, planId]);
+
+      const paidSum = restantes.filter((i) => i.status === 'PAID').reduce((a, b) => a + b.amount_cents, 0);
+      const pendingSum = restantes.filter((i) => i.status === 'PENDING').reduce((a, b) => a + b.amount_cents, 0);
+      if (restantes.length === 0) {
+        // quitação sem NENHUMA paga: plano e cabeçalho da compra saem de vez
+        for (const inst of await this.installments.getByPlan(planId)) {
+          if (inst.status !== 'PAID') await this.installments.delete(inst.id);
+        }
+        await this.plans.deletePlan(planId);
+        if (plan.original_transaction_id) {
+          await this.transactions.delete(plan.original_transaction_id);
+        }
+      } else {
+        // Custo total: parte do valor ATUAL da âncora (que já inclui eventuais
+        // antecipações anteriores), tira o nominal das parcelas que saíram e
+        // soma o que foi efetivamente PAGO agora. Sem o último termo o relatório
+        // perderia o desembolso; o desconto não entra porque não é custo.
+        const grand = (anchor?.amount_cents ?? paidSum + pendingSum + nominal) - nominal + input.paidCents;
+        await this.plans.updateAmounts(
+          planId,
+          plan.mode === 'DIVIDE_TOTAL' ? grand : null,
+          plan.mode === 'FIXED_PER_MONTH' ? plan.fixed_amount_cents : null
+        );
+        if (plan.original_transaction_id) {
+          await this.transactions.updateAmount(plan.original_transaction_id, grand);
+        }
+      }
+      return {
+        nominalCents: nominal,
+        discountCents: discount,
+        remainingCount: restantes.filter((i) => i.status === 'PENDING').length,
+        newTotalInstallments: novoTotal,
+      };
+    });
   }
 
   /**

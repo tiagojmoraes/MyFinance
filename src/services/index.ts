@@ -113,7 +113,7 @@ export function buildServices(db: DbDriver): Omit<Services, 'ready'> {
   const transactions = new TransactionService(db, async (cardId, txId, amountCents, occurredAtIso, referenceMonth) => {
     await invoices.registerPurchase(cardId, txId, amountCents, occurredAtIso, referenceMonth);
   });
-  const installments = new InstallmentService(db, invoices);
+  const installments = new InstallmentService(db, invoices, transactions);
   transactions.onGroupDateChange = (gid, oldD, newD) => installments.followGroupDate(gid, oldD, newD);
   const recurrences = new RecurrenceService(db, invoices);
   const products = new ProductService(db);

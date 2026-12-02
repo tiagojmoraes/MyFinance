@@ -20,14 +20,14 @@
 import React from 'react';
 import { View, Text } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { Screen, Card, Button, EmptyState, SectionTitle, InstallmentPill, Segmented } from '../src/components/ui';
+import { Screen, Card, Button, EmptyState, SectionTitle, InstallmentPill, Segmented, TextField, Select, DateField } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL, divideCents } from '../src/lib/money';
-import { ymdToBr } from '../src/lib/dates';
+import { ymdToBr, todaySP } from '../src/lib/dates';
 
 export default function ParcelamentosScreen() {
   const services = useDataEffect();
@@ -44,6 +44,8 @@ export default function ParcelamentosScreen() {
     mode: string;
     totalInstallments: number;
     paidCount: number;
+    /** v65: conta do plano — default do pagamento da antecipação. */
+    planAccountId: string | null;
     firstPending: { sequence: number; dueDate: string } | null;
     pendingCount: number;
     cashFlow: Array<{ sequence: number; dueDate: string; amountCents: number; status: string }>;
@@ -59,9 +61,22 @@ export default function ParcelamentosScreen() {
   const [delOpen, setDelOpen] = React.useState(false);
   /** v21 (bug 4): confirmação da alteração de valores antes de efetivar. */
   const [editConfirmOpen, setEditConfirmOpen] = React.useState(false);
+  // v65 — Antecipação: as ÚLTIMAS em aberto saem do plano e o pagamento vira
+  // um lançamento com a quantidade e o desconto gravados nele.
+  const [antOpen, setAntOpen] = React.useState(false);
+  const [antQtd, setAntQtd] = React.useState('1');
+  const [antCents, setAntCents] = React.useState(0);
+  const [antDate, setAntDate] = React.useState(todaySP());
+  const [antAccountId, setAntAccountId] = React.useState<string | null>(null);
+  const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
+  const [antConfirmOpen, setAntConfirmOpen] = React.useState(false);
 
   useDataEffect(async (svc) => {
-    const list = await svc.installments.listPlans();
+    const [list, accs] = await Promise.all([
+      svc.installments.listPlans(),
+      // mesma lista do Novo Lançamento: só CONTA CORRENTE ativa paga a antecipação
+      svc.db.getAllAsync<{ id: string; name: string }>("SELECT id, name FROM accounts WHERE archived_at IS NULL AND type = 'CHECKING' ORDER BY name"),
+    ]);
     const mapped = list.map((p) => ({
       id: p.id,
       description: p.description ?? 'Parcelamento',
@@ -71,6 +86,7 @@ export default function ParcelamentosScreen() {
       mode: p.mode,
     }));
     setPlans(mapped);
+    setAccounts(accs.map((a) => ({ id: a.id, label: a.name })));
     // v18 (bug 5): deep-link do "Alterar" da parcela — abre a visão dual
     const planParam = typeof params.plan === 'string' ? params.plan : '';
     if (planParam) {
@@ -90,6 +106,7 @@ export default function ParcelamentosScreen() {
       mode: dual.plan.mode,
       totalInstallments: dual.plan.total_installments,
       paidCount,
+      planAccountId: dual.plan.account_id ?? null,
       firstPending: firstP ? { sequence: firstP.sequence, dueDate: firstP.dueDate } : null,
       pendingCount: dual.cashFlow.filter((c) => c.status === 'PENDING').length,
       cashFlow: dual.cashFlow,
@@ -99,6 +116,12 @@ export default function ParcelamentosScreen() {
     setEditCents(0);
     setEditMode(dual.plan.mode); // v17 (bug 3): edição começa no modo do plano
     setDelOpen(false);
+    // v65: antecipação volta ao padrão — conta do plano como default do pagamento
+    setAntOpen(false);
+    setAntQtd('1');
+    setAntCents(0);
+    setAntDate(todaySP());
+    setAntAccountId(dual.plan.account_id ?? null);
   };
 
   /** Exclui parcelas em aberto (v7.0.6) — pagas ficam intocadas (ARQ-005).
@@ -143,6 +166,52 @@ export default function ParcelamentosScreen() {
       setEditOpen(false);
       setEditCents(0);
       await openDual(selectedDual.planId, selectedDual.description);
+      bump();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  // ---------- v65 — Antecipação de parcelas ----------
+  /** Quantidade digitada (só dígitos). */
+  const antQtdNum = Math.trunc(Number(antQtd.replace(/\D/g, '')) || 0);
+
+  /** Alvo da antecipação: as últimas `antQtdNum` parcelas em aberto. */
+  const antTarget = selectedDual
+    ? antecipacaoTargets(selectedDual.cashFlow, antQtdNum)
+    : { from: 0, to: 0, count: 0, nominal: 0 };
+
+  /** Erro de validação (ou null) antes de abrir a confirmação. */
+  const validateAnt = (): string | null => {
+    if (!selectedDual) return null;
+    if (antQtdNum < 1) return 'Informe a quantidade de parcelas.';
+    if (antQtdNum > selectedDual.pendingCount) return `Só há ${selectedDual.pendingCount} parcela(s) em aberto.`;
+    if (antCents <= 0) return 'Informe o valor que você está pagando.';
+    if (!antAccountId) return 'Escolha a conta do pagamento.';
+    return null;
+  };
+
+  /** Confirma a antecipação: parcelas saem do plano e o lançamento nasce. */
+  const doAntecipar = async () => {
+    if (!selectedDual) return;
+    const err = validateAnt();
+    if (err) {
+      showToast(err, 'err');
+      return;
+    }
+    try {
+      await services.installments.anticipateFromEnd(selectedDual.planId, {
+        quantity: antQtdNum,
+        paidCents: antCents,
+        date: antDate,
+        accountId: antAccountId!,
+      });
+      setAntConfirmOpen(false);
+      setAntOpen(false);
+      // antecipou tudo sem nenhuma paga? o plano deixou de existir
+      const still = await services.installments.getDualView(selectedDual.planId);
+      if (!still) setSelectedDual(null);
+      else await openDual(selectedDual.planId, selectedDual.description);
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
@@ -209,6 +278,69 @@ export default function ParcelamentosScreen() {
                 onPress={() => setEditOpen(!editOpen)}
               />
               <Button label="Excluir parcela(s) em aberto…" variant="danger" onPress={() => setDelOpen(!delOpen)} />
+              {/* v65 — antecipação: as ÚLTIMAS em aberto saem do plano (total cai) */}
+              <Button
+                label={antOpen ? 'Fechar antecipação' : 'Antecipar parcelas…'}
+                variant="outline"
+                onPress={() => setAntOpen(!antOpen)}
+              />
+              {antOpen ? (
+                <Card className="gap-3">
+                  <Text className="text-sm font-semibold text-slate-900">Antecipar as últimas parcelas</Text>
+                  <TextField
+                    label={`Quantidade (máx. ${selectedDual.pendingCount})`}
+                    value={antQtd}
+                    onChangeText={setAntQtd}
+                    placeholder="30"
+                    keyboardType="numeric"
+                  />
+                  <MoneyInput
+                    label="Valor que você está pagando (R$)"
+                    cents={antCents}
+                    onChangeCents={setAntCents}
+                  />
+                  <DateField label="Data do pagamento" value={antDate} onChange={setAntDate} />
+                  <Select
+                    label="Conta do pagamento"
+                    items={accounts}
+                    selectedId={antAccountId}
+                    onSelect={setAntAccountId}
+                  />
+                  {antTarget.count > 0 ? (
+                    <>
+                      <Text className="text-xs text-slate-500">
+                        Sai do plano: {antTarget.from}º a {antTarget.to}º ({antTarget.count} parcela(s)) — total{' '}
+                        {selectedDual.totalInstallments} → {selectedDual.totalInstallments - antTarget.count}
+                      </Text>
+                      <Text
+                        className={`text-xs font-semibold rounded-lg px-2.5 py-1.5 ${
+                          antCents <= 0 || antTarget.nominal - antCents >= 0
+                            ? 'text-emerald-700 bg-emerald-50'
+                            : 'text-amber-700 bg-amber-50'
+                        }`}
+                      >
+                        {antCents <= 0
+                          ? `Nominal: ${formatBRL(antTarget.nominal)}`
+                          : antTarget.nominal - antCents >= 0
+                            ? `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · desconto ${formatBRL(antTarget.nominal - antCents)}${antTarget.nominal > 0 ? ` (${Math.round(((antTarget.nominal - antCents) / antTarget.nominal) * 100)}%)` : ''}`
+                            : `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ACRÉSCIMO ${formatBRL(antCents - antTarget.nominal)} (juros/multa?)`}
+                      </Text>
+                      <Button
+                        label="Antecipar"
+                        onPress={() => {
+                          const err = validateAnt();
+                          if (err) showToast(err, 'err');
+                          else setAntConfirmOpen(true);
+                        }}
+                      />
+                    </>
+                  ) : null}
+                  <Text className="text-xs text-slate-500">
+                    O desconto fica gravado no lançamento da antecipação. Excluir esse lançamento depois NÃO devolve as
+                    parcelas — para voltar atrás, aumente o nº de parcelas em "Alterar valores".
+                  </Text>
+                </Card>
+              ) : null}
               {editOpen ? (
                 <Card className="gap-3">
                   <Text className="text-sm font-semibold text-slate-900">
@@ -299,6 +431,22 @@ export default function ParcelamentosScreen() {
         ]}
         onClose={() => setEditConfirmOpen(false)}
       />
+
+      {/* v65 — confirmação da ANTECIPAÇÃO, com a conta inteira antes de efetivar */}
+      <ConfirmDialog
+        visible={antConfirmOpen}
+        title="Antecipar estas parcelas?"
+        message={
+          selectedDual && antTarget.count > 0
+            ? `Sai do plano: ${antTarget.from}º a ${antTarget.to}º (${antTarget.count} parcela(s)) — total ${selectedDual.totalInstallments} → ${selectedDual.totalInstallments - antTarget.count}. Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ${antTarget.nominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(antTarget.nominal - antCents))}. O pagamento entra como despesa na conta escolhida.`
+            : undefined
+        }
+        buttons={[
+          { label: 'Antecipar', color: 'green', onPress: doAntecipar },
+          { label: 'Cancelar', color: 'red', onPress: () => setAntConfirmOpen(false) },
+        ]}
+        onClose={() => setAntConfirmOpen(false)}
+      />
     </Screen>
   );
 }
@@ -306,4 +454,21 @@ export default function ParcelamentosScreen() {
 /** Valor da 1ª parcela em aberto (exibido nos botões do diálogo). */
 function firstPendingCents(cashFlow: Array<{ sequence: number; dueDate: string; amountCents: number; status: string }>): number {
   return cashFlow.find((c) => c.status === 'PENDING')?.amountCents ?? 0;
+}
+
+/** v65 — alvo da antecipação: as ÚLTIMAS `qtd` parcelas em aberto (nominal = soma delas). */
+function antecipacaoTargets(
+  cashFlow: Array<{ sequence: number; dueDate: string; amountCents: number; status: string }>,
+  qtd: number
+): { from: number; to: number; count: number; nominal: number } {
+  const pendings = cashFlow.filter((c) => c.status === 'PENDING');
+  // quantidade vazia/zero = nada selecionado (não cair no "1" do Math.max)
+  const n = Math.min(Math.max(Math.trunc(qtd), 0), pendings.length);
+  const targets = n > 0 ? pendings.slice(-n) : [];
+  return {
+    from: targets[0]?.sequence ?? 0,
+    to: targets[targets.length - 1]?.sequence ?? 0,
+    count: targets.length,
+    nominal: targets.reduce((a, b) => a + b.amountCents, 0),
+  };
 }

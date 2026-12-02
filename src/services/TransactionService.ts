@@ -24,6 +24,10 @@ export interface CreateAccountExpenseInput {
   accountId: string;
   source?: TransactionRow['source_system'];
   externalRefId?: string | null;
+  /** v65 — antecipação de parcelas: quantidade quitada de uma vez. */
+  anticipatedInstallments?: number | null;
+  /** v65 — desconto da antecipação (negativo = acréscimo de juros/multa). */
+  anticipatedDiscountCents?: number | null;
 }
 
 export interface CreateAccountIncomeInput {
@@ -151,6 +155,8 @@ export class TransactionService {
         external_ref_id: input.externalRefId ?? null,
         recurrence_rule_id: null,
         status: futuro ? 'PENDING' : 'CONFIRMED',
+        anticipated_installments: input.anticipatedInstallments ?? null,
+        anticipated_discount_cents: input.anticipatedDiscountCents ?? null,
       };
       await this.transactions.insert(tx);
       await this.moves.insert({
