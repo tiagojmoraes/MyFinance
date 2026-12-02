@@ -48,7 +48,7 @@ import type { NfcePreparedItem } from '../src/services/NfceService';
 import { nfceLog, nfceHtmlSummary } from '../src/lib/nfcelog';
 import { kindTheme, theme, type TxKind } from '../src/theme';
 import { ICONS } from '../src/theme/icons';
-import { todaySP, spDateOfIso, monthOf, monthAdd, monthLabel, lastDayOfMonth } from '../src/lib/dates';
+import { todaySP, spDateOfIso, monthOf, monthAdd, monthLabel, lastDayOfMonth, dayInMonth, lastDayNumberOf } from '../src/lib/dates';
 import { formatBRL, divideCents } from '../src/lib/money';
 import { consolidatedGroupTotals } from '../src/lib/consolidado';
 
@@ -826,13 +826,27 @@ export default function LancamentoScreen() {
         (l.persistedKind === 'PARCELADO' && l.planMode === 'FIXED_PER_MONTH' && (l.pendingInstallments ?? 0) > 0)
     );
 
-  const createGroupLines = async (groupId: string, groupLines: ConsolidatedLine[]) => {
+  /**
+   * v64 — CRONOLOGIA do consolidado: linha NOVA adicionada olhando para um mês posterior
+   * ao de origem do grupo só passa a valer a partir DESSE mês (antes nascia na data de
+   * origem e "voltava para o passado"). `viewMonth` = mês que o Fluxo mostrava.
+   */
+  const createGroupLines = async (groupId: string, groupLines: ConsolidatedLine[], viewMonth?: string) => {
+    const origMonth = date.slice(0, 7);
+    const startMonth = viewMonth && viewMonth > origMonth ? viewMonth : origMonth;
+    const lineYmd =
+      startMonth > origMonth
+        ? dayInMonth(startMonth, Math.min(parseInt(date.slice(8, 10), 10), lastDayNumberOf(startMonth)))
+        : date;
     const avista = groupLines.filter((l) => l.modality === 'AVISTA');
     const fixas = groupLines.filter((l) => l.modality === 'FIXO');
     const parceladas = groupLines.filter((l) => l.modality === 'PARCELADO');
     const usesAccount = avista.length > 0 || [...fixas, ...parceladas].some((l) => l.target === 'ACCOUNT');
     if (!accountId && usesAccount) throw new Error('Selecione a conta do grupo');
 
+    if (avista.length > 0 && startMonth > origMonth) {
+      throw new Error('A linha À vista pertence ao mês de origem do grupo. Neste mês, adicione a linha como Fixa ou Parcelada para valer daqui em diante.');
+    }
     if (avista.length > 0) {
       await services.transactions.addAvistaLinesToGroup(groupId, {
         date,
@@ -852,7 +866,7 @@ export default function LancamentoScreen() {
         type: l.dir === 'CREDIT' ? 'INCOME' : 'EXPENSE',
         amountCents: l.cents,
         dayOfMonth: parseInt(date.slice(8, 10), 10),
-        startDate: date,
+        startDate: lineYmd,
         accountId: l.target === 'CARD' ? null : accountId,
         cardId: l.target === 'CARD' ? l.cardId : null,
         categoryId: l.categoryId,
@@ -875,8 +889,8 @@ export default function LancamentoScreen() {
         description: l.description.trim(),
         ...planBase,
         startSequence: lineStartSeq(l),
-        firstDueDate: date,
-        purchaseDate: date,
+        firstDueDate: lineYmd,
+        purchaseDate: lineYmd,
         categoryId: l.categoryId,
         accountId: l.target === 'ACCOUNT' ? accountId : null,
         cardId: l.target === 'CARD' ? l.cardId : null,
@@ -1040,23 +1054,37 @@ export default function LancamentoScreen() {
               if (l.persistedKind === 'AVISTA') {
                 await services.transactions.deleteConsolidatedLine(editId, l.persistedId!);
               } else if (l.persistedKind === 'FIXO') {
-                await services.recurrences.excludeFrom(l.persistedId!, todaySP());
+                // v64 — a linha sai a partir do mês VISTO (antes: de hoje), preservando o passado
+                await services.recurrences.excludeFrom(
+                  l.persistedId!,
+                  groupMonth >= monthOf(todaySP()) ? dayInMonth(groupMonth, 1) : todaySP()
+                );
               } else if (l.persistedKind === 'PARCELADO' && l.persistedPlanId) {
+                // v64 — cancela a partir da 1ª parcela em aberto do mês visto em diante
+                const desde = groupMonth >= monthOf(todaySP()) ? dayInMonth(groupMonth, 1) : '0000-01-01';
                 const firstOpen = await services.db.getFirstAsync<{ sequence_number: number }>(
-                  "SELECT MIN(sequence_number) AS sequence_number FROM installments WHERE plan_id = ? AND status = 'PENDING'",
-                  [l.persistedPlanId]
+                  "SELECT MIN(sequence_number) AS sequence_number FROM installments WHERE plan_id = ? AND status = 'PENDING' AND due_date >= ?",
+                  [l.persistedPlanId, desde]
                 );
                 if (firstOpen?.sequence_number != null) {
                   await services.installments.cancelFromSequence(l.persistedPlanId, firstOpen.sequence_number);
                 }
-                await services.db.runAsync(
-                  'UPDATE installment_plans SET group_transaction_id = NULL WHERE id = ?',
+                // v64 — só solta o plano do grupo se NÃO sobrou parcela (paga ou anterior ao mês
+                // visto): as que ficaram continuam aparecendo no grupo nos meses em que existiram.
+                const sobrou = await services.db.getFirstAsync<{ n: number }>(
+                  "SELECT COUNT(*) AS n FROM installments WHERE plan_id = ? AND status IN ('PENDING', 'PAID')",
                   [l.persistedPlanId]
                 );
+                if (!sobrou || sobrou.n === 0) {
+                  await services.db.runAsync(
+                    'UPDATE installment_plans SET group_transaction_id = NULL WHERE id = ?',
+                    [l.persistedPlanId]
+                  );
+                }
               }
             }
 
-            await createGroupLines(editId, valid.filter((l) => !l.persistedId));
+            await createGroupLines(editId, valid.filter((l) => !l.persistedId), groupMonth);
           });
         } else {
           // v54 — CONTA FIXA com ESCOPO (o usuário escolhe na confirmação):
