@@ -16,6 +16,7 @@
  * v21 (bug 4): salvar exige CONFIRMAÇÃO (modal) antes de efetivar.
  */
 
+import { RepeatButtons, repeatToStep, repeatFromStep, type Repeat } from '../lancamento';
 import React from 'react';
 import { View, Text } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
@@ -67,6 +68,9 @@ export default function PlanoEditScreen() {
   const seqNum = seq ? parseInt(String(seq), 10) : null;
   const [parcelSeq, setParcelSeq] = React.useState<number | null>(seqNum);
   const [targetDueOrig, setTargetDueOrig] = React.useState<string | null>(null);
+  // v63 — frequência do parcelamento (Repetir): agora pode ser mudada numa parcelamento já salvo
+  const [repeat, setRepeat] = React.useState<Repeat>('MENSAL');
+  const [repeatOrig, setRepeatOrig] = React.useState<Repeat>('MENSAL');
 
   // v21 (bug 4): confirmação antes de salvar
   const [confirmOpen, setConfirmOpen] = React.useState(false);
@@ -84,6 +88,11 @@ export default function PlanoEditScreen() {
     setCategoryId(data.anchor?.categoryId ?? null);
     setPurchaseDate(data.anchor?.occurredOn ?? data.plan.first_due_date);
     setMode(data.plan.mode);
+    {
+      const rp = repeatFromStep(data.plan.step_months, data.plan.step_days);
+      setRepeat(rp);
+      setRepeatOrig(rp);
+    }
     // v87 (BUG ALTA): o campo é "TOTAL RESTANTE" — o total do plano (plan.total_cents)
     // inclui as parcelas JÁ PAGAS. Pré-preencher com ele fazia o Salvar
     // redistribuir o valor INTEIRO entre as parcelas em aberto (as futuras
@@ -190,6 +199,10 @@ export default function PlanoEditScreen() {
         patch.cardId = cardId;
         patch.accountId = null;
       }
+      // v63 — frequência primeiro: ela recalibra os vencimentos; os campos abaixo valem sobre a cadência nova
+      if (repeat !== repeatOrig) {
+        await services.installments.updateCadence(id, repeatToStep(repeat));
+      }
       await services.installments.updatePlanFields(id, patch);
       if (porParcela && (valueChanged || dueChanged)) {
         await services.installments.updateParcel(id, parcelSeq as number, {
@@ -219,6 +232,15 @@ export default function PlanoEditScreen() {
         <Card><Text className="text-slate-500">Carregando...</Text></Card>
       ) : (
         <>
+          <Card className="gap-2 mb-3">
+            <Text className="text-sm font-semibold text-slate-900">Repetir</Text>
+            <RepeatButtons value={repeat} onChange={setRepeat} tone={isIncome ? 'emerald' : 'rose'} />
+            <Text className="text-xs text-slate-500">
+              {repeat !== repeatOrig
+                ? 'A frequência nova recalibra os vencimentos das parcelas em aberto, a partir da primeira delas.'
+                : 'Frequência das parcelas (a cada semana, mês, bimestre... ano).'}
+            </Text>
+          </Card>
           <Card className="gap-3">
             <Segmented<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>
               value={mode}

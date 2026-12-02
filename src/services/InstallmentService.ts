@@ -295,7 +295,7 @@ export class InstallmentService {
   async updateParcel(
     planId: string,
     sequence: number,
-    input: { amountCents?: number; dueDate?: string; scope: 'ONE' | 'FROM_HERE' }
+    input: { amountCents?: number; dueDate?: string; scope: 'ONE' | 'FROM_HERE'; /** v63: recalcula as datas mesmo sem mudar a da parcela-alvo (mudança de frequência) */ recalibrate?: boolean }
   ): Promise<{ updatedCount: number }> {
     return this.db.transactionAsync(async () => {
       const plan = await this.plans.getById(planId);
@@ -341,7 +341,7 @@ export class InstallmentService {
       const dueOf = (base: string, k: number): string =>
         stepDays ? addDays(base, k * stepDays) : addMonths(base, k * stepMonths);
       let moved = 0;
-      if (input.dueDate && input.dueDate !== target.due_date) {
+      if (input.dueDate && (input.dueDate !== target.due_date || input.recalibrate)) {
         const group = pickGroup();
         for (let k = 0; k < group.length; k++) {
           const inst = group[k];
@@ -366,6 +366,26 @@ export class InstallmentService {
       }
       return { updatedCount: Math.max(moved, input.amountCents != null ? pickGroup().length : 0) };
     });
+  }
+
+  /**
+   * v63 — MUDA A FREQUÊNCIA do parcelamento já salvo (ex.: mensal → anual): grava a
+   * cadência nova no plano e recalibra os vencimentos das parcelas EM ABERTO em
+   * sequência, a partir do vencimento da primeira delas (fatura e conta acompanham).
+   */
+  async updateCadence(planId: string, cadence: { stepMonths: number; stepDays: number | null }): Promise<void> {
+    const plan = await this.plans.getById(planId);
+    if (!plan) throw new Error('Plano não encontrado');
+    const newDays = cadence.stepDays && cadence.stepDays > 0 ? Math.trunc(cadence.stepDays) : null;
+    const newMonths = newDays ? 1 : Math.max(1, Math.trunc(cadence.stepMonths || 1));
+    const oldDays = plan.step_days && plan.step_days > 0 ? Math.trunc(plan.step_days) : null;
+    if (oldDays === newDays && (newDays != null || Math.max(1, plan.step_months ?? 1) === newMonths)) return;
+    const all = await this.installments.getByPlan(planId);
+    const first = all.filter((i) => i.status === 'PENDING').sort((a, b) => a.sequence_number - b.sequence_number)[0];
+    await this.db.runAsync('UPDATE installment_plans SET step_months = ?, step_days = ? WHERE id = ?', [newMonths, newDays, planId]);
+    if (first) {
+      await this.updateParcel(planId, first.sequence_number, { dueDate: first.due_date, scope: 'FROM_HERE', recalibrate: true });
+    }
   }
 
   /**

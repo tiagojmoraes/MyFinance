@@ -64,7 +64,7 @@ type Modality = 'AVISTA' | 'FIXO' | 'PARCELADO';
 /** v68 "Repetir": cadência do Fixo e do Parcelado — Semanal para todas as
  *  semanas; Mensal para todos os meses; Bimestral para todos os bimestres;
  *  Trimestral, Semestral e Anual. */
-type Repeat = 'SEMANAL' | 'MENSAL' | 'BIMESTRAL' | 'TRIMESTRAL' | 'SEMESTRAL' | 'ANUAL';
+export type Repeat = 'SEMANAL' | 'MENSAL' | 'BIMESTRAL' | 'TRIMESTRAL' | 'SEMESTRAL' | 'ANUAL';
 
 /** v68: mapa Repetir → cadência do banco (step_days para semanal;
  *  step_months para as demais). */
@@ -84,7 +84,7 @@ function lineStartError(l: { parcelas: string; parcelaAtual?: string }): string 
   return null;
 }
 
-function repeatToStep(r: Repeat): { stepMonths: number; stepDays: number | null } {
+export function repeatToStep(r: Repeat): { stepMonths: number; stepDays: number | null } {
   if (r === 'SEMANAL') return { stepMonths: 1, stepDays: 7 };
   const months: Record<Exclude<Repeat, 'SEMANAL'>, number> = {
     MENSAL: 1, BIMESTRAL: 2, TRIMESTRAL: 3, SEMESTRAL: 6, ANUAL: 12,
@@ -92,7 +92,7 @@ function repeatToStep(r: Repeat): { stepMonths: number; stepDays: number | null 
   return { stepMonths: months[r], stepDays: null };
 }
 
-function repeatFromStep(stepMonths: number | null | undefined, stepDays: number | null | undefined): Repeat {
+export function repeatFromStep(stepMonths: number | null | undefined, stepDays: number | null | undefined): Repeat {
   if (stepDays && stepDays > 0) return 'SEMANAL';
   const repeats: Record<number, Repeat> = {
     1: 'MENSAL',
@@ -252,6 +252,7 @@ export default function LancamentoScreen() {
   const [editOrigDescription, setEditOrigDescription] = React.useState<string>('');
   // v54 — conta fixa: data original da ocorrência (competência de partida do "este e os próximos")
   const [editOrigDate, setEditOrigDate] = React.useState<string>('');
+  const [editOrigRepeat, setEditOrigRepeat] = React.useState<Repeat>('MENSAL');
   const editScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('ONE');
   // v62 — consolidado: o escopo (só este mês / este e os próximos) vale para as linhas Fixas e Parceladas
   const groupScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('FROM_HERE');
@@ -566,6 +567,15 @@ export default function LancamentoScreen() {
         setEditLabel(row.description);
         setEditIsRecurrence(row.source_system === 'RECURRENCE');
         setEditRuleId(row.recurrence_rule_id ?? null);
+        if (row.recurrence_rule_id) {
+          const rr = await svc.db.getFirstAsync<{ step_months: number | null; step_days: number | null }>(
+            'SELECT step_months, step_days FROM recurrence_rules WHERE id = ?',
+            [row.recurrence_rule_id]
+          );
+          const rp = repeatFromStep(rr?.step_months, rr?.step_days);
+          setRepeat(rp);
+          setEditOrigRepeat(rp);
+        }
         setEditOrigDescription(row.description ?? '');
         setEditOrigDate(row.occurred_on);
         setKind(row.type === 'TRANSFER' ? 'TRANSFER' : row.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
@@ -902,12 +912,13 @@ export default function LancamentoScreen() {
             if (l.persistedKind && l.modality !== l.persistedModality) {
               throw new Error('Para mudar o tipo de uma linha existente, exclua-a e adicione uma nova linha.');
             }
+            // v63: a FREQUÊNCIA (Repetir) agora pode ser mudada em linha existente.
             if (l.persistedKind === 'FIXO' &&
-                (l.dir !== l.persistedDir || l.target !== l.persistedTarget || l.cardId !== l.persistedCardId || l.repeat !== l.persistedRepeat)) {
-              throw new Error('Em uma linha fixa existente, altere descrição, valor ou categoria. Para mudar tipo, destino ou frequência, exclua-a e adicione outra.');
+                (l.dir !== l.persistedDir || l.target !== l.persistedTarget || l.cardId !== l.persistedCardId)) {
+              throw new Error('Em uma linha fixa existente, altere descrição, valor, categoria ou frequência. Para mudar o lado (débito/crédito) ou o destino, exclua-a e adicione outra.');
             }
-            if (l.persistedKind === 'PARCELADO' && (l.dir !== l.persistedDir || l.repeat !== l.persistedRepeat)) {
-              throw new Error('Em uma linha parcelada existente, a direção e a frequência não podem ser alteradas.');
+            if (l.persistedKind === 'PARCELADO' && l.dir !== l.persistedDir) {
+              throw new Error('Em uma linha parcelada existente, o lado (débito/crédito) não pode ser alterado.');
             }
             if (l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0 &&
                 (l.cents !== l.persistedCents || l.planMode !== l.persistedPlanMode ||
@@ -967,6 +978,10 @@ export default function LancamentoScreen() {
                     fromMonth: groupMonth,
                   });
                 }
+                // v63 — frequência nova (vale deste mês em diante, independente do escopo)
+                if (l.repeat !== l.persistedRepeat) {
+                  await services.recurrences.updateCadence(l.persistedId, repeatToStep(l.repeat), groupMonth);
+                }
               } else if (l.persistedKind === 'PARCELADO' && l.persistedPlanId) {
                 if ((l.pendingInstallments ?? 0) > 0) {
                   const newMode = l.planMode;
@@ -1003,6 +1018,9 @@ export default function LancamentoScreen() {
                         scope: groupScopeRef.current,
                       });
                     }
+                  }
+                  if (l.repeat !== l.persistedRepeat) {
+                    await services.installments.updateCadence(l.persistedPlanId, repeatToStep(l.repeat));
                   }
                   if (l.persistedAnchorId) {
                     await services.db.runAsync('UPDATE transactions SET category_id = ? WHERE id = ?', [l.categoryId, l.persistedAnchorId]);
@@ -1048,7 +1066,7 @@ export default function LancamentoScreen() {
           //    para a regra e valem a partir DESTA competência.
           //  A regra é atualizada ANTES, para a data/valor digitados nesta
           //  ocorrência prevalecerem (updateSimple abaixo grava por cima).
-          if (editIsRecurrence && editRuleId && editScopeRef.current === 'FROM_HERE') {
+          if (editIsRecurrence && editRuleId && (editScopeRef.current === 'FROM_HERE' || repeat !== editOrigRepeat)) {
             await services.recurrences.updateRule(editRuleId, {
               amountCents: cents,
               dayOfMonth: parseInt(date.slice(8, 10), 10),
@@ -1056,6 +1074,10 @@ export default function LancamentoScreen() {
               categoryId,
               fromMonth: (editOrigDate || date).slice(0, 7),
             });
+            // v63 — frequência nova (mensal ↔ anual ↔ semanal...) deste mês em diante
+            if (repeat !== editOrigRepeat) {
+              await services.recurrences.updateCadence(editRuleId, repeatToStep(repeat), (editOrigDate || date).slice(0, 7));
+            }
           }
           await services.transactions.updateSimple(editId, {
             description,
@@ -1556,9 +1578,17 @@ export default function LancamentoScreen() {
             </>
           ) : null}
           {isEdit && editIsRecurrence ? (
-            <Text className="text-xs text-amber-700 bg-amber-50 rounded-lg px-2.5 py-2">
-              Descrição vale para a fixa inteira; valor, data e categoria, só para este mês.
-            </Text>
+            <>
+              <View className="gap-1.5">
+                <Text className={`text-sm font-medium ${theme.textMuted}`}>Repetir</Text>
+                <RepeatButtons value={repeat} onChange={(v) => setRepeat(v)} tone={kind === 'INCOME' ? 'emerald' : 'rose'} />
+              </View>
+              <Text className="text-xs text-amber-700 bg-amber-50 rounded-lg px-2.5 py-2">
+                {repeat !== editOrigRepeat
+                  ? 'Mudar a frequência vale para este mês e os próximos.'
+                  : 'Ao salvar você escolhe: só este lançamento ou este e os próximos.'}
+              </Text>
+            </>
           ) : null}
 
           <View className="flex-row items-end gap-2">
@@ -2180,7 +2210,9 @@ export default function LancamentoScreen() {
               ]
             : editIsRecurrence && editRuleId
             ? [
-                { label: 'Só este lançamento', color: 'green', onPress: () => { editScopeRef.current = 'ONE'; save(); } },
+                ...(repeat !== editOrigRepeat
+                  ? []
+                  : [{ label: 'Só este lançamento', color: 'green' as const, onPress: () => { editScopeRef.current = 'ONE'; save(); } }]),
                 { label: 'Este e os próximos', color: 'green', onPress: () => { editScopeRef.current = 'FROM_HERE'; save(); } },
                 { label: 'Cancelar', color: 'red', onPress: () => setConfirmEditOpen(false) },
               ]

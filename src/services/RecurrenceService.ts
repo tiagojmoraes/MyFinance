@@ -704,6 +704,65 @@ export class RecurrenceService {
   }
 
   /**
+   * v63 — MUDA A FREQUÊNCIA de uma conta fixa já salva (ex.: mensal → anual, mensal →
+   * semanal), "deste mês em diante": a ocorrência da competência `fromMonth` fica
+   * (é a âncora), as PREVISÕES seguintes (PENDING) são apagadas e a regra passa a
+   * gerar na cadência nova a partir da âncora. Efetivadas e meses anteriores não
+   * são tocados.
+   */
+  async updateCadence(
+    ruleId: string,
+    cadence: { stepMonths: number; stepDays: number | null },
+    fromMonth: string
+  ): Promise<void> {
+    const rule = await this.rules.getById(ruleId);
+    if (!rule) throw new Error('Regra não encontrada');
+    const newDays = cadence.stepDays && cadence.stepDays > 0 ? Math.trunc(cadence.stepDays) : null;
+    const newMonths = newDays ? 1 : Math.max(1, Math.trunc(cadence.stepMonths || 1));
+    const old = this.stepOf(rule);
+    if (old.stepDays === newDays && (newDays != null || old.stepMonths === newMonths)) return; // nada mudou
+    await this.db.transactionAsync(async () => {
+      const anchorRow = await this.db.getFirstAsync<{ occurred_on: string }>(
+        `SELECT occurred_on FROM transactions
+          WHERE recurrence_rule_id = ? AND status != 'VOIDED' AND substr(occurred_on, 1, 7) = ?
+          ORDER BY occurred_on LIMIT 1`,
+        [ruleId, fromMonth]
+      );
+      const day = Math.min(rule.day_of_month, lastDayNumberOf(fromMonth));
+      const anchorYmd = anchorRow?.occurred_on ?? dayInMonth(fromMonth, day);
+      // previsões seguintes saem (com item de fatura, quando for cartão)
+      const rows = await this.db.getAllAsync<{ id: string; card_id: string | null }>(
+        `SELECT id, card_id FROM transactions
+          WHERE recurrence_rule_id = ? AND status = 'PENDING' AND occurred_on > ?`,
+        [ruleId, anchorYmd]
+      );
+      for (const tx of rows) {
+        await this.db.runAsync('UPDATE ofx_statement_lines SET matched_transaction_id = NULL WHERE matched_transaction_id = ?', [tx.id]);
+        if (tx.card_id) {
+          const item = await this.db.getFirstAsync<{ invoice_id: string }>(
+            'SELECT invoice_id FROM invoice_items WHERE transaction_id = ?',
+            [tx.id]
+          );
+          await this.db.runAsync('DELETE FROM invoice_items WHERE transaction_id = ?', [tx.id]);
+          if (item) await this.invoices?.rebuildTotals(item.invoice_id);
+        }
+        await this.moves.deleteByTransaction(tx.id);
+        await this.transactions.delete(tx.id);
+      }
+      // nova âncora de geração: nunca recria a ocorrência-âncora (refs diferem
+      // entre semanal "REC:id:D:ymd" e mensal "REC:id:YYYY-MM")
+      let start = anchorYmd;
+      if (newDays) start = addDays(anchorYmd, newDays);
+      else if (old.stepDays) start = dayInMonth(monthAdd(monthOf(anchorYmd), newMonths), day);
+      await this.db.runAsync(
+        'UPDATE recurrence_rules SET step_months = ?, step_days = ?, start_date = ? WHERE id = ?',
+        [newMonths, newDays, start, ruleId]
+      );
+    });
+    await this.runForecast();
+  }
+
+  /**
    * v62 — ALTERA SÓ A OCORRÊNCIA de uma competência ("só este mês"): valor,
    * descrição e/ou categoria mudam apenas nas ocorrências da regra daquele mês;
    * a regra e os outros meses NÃO são tocados. Efetivada: o movimento acompanha;
