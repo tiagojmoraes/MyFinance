@@ -1,5 +1,5 @@
 /**
- * FlowSwipeRow (v68) — gesto horizontal das linhas do Fluxo.
+ * FlowSwipeRow (v70) — gesto horizontal das linhas do Fluxo.
  *
  * · DIREITA → ação principal (Pagar/Receber/Transferir/Pagar saldo/Pagar fatura
  *   e, quando já liquidado, Desfazer em cinza). Soltar depois da metade da
@@ -8,7 +8,12 @@
  *   toque (Excluir sempre passa pela confirmação do chamador).
  * · `demo` faz a linha deslizar sozinha e voltar (dica da primeira abertura).
  *
- * O eixo vertical continua com a lista: o Pan só vence depois de 10px no
+ * v70: gesto mais contido (ativação com 18px, resistência além do botão,
+ * abrir só com 55%/60%, mola mais firme, folga de 12px), botões menores
+ * (84/64px) com ícone acima do texto, vão de 8px entre o card e os botões
+ * e fechamento sozinho após 3s sem toque.
+ *
+ * O eixo vertical continua com a lista: o Pan só vence depois de 18px no
  * horizontal e falha com 10px no vertical (failOffsetY), então rolar a tela
  * não abre ações sem querer.
  */
@@ -25,17 +30,36 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { ICONS } from '../theme/icons';
 
 export interface SwipeAction {
   label: string;
   /** Classe bg-* do fundo do botão de ação. */
   bgClass: string;
   onPress: () => void;
+  /** Pictograma acima do texto; sem ele, cai no mapa por rótulo. */
+  icon?: string;
 }
 
-const PRIMARY_W = 116;
-const ACTION_W = 88;
-const SPRING = { damping: 20, stiffness: 220, mass: 0.5 };
+/** Pictograma do botão pelo rótulo (v70: ícone acima do texto). */
+function iconForLabel(label: string): string | null {
+  if (label.includes('Excluir')) return ICONS.excluir;
+  if (label.includes('Alterar')) return ICONS.editar;
+  if (label.includes('Desfazer')) return '↩';
+  if (label.includes('Pagar')) return ICONS.despesa;
+  if (label.includes('Receber')) return ICONS.receita;
+  if (label.includes('Transferir')) return ICONS.transferencia;
+  if (label.includes('Efetivar')) return ICONS.check;
+  return null;
+}
+
+const PRIMARY_W = 84;
+const ACTION_W = 64;
+/** Vão entre o card e os botões quando aberto (v70: card separado). */
+const GAP = 8;
+const SPRING = { damping: 28, stiffness: 380, mass: 0.5 };
+/** Fechar sozinho após este tempo sem toque (v70). */
+const AUTO_CLOSE_MS = 3000;
 
 export function FlowSwipeRow({
   children,
@@ -70,10 +94,39 @@ export function FlowSwipeRow({
   const onDemoDoneRef = React.useRef(onDemoDone);
   onDemoDoneRef.current = onDemoDone;
 
+  // v70: fechar sozinho após 3s sem toque.
+  const autoCloseRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearAutoClose = React.useCallback(() => {
+    if (autoCloseRef.current) {
+      clearTimeout(autoCloseRef.current);
+      autoCloseRef.current = null;
+    }
+  }, []);
+
   const close = React.useCallback(() => {
+    clearAutoClose();
     setOpenSide(0);
     translateX.value = withTiming(0, { duration: 150 });
-  }, [translateX]);
+  }, [translateX, clearAutoClose]);
+
+  // Aberto → agenda o fechamento sozinho; fechar/tocar cancela.
+  React.useEffect(() => {
+    if (openSide === 0) return;
+    autoCloseRef.current = setTimeout(() => {
+      setOpenSide(0);
+      translateX.value = withTiming(0, { duration: 150 });
+    }, AUTO_CLOSE_MS);
+    return () => {
+      if (autoCloseRef.current) {
+        clearTimeout(autoCloseRef.current);
+        autoCloseRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSide]);
+
+  // Cancela o timer ao desmontar.
+  React.useEffect(() => () => clearAutoClose(), [clearAutoClose]);
 
   const fire = React.useCallback(
     (kind: 'primary' | number) => {
@@ -93,13 +146,23 @@ export function FlowSwipeRow({
     () =>
       Gesture.Pan()
         .enabled(enabled)
-        .activeOffsetX([-10, 10])
+        .activeOffsetX([-18, 18])
         .failOffsetY([-10, 10])
+        .onBegin(() => {
+          runOnJS(clearAutoClose)();
+        })
         .onUpdate((e) => {
-          const maxL = hasPrimary ? PRIMARY_W + 28 : 0;
-          const maxR = actionCount > 0 ? actionCount * ACTION_W + 28 : 0;
-          const v = Math.max(-maxR, Math.min(maxL, e.translationX));
-          translateX.value = v;
+          // v70: acompanha o dedo até o botão; além dele, resiste (0,35) e
+          // para com 12px de folga — não vai mais até o meio da tela.
+          const maxL = hasPrimary ? PRIMARY_W + 12 : 0;
+          const maxR = actionCount > 0 ? actionCount * ACTION_W + 12 : 0;
+          let v = e.translationX;
+          if (v > PRIMARY_W) v = PRIMARY_W + (v - PRIMARY_W) * 0.35;
+          else if (v < 0 && -v > actionCount * ACTION_W) {
+            const total = actionCount * ACTION_W;
+            v = -(total + (-v - total) * 0.35);
+          }
+          translateX.value = Math.max(-maxR, Math.min(maxL, v));
         })
         .onEnd((e) => {
           const w = rowWidth.value || 320;
@@ -111,8 +174,8 @@ export function FlowSwipeRow({
             const full = e.translationX > w * 0.5 || (e.velocityX > 1100 && e.translationX > PRIMARY_W);
             if (full) {
               runOnJS(firePrimary)();
-            } else if (e.translationX > PRIMARY_W * 0.35) {
-              translateX.value = withSpring(PRIMARY_W, SPRING);
+            } else if (e.translationX > PRIMARY_W * 0.55) {
+              translateX.value = withSpring(PRIMARY_W + GAP, SPRING);
               runOnJS(setOpenSide)(1);
             } else {
               translateX.value = withSpring(0, SPRING);
@@ -122,8 +185,8 @@ export function FlowSwipeRow({
           }
           if (e.translationX < 0 && actionCount > 0) {
             const total = actionCount * ACTION_W;
-            if (-e.translationX > total * 0.45) {
-              translateX.value = withSpring(-total, SPRING);
+            if (-e.translationX > total * 0.6) {
+              translateX.value = withSpring(-(total + GAP), SPRING);
               runOnJS(setOpenSide)(-1);
             } else {
               translateX.value = withSpring(0, SPRING);
@@ -134,7 +197,7 @@ export function FlowSwipeRow({
           translateX.value = withSpring(0, SPRING);
           runOnJS(setOpenSide)(0);
         }),
-    [enabled, hasPrimary, actionCount, firePrimary, translateX, rowWidth]
+    [enabled, hasPrimary, actionCount, firePrimary, translateX, rowWidth, clearAutoClose]
   );
 
   const rowStyle = useAnimatedStyle(() => ({
@@ -172,9 +235,12 @@ export function FlowSwipeRow({
               accessibilityRole="button"
               accessibilityLabel={primary.label}
               style={{ width: PRIMARY_W }}
-              className={`h-full items-center justify-center px-1 ${primary.bgClass}`}
+              className={`h-full items-center justify-center gap-0.5 px-1 ${primary.bgClass}`}
             >
-              <Text numberOfLines={2} className="text-center text-xs font-bold text-white">{primary.label}</Text>
+              {(primary.icon ?? iconForLabel(primary.label)) ? (
+                <Text className="text-base leading-5">{primary.icon ?? iconForLabel(primary.label)}</Text>
+              ) : null}
+              <Text numberOfLines={2} className="text-center text-[11px] font-bold text-white">{primary.label}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -186,9 +252,12 @@ export function FlowSwipeRow({
               accessibilityRole="button"
               accessibilityLabel={a.label}
               style={{ width: ACTION_W }}
-              className={`h-full items-center justify-center px-1 ${a.bgClass}`}
+              className={`h-full items-center justify-center gap-0.5 px-1 ${a.bgClass}`}
             >
-              <Text numberOfLines={2} className="text-center text-xs font-bold text-white">{a.label}</Text>
+              {(a.icon ?? iconForLabel(a.label)) ? (
+                <Text className="text-base leading-5">{a.icon ?? iconForLabel(a.label)}</Text>
+              ) : null}
+              <Text numberOfLines={2} className="text-center text-[11px] font-bold text-white">{a.label}</Text>
             </Pressable>
           ))}
         </View>

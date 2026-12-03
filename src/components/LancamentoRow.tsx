@@ -10,6 +10,9 @@
  * Sem chips e sem botões Alterar/Excluir na linha: as ações moram no gesto
  * (FlowSwipeRow) e no toque longo. Os cards de Orçamento/Poupança continuam
  * usando o mesmo componente (sem faixa/dica) e mantêm o rodapé expansível.
+ *
+ * v70: pictograma da categoria à esquerda da linha de lançamento e
+ * liquidado com ✓ verde + valor apagado (título e subtítulo legíveis).
  */
 
 import React from 'react';
@@ -49,16 +52,19 @@ export interface LancamentoRowProps {
   footer?: React.ReactNode | null;
   /** Quando definido, o rodapé só aparece se footerOpen. */
   footerOpen?: boolean;
-  /** Lançamento liquidado (pago/recebido): linha inteira em cinza. */
+  /** Pictograma da categoria à esquerda da linha (v70; só nas linhas de lançamento). */
+  categoryIcon?: string | null;
+  /** Lançamento liquidado (pago/recebido): ✓ verde + valor apagado (v70) — sem deixar a linha toda cinza. */
   settled?: boolean;
 }
 
 export function LancamentoRowBase(a: LancamentoRowProps) {
   const { footerOpen = true } = a;
   const bodyPress = a.onBodyPress ?? undefined;
-  const indent = a.arrow || a.icon ? 'ml-8' : '';
+  const indent = a.arrow || a.icon || a.categoryIcon ? 'ml-8' : '';
+  // v70: liquidado ganha ✓ verde no status — título e subtítulo continuam legíveis.
   const statusCls = a.settled
-    ? 'text-slate-400'
+    ? 'text-emerald-600 font-semibold'
     : (a.statusClassName ?? 'text-slate-400');
   return (
     <Pressable
@@ -90,6 +96,13 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 {a.arrow ? (a.arrow.open ? ICONS.recolher : ICONS.expandir) : (a.icon ?? '')}
               </Text>
             </Pressable>
+          ) : a.categoryIcon ? (
+            <View className="w-6 h-6 rounded-md items-center justify-center bg-slate-100">
+              <Text className="text-sm">{a.categoryIcon}</Text>
+            </View>
+          ) : null}
+          {a.settled ? (
+            <Text className="text-sm font-bold text-emerald-600 mt-0.5">✓</Text>
           ) : null}
           <Pressable
             onPress={bodyPress}
@@ -97,7 +110,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             className="flex-1"
           >
             {/* v10: descrição SEM truncamento — sempre legível por inteiro */}
-            <Text className={`font-semibold ${a.settled ? 'text-slate-400' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}>
+            <Text className={`font-semibold ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}>
               {a.title}
             </Text>
           </Pressable>
@@ -111,7 +124,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             <Pressable onPress={bodyPress} disabled={!bodyPress} className="flex-1">
               <Text
                 numberOfLines={1}
-                className={`text-xs leading-4 ${a.settled ? 'text-slate-400' : 'text-slate-500'}`}
+                className="text-xs leading-4 text-slate-500"
               >
                 {a.subtitle}
                 {a.statusText ? (

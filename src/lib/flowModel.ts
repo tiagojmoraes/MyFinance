@@ -34,6 +34,8 @@ export interface FlowTx {
   group_debits_cents: number;
   group_credits_cents: number;
   category_name: string | null;
+  /** Pictograma da categoria (v70: ícone à esquerda da linha do Fluxo). */
+  category_icon: string | null;
   account_name: string | null;
   card_name: string | null;
   account_id: string | null;
@@ -73,7 +75,7 @@ export interface GroupMonth {
 
 // v50 — FLOW_COLUMNS sem subquery correlacionada por linha (200 linhas = 800 subqueries antes).
 // Agora: 2 LEFT JOIN pré-agregados (1 GROUP BY cada) — mesmo resultado, 2 scans, não 800.
-const FLOW_COLUMNS = `t.*, c.name AS category_name, a.name AS account_name,
+const FLOW_COLUMNS = `t.*, c.name AS category_name, c.icon AS category_icon, a.name AS account_name,
         cd.name AS card_name, ta.name AS transfer_account_name,
         ip.id AS plan_id,
         ip.total_installments AS plan_total_installments,
