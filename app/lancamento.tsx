@@ -1022,12 +1022,15 @@ export default function LancamentoScreen() {
                     description: l.description,
                     categoryId: l.categoryId,
                     purchaseDate: date,
-                    mode: newMode,
+                    // v69: só envia modo e nº de parcelas quando mudaram — enviar
+                    // sempre fazia o serviço redistribuir tudo e apagar valores
+                    // pontuais da parcela do mês.
+                    mode: newMode !== l.persistedPlanMode ? newMode : undefined,
                     divideTotalCents: newMode === 'DIVIDE_TOTAL' && (newMode !== l.persistedPlanMode || l.cents !== l.persistedCents)
                       ? l.cents - (l.paidCents ?? 0)
                       : undefined,
-                    fixedAmountCents: newMode === 'FIXED_PER_MONTH' && !(porParcela && valorMudou) ? l.cents : undefined,
-                    totalInstallments: parseInt(l.parcelas, 10),
+                    fixedAmountCents: newMode === 'FIXED_PER_MONTH' && !porParcela && (newMode !== l.persistedPlanMode || valorMudou) ? l.cents : undefined,
+                    totalInstallments: l.parcelas !== l.persistedParcelas ? parseInt(l.parcelas, 10) : undefined,
                     accountId: l.target === 'ACCOUNT' ? accountId : null,
                     cardId: l.target === 'CARD' ? l.cardId : null,
                   });

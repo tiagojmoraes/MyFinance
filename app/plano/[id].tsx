@@ -42,6 +42,7 @@ export default function PlanoEditScreen() {
   const [categoryId, setCategoryId] = React.useState<string | null>(null);
   const [purchaseDate, setPurchaseDate] = React.useState('');
   const [mode, setMode] = React.useState<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>('DIVIDE_TOTAL');
+  const [modeOriginal, setModeOriginal] = React.useState<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>('DIVIDE_TOTAL');
   const [divideTotalCents, setDivideCents] = React.useState(0);
   const [fixedCents, setFixedCents] = React.useState(0);
   const [totalInst, setTotalInst] = React.useState('');
@@ -88,6 +89,7 @@ export default function PlanoEditScreen() {
     setCategoryId(data.anchor?.categoryId ?? null);
     setPurchaseDate(data.anchor?.occurredOn ?? data.plan.first_due_date);
     setMode(data.plan.mode);
+    setModeOriginal(data.plan.mode);
     {
       const rp = repeatFromStep(data.plan.step_months, data.plan.step_days);
       setRepeat(rp);
@@ -168,7 +170,9 @@ export default function PlanoEditScreen() {
       if (description.trim()) patch.description = description.trim();
       patch.categoryId = categoryId;
       if (purchaseDate) patch.purchaseDate = purchaseDate;
-      patch.mode = mode;
+      // v69: só envia o modo quando mudou — enviar sempre fazia o serviço
+      // redistribuir todas as pendentes e apagar valores pontuais.
+      if (mode !== modeOriginal) patch.mode = mode;
 
       const valueChanged = mode === 'FIXED_PER_MONTH' ? fixedCents !== fixedOriginal : divideTotalCents !== divideOriginal;
       const dueChanged = temAlvo && firstPendingDue != null && firstPendingDue !== targetDueOrig;
@@ -187,7 +191,8 @@ export default function PlanoEditScreen() {
         } else if (divideTotalCents !== divideOriginal) {
           patch.divideTotalCents = divideTotalCents;
         }
-        if (firstPendingDue) patch.firstPendingDueDate = firstPendingDue;
+        // v69: só envia a data quando mudou — data igual não move nada.
+        if (dueChanged && firstPendingDue) patch.firstPendingDueDate = firstPendingDue;
       }
       if (Number.isInteger(n) && n >= 1 && n !== totalInstOriginal) patch.totalInstallments = n;
       if (destino === 'ACCOUNT') {

@@ -451,6 +451,10 @@ export class InstallmentService {
     /** v21: total restante ANTES da mudança de contagem — redistribuir por mais
      *  parcelas NÃO pode mudar o total restante do usuário. */
     let restanteAntesDeContagem: number | null = null;
+    /** v69: contagem mudou de fato, e quais parcelas nasceram nesta edição. */
+    let countChanged = false;
+    let countIncreased = false;
+    const newParcelIds: string[] = [];
 
     // v87 (BUG MÉDIA): a CADÊNCIA do plano (v68 "Repetir") era perdida na
     // edição — semanal/bimestral/trimestral voltava a ser MENSAL quando o
@@ -526,9 +530,12 @@ export class InstallmentService {
       const lastDue = existentes.reduce((acc, i) => (i.due_date > acc ? i.due_date : acc), plan.first_due_date);
       if (novoTotal > atual) {
         // Novas parcelas continuam a sequência e os vencimentos mensais
+        countChanged = true;
+        countIncreased = true;
         for (let k = 0; k < novoTotal - atual; k++) {
           const dueDate = dueOf(lastDue, k + 1);
           const instId = genId();
+          newParcelIds.push(instId);
           await this.installments.insert({
             id: instId,
             plan_id: planId,
@@ -545,6 +552,7 @@ export class InstallmentService {
         // Cancela (fisicamente) as em aberto além do novo total — pagas ficam
         const cancelaveis = pendings.filter((i) => i.sequence_number > novoTotal);
         if (cancelaveis.length > 0) {
+          countChanged = true;
           const targetIds = cancelaveis.map((i) => i.id);
           if (plan.card_id) {
             const affected = await this.db.getAllAsync<{ invoice_id: string }>(
@@ -619,39 +627,56 @@ export class InstallmentService {
 
     // ---------- 5) Modo e valor: regrava as EM ABERTO ----------
     const mode = patch.mode ?? plan.mode;
+    const modeChanged = patch.mode !== undefined && patch.mode !== plan.mode;
+    const valueChanged = patch.divideTotalCents !== undefined || patch.fixedAmountCents !== undefined;
     let newAmounts: number[] | null = null;
-    // v21: a redistribuição também roda quando o NÚMERO de parcelas mudou
-    // (as parcelas novas nascem com o valor correto do modo atual)
-    const precisaRedistribuir =
-      patch.mode !== undefined ||
-      patch.divideTotalCents !== undefined ||
-      patch.fixedAmountCents !== undefined ||
-      patch.totalInstallments !== undefined;
+    // v69: a redistribuição só roda quando modo, valor ou contagem mudar de
+    // fato. Edição só de data, descrição, categoria ou destino NÃO regrava
+    // valores — preserva valores pontuais (ex.: uma parcela alterada para
+    // 112 enquanto o fixo do plano é 115). Antes, `patch.mode` sempre
+    // presente bastava para redistribuir tudo para o fixo antigo.
+    const precisaRedistribuir = modeChanged || valueChanged || countChanged;
     if (precisaRedistribuir) {
-      if (mode === 'FIXED_PER_MONTH') {
+      if (modeChanged || valueChanged || (mode === 'DIVIDE_TOTAL' && countIncreased)) {
+        if (mode === 'FIXED_PER_MONTH') {
+          const fixed = patch.fixedAmountCents ?? plan.fixed_amount_cents ?? 0;
+          if (fixed <= 0) throw new Error('Informe o valor da parcela');
+          newAmounts = pendings.map(() => fixed);
+        } else {
+          // v21: sem total explícito, mantém o restante de antes da mudança de
+          // contagem (o mesmo valor, espalhado pelo novo número de parcelas)
+          const totalRestante =
+            patch.divideTotalCents
+            ?? (restanteAntesDeContagem != null && restanteAntesDeContagem > 0
+              ? restanteAntesDeContagem
+              : pendings.reduce((a, b) => a + b.amount_cents, 0));
+          if (totalRestante <= 0) throw new Error('Informe o total restante');
+          newAmounts = divideCents(totalRestante, pendings.length);
+        }
+        for (let k = 0; k < pendings.length; k++) {
+          await this.installments.updateAmount(pendings[k].id, newAmounts[k]);
+          if (plan.card_id) {
+            await this.invoiceService.updateInstallmentAmount(pendings[k].id, income ? -newAmounts[k] : newAmounts[k]);
+          } else if (plan.account_id) {
+            await this.moves.updateAmountByInstallment(pendings[k].id, newAmounts[k]);
+          }
+        }
+        if (mode !== plan.mode) await this.plans.setMode(planId, mode);
+      } else if (countIncreased) {
+        // FIXED + mais parcelas: só as novas recebem o valor fixo; as
+        // existentes mantêm o valor que têm (inclusive pontual).
         const fixed = patch.fixedAmountCents ?? plan.fixed_amount_cents ?? 0;
         if (fixed <= 0) throw new Error('Informe o valor da parcela');
-        newAmounts = pendings.map(() => fixed);
-      } else {
-        // v21: sem total explícito, mantém o restante de antes da mudança de
-        // contagem (o mesmo valor, espalhado pelo novo número de parcelas)
-        const totalRestante =
-          patch.divideTotalCents
-          ?? (restanteAntesDeContagem != null && restanteAntesDeContagem > 0
-            ? restanteAntesDeContagem
-            : pendings.reduce((a, b) => a + b.amount_cents, 0));
-        if (totalRestante <= 0) throw new Error('Informe o total restante');
-        newAmounts = divideCents(totalRestante, pendings.length);
-      }
-      for (let k = 0; k < pendings.length; k++) {
-        await this.installments.updateAmount(pendings[k].id, newAmounts[k]);
-        if (plan.card_id) {
-          await this.invoiceService.updateInstallmentAmount(pendings[k].id, income ? -newAmounts[k] : newAmounts[k]);
-        } else if (plan.account_id) {
-          await this.moves.updateAmountByInstallment(pendings[k].id, newAmounts[k]);
+        for (const inst of pendings.filter((i) => newParcelIds.includes(i.id))) {
+          await this.installments.updateAmount(inst.id, fixed);
+          if (plan.card_id) {
+            await this.invoiceService.updateInstallmentAmount(inst.id, income ? -fixed : fixed);
+          } else if (plan.account_id) {
+            await this.moves.updateAmountByInstallment(inst.id, fixed);
+          }
         }
       }
-      if (mode !== plan.mode) await this.plans.setMode(planId, mode);
+      // Contagem reduzida sem mudança de modo/valor: as restantes mantêm o valor.
     }
 
     // ---------- 5b) Parcelas SEM item de fatura (plano de CARTÃO) ----------
