@@ -1,6 +1,6 @@
 {
   "name": "myfinance",
-  "version": "66.0.0",
+  "version": "67.0.0",
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
