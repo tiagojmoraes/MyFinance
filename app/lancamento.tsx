@@ -254,6 +254,8 @@ export default function LancamentoScreen() {
   const [editOrigDescription, setEditOrigDescription] = React.useState<string>('');
   // v54 — conta fixa: data original da ocorrência (competência de partida do "este e os próximos")
   const [editOrigDate, setEditOrigDate] = React.useState<string>('');
+  // v66 — competência (mês da chave REC:id:YYYY-MM) da ocorrência editada; difere da data se ela foi movida
+  const [editCompMonth, setEditCompMonth] = React.useState<string>('');
   const [editOrigRepeat, setEditOrigRepeat] = React.useState<Repeat>('MENSAL');
   const editScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('ONE');
   // v62 — consolidado: o escopo (só este mês / este e os próximos) vale para as linhas Fixas e Parceladas
@@ -587,6 +589,10 @@ export default function LancamentoScreen() {
         }
         setEditOrigDescription(row.description ?? '');
         setEditOrigDate(row.occurred_on);
+        {
+          const mc = /^REC:[^:]+:(\d{4}-\d{2})$/.exec(String((row as { external_ref_id?: string | null }).external_ref_id ?? ''));
+          setEditCompMonth(mc ? mc[1] : row.occurred_on.slice(0, 7));
+        }
         setKind(row.type === 'TRANSFER' ? 'TRANSFER' : row.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
         setCents(row.amount_cents);
         setDescription(row.description ?? '');
@@ -1109,7 +1115,7 @@ export default function LancamentoScreen() {
               dayOfMonth: parseInt(date.slice(8, 10), 10),
               description: description.trim() || undefined,
               categoryId,
-              fromMonth: (editOrigDate || date).slice(0, 7),
+              fromMonth: editCompMonth || (editOrigDate || date).slice(0, 7),
             });
             // v63 — frequência nova (mensal ↔ anual ↔ semanal...) deste mês em diante
             if (repeat !== editOrigRepeat) {
@@ -1126,6 +1132,10 @@ export default function LancamentoScreen() {
             toAccountId: toId ?? undefined,
             referenceMonth: target === 'CARD' && kind !== 'TRANSFER' && invoiceMonth ? invoiceMonth : undefined,
           });
+        }
+        // v66 — "este e os próximos" com a data movida para OUTRO mês: cadência em meses é reancorada
+        if (editIsRecurrence && editRuleId && editScopeRef.current === 'FROM_HERE') {
+          await services.recurrences.reanchorToOccurrence(editRuleId, editId);
         }
         bump();
         router.replace('/fluxo');

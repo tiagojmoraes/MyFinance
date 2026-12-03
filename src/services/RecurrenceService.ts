@@ -704,6 +704,50 @@ export class RecurrenceService {
   }
 
   /**
+   * v66 — REANCORA a cadência em meses (anual, bimestral, trimestral, semestral) quando uma
+   * ocorrência é MOVIDA para outro mês com "este e os próximos": o mês/dia novo vira o da
+   * cadência dali em diante (ex.: anual em dez → 15/06 passa a cair em 15/06 nos anos
+   * seguintes). A ocorrência movida passa a usar a chave do mês novo (evita duplicata) e as
+   * previsões seguintes nos meses antigos são regeradas. Mensal e semanal: nada a fazer.
+   */
+  async reanchorToOccurrence(ruleId: string, transactionId: string): Promise<void> {
+    const rule = await this.rules.getById(ruleId);
+    if (!rule) return;
+    const { stepMonths, stepDays } = this.stepOf(rule);
+    if (stepDays || stepMonths <= 1) return;
+    const tx = await this.transactions.getById(transactionId);
+    if (!tx || tx.recurrence_rule_id !== ruleId || !tx.external_ref_id) return;
+    const m = /^REC:[^:]+:(\d{4}-\d{2})$/.exec(tx.external_ref_id);
+    if (!m) return;
+    const competence = m[1];
+    const novoMes = monthOf(tx.occurred_on);
+    if (novoMes === competence) return; // só o dia mudou — o updateRule já cuidou
+    await this.db.transactionAsync(async () => {
+      await this.db.runAsync('UPDATE transactions SET external_ref_id = ? WHERE id = ?', [`REC:${ruleId}:${novoMes}`, transactionId]);
+      const rows = await this.db.getAllAsync<{ id: string; card_id: string | null }>(
+        `SELECT id, card_id FROM transactions
+          WHERE recurrence_rule_id = ? AND status = 'PENDING' AND occurred_on > ? AND id != ?`,
+        [ruleId, tx.occurred_on, transactionId]
+      );
+      for (const r of rows) {
+        await this.db.runAsync('UPDATE ofx_statement_lines SET matched_transaction_id = NULL WHERE matched_transaction_id = ?', [r.id]);
+        if (r.card_id) {
+          const item = await this.db.getFirstAsync<{ invoice_id: string }>('SELECT invoice_id FROM invoice_items WHERE transaction_id = ?', [r.id]);
+          await this.db.runAsync('DELETE FROM invoice_items WHERE transaction_id = ?', [r.id]);
+          if (item) await this.invoices?.rebuildTotals(item.invoice_id);
+        }
+        await this.moves.deleteByTransaction(r.id);
+        await this.transactions.delete(r.id);
+      }
+      await this.db.runAsync(
+        'UPDATE recurrence_rules SET start_date = ?, day_of_month = ? WHERE id = ?',
+        [tx.occurred_on, parseInt(tx.occurred_on.slice(8, 10), 10), ruleId]
+      );
+    });
+    await this.runForecast();
+  }
+
+  /**
    * v63 — MUDA A FREQUÊNCIA de uma conta fixa já salva (ex.: mensal → anual, mensal →
    * semanal), "deste mês em diante": a ocorrência da competência `fromMonth` fica
    * (é a âncora), as PREVISÕES seguintes (PENDING) são apagadas e a regra passa a
