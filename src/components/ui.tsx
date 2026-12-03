@@ -17,8 +17,10 @@ import { Footer } from './Footer';
 /** Telas "raiz" (rodapé + início): não mostram o botão Voltar. */
 const MAIN_SCREENS = ['/', '/lancamento', '/fluxo', '/cadastro', '/ajustes'];
 
-export function Screen({ title, subtitle, children, action, accent, accentTextClass, footerArea, headerArea, body, overlay }: {
+export function Screen({ title, titleNode, subtitle, children, action, accent, accentTextClass, footerArea, headerArea, body, overlay }: {
   title: string;
+  /** Substitui o texto do título (ex.: campo de busca inline no Fluxo). */
+  titleNode?: React.ReactNode;
   subtitle?: string;
   children?: React.ReactNode;
   action?: React.ReactNode;
@@ -68,7 +70,7 @@ export function Screen({ title, subtitle, children, action, accent, accentTextCl
               </Pressable>
             ) : null}
             <View className="flex-1">
-              <Text className={`text-2xl font-bold ${theme.text}`}>{title}</Text>
+              {titleNode ?? <Text className={`text-2xl font-bold ${theme.text}`}>{title}</Text>}
               {subtitle ? (
                 <Text className={`text-sm mt-0.5 font-semibold ${accentTextClass ?? theme.textMuted}`}>{subtitle}</Text>
               ) : null}

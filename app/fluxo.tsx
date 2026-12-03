@@ -113,12 +113,13 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, TextInput, Keyboard } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { FlashList } from '@shopify/flash-list';
-import { Screen, Card, Button, EmptyState, Badge, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { LancamentoRow } from '../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
+import { FlowSwipeRow, type SwipeAction } from '../src/components/FlowSwipeRow'; // v68: swipe das linhas
 import { showToast } from '../lib/toast';
 import { startLoad } from '../src/lib/perf';
 import { MonthScroller } from '../src/components/MonthScroller';
@@ -127,7 +128,6 @@ import { formatBRL } from '../src/lib/money';
 import { orcadoPrevistoGastoLinha, orcadoGastoLinha } from '../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../src/lib/monthEndBalance';
 import { diffExtrato } from '../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
-import { sourceLabel } from '../src/lib/text';
 import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf } from '../src/lib/dates';
 import {
   buildGroupMonths,
@@ -166,6 +166,50 @@ type Entry =
   | { kind: 'group'; date: string; grp: GroupMonth }
   | { kind: 'invoice'; date: string; inv: InvoiceAgg }
   | { kind: 'installment'; date: string; inst: InstAgg };
+
+/** Linhas da lista virtualizada: cabeçalho de dia, divisor "Hoje" ou lançamento. */
+type FlowRow =
+  | { kind: 'day'; key: string; day: string; prev?: number; efet?: number }
+  | { kind: 'today'; key: string; day: string }
+  | { kind: 'entry'; key: string; entry: Entry };
+
+/** Busca do Fluxo (v68) — texto sem acento/caixa e valor por dígitos. */
+function foldSearch(s: string): string {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+/** Todos os termos precisam casar em algum texto OU em algum valor.
+ *  Assim "91,11", "91" e "mercado 91" funcionam. */
+function matchesQuery(q: string, texts: Array<string | null | undefined>, amounts: number[]): boolean {
+  const tokens = foldSearch(q).trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+  const hay = texts.filter((t): t is string => !!t).map(foldSearch).join(' ');
+  const digits = amounts.map((a) => formatBRL(Math.abs(a)).replace(/\D/g, '')).join(' ');
+  return tokens.every((tok) => {
+    if (/[a-z]/.test(tok)) return hay.includes(tok);
+    return digits.includes(tok.replace(/\D/g, ''));
+  });
+}
+
+function matchTxQuery(tx: FlowTx, q: string): boolean {
+  return matchesQuery(
+    q,
+    [tx.description, tx.category_name, tx.account_name, tx.card_name, tx.transfer_account_name],
+    [tx.amount_cents]
+  );
+}
+
+function matchInstQuery(inst: InstAgg, q: string): boolean {
+  return matchesQuery(q, [inst.description, inst.accountName], [inst.amountCents]);
+}
+
+function isTxSettled(tx: FlowTx): boolean {
+  return (
+    tx.status === 'CONFIRMED' &&
+    (tx.type === 'TRANSFER' ||
+      ((tx.type === 'INCOME' || tx.type === 'EXPENSE') && tx.kind === 'SIMPLE' && !tx.card_id))
+  );
+}
 
 const WEEK = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 function weekdayOf(ymd: string): string {
@@ -269,6 +313,16 @@ export default function FluxoScreen() {
     | null;
   const [confirm, setConfirm] = React.useState<ConfirmState>(null);
 
+  // ---------- v68: busca, dica de swipe e menu da linha ----------
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [query, setQuery] = React.useState('');
+  const [swipeHintSeen, setSwipeHintSeen] = React.useState(true);
+  const [rowMenu, setRowMenu] = React.useState<{ title: string; dupId: string } | null>(null);
+  const listRef = React.useRef<FlashListRef<FlowRow> | null>(null);
+  const scrollOffsetRef = React.useRef(0);
+  const preSearchOffsetRef = React.useRef(0);
+  const todayScrolledRef = React.useRef<string | null>(null);
+
   // v86 (DESEMPENHO): a manutenção roda uma vez por mês (ver maintenanceRef).
   useDataEffect(async (svc, isCurrent, dataVersion) => {
     // v86: cronômetro por estágio — em desenvolvimento sai uma linha
@@ -334,12 +388,13 @@ export default function FluxoScreen() {
       let savingsFlag = false;
       let wishlistFlag = false;
       try {
-        const [show, lastDate, bFlag, sFlag, wFlag] = await Promise.all([
+        const [show, lastDate, bFlag, sFlag, wFlag, swipeFlag] = await Promise.all([
           svc.settings.getBool(SETTING_KEYS.fluxoSaldoPorDia, false),
           svc.balance.getLastActivityDate(month),
           svc.settings.getBool(SETTING_KEYS.budgetsAtivado, false),
           svc.settings.getBool(SETTING_KEYS.poupancaAtivado, false),
           svc.settings.getBool(SETTING_KEYS.wishlistNaHome, false),
+          svc.settings.getBool(SETTING_KEYS.fluxoSwipeDicaVista, false),
         ]);
         if (!isCurrent()) return;
         showDailyFlag = show;
@@ -349,6 +404,7 @@ export default function FluxoScreen() {
         commits.push(() => setShowDaily(show));
         commits.push(() => setBudgetsOn(bFlag));
         commits.push(() => setSavingsOn(sFlag));
+        commits.push(() => setSwipeHintSeen(swipeFlag));
         commits.push(() => setWishlistOn(wFlag));
         commits.push(() => setLastActivityDate(lastDate));
       } catch (err) {
@@ -661,25 +717,59 @@ export default function FluxoScreen() {
     return t.type === 'EXPENSE' || t.type === 'TRANSFER';
   };
 
+  // ---------- v68: índice da busca (em memória, dentro do mês visto) ----------
+  type GroupSearch = { header: boolean; txIds: Set<string>; instIds: Set<string>; any: boolean };
+  type InvoiceSearch = { header: boolean; itemIdx: Set<number>; any: boolean };
+  const searchQuery = query.trim();
+  const searchIndex = React.useMemo(() => {
+    if (!searchQuery) return null;
+    const groups: Record<string, GroupSearch> = {};
+    for (const grp of Object.values(groupMonths)) {
+      const totals = totalsByGroupV48.get(grp.header.id) ?? groupMonthTotals(grp);
+      const header = matchesQuery(
+        searchQuery,
+        [grp.header.description, grp.header.category_name, grp.header.account_name, grp.header.card_name, 'saldo do grupo'],
+        [totals.credits - totals.debits]
+      );
+      const txIds = new Set<string>();
+      const instIds = new Set<string>();
+      const kids = grp.isHeaderMonth ? (childrenMap[grp.header.id] ?? []) : [];
+      for (const t of [...kids, ...grp.occurrences]) if (matchTxQuery(t, searchQuery)) txIds.add(t.id);
+      for (const i of grp.installments) if (matchInstQuery(i, searchQuery)) instIds.add(i.installmentId);
+      groups[grp.header.id] = { header, txIds, instIds, any: header || txIds.size > 0 || instIds.size > 0 };
+    }
+    const invoices: Record<string, InvoiceSearch> = {};
+    for (const inv of invoicesDue) {
+      const header = matchesQuery(searchQuery, [`Fatura ${inv.cardName}`, inv.cardName, 'fatura'], [inv.dueCents]);
+      const itemIdx = new Set<number>();
+      inv.items.forEach((it, idx) => {
+        if (matchesQuery(searchQuery, [it.description], [it.amountCents])) itemIdx.add(idx);
+      });
+      invoices[inv.invoiceId] = { header, itemIdx, any: header || itemIdx.size > 0 };
+    }
+    return { groups, invoices };
+  }, [searchQuery, groupMonths, childrenMap, invoicesDue, totalsByGroupV48]);
+
   const days = React.useMemo(() => {
     const byDay = new Map<string, Entry[]>();
     for (const e of entries) {
       if (!passesFilter(e)) continue;
+      if (searchIndex) {
+        if (e.kind === 'tx' && !matchTxQuery(e.tx, searchQuery)) continue;
+        if (e.kind === 'installment' && !matchInstQuery(e.inst, searchQuery)) continue;
+        if (e.kind === 'group' && !searchIndex.groups[e.grp.header.id]?.any) continue;
+        if (e.kind === 'invoice' && !searchIndex.invoices[e.inv.invoiceId]?.any) continue;
+      }
       const arr = byDay.get(e.date) ?? [];
       arr.push(e);
       byDay.set(e.date, arr);
     }
     return Array.from(byDay.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entries, filter, showDaily, closingRegendo, month]);
+  }, [entries, filter, showDaily, closingRegendo, month, searchIndex, searchQuery]);
 
   // ---------- v86: linhas da lista virtualizada ----------
-  // Cada linha é OU o cabeçalho de um dia OU um lançamento. O FlashList monta
-  // só o que está na tela; trocar mês/filtro não remonta o mês inteiro.
-  type FlowRow =
-    | { kind: 'day'; key: string; day: string; prev?: number; efet?: number }
-    | { kind: 'entry'; key: string; entry: Entry };
-
+  // Cada linha é OU o cabeçalho de um dia, o divisor "Hoje" OU um lançamento.
   const entryId = (e: Entry): string =>
     e.kind === 'invoice'
       ? `inv:${e.inv.invoiceId}`
@@ -689,9 +779,20 @@ export default function FluxoScreen() {
           ? `grp:${e.grp.header.id}`
           : `tx:${e.tx.id}`;
 
+  const today = todaySP();
   const flowRows = React.useMemo<FlowRow[]>(() => {
     const rows: FlowRow[] = [];
+    // Na busca o divisor "Hoje" sai: só ficam os dias com resultado.
+    const showToday = month === monthOf(today) && !searchQuery;
+    let insertedToday = false;
+    const pushToday = () => {
+      if (!showToday || insertedToday) return;
+      insertedToday = true;
+      rows.push({ kind: 'today', key: 'today', day: today });
+    };
     for (const [day, list] of days) {
+      // Divisor entre os dias FUTUROS (acima) e os PASSADOS (abaixo).
+      if (day <= today) pushToday();
       rows.push({
         kind: 'day',
         key: `day:${day}`,
@@ -701,10 +802,72 @@ export default function FluxoScreen() {
       });
       list.forEach((entry, i) => rows.push({ kind: 'entry', key: `${day}:${i}:${entryId(entry)}`, entry }));
     }
+    pushToday();
     return rows;
-  }, [days, dailyShown]);
+  }, [days, dailyShown, month, today, searchQuery]);
+
+  /** Chave da 1ª linha que recebe a dica automática de swipe (uma única vez). */
+  const demoKey = React.useMemo(() => {
+    if (swipeHintSeen || searchOpen) return null;
+    const todayIdx = flowRows.findIndex((r) => r.kind === 'today');
+    const from = todayIdx >= 0 ? todayIdx + 1 : 0;
+    for (let i = from; i < flowRows.length; i++) if (flowRows[i].kind === 'entry') return flowRows[i].key;
+    for (let i = 0; i < flowRows.length; i++) if (flowRows[i].kind === 'entry') return flowRows[i].key;
+    return null;
+  }, [flowRows, swipeHintSeen, searchOpen]);
+
+  const markSwipeHintSeen = React.useCallback(() => {
+    setSwipeHintSeen(true);
+    services.settings.setBool(SETTING_KEYS.fluxoSwipeDicaVista, true).catch(() => undefined);
+  }, [services]);
+
+  // Abre a tela já rolada no divisor "Hoje" (só no mês corrente e 1× por mês).
+  const todayRowIndex = flowRows.findIndex((r) => r.kind === 'today');
+  React.useEffect(() => {
+    if (loading || searchOpen) return;
+    if (month !== monthOf(todaySP())) return;
+    if (todayRowIndex < 0) return;
+    if (todayScrolledRef.current === month) return;
+    const t = setTimeout(() => {
+      try {
+        listRef.current?.scrollToIndex({ index: todayRowIndex, animated: false, viewPosition: 0 });
+        todayScrolledRef.current = month;
+      } catch {
+        // lista ainda sem layout: a próxima carga tenta de novo
+        todayScrolledRef.current = null;
+      }
+    }, 120);
+    return () => clearTimeout(t);
+  }, [loading, month, todayRowIndex, searchOpen]);
+
+  const openSearch = () => {
+    preSearchOffsetRef.current = scrollOffsetRef.current;
+    setSearchOpen(true);
+  };
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setQuery('');
+    Keyboard.dismiss();
+    const target = preSearchOffsetRef.current;
+    setTimeout(() => {
+      try {
+        listRef.current?.scrollToOffset({ offset: target, animated: false });
+      } catch {
+        // sem layout: a lista volta ao topo naturalmente
+      }
+    }, 80);
+  };
 
   const renderRow = ({ item }: { item: FlowRow }) => {
+    if (item.kind === 'today') {
+      return (
+        <View className="flex-row items-center gap-2 my-2">
+          <View className="flex-1 h-px bg-slate-300" />
+          <Text className="text-xs font-bold text-slate-600">Hoje · {ymdToBr(item.day).slice(0, 5)}</Text>
+          <View className="flex-1 h-px bg-slate-300" />
+        </View>
+      );
+    }
     if (item.kind === 'day') {
       return (
         <View className="flex-row justify-between items-start mt-1 gap-2">
@@ -733,7 +896,7 @@ export default function FluxoScreen() {
         </View>
       );
     }
-    return <View className="pb-1.5">{renderEntry(item.entry)}</View>;
+    return <View className="pb-1.5">{renderEntry(item.entry, item.key === demoKey)}</View>;
   };
 
 
@@ -805,34 +968,6 @@ export default function FluxoScreen() {
     }
   };
 
-  /** v13 (2.B): chip de status do grupo — MESMO com a setinha RECOLHIDA. */
-  const renderGroupStatusChip = (grp: GroupMonth) => {
-    const children = childrenMap[grp.header.id] ?? [];
-    const info = groupStatusInfo(grp, children);
-    if (!info) return null;
-    const isIncome = info.isIncome;
-    const done = info.allDone;
-    const label = isIncome ? (done ? '✓ Recebido' : 'Não recebido') : done ? '✓ Pago' : 'Não pago';
-    const cls = isIncome
-      ? done
-        ? 'bg-emerald-600'
-        : 'bg-emerald-50 border border-emerald-300'
-      : done
-        ? 'bg-rose-600'
-        : 'bg-rose-50 border border-rose-300';
-    const txt = done ? 'text-white' : isIncome ? 'text-emerald-700' : 'text-rose-700';
-    return (
-      <Pressable
-        onPress={() => toggleGroupPayment(grp)}
-        accessibilityRole="button"
-        accessibilityLabel={`Status do grupo: ${label}. Toque para alternar para todo o agrupamento.`}
-        className={`rounded-full px-2 py-0.5 ${cls}`}
-      >
-        <Text className={`text-xs font-bold ${txt}`}>{label}</Text>
-      </Pressable>
-    );
-  };
-
   /** v9: alternar Pago/Não pago (despesa) e Recebido/Não recebido (receita). */
   const togglePayment = async (tx: FlowTx) => {
     const nowPaid = tx.status !== 'PENDING';
@@ -844,73 +979,9 @@ export default function FluxoScreen() {
     }
   };
 
-  /** Long-press de 3 s → duplicar DIRETO (v11, Req 5: sem popup de confirmação). */
-  const duplicateTx = (tx: FlowTx) => {
-    router.push({ pathname: '/lancamento', params: { dup: tx.id } });
-  };
-
   const amountColor = (tx: FlowTx) =>
     tx.type === 'INCOME' ? 'text-emerald-600' : tx.type === 'TRANSFER' ? 'text-slate-600' : 'text-rose-600';
 
-  /** v10: chip de status Pago/Não pago — despesa VERMELHA; Recebido/Não recebido — receita VERDE. */
-  const renderPaymentChip = (tx: FlowTx) => {
-    if (tx.status === 'VOIDED') return null;
-    if (tx.type !== 'INCOME' && tx.type !== 'EXPENSE') return null;
-    if (tx.kind !== 'SIMPLE') return null;
-    if (tx.card_id) return null; // compra no cartão é paga pela fatura
-    const isIncome = tx.type === 'INCOME';
-    const done = tx.status === 'CONFIRMED';
-    const label = isIncome ? (done ? '✓ Recebido' : 'Não recebido') : done ? '✓ Pago' : 'Não pago';
-    const cls = isIncome
-      ? done
-        ? 'bg-emerald-600'
-        : 'bg-emerald-50 border border-emerald-300'
-      : done
-        ? 'bg-rose-600'
-        : 'bg-rose-50 border border-rose-300';
-    const txt = done ? 'text-white' : isIncome ? 'text-emerald-700' : 'text-rose-700';
-    return (
-      <Pressable
-        onPress={() => togglePayment(tx)}
-        accessibilityRole="button"
-        accessibilityLabel={`${isIncome ? 'Recebido' : 'Pago'}: ${label}. Toque para alternar.`}
-        className={`rounded-full px-2 py-0.5 ${cls}`}
-      >
-        <Text className={`text-xs font-bold ${txt}`}>{label}</Text>
-      </Pressable>
-    );
-  };
-
-  /** v89: chip "Transferido / Não transferido" — SÓ nas transferências
-   *  previstas pelo plano de poupança (MONTHLY/CLOSING ativo), no mesmo
-   *  lugar do chip Pago/Não pago. Alterna PENDING↔CONFIRMED pelos moves. */
-  const planTxIds = React.useMemo(() => {
-    const ativos = new Set((savingsSum?.plans ?? []).map((p) => p.planId));
-    const out = new Set<string>();
-    for (const e of savingsSum?.entries ?? []) {
-      if (e.planId && ativos.has(e.planId) && e.transactionId) out.add(e.transactionId);
-    }
-    return out;
-  }, [savingsSum]);
-  const renderSavingsChip = (tx: FlowTx) => {
-    if (!planTxIds.has(tx.id) || tx.status === 'VOIDED') return null;
-    const done = tx.status === 'CONFIRMED';
-    const label = done ? '✓ Transferido' : 'Não transferido';
-    const cls = done
-      ? 'bg-sky-600'
-      : 'bg-sky-50 border border-sky-300';
-    const txt = done ? 'text-white' : 'text-sky-700';
-    return (
-      <Pressable
-        onPress={() => toggleTransfer(tx)}
-        accessibilityRole="button"
-        accessibilityLabel={`${label}. Toque para alternar.`}
-        className={`rounded-full px-2 py-0.5 ${cls}`}
-      >
-        <Text className={`text-xs font-bold ${txt}`}>{label}</Text>
-      </Pressable>
-    );
-  };
   /** v89: alterna Transferido/Não transferido da transferência do plano. */
   const toggleTransfer = async (tx: FlowTx) => {
     const nowTransferred = tx.status !== 'CONFIRMED';
@@ -948,11 +1019,80 @@ export default function FluxoScreen() {
     router.push({ pathname: '/lancamento', params: { edit: tx.id } });
   };
 
-  /** v14 (bug 4) → v67 (BUG 2): o esqueleto ÚNICO virou o COMPONENTE
-   *  LancamentoRow (src/components/LancamentoRow.tsx) — usado por TODAS as
-   *  linhas do Fluxo (lançamento, parcela, grupo, fatura e os cards de
-   *  Orçamento/Poupança). Aqui fica só o adaptador com a assinatura antiga. */
-  const renderFlowCard = (a: {
+  // ---------- v68: ações de swipe (direita = efetivar/desfazer) ----------
+  const primaryForTx = (tx: FlowTx): SwipeAction | null => {
+    if (tx.status === 'VOIDED' || tx.card_id) return null;
+    const done = tx.status === 'CONFIRMED';
+    if (tx.type === 'TRANSFER') {
+      return {
+        label: done ? 'Desfazer' : 'Transferir',
+        bgClass: done ? 'bg-slate-400' : 'bg-slate-700',
+        onPress: () => toggleTransfer(tx),
+      };
+    }
+    if (tx.kind !== 'SIMPLE') return null;
+    if (tx.type === 'INCOME') {
+      return {
+        label: done ? 'Desfazer' : 'Receber',
+        bgClass: done ? 'bg-slate-400' : 'bg-emerald-600',
+        onPress: () => togglePayment(tx),
+      };
+    }
+    if (tx.type === 'EXPENSE') {
+      return {
+        label: done ? 'Desfazer' : 'Pagar',
+        bgClass: done ? 'bg-slate-400' : 'bg-rose-600',
+        onPress: () => togglePayment(tx),
+      };
+    }
+    return null;
+  };
+
+  const leftActionsForTx = (tx: FlowTx, child: boolean): SwipeAction[] => {
+    const out: SwipeAction[] = [];
+    if (canEdit(tx)) out.push({ label: 'Alterar', bgClass: 'bg-slate-700', onPress: () => openAlterar(tx) });
+    if (!child) {
+      out.push({
+        label: 'Excluir',
+        bgClass: 'bg-rose-600',
+        onPress: () =>
+          tx.kind === 'CONSOLIDATED' && tx.source_system !== 'INSTALLMENT'
+            ? setConfirm({ kind: 'group', tx })
+            : setConfirm({ kind: 'tx', tx }),
+      });
+    }
+    return out;
+  };
+
+  const txStatus = (tx: FlowTx): { text?: string; cls?: string } => {
+    if (tx.status === 'VOIDED') return { text: 'Excluído' };
+    if (tx.type === 'TRANSFER') return { text: tx.status === 'CONFIRMED' ? 'Transferido' : 'A transferir' };
+    if (tx.kind !== 'SIMPLE' || tx.card_id) return {};
+    if (tx.status === 'CONFIRMED') return { text: tx.type === 'INCOME' ? 'Recebido' : 'Pago' };
+    if (tx.type === 'EXPENSE' && tx.occurred_on < today) {
+      return { text: `Venceu ${ymdToBr(tx.occurred_on).slice(0, 5)}`, cls: 'text-rose-600 font-semibold' };
+    }
+    return {};
+  };
+
+  const txSubtitle = (tx: FlowTx): string => {
+    const cat = tx.category_name ?? '';
+    const acc =
+      tx.type === 'TRANSFER'
+        ? [tx.account_name, tx.transfer_account_name].filter(Boolean).join(' → ')
+        : (tx.account_name ?? tx.card_name ?? '');
+    return [cat, acc].filter(Boolean).join(' · ');
+  };
+
+  const txAccent = (tx: FlowTx, settled: boolean): string => {
+    if (settled) return 'bg-slate-300';
+    if (tx.type === 'INCOME') return 'bg-emerald-500';
+    if (tx.type === 'TRANSFER') return 'bg-slate-600';
+    return 'bg-rose-500';
+  };
+
+  /** Linha padrão + gesto: todo card de lançamento passa por aqui. */
+  const renderFlowRow = (a: {
     key: string;
     dashed?: boolean;
     longPress?: (() => void) | null;
@@ -961,49 +1101,56 @@ export default function FluxoScreen() {
     title: string;
     voided?: boolean;
     subtitle: string;
-    /** v19: símbolo do item interno (bolinha ✓ / pill X/N) ANTES da linha de detalhes. */
+    statusText?: string | null;
+    statusClassName?: string;
     subLeading?: React.ReactNode | null;
-    chips: React.ReactNode;
+    onBodyPress?: (() => void) | null;
     amount: string;
-    amountClass: string;
-    onAlterar?: (() => void) | null;
-    onExcluir?: (() => void) | null;
-    /** Liquidado (pago/recebido): card em cinza. */
+    amountClass?: string;
+    accentClass?: string;
     settled?: boolean;
-    /** v42: Alterar/Excluir visíveis no cabeçalho do grupo. */
-    headerActions?: boolean;
+    primary?: SwipeAction | null;
+    actions?: SwipeAction[];
+    demo?: boolean;
+    footer?: React.ReactNode | null;
+    footerOpen?: boolean;
   }) => (
-    <LancamentoRow
+    <FlowSwipeRow
       key={a.key}
-      headerActions={a.headerActions}
-      settled={a.settled}
-      dashed={a.dashed}
-      longPress={a.longPress}
-      disabled={a.disabled}
-      arrow={a.arrow}
-      title={a.title}
-      voided={a.voided}
-      subtitle={a.subtitle}
-      subLeading={a.subLeading}
-      chips={a.chips}
-      amount={a.amount}
-      amountClass={a.amountClass}
-      onAlterar={a.onAlterar}
-      onExcluir={a.onExcluir}
-    />
+      primary={a.primary ?? null}
+      actions={a.actions ?? []}
+      demo={a.demo}
+      onDemoDone={markSwipeHintSeen}
+    >
+      <LancamentoRow
+        settled={a.settled}
+        dashed={a.dashed}
+        longPress={a.longPress}
+        disabled={a.disabled}
+        arrow={a.arrow}
+        title={a.title}
+        voided={a.voided}
+        subtitle={a.subtitle}
+        statusText={a.statusText}
+        statusClassName={a.statusClassName}
+        subLeading={a.subLeading}
+        onBodyPress={a.onBodyPress}
+        amount={a.amount}
+        amountClass={a.amountClass}
+        accentClass={a.accentClass}
+        swipeHint
+        footer={a.footer}
+        footerOpen={a.footerOpen}
+      />
+    </FlowSwipeRow>
   );
 
   /** v14: MESMO card para todo lançamento comum (à vista, fixa, transferência,
    *  OFX, NFC-e e as LINHAS do grupo — com recuo tracejado). */
-  // v25: a conta só aparece na linha quando o mês tem lançamentos em mais de uma.
-  const multiAccount = React.useMemo(() => new Set(txs.map((t) => t.account_name).filter(Boolean)).size > 1, [txs]);
-  const renderTxCard = (tx: FlowTx, opts: { child?: boolean }) => {
+  const renderTxCard = (tx: FlowTx, opts: { child?: boolean; demo?: boolean } = {}) => {
     const hasPill = tx.plan_total_installments != null && tx.plan_total_installments > 1;
-    // v19: item interno leva o marcador (bolinha ✓ de conta fixa / pill X/N de
-    // parcela) para a LINHA DE DETALHES, alinhado ao texto — e não tem linha de
-    // chips própria (o status é comandado pelo cabeçalho do grupo, v16).
-    // v50: o marcador (✓ fixa / parcela X/N) fica À ESQUERDA da data tanto no
-    // lançamento avulso quanto dentro do consolidado — um layout só.
+    // Marcadores do item interno (bolinha ✓ de conta fixa / selo X/N de parcela)
+    // à esquerda do subtítulo — nunca mais viram chips.
     const childMarker =
       tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id || hasPill ? (
         <>
@@ -1011,80 +1158,87 @@ export default function FluxoScreen() {
           {hasPill ? <InstallmentPill current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} /> : null}
         </>
       ) : null;
-    return renderFlowCard({
+    const settled = isTxSettled(tx);
+    const status = txStatus(tx);
+    return renderFlowRow({
       key: tx.id,
       dashed: opts.child,
-      longPress: opts.child || isGroup(tx) ? null : () => duplicateTx(tx),
+      longPress: opts.child ? null : () => setRowMenu({ title: tx.description, dupId: tx.id }),
       disabled: tx.status === 'VOIDED',
-      settled:
-        tx.status === 'CONFIRMED' &&
-        (tx.type === 'TRANSFER' ||
-          ((tx.type === 'INCOME' || tx.type === 'EXPENSE') && tx.kind === 'SIMPLE' && !tx.card_id)),
+      settled,
       title: tx.description,
       voided: tx.status === 'VOIDED',
-      subtitle:
-        `${ymdToBr(tx.occurred_on).slice(0, 5)}` +
-        `${tx.category_name ? ` · ${tx.category_name}` : ''}` +
-        `${tx.card_name ? ` · ${tx.card_name}` : ''}` +
-        `${tx.account_name && tx.type === 'TRANSFER' ? ` · ${tx.account_name} → ${tx.transfer_account_name}` : tx.account_name && multiAccount ? ` · ${tx.account_name}` : ''}`,
+      subtitle: txSubtitle(tx),
+      statusText: status.text,
+      statusClassName: status.cls,
       subLeading: childMarker,
-      chips: (
-        <>
-          {!opts.child && (tx.source_system === 'OFX_BANK' || tx.source_system === 'OFX_CARD' || tx.source_system === 'NFCE') ? (
-            <Text className="text-xs text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">{sourceLabel(tx.source_system)}</Text>
-          ) : null}
-          {/* v16 (melhoria 1): itens AGLUTINADOS no grupo NÃO têm botão de status
-              individual — o controle é exclusivo do CABEÇALHO do grupo. Só o
-              marcador de excluído permanece nos filhos. */}
-          {!opts.child && tx.status === 'VOIDED' ? <Badge status="VOIDED" /> : !opts.child ? renderPaymentChip(tx) : null}
-          {!opts.child ? renderSavingsChip(tx) : null}
-        </>
-      ),
-      // Semântica de cores: verde = receita, vermelho = despesa, cinza = transferência
       amount: `${tx.type === 'INCOME' ? '+' : tx.type === 'TRANSFER' ? '⇄ ' : '−'}${formatBRL(tx.amount_cents)}`,
       amountClass: `${amountColor(tx)} ${tx.status === 'VOIDED' ? 'line-through opacity-50' : ''}`,
-      onAlterar: opts.child || !canEdit(tx) ? null : () => openAlterar(tx),
-      // v21 (bug 4): exclusão pede confirmação (modal)
-      onExcluir: opts.child
-        ? null
-        : () =>
-            tx.kind === 'CONSOLIDATED' && tx.source_system !== 'INSTALLMENT'
-              ? setConfirm({ kind: 'group', tx })
-              : setConfirm({ kind: 'tx', tx }),
+      accentClass: txAccent(tx, settled),
+      primary: primaryForTx(tx),
+      actions: leftActionsForTx(tx, !!opts.child),
+      demo: opts.demo,
     });
   };
 
-  /** v14: card do CONSOLIDADO no mês — MESMO ESQUELETO dos demais cards (bug 4):
-   *  setinha + título + data/detalhes + chips à esquerda; SALDO do mês à direita
-   *  com Alterar/Excluir nos MESMOS pontos dos outros cards (a ação vale para
-   *  TODO o grupo). Aparece EM TODO mês com conteúdo (linhas à vista no mês do
-   *  cabeçalho + ocorrências das fixas + parcelas) e segue O PADRÃO ÚNICO
-   *  independentemente do subtipo Fixo ou Parcelado (melhoria 1):
-   *   · v13 (2.B mantido): chip de status MESMO RECOLHIDO, alterna o agrupamento
-   *     inteiro de uma vez;
-   *   · v13 (bug 1.B mantido): a expansão lista EXATAMENTE os itens reais do mês,
-   *     todos no formato unificado de filho (recuo tracejado).
-   *   · v17 (melhoria 2): os chips seguem o MESMO padrão dos lançamentos
-   *     normais equivalentes, na MESMA LINHA — [✓ (fixa)] [Pill 3/12 (parcela)]
-   *     [FIXO / PARCELADO] [Status Pago/Não pago ou Recebido/Não recebido]. */
-  const renderGroupCard = (grp: GroupMonth) => {
+  /** v14 → v68: consolidado — cor pelo SALDO do grupo (positivo verde,
+   *  negativo vermelho, quitado cinza), valor sem o prefixo "Saldo:" e seta à
+   *  esquerda. Itens internos mantêm a própria cor e deslizam individualmente. */
+  const renderGroupCard = (grp: GroupMonth, opts: { demo?: boolean } = {}) => {
     const tx = grp.header;
-    const isOpen = !!expanded[tx.id];
     const children = childrenMap[tx.id] ?? [];
-    // SALDO do mês = (créditos − débitos) incluindo fixas e parcelas do mês
-    // (v14: parcelas de RECEITA PARCELADA entram como crédito)
-    const { debits, credits } = totalsByGroupV48.get((grp as any)?.header?.id) ?? groupMonthTotals(grp); // v48 cache
+    const { debits, credits } = totalsByGroupV48.get(grp.header.id) ?? groupMonthTotals(grp);
     const groupSaldo = credits - debits;
-    const saldoCor = groupSaldo > 0 ? 'text-emerald-600' : groupSaldo < 0 ? 'text-rose-600' : 'text-slate-500';
-    // Itens EXATOS do mês — o que a expansão mostra é isto (bug 1.B)
+    const info = groupStatusInfo(grp, children);
+    const settled = tx.status !== 'VOIDED' && !!info?.allDone;
+    const amountClass = settled
+      ? 'text-slate-400'
+      : groupSaldo > 0
+        ? 'text-emerald-600'
+        : groupSaldo < 0
+          ? 'text-rose-600'
+          : 'text-slate-500';
+    const accentClass = settled
+      ? 'bg-slate-300'
+      : groupSaldo > 0
+        ? 'bg-emerald-500'
+        : groupSaldo < 0
+          ? 'bg-rose-500'
+          : 'bg-slate-400';
+    // Itens EXATOS do mês — e, na busca, só os que combinam (ou todos quando o
+    // próprio cabeçalho combinou). O grupo aparece sempre expandido na busca.
     const itemCount = (grp.isHeaderMonth ? tx.child_count : 0) + grp.occurrences.length + grp.installments.length;
-    // v17 (melhoria 2) substituída pela v18 (melhoria 1): o CABEÇALHO fica
-    // LIMPO — sem texto nem iconografia de Fixo/Parcelado. Os marcadores
-    // padrão (bolinha ✓, pill X/N, status) ficam EXCLUSIVAMENTE nos itens
-    // internos do agrupamento (expandir o grupo mostra cada um com seu chip).
+    const search = searchIndex?.groups[tx.id];
+    const isOpen = !!search || !!expanded[tx.id];
+    let items = sortGroupItems(grp.isHeaderMonth ? children : [], grp.occurrences, grp.installments);
+    if (search && !search.header) {
+      items = items.filter((it) =>
+        it.kind === 'tx'
+          ? search.txIds.has((it.node as FlowTx).id)
+          : search.instIds.has((it.node as InstAgg).installmentId)
+      );
+    }
+    const primary: SwipeAction | null =
+      !info || tx.status === 'VOIDED'
+        ? null
+        : info.allDone
+          ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => toggleGroupPayment(grp) }
+          : groupSaldo > 0
+            ? { label: 'Receber saldo', bgClass: 'bg-emerald-600', onPress: () => toggleGroupPayment(grp) }
+            : groupSaldo < 0
+              ? { label: 'Pagar saldo', bgClass: 'bg-rose-600', onPress: () => toggleGroupPayment(grp) }
+              : { label: 'Efetivar', bgClass: 'bg-slate-600', onPress: () => toggleGroupPayment(grp) };
+    const actions: SwipeAction[] = [
+      {
+        label: 'Alterar',
+        bgClass: 'bg-slate-700',
+        onPress: () => router.push({ pathname: '/lancamento', params: { edit: tx.id, month } }),
+      },
+      { label: 'Excluir', bgClass: 'bg-rose-600', onPress: () => setConfirm({ kind: 'group', tx }) },
+    ];
     return (
       <View key={tx.id} className="gap-1.5">
-        {renderFlowCard({
+        {renderFlowRow({
           key: tx.id,
           arrow: {
             open: isOpen,
@@ -1093,40 +1247,20 @@ export default function FluxoScreen() {
           },
           disabled: tx.status === 'VOIDED',
           voided: tx.status === 'VOIDED',
-          settled: tx.status !== 'VOIDED' && !!groupStatusInfo(grp, childrenMap[tx.id] ?? [])?.allDone,
+          settled,
           title: tx.description,
-          // v88 (BUG): a data exibida é a DO MÊS VISTO (não a do lançamento) —
-          // antes, ao passar os meses, a data ficava presa na data original.
-          // v46: cabeçalho do consolidado numa linha só: [status] [Alterar] [Excluir]
-          // — sem subtítulo (a data já está no cabeçalho do dia; os itens abrem na setinha).
-          subtitle: '',
-          chips: (
-            <>
-              {/* Status do grupo visível MESMO com a setinha RECOLHIDA —
-                  tocar alterna Pago/Não pago para TODO o agrupamento do card */}
-              {tx.status === 'VOIDED' ? <Badge status="VOIDED" /> : renderGroupStatusChip(grp)}
-              {tx.source_system !== 'MANUAL' ? (
-                <Text className="text-xs text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">{sourceLabel(tx.source_system)}</Text>
-              ) : null}
-            </>
-          ),
-          amount: `Saldo: ${formatBRL(groupSaldo)}`,
-          amountClass: saldoCor,
-          onAlterar: () => router.push({ pathname: '/lancamento', params: { edit: tx.id, month } }),
-          onExcluir: () => setConfirm({ kind: 'group', tx }),
-          headerActions: true,
+          subtitle: `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
+          amount: formatBRL(groupSaldo),
+          amountClass,
+          accentClass,
+          primary,
+          actions,
+          demo: opts.demo,
+          longPress: () => setRowMenu({ title: tx.description, dupId: tx.id }),
         })}
         {isOpen ? (
           <View className="gap-1.5">
-            {/* v14 — ordenação única do conteúdo expandido: 1º RECEITAS,
-                depois DESPESAS; cada bloco do MAIOR valor para o MENOR;
-                empate por descrição A→Z. `children` só entra no mês do
-                cabeçalho. */}
-            {sortGroupItems(
-              grp.isHeaderMonth ? children : [],
-              grp.occurrences,
-              grp.installments
-            ).map((item) => item.kind === 'tx'
+            {items.map((item) => item.kind === 'tx'
               ? renderTxCard(item.node as FlowTx, { child: true })
               : renderInstallmentRow(item.node as InstAgg, { child: true }))}
           </View>
@@ -1135,147 +1269,153 @@ export default function FluxoScreen() {
     );
   };
 
-  /** v9: fatura do cartão AGLUTINADA na data de vencimento, com expansor.
-   *  v67 (BUG 2): usa o MESMO esqueleto LancamentoRow das demais linhas
-   *  (setinha rose, corpo pressável, rodapé com os itens). */
-  const renderInvoiceCard = (inv: InvoiceAgg) => {
-    const isOpen = !!expandedInv[inv.invoiceId];
+  /** v68: desfazer o pagamento da fatura — estorna todos os pagamentos
+   *  registrados (a fatura volta a dever e as parcelas quitadas reabrem). */
+  const doUndoInvoice = async (inv: InvoiceAgg) => {
+    try {
+      const detail = await services.invoices.getInvoiceDetail(inv.invoiceId);
+      const payments = detail?.payments ?? [];
+      if (payments.length === 0) return;
+      await services.db.transactionAsync(async () => {
+        for (const p of payments) await services.invoices.deletePayment(p.id);
+      });
+      bump();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  /** v9 → v68: fatura do cartão — mesma linha, ícone de cartão, cor vermelha
+   *  (cinza quando quitada) e swipe para pagar/desfazer. */
+  const renderInvoiceCard = (inv: InvoiceAgg, opts: { demo?: boolean } = {}) => {
+    const search = searchIndex?.invoices[inv.invoiceId];
+    const isOpen = !!search || !!expandedInv[inv.invoiceId];
     const paid = inv.liveStatus === 'PAID';
-    return (
-      <LancamentoRow
-        key={`inv-${inv.invoiceId}`}
-        arrow={{
-          open: isOpen,
-          onPress: () => {
-            setExpandedInv((cur) => ({ ...cur, [inv.invoiceId]: !isOpen }));
-            // v87: avisa o FlashList (a lista é virtualizada)
-            setExpansaoTick((t) => t + 1);
-          },
-          label: isOpen ? `Recolher fatura ${inv.cardName}` : `Ver lançamentos da fatura ${inv.cardName}`,
-          tone: 'rose',
-        }}
-        onBodyPress={() => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`)}
-        title={`${ICONS.cartoes} Fatura ${inv.cardName}`}
-        settled={paid}
-        subtitle={`Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} lançamento(s)${paid ? ' · quitada' : ''}`}
-        chips={
+    const items = search && !search.header ? inv.items.filter((_, idx) => search.itemIdx.has(idx)) : inv.items;
+    const primary: SwipeAction = paid
+      ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => doUndoInvoice(inv) }
+      : {
+          label: 'Pagar fatura',
+          bgClass: 'bg-rose-600',
+          onPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}/pagamento`),
+        };
+    const actions: SwipeAction[] = [
+      {
+        label: 'Alterar',
+        bgClass: 'bg-slate-700',
+        onPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
+      },
+    ];
+    return renderFlowRow({
+      key: `inv-${inv.invoiceId}`,
+      arrow: {
+        open: isOpen,
+        onPress: () => {
+          setExpandedInv((cur) => ({ ...cur, [inv.invoiceId]: !isOpen }));
+          // v87: avisa o FlashList (a lista é virtualizada)
+          setExpansaoTick((t) => t + 1);
+        },
+        label: isOpen ? `Recolher fatura ${inv.cardName}` : `Ver lançamentos da fatura ${inv.cardName}`,
+      },
+      onBodyPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
+      title: `${ICONS.cartoes} Fatura ${inv.cardName}`,
+      settled: paid,
+      subtitle: `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`,
+      statusText: paid ? 'Paga' : undefined,
+      amount: `−${formatBRL(inv.dueCents)}`,
+      amountClass: paid ? undefined : 'text-rose-600',
+      accentClass: paid ? 'bg-slate-300' : 'bg-rose-500',
+      primary,
+      actions,
+      demo: opts.demo,
+      footerOpen: isOpen,
+      footer:
+        items.length === 0 ? (
+          <Text className="text-xs text-slate-400">Sem lançamentos nesta fatura.</Text>
+        ) : (
           <>
-            <Badge status={inv.liveStatus} />
-          </>
-        }
-        amount={`−${formatBRL(inv.dueCents)}`}
-        amountClass={paid ? undefined : 'text-rose-600'}
-        borderClass={paid ? undefined : 'border-rose-300'}
-        footerOpen={isOpen}
-        footer={
-          inv.items.length === 0 ? (
-            <Text className="text-xs text-slate-400">Sem lançamentos nesta fatura.</Text>
-          ) : (
-            <>
-              {inv.items.map((it, idx) => (
-                <View key={`${inv.invoiceId}-it-${idx}`} className="flex-row justify-between items-center gap-2">
-                  <View className="flex-1 flex-row items-center gap-1.5">
-                    {/* v16 (bug 3): CONTA FIXA no cartão com a MESMA iconografia
-                        padrão do app (bolinha ✓ preta) — igual à tela da fatura */}
-                    {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} /> : null}
-                    {it.sequenceNumber != null && it.totalInstallments != null ? (
-                      <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} />
-                    ) : null}
-                    {/* v10: descrição do item SEM truncamento (detalhe da fatura) */}
-                    <Text className="text-xs text-slate-700 flex-1 flex-shrink">
-                      {it.description}
-                      {it.date ? ` · ${ymdToBr(it.date)}` : ''}
-                    </Text>
-                  </View>
-                  <Text className="text-xs font-bold text-rose-600">−{formatBRL(it.amountCents)}</Text>
+            {items.map((it, idx) => (
+              <View key={`${inv.invoiceId}-it-${idx}`} className="flex-row justify-between items-center gap-2">
+                <View className="flex-1 flex-row items-center gap-1.5">
+                  {/* v16 (bug 3): CONTA FIXA no cartão com a MESMA iconografia
+                      padrão do app (bolinha ✓ preta) — igual à tela da fatura */}
+                  {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} /> : null}
+                  {it.sequenceNumber != null && it.totalInstallments != null ? (
+                    <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} />
+                  ) : null}
+                  {/* v10: descrição do item SEM truncamento (detalhe da fatura) */}
+                  <Text className="text-xs text-slate-700 flex-1 flex-shrink">
+                    {it.description}
+                    {it.date ? ` · ${ymdToBr(it.date)}` : ''}
+                  </Text>
                 </View>
-              ))}
-              <Pressable
-                onPress={() => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`)}
-                className="mt-1 self-start bg-slate-100 rounded-lg px-2.5 py-1.5"
-              >
-                <Text className="text-xs font-semibold text-slate-600">Abrir fatura completa</Text>
-              </Pressable>
-            </>
-          )
-        }
-      />
-    );
+                <Text className="text-xs font-bold text-rose-600">−{formatBRL(it.amountCents)}</Text>
+              </View>
+            ))}
+            <Pressable
+              onPress={() => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`)}
+              className="mt-1 self-start bg-slate-100 rounded-lg px-2.5 py-1.5"
+            >
+              <Text className="text-xs font-semibold text-slate-600">Abrir fatura completa</Text>
+            </Pressable>
+          </>
+        ),
+    });
   };
 
-  /** v14 (bug 4): parcela de PARCELADO em CONTA — MESMO card dos demais (mesmo
-   *  esqueleto, mesmas informações nos mesmos lugares): pill X/N + chip de
-   *  status + valor à direita com Alterar/Excluir.
-   *  v14 (bug 2): RECEITA PARCELADA — chip "Recebido/Não recebido" e sinal
-   *  +/verde (antes toda parcela era tratada como despesa). */
-  const renderInstStatusChip = (inst: InstAgg) => {
-    const paid = inst.status === 'PAID';
-    const isIncome = inst.type === 'INCOME';
-    const label = isIncome ? (paid ? '✓ Recebido' : 'Não recebido') : paid ? '✓ Pago' : 'Não pago';
-    const cls = isIncome
-      ? paid
-        ? 'bg-emerald-600'
-        : 'bg-emerald-50 border border-emerald-300'
-      : paid
-        ? 'bg-rose-600'
-        : 'bg-rose-50 border border-rose-300';
-    const txt = paid ? 'text-white' : isIncome ? 'text-emerald-700' : 'text-rose-700';
-    return (
-      <Pressable
-        onPress={() => toggleInstallment(inst)}
-        accessibilityRole="button"
-        accessibilityLabel={paid ? 'Parcela paga. Toque para marcar como não paga.' : 'Parcela em aberto. Toque para marcar como paga.'}
-        className={`rounded-full px-2 py-0.5 ${cls}`}
-      >
-        <Text className={`text-xs font-bold ${txt}`}>{label}</Text>
-      </Pressable>
-    );
-  };
-
-  const renderInstallmentRow = (inst: InstAgg, opts: { child?: boolean } = {}) => {
+  /** v14 (bug 4) → v68: parcela de PARCELADO em CONTA — mesma linha padrão,
+   *  com selo X/N e cor da receita/despesa. */
+  const renderInstallmentRow = (inst: InstAgg, opts: { child?: boolean; demo?: boolean } = {}) => {
     const paid = inst.status === 'PAID';
     const isIncome = inst.type === 'INCOME';
     const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} />;
-    return renderFlowCard({
+    const late = !paid && !isIncome && inst.dueDate < today;
+    const statusText = paid ? (isIncome ? 'Recebido' : 'Pago') : late ? `Venceu ${ymdToBr(inst.dueDate).slice(0, 5)}` : undefined;
+    const primary: SwipeAction = paid
+      ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => toggleInstallment(inst) }
+      : {
+          label: isIncome ? 'Receber' : 'Pagar',
+          bgClass: isIncome ? 'bg-emerald-600' : 'bg-rose-600',
+          onPress: () => toggleInstallment(inst),
+        };
+    const actions: SwipeAction[] = [
+      {
+        label: 'Alterar',
+        bgClass: 'bg-slate-700',
+        onPress: () => router.push({ pathname: '/plano/[id]', params: { id: inst.planId, seq: String(inst.sequenceNumber) } }),
+      },
+    ];
+    // v18 (bug 4): parcela PAGA não oferece Excluir (pagas nunca são excluídas).
+    if (!opts.child && !paid) {
+      actions.push({
+        label: 'Excluir',
+        bgClass: 'bg-rose-600',
+        onPress: () => setConfirm({ kind: 'parcela', planId: inst.planId, sequence: inst.sequenceNumber, description: inst.description }),
+      });
+    }
+    return renderFlowRow({
       key: `inst-${inst.installmentId}`,
       dashed: opts.child,
       settled: paid,
       title: inst.description,
-      subtitle:
-        `${ymdToBr(inst.dueDate).slice(0, 5)} · parcela em conta` +
-        `${inst.accountName ? ` · ${inst.accountName}` : ''}` +
-        `${paid ? ' · paga' : ' · previsão'}`,
-      // v19: pill X/N ANTES da linha de detalhes nos itens internos do grupo
-      subLeading: opts.child ? pill : null,
-      chips: (
-        <>
-          {!opts.child ? pill : null}
-          {!opts.child ? (
-            <Text className="text-xs text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">{sourceLabel('INSTALLMENT')}</Text>
-          ) : null}
-          {/* v16 (melhoria 1): parcela DENTRO do grupo não tem botão próprio —
-              o status é comandado pelo cabeçalho do consolidado */}
-          {!opts.child ? renderInstStatusChip(inst) : null}
-        </>
-      ),
+      subtitle: inst.accountName ?? '',
+      statusText,
+      statusClassName: late ? 'text-rose-600 font-semibold' : undefined,
+      subLeading: pill,
       amount: `${isIncome ? '+' : '−'}${formatBRL(inst.amountCents)}`,
       amountClass: paid ? 'text-slate-400' : isIncome ? 'text-emerald-600' : 'text-rose-600',
-      // v21 (bug 1): "Alterar" abre a TELA do plano (todos os campos)
-      onAlterar: opts.child ? null : () => router.push({ pathname: '/plano/[id]', params: { id: inst.planId, seq: String(inst.sequenceNumber) } }),
-      // v18 (bug 4): parcela PAGA não oferece Excluir (pagas nunca são excluídas —
-      // era a fonte do erro "Não há parcelas em aberto" ao excluir pagamento)
-      // v21 (bug 4): exclusão pede confirmação (modal com escopo)
-      onExcluir: opts.child || paid
-        ? null
-        : () => setConfirm({ kind: 'parcela', planId: inst.planId, sequence: inst.sequenceNumber, description: inst.description }),
+      accentClass: paid ? 'bg-slate-300' : isIncome ? 'bg-emerald-500' : 'bg-rose-500',
+      primary,
+      actions,
+      demo: opts.demo,
     });
   };
 
-  const renderEntry = (e: Entry) => {
-    if (e.kind === 'invoice') return renderInvoiceCard(e.inv);
-    if (e.kind === 'installment') return renderInstallmentRow(e.inst);
-    if (e.kind === 'group') return renderGroupCard(e.grp);
-    return renderTxCard(e.tx, { child: false });
+  const renderEntry = (e: Entry, demo = false) => {
+    if (e.kind === 'invoice') return renderInvoiceCard(e.inv, { demo });
+    if (e.kind === 'installment') return renderInstallmentRow(e.inst, { demo });
+    if (e.kind === 'group') return renderGroupCard(e.grp, { demo });
+    return renderTxCard(e.tx, { child: false, demo });
   };
 
   // ---------- v90 — cards de ORÇAMENTO/POUPANÇA: ESCONDIDOS em meses anteriores
@@ -1574,28 +1714,68 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
     </View>
   );
 
+  const searchField = (
+    <View className="flex-row items-center bg-slate-100 rounded-xl px-3 min-h-[44px]">
+      <Text className="text-base mr-2">{ICONS.busca}</Text>
+      <TextInput
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Buscar no mês"
+        placeholderTextColor="#94a3b8"
+        className="flex-1 text-base text-slate-900 py-2"
+        autoFocus
+        returnKeyType="search"
+        accessibilityLabel="Buscar lançamentos no mês"
+      />
+      <Pressable
+        onPress={closeSearch}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Fechar busca"
+        className="w-8 h-8 items-center justify-center"
+      >
+        <Text className="text-lg font-bold text-slate-500">{ICONS.fechar}</Text>
+      </Pressable>
+    </View>
+  );
+
   return (
     <Screen
       title="Fluxo"
+      titleNode={searchOpen ? searchField : undefined}
       action={
-        <Pressable
-          onPress={() => setFilterOpen(true)}
-          accessibilityRole="button"
-          accessibilityLabel={`Opções e filtros${filter === 'ALL' ? '' : ' (filtro ativo)'}`}
-          hitSlop={8}
-          className="bg-slate-100 rounded-xl min-w-[44px] min-h-[44px] items-center justify-center"
-        >
-          <Text className="text-2xl font-bold text-slate-600 leading-7">⋮</Text>
-          {filter !== 'ALL' ? (
-            <View className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-emerald-600 border border-white" />
+        <View className="flex-row items-center gap-2">
+          {!searchOpen ? (
+            <Pressable
+              onPress={openSearch}
+              accessibilityRole="button"
+              accessibilityLabel="Buscar lançamentos"
+              hitSlop={8}
+              className="bg-slate-100 rounded-xl min-w-[44px] min-h-[44px] items-center justify-center"
+            >
+              <Text className="text-lg">{ICONS.busca}</Text>
+            </Pressable>
           ) : null}
-        </Pressable>
+          <Pressable
+            onPress={() => setFilterOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={`Opções e filtros${filter === 'ALL' ? '' : ' (filtro ativo)'}`}
+            hitSlop={8}
+            className="bg-slate-100 rounded-xl min-w-[44px] min-h-[44px] items-center justify-center"
+          >
+            <Text className="text-2xl font-bold text-slate-600 leading-7">⋮</Text>
+            {filter !== 'ALL' ? (
+              <View className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-emerald-600 border border-white" />
+            ) : null}
+          </Pressable>
+        </View>
       }
       headerArea={headerArea}
       // v86 (DESEMPENHO): LISTA VIRTUALIZADA — antes o mês inteiro (dias +
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
       body={
         <FlashList
+          ref={listRef}
           data={flowRows}
           // v87: o FlashList só redesenha as linhas quando o `data` muda — a
           // expansão (Consolidado/Fatura) é estado visual. O extraData avisa
@@ -1603,27 +1783,60 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           extraData={expansaoTick}
           keyExtractor={(row) => row.key}
           renderItem={renderRow}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 32 }}
+          onScroll={(e) => {
+            scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 32 }}
           ListHeaderComponent={
             <View className="gap-3 pb-3">
-              {resumoMes}
+              {searchQuery ? null : resumoMes}
               {loading ? (
                 <Card>
                   <Text className="text-slate-500">Carregando...</Text>
                 </Card>
               ) : null}
               {!loading && days.length === 0 ? (
-                <EmptyState
-                  icon="🗓️"
-                  title="Sem lançamentos no mês"
-                  hint="Registre um lançamento manual ou importe um OFX."
-                />
+                searchQuery ? (
+                  <EmptyState
+                    icon={ICONS.busca}
+                    title="Nenhum lançamento encontrado"
+                    hint="Tente outro termo: título, categoria, conta ou valor."
+                  />
+                ) : (
+                  <EmptyState
+                    icon="🗓️"
+                    title="Sem lançamentos no mês"
+                    hint="Registre um lançamento manual ou importe um OFX."
+                  />
+                )
               ) : null}
             </View>
           }
         />
       }
     >
+      <ConfirmDialog
+        visible={!!rowMenu}
+        title="Ações do lançamento"
+        message={rowMenu ? `"${rowMenu.title}"` : undefined}
+        hint="Toque fora da caixa para fechar."
+        buttons={[
+          {
+            label: 'Duplicar',
+            color: 'gray',
+            onPress: () => {
+              const dup = rowMenu?.dupId;
+              setRowMenu(null);
+              if (dup) router.push({ pathname: '/lancamento', params: { dup } });
+            },
+          },
+          { label: 'Cancelar', color: 'green', onPress: () => setRowMenu(null) },
+        ]}
+        onClose={() => setRowMenu(null)}
+      />
       <ConfirmDialog
         visible={filterOpen}
         title="Filtrar lançamentos"

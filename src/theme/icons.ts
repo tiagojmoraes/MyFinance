@@ -53,6 +53,8 @@ export const ICONS = {
   check: '✓',
   voltar: '‹',
   avancar: '›',
+  busca: '🔍',
+  fechar: '✕',
   // v8 — padrão único em todas as telas
   calendario: '📅',
   arquivar: '🗄️',
