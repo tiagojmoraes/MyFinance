@@ -16,7 +16,8 @@
  * v21 (bug 4): salvar exige CONFIRMAÇÃO (modal) antes de efetivar.
  */
 
-import { RepeatButtons, repeatToStep, repeatFromStep, type Repeat } from '../lancamento';
+import { RepeatButtons } from '../lancamento';
+import { repeatToStep, repeatFromStep, type Repeat } from '../../src/lib/repeat';
 import React from 'react';
 import { View, Text } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
