@@ -11,6 +11,7 @@ import React from 'react';
 import { View, Text } from 'react-native';
 import { router } from 'expo-router';
 import { Screen, Card, TextField, Select, Button } from '../src/components/ui';
+import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
@@ -25,6 +26,7 @@ export default function CartaoNovoScreen() {
   const [closingDay, setClosingDay] = React.useState('15');
   const [dueDay, setDueDay] = React.useState('10');
   const [linkedId, setLinkedId] = React.useState<string | null>(null);
+  const [limitCents, setLimitCents] = React.useState(0);
   const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
   const [saving, setSaving] = React.useState(false);
 
@@ -43,8 +45,8 @@ export default function CartaoNovoScreen() {
       if (!Number.isInteger(closing) || closing < 1 || closing > 31) throw new Error('Dia do fechamento entre 1 e 31');
       if (!Number.isInteger(due) || due < 1 || due > 31) throw new Error('Dia do vencimento entre 1 e 31');
       await services.db.runAsync(
-        'INSERT INTO cards (id, name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents, archived_at) VALUES (?,?,?,?,?,?,NULL,NULL)',
-        [genId(), name.trim(), last4.trim() || null, closing, due, linkedId]
+        'INSERT INTO cards (id, name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents, archived_at) VALUES (?,?,?,?,?,?,?,NULL)',
+        [genId(), name.trim(), last4.trim() || null, closing, due, linkedId, limitCents > 0 ? limitCents : null]
       );
       bump();
       router.back();
@@ -70,6 +72,7 @@ export default function CartaoNovoScreen() {
           Fechamento = dia em que as compras saem da fatura; vencimento = dia de pagar. Os dois vão de 1 a 31.
         </Text>
         <Select label="Conta de pagamento (opcional)" items={accounts} selectedId={linkedId} onSelect={setLinkedId} allowEmpty />
+        <MoneyInput label={`${ICONS.limite} Limite do cartão (opcional)`} cents={limitCents} onChangeCents={setLimitCents} />
         <View className="flex-row gap-2 mt-1">
           <View className="flex-1">
             <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
@@ -80,7 +83,7 @@ export default function CartaoNovoScreen() {
         </View>
       </Card>
       <Text className="text-xs text-slate-400 text-center px-6">
-        {ICONS.cartoes} Depois de criar, o limite e o arquivamento ficam no detalhe do cartão (toque no cartão na lista).
+        {ICONS.cartoes} Depois de criar, o arquivamento fica no detalhe do cartão (toque no cartão na lista).
       </Text>
     </Screen>
   );
