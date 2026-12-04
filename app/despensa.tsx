@@ -364,7 +364,7 @@ export default function DespensaScreen() {
   // criar lista conforme a aba ativa. Padrão do app (app/contas.tsx:171).
   const headerAction = (
     <Pressable
-      onPress={() => router.push(listaTab === 'ESTOQUE' ? '/produto-novo' : '/lista-compra-nova')}
+      onPress={() => router.push(listaTab === 'ESTOQUE' ? '/produtos/novo' : '/lista-compra-nova')}
       accessibilityRole="button"
       accessibilityLabel={listaTab === 'ESTOQUE' ? 'Adicionar novo produto' : 'Criar nova lista'}
       className="bg-emerald-600 rounded-xl px-4 py-2"
