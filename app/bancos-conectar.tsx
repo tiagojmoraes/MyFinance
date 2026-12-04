@@ -21,13 +21,17 @@ import * as WebBrowser from 'expo-web-browser';
 import { router } from 'expo-router';
 import { Screen, Card, Button, TextField, Select, EmptyState, SectionTitle } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
+import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
-import { loadAccounts, loadCards } from '../src/lib/formOptions';
+import { ymdToBr } from '../src/lib/dates';
+import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
+import type { CategoryOption } from '../src/components/CategorySelect';
 import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink } from '../src/services/PluggyService';
 
 export default function BancosConectarScreen() {
   const services = useDataEffect();
+  const bump = useAppStore((s) => s.bump);
   const [proxyUrl, setProxyUrl] = React.useState('');
   const [proxyKey, setProxyKey] = React.useState('');
   const [itemIdsText, setItemIdsText] = React.useState('');
@@ -35,15 +39,20 @@ export default function BancosConectarScreen() {
   const [links, setLinks] = React.useState<Record<string, PluggyAccountLink>>({});
   const [localAccounts, setLocalAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
   const [localCards, setLocalCards] = React.useState<Array<{ id: string; label: string }>>([]);
+  const [categories, setCategories] = React.useState<CategoryOption[]>([]);
+  const [lastSync, setLastSync] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [syncing, setSyncing] = React.useState(false);
   const [tested, setTested] = React.useState(false);
 
   useDataEffect(async (svc) => {
-    const [cfg, savedLinks, accs, cards] = await Promise.all([
+    const [cfg, savedLinks, accs, cards, cats, last] = await Promise.all([
       svc.pluggy.getConfig(),
       svc.pluggy.getAccountLinks(),
       loadAccounts(svc.db),
       loadCards(svc.db),
+      loadCategories(svc.db),
+      svc.pluggy.getLastSyncAt(),
     ]);
     setProxyUrl(cfg.proxyUrl);
     setProxyKey(cfg.proxyKey);
@@ -51,6 +60,8 @@ export default function BancosConectarScreen() {
     setLinks(savedLinks);
     setLocalAccounts(accs);
     setLocalCards(cards);
+    setCategories(cats);
+    setLastSync(last);
   });
 
   const saveConfig = async () => {
@@ -88,6 +99,25 @@ export default function BancosConectarScreen() {
     await services.pluggy.saveAccountLinks(next);
   };
 
+  /** v107 — sincronização em 1 toque (só os novos entram sozinhos). */
+  const syncNow = async () => {
+    setSyncing(true);
+    try {
+      const res = await services.pluggy.syncNow(categories);
+      setLastSync(await services.pluggy.getLastSyncAt());
+      showToast(
+        res.errors.length
+          ? `${res.created} importado(s) · ${res.errors.length} erro(s): ${res.errors[0]}`
+          : `${res.created} novo(s) · ${res.already} já existiam · ${res.matched} conciliados${res.ambiguous ? ` · ${res.ambiguous} ambíguo(s) na revisão` : ''}`
+      );
+      bump();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const typeLabel = (type: string) => {
     const mapped = mapPluggyAccountType(type);
     if (mapped === 'CHECKING') return 'Conta corrente';
@@ -115,6 +145,12 @@ export default function BancosConectarScreen() {
         <TextField label="ItemIds dos bancos (separados por vírgula)" value={itemIdsText} onChangeText={setItemIdsText} placeholder="id-do-inter, id-do-itau, id-do-nubank" multiline autoCapitalize="none" autoCorrect={false} />
         <Button label="Salvar" onPress={saveConfig} />
         <Button label="Testar conexão" variant="outline" onPress={testConnection} loading={busy} />
+        <Button label="Sincronizar agora" variant="outline" onPress={syncNow} loading={syncing} />
+        <Text className="text-xs text-slate-500">
+          {lastSync
+            ? `Última sincronização: ${ymdToBr(lastSync.slice(0, 10))} às ${lastSync.slice(11, 16)} — só entram os lançamentos novos; o resto aparece na revisão.`
+            : 'Nunca sincronizado — a primeira sincronização busca os últimos 30 dias.'}
+        </Text>
         <Button label="Revisar e importar lançamentos" variant="outline" onPress={() => router.push('/pluggy-revisao')} />
         <Text className="text-xs text-slate-500">
           A chave secreta da Pluggy fica só no Worker — ela nunca entra no app.

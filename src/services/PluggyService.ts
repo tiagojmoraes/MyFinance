@@ -30,7 +30,7 @@ import { TransactionRepo, InstallmentRepo } from '../repos/finance';
 import type { TransactionService } from './TransactionService';
 import { matchOfxLine, matchCardInstallment, type ExistingTx } from '../lib/ofxMatch';
 import { normalizeText } from '../lib/text';
-import { addDays } from '../lib/dates';
+import { addDays, nowIso, todaySP } from '../lib/dates';
 
 let memStore: SecureStoreLike | null = null;
 
@@ -557,6 +557,34 @@ export class PluggyService {
       }
     }
     return { created, skipped, errors };
+  }
+
+  /** v107 — SINCRONIZAÇÃO em 1 toque: busca o período desde a última
+   *  sincronização (ou 30 dias, na primeira vez) e importa sozinha só os
+   *  itens NOVOS, com a categoria sugerida (ou sem categoria). Ambíguos e
+   *  já conciliados NÃO entram sozinhos — o usuário decide na revisão.
+   *  Idempotente: re-sincronizar não duplica nada (id externo). Os saldos
+   *  seguem dos lançamentos criados, como no lançamento manual — o Fluxo
+   *  mostra tudo sem mais nada a fazer. */
+  async syncNow(
+    categories: Array<{ id: string; name: string; direction: string | null }>
+  ): Promise<{ created: number; already: number; matched: number; ambiguous: number; errors: string[] }> {
+    const lastSync = await this.getLastSyncAt();
+    const dateTo = todaySP();
+    const dateFrom = lastSync ? addDays(lastSync.slice(0, 10), -3) : addDays(dateTo, -30);
+    const { items } = await this.fetchReview(dateFrom, dateTo, categories);
+    const novos = items.filter((i) => i.status === 'NEW_TX');
+    const res = await this.importReviewed(
+      novos.map((item) => ({ item, categoryId: item.suggestedCategoryId }))
+    );
+    await this.setLastSyncAt(nowIso());
+    return {
+      created: res.created,
+      already: items.filter((i) => i.status === 'ALREADY_IMPORTED').length + res.skipped,
+      matched: items.filter((i) => i.status === 'MATCHED_AUTO' || i.status === 'INSTALLMENT_MATCHED').length,
+      ambiguous: items.filter((i) => i.status === 'AMBIGUOUS').length,
+      errors: res.errors,
+    };
   }
 }
 
