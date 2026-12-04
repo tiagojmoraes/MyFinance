@@ -86,10 +86,8 @@ export default function ProdutoEditScreen() {
   // Carrega o produto (edição)
   useDataEffect(async (svc) => {
     if (isNew) { setLoaded(true); return; }
-    const row = await svc.db.getFirstAsync<ProductRow>(
-      'SELECT id, ean, name, category_id, base_unit, stock_control, status FROM products_catalog WHERE id = ?',
-      [params.id ?? '']
-    );
+    // v101: o carregar mora no ProductService / PantryService.
+    const row = await svc.products.getProduct(params.id ?? '');
     if (row) {
       const cats = (await svc.categories.listActive()) as unknown as CategoryRow[];
       setCategories(cats);
@@ -112,15 +110,12 @@ export default function ProdutoEditScreen() {
       // v103: guarda a unidade ORIGINAL do produto — ML só aparece como opção se o
       // carregado já era ML (produto legado).
       setOriginalBaseUnit((row.base_unit as BaseUnit) ?? null);
-      const stockRow = await svc.db.getFirstAsync<{ low_threshold_base: number | null }>(
-        'SELECT low_threshold_base FROM pantry_stock WHERE product_id = ?',
-        [row.id]
-      );
+      const lowThreshold = await svc.pantry.getLowThreshold(row.id);
       // v103: edição — converte GRAMAS→kg para preencher o campo se a unidade é KG.
       if (row.base_unit === 'G') {
-        setThreshold(gramsToKgText(stockRow?.low_threshold_base ?? null));
+        setThreshold(gramsToKgText(lowThreshold));
       } else {
-        setThreshold(stockRow?.low_threshold_base != null ? String(stockRow.low_threshold_base) : '');
+        setThreshold(lowThreshold != null ? String(lowThreshold) : '');
       }
     }
     setLoaded(true);
@@ -177,16 +172,9 @@ export default function ProdutoEditScreen() {
 
         // EAN do item pendente (nunca vem do TextField — campo foi removido).
         if (pending.itemId) {
-          const itm = await services.db.getFirstAsync<{ ean_extracted: string | null }>(
-            'SELECT ean_extracted FROM nfce_items WHERE id = ?',
-            [pending.itemId]
-          );
-          const raw = itm?.ean_extracted ?? null;
+          const raw = await services.nfce.getItemEan(pending.itemId);
           if (raw && /^\d{8}$|^\d{12}$|^\d{13}$|^\d{14}$/.test(raw)) {
-            const dup = await services.db.getFirstAsync<{ id: string }>(
-              'SELECT id FROM products_catalog WHERE ean = ? LIMIT 1',
-              [raw]
-            );
+            const dup = await services.products.getProductByEan(raw);
             if (!dup && alive) setPendingEan(raw);
           }
         }
@@ -194,22 +182,12 @@ export default function ProdutoEditScreen() {
         // Categoria herdada.
         let catId: string | null = null;
         if (pending.itemId) {
-          const r = await services.db.getFirstAsync<{ category_id: string | null }>(
-            `SELECT t.category_id
-               FROM nfce_items ni
-               JOIN nfce_documents d ON d.access_key = ni.access_key
-               LEFT JOIN transactions t ON t.id = d.transaction_id
-              WHERE ni.id = ?`,
-            [pending.itemId]
-          );
-          if (r?.category_id) catId = r.category_id;
+          const inherited = await services.nfce.getCategoryByNfceItem(pending.itemId);
+          if (inherited) catId = inherited;
         }
         if (!catId && pending.cnpj) {
-          const r = await services.db.getFirstAsync<{ category_id: string | null }>(
-            'SELECT category_id FROM nfce_store_categories WHERE cnpj = ?',
-            [pending.cnpj]
-          );
-          if (r?.category_id) catId = r.category_id;
+          const remembered = await services.nfce.getRememberedCategoryByCnpj(pending.cnpj);
+          if (remembered) catId = remembered;
         }
         if (!alive || !catId) return;
         const c = cats.find((x) => x.id === catId);

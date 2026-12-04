@@ -1006,6 +1006,25 @@ export class NfceService {
     return row?.category_id ?? null;
   }
 
+  /** EAN de um item da NF-e (edição do produto — checagem de duplicado). */
+  async getItemEan(itemId: string): Promise<string | null> {
+    const item = await this.items.getById(itemId);
+    return item?.ean_extracted ?? null;
+  }
+
+  /** Categoria do lançamento de uma nota, pelo item (herança na edição do produto). */
+  async getCategoryByNfceItem(itemId: string): Promise<string | null> {
+    const row = await this.db.getFirstAsync<{ category_id: string | null }>(
+      `SELECT t.category_id
+         FROM nfce_items ni
+         JOIN nfce_documents d ON d.access_key = ni.access_key
+         LEFT JOIN transactions t ON t.id = d.transaction_id
+        WHERE ni.id = ?`,
+      [itemId]
+    );
+    return row?.category_id ?? null;
+  }
+
   async attachToTransaction(
     accessKey: string,
     txId: string,

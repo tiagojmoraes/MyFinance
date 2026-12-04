@@ -51,6 +51,8 @@ export class ProductService {
   // ---------------------- LEITURA / LISTAGEM --------------------------------
 
   async getProduct(id: string): Promise<ProductRow | null> { return this.products.getById(id); }
+
+  async getProductByEan(ean: string): Promise<ProductRow | null> { return this.products.getByEan(ean); }
   async listProducts(limit = 500): Promise<ProductRow[]> { return this.products.getAll(limit); }
   async setCategory(productId: string, categoryId: string | null): Promise<void> {
     await this.products.update(productId, { category_id: categoryId });

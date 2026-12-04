@@ -130,6 +130,12 @@ export class PantryService {
     });
   }
 
+  /** Limite baixo (estoque mínimo) de um produto, em unidade base. */
+  async getLowThreshold(productId: string): Promise<number | null> {
+    const current = await this.stock.getByProduct(productId);
+    return current?.low_threshold_base ?? null;
+  }
+
   /** Reparo do cache a partir do ledger. */
   async recomputeProduct(productId: string): Promise<number> {
     return this.stock.recomputeFromLedger(productId, nowIso());
