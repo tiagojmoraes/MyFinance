@@ -1119,7 +1119,51 @@ export default function FluxoScreen() {
     footerOpen?: boolean;
     /** Pictograma da categoria à esquerda da linha (v70). */
     categoryIcon?: string | null;
-  }) => (
+    /** Botões de ação fixos na cabeça do card (v71; só o consolidado usa). */
+    headerActions?: boolean;
+  }) => {
+    // v71: cabeça do card do grupo manda no grupo inteiro — mesmos botões e
+    // handlers do swipe (primária + Alterar/Excluir), sempre visíveis.
+    const actionIcon = (label: string): string => {
+      if (label.includes('Excluir')) return ICONS.excluir;
+      if (label.includes('Alterar')) return ICONS.editar;
+      if (label.includes('Desfazer')) return '↩';
+      if (label.includes('Pagar')) return ICONS.despesa;
+      if (label.includes('Receber')) return ICONS.receita;
+      if (label.includes('Transferir')) return ICONS.transferencia;
+      if (label.includes('Efetivar')) return ICONS.check;
+      return '';
+    };
+    const headerNode = !a.headerActions ? null : (
+      <>
+        {a.primary ? (
+          <Pressable
+            onPress={a.primary.onPress}
+            disabled={a.disabled}
+            accessibilityRole="button"
+            accessibilityLabel={a.primary.label}
+            className={`flex-1 flex-row items-center justify-center gap-1 rounded-md px-2 py-1.5 ${a.primary.bgClass} ${a.disabled ? 'opacity-50' : ''}`}
+          >
+            <Text className="text-xs">{actionIcon(a.primary.label)}</Text>
+            <Text numberOfLines={1} className="text-xs font-bold text-white">{a.primary.label}</Text>
+          </Pressable>
+        ) : null}
+        {(a.actions ?? []).map((act, i) => (
+          <Pressable
+            key={`${act.label}-${i}`}
+            onPress={act.onPress}
+            disabled={a.disabled}
+            accessibilityRole="button"
+            accessibilityLabel={act.label}
+            className={`flex-1 flex-row items-center justify-center gap-1 rounded-md px-2 py-1.5 ${act.bgClass} ${a.disabled ? 'opacity-50' : ''}`}
+          >
+            <Text className="text-xs">{actionIcon(act.label)}</Text>
+            <Text numberOfLines={1} className="text-xs font-bold text-white">{act.label}</Text>
+          </Pressable>
+        ))}
+      </>
+    );
+    return (
     <FlowSwipeRow
       key={a.key}
       primary={a.primary ?? null}
@@ -1134,6 +1178,7 @@ export default function FluxoScreen() {
         disabled={a.disabled}
         arrow={a.arrow}
         categoryIcon={a.categoryIcon}
+        headerActions={headerNode}
         title={a.title}
         voided={a.voided}
         subtitle={a.subtitle}
@@ -1149,7 +1194,8 @@ export default function FluxoScreen() {
         footerOpen={a.footerOpen}
       />
     </FlowSwipeRow>
-  );
+    );
+  };
 
   /** v14: MESMO card para todo lançamento comum (à vista, fixa, transferência,
    *  OFX, NFC-e e as LINHAS do grupo — com recuo tracejado). */
@@ -1263,6 +1309,8 @@ export default function FluxoScreen() {
           primary,
           actions,
           demo: opts.demo,
+          // v71: a cabeça do card manda no grupo inteiro.
+          headerActions: true,
           longPress: () => setRowMenu({ title: tx.description, dupId: tx.id }),
         })}
         {isOpen ? (
