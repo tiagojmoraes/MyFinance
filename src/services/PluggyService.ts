@@ -61,8 +61,9 @@ export interface PluggyConfig {
   itemIds: string[];
 }
 
-/** Conta da Pluggy (GET /accounts?itemId=). `type` vem como texto — só
- *  CHECKING, SAVINGS e CREDIT têm destino no MyFinance. */
+/** Conta da Pluggy (GET /accounts?itemId=). `type` vem como texto — CHECKING,
+ *  SAVINGS, CREDIT e BANK (conta genérica: corrente ou poupança) têm destino
+ *  no MyFinance. */
 export interface PluggyAccount {
   id: string;
   itemId: string;
@@ -130,10 +131,11 @@ export function pluggyDateToYmd(iso: string): string {
 }
 
 /** Tipo da conta da Pluggy -> destino no MyFinance (null = sem destino). */
-export function mapPluggyAccountType(type: string): 'CHECKING' | 'SAVINGS' | 'CREDIT' | null {
+export function mapPluggyAccountType(type: string): 'CHECKING' | 'SAVINGS' | 'CREDIT' | 'ACCOUNT' | null {
   if (type === 'CHECKING') return 'CHECKING';
   if (type === 'SAVINGS') return 'SAVINGS';
   if (type === 'CREDIT') return 'CREDIT';
+  if (type === 'BANK') return 'ACCOUNT';
   return null;
 }
 

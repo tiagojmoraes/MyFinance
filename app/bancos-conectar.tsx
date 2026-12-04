@@ -122,6 +122,7 @@ export default function BancosConectarScreen() {
     const mapped = mapPluggyAccountType(type);
     if (mapped === 'CHECKING') return 'Conta corrente';
     if (mapped === 'SAVINGS') return 'Poupança';
+    if (mapped === 'ACCOUNT') return 'Conta';
     if (mapped === 'CREDIT') return 'Cartão de crédito';
     return `Tipo ${type} (sem destino no app)`;
   };
