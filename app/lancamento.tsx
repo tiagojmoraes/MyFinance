@@ -248,16 +248,9 @@ export default function LancamentoScreen() {
   const [editIsRecurrence, setEditIsRecurrence] = React.useState(false);
   /** v65 — antecipação de parcelas: quantidade quitada e desconto gravados no lançamento. */
   const [editAntecipacao, setEditAntecipacao] = React.useState<{ qtd: number; descontoCents: number } | null>(null);
-  /** v21 (bug 3): regra da conta fixa da ocorrência em edição — a alteração de
-   *  DESCRIÇÃO propaga para a regra e para os meses seguintes. */
+  /** v21 (bug 3): regra da conta fixa da ocorrência em edição — v80: a edição
+   *  da ocorrência NÃO toca mais na regra (só este lançamento). */
   const [editRuleId, setEditRuleId] = React.useState<string | null>(null);
-  const [editOrigDescription, setEditOrigDescription] = React.useState<string>('');
-  // v54 — conta fixa: data original da ocorrência (competência de partida do "este e os próximos")
-  const [editOrigDate, setEditOrigDate] = React.useState<string>('');
-  // v66 — competência (mês da chave REC:id:YYYY-MM) da ocorrência editada; difere da data se ela foi movida
-  const [editCompMonth, setEditCompMonth] = React.useState<string>('');
-  const [editOrigRepeat, setEditOrigRepeat] = React.useState<Repeat>('MENSAL');
-  const editScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('ONE');
   // v62 — consolidado: o escopo (só este mês / este e os próximos) vale para as linhas Fixas e Parceladas
   const groupScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('FROM_HERE');
   /** v10: tipo do lançamento em edição (grupo consolidado tem edição própria). */
@@ -578,21 +571,6 @@ export default function LancamentoScreen() {
             ? { qtd: row.anticipated_installments, descontoCents: row.anticipated_discount_cents ?? 0 }
             : null
         );
-        if (row.recurrence_rule_id) {
-          const rr = await svc.db.getFirstAsync<{ step_months: number | null; step_days: number | null }>(
-            'SELECT step_months, step_days FROM recurrence_rules WHERE id = ?',
-            [row.recurrence_rule_id]
-          );
-          const rp = repeatFromStep(rr?.step_months, rr?.step_days);
-          setRepeat(rp);
-          setEditOrigRepeat(rp);
-        }
-        setEditOrigDescription(row.description ?? '');
-        setEditOrigDate(row.occurred_on);
-        {
-          const mc = /^REC:[^:]+:(\d{4}-\d{2})$/.exec(String((row as { external_ref_id?: string | null }).external_ref_id ?? ''));
-          setEditCompMonth(mc ? mc[1] : row.occurred_on.slice(0, 7));
-        }
         setKind(row.type === 'TRANSFER' ? 'TRANSFER' : row.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
         setCents(row.amount_cents);
         setDescription(row.description ?? '');
@@ -1105,26 +1083,10 @@ export default function LancamentoScreen() {
             await createGroupLines(editId, valid.filter((l) => !l.persistedId), groupMonth);
           });
         } else {
-          // v54 — CONTA FIXA com ESCOPO (o usuário escolhe na confirmação):
-          //  · "Só este lançamento": alteração pontual — a regra e os meses
-          //    seguintes NÃO mudam (o mês seguinte volta ao normal);
-          //  · "Este e os próximos": valor, dia, descrição e categoria passam
-          //    para a regra e valem a partir DESTA competência.
-          //  A regra é atualizada ANTES, para a data/valor digitados nesta
-          //  ocorrência prevalecerem (updateSimple abaixo grava por cima).
-          if (editIsRecurrence && editRuleId && (editScopeRef.current === 'FROM_HERE' || repeat !== editOrigRepeat)) {
-            await services.recurrences.updateRule(editRuleId, {
-              amountCents: cents,
-              dayOfMonth: parseInt(date.slice(8, 10), 10),
-              description: description.trim() || undefined,
-              categoryId,
-              fromMonth: editCompMonth || (editOrigDate || date).slice(0, 7),
-            });
-            // v63 — frequência nova (mensal ↔ anual ↔ semanal...) deste mês em diante
-            if (repeat !== editOrigRepeat) {
-              await services.recurrences.updateCadence(editRuleId, repeatToStep(repeat), (editOrigDate || date).slice(0, 7));
-            }
-          }
+          // v80 — CONTA FIXA: a edição da ocorrência vale SÓ para este
+          // lançamento (a regra e os meses seguintes NÃO mudam). Para mudar
+          // a regra (valor, dia, descrição, categoria, frequência), altere
+          // a conta fixa em Recorrências (/recorrencia-alterar).
           await services.transactions.updateSimple(editId, {
             description,
             amountCents: cents,
@@ -1135,10 +1097,6 @@ export default function LancamentoScreen() {
             toAccountId: toId ?? undefined,
             referenceMonth: target === 'CARD' && kind !== 'TRANSFER' && invoiceMonth ? invoiceMonth : undefined,
           });
-        }
-        // v66 — "este e os próximos" com a data movida para OUTRO mês: cadência em meses é reancorada
-        if (editIsRecurrence && editRuleId && editScopeRef.current === 'FROM_HERE') {
-          await services.recurrences.reanchorToOccurrence(editRuleId, editId);
         }
         bump();
         router.replace('/fluxo');
@@ -1628,17 +1586,9 @@ export default function LancamentoScreen() {
             </>
           ) : null}
           {isEdit && editIsRecurrence ? (
-            <>
-              <View className="gap-1.5">
-                <Text className={`text-sm font-medium ${theme.textMuted}`}>Repetir</Text>
-                <RepeatButtons value={repeat} onChange={(v) => setRepeat(v)} tone={kind === 'INCOME' ? 'emerald' : 'rose'} />
-              </View>
-              <Text className="text-xs text-amber-700 bg-amber-50 rounded-lg px-2.5 py-2">
-                {repeat !== editOrigRepeat
-                  ? 'Mudar a frequência vale para este mês e os próximos.'
-                  : 'Ao salvar você escolhe: só este lançamento ou este e os próximos.'}
-              </Text>
-            </>
+            <Text className="text-xs text-slate-500 bg-slate-100 rounded-lg px-2.5 py-2">
+              Conta fixa — a alteração vale só para este lançamento; o mês seguinte segue o normal. Para mudar a regra, altere a conta fixa em Recorrências.
+            </Text>
           ) : null}
           {isEdit && editAntecipacao ? (
             <Text className="text-xs text-slate-600 bg-slate-100 rounded-lg px-2.5 py-2">
@@ -2284,7 +2234,7 @@ export default function LancamentoScreen() {
         title="Confirmar alterações?"
         message={
           editIsRecurrence && editRuleId
-            ? `"${editLabel ?? (description || 'Conta fixa')}" é uma conta fixa. Alterar só este lançamento (o mês seguinte segue o normal) ou também os próximos?`
+            ? `"${editLabel ?? (description || 'Conta fixa')}" é uma conta fixa. A alteração vale só para este lançamento (o mês seguinte segue o normal). Para mudar a regra, altere a conta fixa em Recorrências.`
             : grupoComEscopo
               ? `"${groupDescription.trim() || 'Consolidado'}" tem linhas fixas ou parceladas. Alterar só este mês (os próximos seguem o normal) ou também os próximos?`
               : `As mudanças em "${editLabel ?? (description || 'lançamento')}" serão gravadas.`
@@ -2298,10 +2248,7 @@ export default function LancamentoScreen() {
               ]
             : editIsRecurrence && editRuleId
             ? [
-                ...(repeat !== editOrigRepeat
-                  ? []
-                  : [{ label: 'Só este lançamento', color: 'green' as const, onPress: () => { editScopeRef.current = 'ONE'; save(); } }]),
-                { label: 'Este e os próximos', color: 'green', onPress: () => { editScopeRef.current = 'FROM_HERE'; save(); } },
+                { label: 'Só este lançamento', color: 'green', onPress: save },
                 { label: 'Cancelar', color: 'red', onPress: () => setConfirmEditOpen(false) },
               ]
             : [
