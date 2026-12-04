@@ -556,6 +556,9 @@ export class RecurrenceService {
     description?: string;
     /** v54 — categoria nova da regra (e das ocorrências a partir de `fromMonth`). */
     categoryId?: string | null;
+    /** v81 — destino novo (conta OU cartão — informar um zera o outro). */
+    accountId?: string | null;
+    cardId?: string | null;
     /** v54 — "este e os próximos": a alteração vale a partir DESTA competência
      *  (default = mês corrente). Competências anteriores não são tocadas. */
     fromMonth?: string;
@@ -568,12 +571,22 @@ export class RecurrenceService {
     if (input.dayOfMonth != null && (input.dayOfMonth < 1 || input.dayOfMonth > 31)) {
       throw new Error('Dia do mês deve estar entre 1 e 31');
     }
+    // v81 — destino EFETIVO (um lado só: informar a conta zera o cartão e vice-versa).
+    const destChanged = input.accountId !== undefined || input.cardId !== undefined;
+    const newAccountId = input.accountId !== undefined
+      ? input.accountId
+      : (input.cardId !== undefined ? null : rule.account_id);
+    const newCardId = input.cardId !== undefined
+      ? input.cardId
+      : (input.accountId !== undefined ? null : rule.card_id);
+    if (destChanged && !newAccountId && !newCardId) throw new Error('Escolha uma conta ou um cartão');
 
     await this.rules.updateRule(id, {
       amount_cents: input.amountCents,
       day_of_month: input.dayOfMonth,
       description: input.description?.trim() || undefined,
       category_id: input.categoryId,
+      ...(destChanged ? { account_id: newAccountId, card_id: newCardId } : {}),
     });
 
     const todayYmd = input.today ?? todaySP();
@@ -589,6 +602,8 @@ export class RecurrenceService {
       amount_cents: newAmount,
       day_of_month: newDay,
       description: newDescription,
+      account_id: newAccountId,
+      card_id: newCardId,
     };
     /** Nova data da ocorrência do mês: dia novo, limitado ao último dia do mês. */
     const reposiciona = (month: string): string =>
@@ -698,6 +713,38 @@ export class RecurrenceService {
             'UPDATE transactions SET occurred_on = ?, occurred_at = ? WHERE id = ?',
             [novoYmd, noonUtcIsoOf(novoYmd), row.id]
           );
+        }
+      }
+    }
+
+    // 3) v81 — DESTINO novo: as PREVISÕES (PENDING) da competência em diante
+    // passam para o destino novo (a ocorrência CONFIRMADA do mês corrente
+    // fica onde está — o movimento/fatura já aconteceu). Cartão antigo: o
+    // item da fatura é removido; cartão novo: o item é registrado com a data
+    // FINAL (por isso este bloco roda DEPOIS do reposicionamento acima).
+    // runDueRecurrences/runForecast não mudam: criam as próximas ocorrências
+    // lendo account_id/card_id da regra — já o destino novo.
+    if (destChanged && (newAccountId !== rule.account_id || newCardId !== rule.card_id)) {
+      const futuras = await this.db.getAllAsync<{ id: string; occurred_on: string; card_id: string | null }>(
+        `SELECT id, occurred_on, card_id FROM transactions
+          WHERE recurrence_rule_id = ? AND status = 'PENDING' AND occurred_on >= ?`,
+        [id, dayInMonth(curMonth, 1)]
+      );
+      for (const row of futuras) {
+        if (row.card_id) {
+          const item = await this.db.getFirstAsync<{ invoice_id: string }>('SELECT invoice_id FROM invoice_items WHERE transaction_id = ?', [row.id]);
+          await this.db.runAsync('DELETE FROM invoice_items WHERE transaction_id = ?', [row.id]);
+          if (item) await this.invoices?.rebuildTotals(item.invoice_id);
+        }
+      }
+      await this.db.runAsync(
+        `UPDATE transactions SET account_id = ?, card_id = ?
+          WHERE recurrence_rule_id = ? AND status = 'PENDING' AND occurred_on >= ?`,
+        [newAccountId, newCardId, id, dayInMonth(curMonth, 1)]
+      );
+      if (newCardId) {
+        for (const row of futuras) {
+          await this.registerCardOccurrence(effectiveRule, row.id, row.occurred_on);
         }
       }
     }
