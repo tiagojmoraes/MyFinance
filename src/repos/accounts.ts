@@ -19,6 +19,7 @@ export interface CardRow {
   closing_day: number;
   due_day: number;
   linked_account_id: string | null;
+  limit_cents: number | null;
 }
 
 export class AccountRepo {
@@ -182,8 +183,8 @@ export class CardRepo {
 
   insert(row: CardRow): Promise<unknown> {
     return this.db.runAsync(
-      'INSERT INTO cards (id, name, last_four_digits, closing_day, due_day, linked_account_id) VALUES (?,?,?,?,?,?)',
-      [row.id, row.name, row.last_four_digits, row.closing_day, row.due_day, row.linked_account_id]
+      'INSERT INTO cards (id, name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents) VALUES (?,?,?,?,?,?,?)',
+      [row.id, row.name, row.last_four_digits, row.closing_day, row.due_day, row.linked_account_id, row.limit_cents]
     );
   }
 
@@ -195,6 +196,7 @@ export class CardRepo {
     if (patch.closing_day !== undefined) { sets.push('closing_day = ?'); params.push(patch.closing_day); }
     if (patch.due_day !== undefined) { sets.push('due_day = ?'); params.push(patch.due_day); }
     if (patch.linked_account_id !== undefined) { sets.push('linked_account_id = ?'); params.push(patch.linked_account_id); }
+    if (patch.limit_cents !== undefined) { sets.push('limit_cents = ?'); params.push(patch.limit_cents); }
     if (!sets.length) return Promise.resolve({ changes: 0 });
     params.push(id);
     return this.db.runAsync(`UPDATE cards SET ${sets.join(', ')} WHERE id = ?`, params as never);

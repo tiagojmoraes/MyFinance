@@ -15,6 +15,7 @@ import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { loadAccounts } from '../src/lib/formOptions';
+import { CardRepo } from '../src/repos/accounts';
 import { showToast } from '../lib/toast';
 import { genId } from '../src/lib/id';
 import { ICONS } from '../src/theme/icons';
@@ -39,10 +40,8 @@ export default function CartaoNovoScreen() {
     const accs = await loadAccounts(svc.db);
     setAccounts(accs);
     if (editId) {
-      const row = await svc.db.getFirstAsync<{
-        name: string; last_four_digits: string | null; closing_day: number; due_day: number;
-        linked_account_id: string | null; limit_cents: number | null;
-      }>('SELECT name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents FROM cards WHERE id = ?', [editId]);
+      // v97: o carregar e o salvar moram no CardRepo.
+      const row = await new CardRepo(svc.db).getById(editId);
       if (row) {
         setName(row.name);
         setLast4(row.last_four_digits ?? '');
@@ -66,15 +65,24 @@ export default function CartaoNovoScreen() {
       if (!Number.isInteger(closing) || closing < 1 || closing > 31) throw new Error('Dia do fechamento entre 1 e 31');
       if (!Number.isInteger(due) || due < 1 || due > 31) throw new Error('Dia do vencimento entre 1 e 31');
       if (editId) {
-        await services.db.runAsync(
-          'UPDATE cards SET name = ?, last_four_digits = ?, closing_day = ?, due_day = ?, linked_account_id = ?, limit_cents = ? WHERE id = ?',
-          [name.trim(), last4.trim() || null, closing, due, linkedId, limitCents > 0 ? limitCents : null, editId]
-        );
+        await new CardRepo(services.db).update(editId, {
+          name: name.trim(),
+          last_four_digits: last4.trim() || null,
+          closing_day: closing,
+          due_day: due,
+          linked_account_id: linkedId,
+          limit_cents: limitCents > 0 ? limitCents : null,
+        });
       } else {
-        await services.db.runAsync(
-          'INSERT INTO cards (id, name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents, archived_at) VALUES (?,?,?,?,?,?,?,NULL)',
-          [genId(), name.trim(), last4.trim() || null, closing, due, linkedId, limitCents > 0 ? limitCents : null]
-        );
+        await new CardRepo(services.db).insert({
+          id: genId(),
+          name: name.trim(),
+          last_four_digits: last4.trim() || null,
+          closing_day: closing,
+          due_day: due,
+          linked_account_id: linkedId,
+          limit_cents: limitCents > 0 ? limitCents : null,
+        });
       }
       bump();
       router.back();
