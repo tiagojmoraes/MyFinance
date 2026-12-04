@@ -14,6 +14,7 @@ import { router } from 'expo-router';
 import { Screen, Card, EmptyState, Badge } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
+import { CardRepo } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
 
 interface CardItem {
@@ -32,10 +33,8 @@ export default function CartoesScreen() {
   const [cards, setCards] = React.useState<CardItem[]>([]);
 
   useDataEffect(async (svc) => {
-    const rows = await svc.db.getAllAsync<{
-      id: string; name: string; last_four_digits: string | null; closing_day: number;
-      due_day: number; limit_cents: number | null; archived_at: string | null;
-    }>('SELECT id, name, last_four_digits, closing_day, due_day, limit_cents, archived_at FROM cards ORDER BY archived_at IS NOT NULL, name');
+    // v94: a lista mora no CardRepo.
+    const rows = await new CardRepo(svc.db).listWithArchived();
     const items: CardItem[] = [];
     for (const card of rows) {
       // v67 (BUG 6): topo de cada cartão = a PRÓXIMA fatura em aberto (a mais

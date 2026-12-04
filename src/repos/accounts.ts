@@ -124,6 +124,13 @@ export class CardRepo {
     return this.db.getAllAsync<CardRow>('SELECT * FROM cards ORDER BY name');
   }
 
+  /** Lista da tela Cartões — inclui arquivados (vão para o fim, por nome). */
+  listWithArchived(): Promise<Array<CardRow & { limit_cents: number | null; archived_at: string | null }>> {
+    return this.db.getAllAsync<CardRow & { limit_cents: number | null; archived_at: string | null }>(
+      'SELECT * FROM cards ORDER BY archived_at IS NOT NULL, name'
+    );
+  }
+
   getById(id: string): Promise<CardRow | null> {
     return this.db.getFirstAsync<CardRow>('SELECT * FROM cards WHERE id = ?', [id]);
   }
