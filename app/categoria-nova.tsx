@@ -78,18 +78,30 @@ export default function CategoriaNovaScreen() {
     <Screen title={editId ? 'Alterar categoria' : 'Nova categoria'} subtitle={editId ? undefined : 'Débito (despesa) ou crédito (receita)'}>
       <Card className="gap-3">
         <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Mercado" />
-        <View className="gap-1">
-          <Text className="text-sm font-medium text-slate-500">Direção (v8: débito vermelho, crédito verde)</Text>
-          <Segmented<CategoryDirection>
-            value={direction}
-            onChange={setDirection}
-            options={[
-              { value: 'DEBIT', label: `${ICONS.despesa} Débito` },
-              { value: 'CREDIT', label: `${ICONS.receita} Crédito` },
-            ]}
-            activeBg={direction === 'DEBIT' ? kindTheme.EXPENSE.solid : kindTheme.INCOME.solid}
-          />
-        </View>
+        {editId ? (
+          <View className="gap-1">
+            <Text className="text-sm font-medium text-slate-500">Direção (v8: débito vermelho, crédito verde)</Text>
+            <Text className="text-sm font-semibold text-slate-900">
+              {direction === 'DEBIT' ? `${ICONS.despesa} Débito` : `${ICONS.receita} Crédito`}
+            </Text>
+            <Text className="text-xs text-slate-500 -mt-1">
+              A direção não muda na alteração — ela define onde a categoria aparece nos filtros.
+            </Text>
+          </View>
+        ) : (
+          <View className="gap-1">
+            <Text className="text-sm font-medium text-slate-500">Direção (v8: débito vermelho, crédito verde)</Text>
+            <Segmented<CategoryDirection>
+              value={direction}
+              onChange={setDirection}
+              options={[
+                { value: 'DEBIT', label: `${ICONS.despesa} Débito` },
+                { value: 'CREDIT', label: `${ICONS.receita} Crédito` },
+              ]}
+              activeBg={direction === 'DEBIT' ? kindTheme.EXPENSE.solid : kindTheme.INCOME.solid}
+            />
+          </View>
+        )}
         <View className="gap-1">
           <Text className="text-sm font-medium text-slate-500">Pictograma (igual em todo o app)</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
