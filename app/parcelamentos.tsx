@@ -3,12 +3,11 @@
  *    parcelamento é criado no Novo Lançamento > Despesa > Parcelado, com os
  *    modos "Dividir total" e "Parcela fixa" (migrados para o formulário).
  *  · Aqui fica a visão dual de cada plano: fluxo mensal (vencimentos) ×
- *    custo total (data da compra), com alteração de valores "da atual em
- *    diante" e exclusão de parcelas em aberto (pagas ficam intocadas).
- *  v17 (bug 3): "Alterar valores (da atual em diante)" passa a oferecer
- *    OBRIGATORIAMENTE os 2 modos de cálculo — "Dividir total" e "Parcela
- *    fixa" — exatamente como no Novo Lançamento (o modo escolhido passa a
- *    valer para o plano).
+ *    custo total (data da compra), com exclusão de parcelas em aberto (pagas
+ *    ficam intocadas) e antecipação. A alteração de valores "da atual em
+ *    diante" abre o plano (/plano/[id], v78) — o editor inline saiu daqui.
+ *  v17 (bug 3): "Alterar valores (da atual em diante)" oferece os 2 modos
+ *    de cálculo — "Dividir total" e "Parcela fixa" — no plano.
  *  v17 (melhoria 1): em "Dividir total" o VALOR EXATO de cada parcela é
  *    calculado e exibido na hora (resto de centavos vai para a última).
  *  v18 (bug 5): a tela aceita o parâmetro ?plan=<id> — o "Alterar" de uma
@@ -19,14 +18,14 @@
 
 import React from 'react';
 import { View, Text } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
-import { Screen, Card, Button, EmptyState, SectionTitle, InstallmentPill, Segmented, TextField, Select, DateField } from '../src/components/ui';
+import { router, useLocalSearchParams } from 'expo-router';
+import { Screen, Card, Button, EmptyState, SectionTitle, InstallmentPill, TextField, Select, DateField } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
-import { formatBRL, divideCents } from '../src/lib/money';
+import { formatBRL } from '../src/lib/money';
 import { ymdToBr, todaySP } from '../src/lib/dates';
 
 export default function ParcelamentosScreen() {
@@ -51,16 +50,8 @@ export default function ParcelamentosScreen() {
     cashFlow: Array<{ sequence: number; dueDate: string; amountCents: number; status: string }>;
     cost: { occurredOn: string; totalCents: number };
   } | null>(null);
-  // Edição de valores (v7.0.5): da parcela atual em diante
-  const [editOpen, setEditOpen] = React.useState(false);
-  const [editCents, setEditCents] = React.useState(0);
-  // v17 (bug 3): o MODO de cálculo é escolhido na edição — Dividir total ou
-  // Parcela fixa (os dois, sempre; default = modo de origem do plano)
-  const [editMode, setEditMode] = React.useState<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>('DIVIDE_TOTAL');
   // Exclusão (v7.0.6) — v21 (bug 4): MODAL de confirmação com os 2 escopos
   const [delOpen, setDelOpen] = React.useState(false);
-  /** v21 (bug 4): confirmação da alteração de valores antes de efetivar. */
-  const [editConfirmOpen, setEditConfirmOpen] = React.useState(false);
   // v65 — Antecipação: as ÚLTIMAS em aberto saem do plano e o pagamento vira
   // um lançamento com a quantidade e o desconto gravados nele.
   const [antOpen, setAntOpen] = React.useState(false);
@@ -112,9 +103,6 @@ export default function ParcelamentosScreen() {
       cashFlow: dual.cashFlow,
       cost: { occurredOn: dual.costReport.occurredOn, totalCents: dual.costReport.totalCents },
     });
-    setEditOpen(false);
-    setEditCents(0);
-    setEditMode(dual.plan.mode); // v17 (bug 3): edição começa no modo do plano
     setDelOpen(false);
     // v65: antecipação volta ao padrão — conta do plano como default do pagamento
     setAntOpen(false);
@@ -131,40 +119,6 @@ export default function ParcelamentosScreen() {
     try {
       await services.installments.cancelFromCurrent(selectedDual.planId, { onlyCurrent });
       setDelOpen(false);
-      await openDual(selectedDual.planId, selectedDual.description);
-      bump();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
-  /** v19: salvava direto — v21 (bug 4): volta a PEDIR CONFIRMAÇÃO (modal),
-   *  com o escopo da mudança claro no próprio formulário. */
-  const applyEdit = async () => {
-    if (!selectedDual) return;
-    const fp = selectedDual.firstPending;
-    if (!fp) {
-      showToast('Todas as parcelas já foram pagas ou canceladas.', 'err');
-      return;
-    }
-    if (editCents <= 0) {
-      showToast(
-        editMode === 'FIXED_PER_MONTH' ? 'Informe o novo valor da parcela.' : 'Informe o novo total restante.',
-        'err'
-      );
-      return;
-    }
-    try {
-      await services.installments.updateFromCurrent(
-        selectedDual.planId,
-        // v17 (bug 3): os DOIS modos estão disponíveis na edição — o
-        // escolhido é enviado e passa a valer para o plano
-        editMode === 'FIXED_PER_MONTH'
-          ? { mode: editMode, fixedAmountCents: editCents }
-          : { mode: editMode, remainingTotalCents: editCents }
-      );
-      setEditOpen(false);
-      setEditCents(0);
       await openDual(selectedDual.planId, selectedDual.description);
       bump();
     } catch (err) {
@@ -273,9 +227,9 @@ export default function ParcelamentosScreen() {
           {selectedDual.firstPending ? (
             <>
               <Button
-                label={editOpen ? 'Fechar edição' : 'Alterar valores (da atual em diante)'}
+                label="Alterar valores (da atual em diante)"
                 variant="outline"
-                onPress={() => setEditOpen(!editOpen)}
+                onPress={() => router.push(`/plano/${selectedDual.planId}`)}
               />
               <Button label="Excluir parcela(s) em aberto…" variant="danger" onPress={() => setDelOpen(!delOpen)} />
               {/* v65 — antecipação: as ÚLTIMAS em aberto saem do plano (total cai) */}
@@ -341,46 +295,6 @@ export default function ParcelamentosScreen() {
                   </Text>
                 </Card>
               ) : null}
-              {editOpen ? (
-                <Card className="gap-3">
-                  <Text className="text-sm font-semibold text-slate-900">
-                    {/* v17 (bug 3): os DOIS modos de cálculo, igual ao Novo Lançamento */}
-                    Alterar valores — da {selectedDual.firstPending.sequence}º parcela em diante
-                  </Text>
-                  <Segmented<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>
-                    value={editMode}
-                    onChange={setEditMode}
-                    options={[
-                      { value: 'DIVIDE_TOTAL', label: 'Dividir total' },
-                      { value: 'FIXED_PER_MONTH', label: 'Parcela fixa' },
-                    ]}
-                  />
-                  <MoneyInput
-                    label={editMode === 'FIXED_PER_MONTH' ? 'Valor da parcela (R$)' : 'Total restante (R$)'}
-                    cents={editCents}
-                    onChangeCents={(c) => { setEditCents(c); }}
-                  />
-                  {/* v17 (melhoria 1): o valor exato de CADA parcela aparece na hora */}
-                  {editMode === 'FIXED_PER_MONTH' ? (
-                    <Text className="text-xs text-slate-500">
-                      {selectedDual.pendingCount} parcela(s) de {formatBRL(editCents)} — total {formatBRL(editCents * selectedDual.pendingCount)}
-                    </Text>
-                  ) : editCents > 0 && selectedDual.pendingCount > 0 ? (
-                    <Text className="text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg px-2.5 py-1.5">
-                      {(() => {
-                        const parts = divideCents(editCents, selectedDual.pendingCount);
-                        const resto = parts[parts.length - 1] !== parts[0];
-                        return `Cada parcela: ${formatBRL(parts[0])}${resto ? ` · última parcela ${formatBRL(parts[parts.length - 1])} (ajuste de centavos)` : ` × ${selectedDual.pendingCount}`}`;
-                      })()}
-                    </Text>
-                  ) : null}
-                  <Text className="text-xs text-slate-500">
-                    Válido da {selectedDual.firstPending.sequence}º parcela ({ymdToBr(selectedDual.firstPending.dueDate)}) em diante
-                    ({selectedDual.pendingCount} em aberto). As {selectedDual.paidCount} já paga(s) ficam intactas.
-                  </Text>
-                  <Button label="Salvar novos valores" onPress={() => setEditConfirmOpen(true)} />
-                </Card>
-              ) : null}
             </>
           ) : null}
         </>
@@ -414,22 +328,6 @@ export default function ParcelamentosScreen() {
             : []
         }
         onClose={() => setDelOpen(false)}
-      />
-
-      {/* v21 (bug 4): confirmação da ALTERAÇÃO de valores */}
-      <ConfirmDialog
-        visible={editConfirmOpen}
-        title="Confirmar alteração de valores?"
-        message={
-          selectedDual && selectedDual.firstPending
-            ? `Da ${selectedDual.firstPending.sequence}º parcela (${ymdToBr(selectedDual.firstPending.dueDate)}) em diante (${selectedDual.pendingCount} em aberto). As ${selectedDual.paidCount} já paga(s) ficam intactas.`
-            : undefined
-        }
-        buttons={[
-          { label: 'Salvar novos valores', color: 'green', onPress: applyEdit },
-          { label: 'Cancelar', color: 'red', onPress: () => setEditConfirmOpen(false) },
-        ]}
-        onClose={() => setEditConfirmOpen(false)}
       />
 
       {/* v65 — confirmação da ANTECIPAÇÃO, com a conta inteira antes de efetivar */}
