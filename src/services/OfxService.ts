@@ -15,7 +15,7 @@ import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { sha256Hex } from '../lib/hash';
 import { nowIso, addDays } from '../lib/dates';
-import { normalizeText } from '../lib/text';
+import { matchOfxLine, type ExistingTx } from '../lib/ofxMatch';
 import { parseOfx, dedupeByFitid } from '../parsers/ofx';
 import { OfxImportRepo, OfxLineRepo } from '../repos/misc';
 import { TransactionRepo, FinancialMoveRepo } from '../repos/finance';
@@ -40,6 +40,7 @@ interface Candidate {
   txId: string;
   txAmount: number;
   txDate: string;
+  txType: string;
   txDescription: string | null;
 }
 
@@ -118,7 +119,7 @@ export class OfxService {
       const rows = await this.db.getAllAsync<Candidate>(
         `WITH batch(fitid, amount_cents, posted_on, memo) AS (VALUES ${valuesSql})
          SELECT b.fitid, b.amount_cents AS "ofxAmount", b.posted_on AS "ofxDate", b.memo AS "ofxMemo",
-                t.id AS "txId", t.amount_cents AS "txAmount", t.occurred_on AS "txDate", t.description AS "txDescription"
+                t.id AS "txId", t.amount_cents AS "txAmount", t.occurred_on AS "txDate", t.type AS "txType", t.description AS "txDescription"
            FROM batch b
            JOIN transactions t
              ON t.account_id = ?
@@ -148,28 +149,32 @@ export class OfxService {
     for (const line of unique) {
       const candidates = byFitid.get(line.fitid) ?? [];
       const usable = candidates.filter((c) => !consumedTx.has(c.txId));
-      if (!usable.length) {
+      if (!usable.length || line.amountCents == null || !line.postedOn) {
         decisions.set(line.fitid, { status: 'NEW_TX', txId: null, candidates: [] });
         continue;
       }
-      // v8 — score só por DATA+VALOR: o memo não desempata mais (texto do
-      // extrato é sujo). Candidatos empatados na data viram AMBIGUOUS e o
-      // usuário decide na tela de OFX.
-      const scored = usable
-        .map((c) => ({
-          ...c,
-          score: this.dateProximityScore(line.postedOn ?? c.ofxDate, c.txDate),
-        }))
-        .sort((a, b) => b.score - a.score);
-
-      const best = scored[0];
-      const second = scored[1];
-      // Desempate claro: melhor score razoável e margem suficiente
-      if (!second || best.score - second.score >= 0.1) {
-        decisions.set(line.fitid, { status: 'MATCHED_AUTO', txId: best.txId, candidates: usable });
-        consumedTx.add(best.txId);
-      } else {
+      // v88 — a regra de amarração mora em src/lib/ofxMatch.ts (DATA+VALOR,
+      // janela ±10d na conta; o memo não desempata — texto do extrato é sujo).
+      // Candidatos empatados na data viram AMBIGUOUS e o usuário decide na tela.
+      const result = matchOfxLine(
+        { fitid: line.fitid, postedOn: line.postedOn, amountCents: line.amountCents, memo: line.memo ?? '' },
+        usable.map((c) => ({
+          id: c.txId,
+          amountCents: c.txAmount,
+          occurredOn: c.txDate,
+          type: c.txType as ExistingTx['type'],
+          description: c.txDescription,
+          accountId,
+        })),
+        10
+      );
+      if (result.status === 'MATCHED_AUTO' && result.txId) {
+        decisions.set(line.fitid, { status: 'MATCHED_AUTO', txId: result.txId, candidates: usable });
+        consumedTx.add(result.txId);
+      } else if (result.status === 'AMBIGUOUS') {
         decisions.set(line.fitid, { status: 'AMBIGUOUS', txId: null, candidates: usable });
+      } else {
+        decisions.set(line.fitid, { status: 'NEW_TX', txId: null, candidates: [] });
       }
     }
 
@@ -427,17 +432,5 @@ export class OfxService {
 
   async listImports() {
     return this.imports.getAll();
-  }
-
-  /** Proximidade de datas normalizada (0 = mesmo dia, decai 0.25/dia). */
-  private dateProximityScore(ofxDate: string, txDate: string): number {
-    const a = normalizeText(ofxDate);
-    const b = normalizeText(txDate);
-    if (a === b) return 0.5;
-    const da = Date.parse(`${a}T12:00:00Z`);
-    const db = Date.parse(`${b}T12:00:00Z`);
-    if (Number.isNaN(da) || Number.isNaN(db)) return 0;
-    const days = Math.abs(da - db) / 86_400_000;
-    return Math.max(0, 0.5 - days * 0.25);
   }
 }
