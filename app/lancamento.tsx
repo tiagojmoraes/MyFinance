@@ -2139,36 +2139,63 @@ export default function LancamentoScreen() {
         {/* ---------- DESPESA/RECEITA: destino e parcelas ---------- */}
         {isPlain ? (
           <Card className="gap-3 mt-3">
-            <Segmented<'ACCOUNT' | 'CARD'>
-              value={target}
-              onChange={(v) => {
-                setTarget(v);
-                if (v === 'CARD') setInvoiceMonthTouched(false);
-              }}
-              options={[
-                { value: 'ACCOUNT', label: 'Conta' },
-                { value: 'CARD', label: 'Cartão' },
-              ]}
-            />
-            {target === 'ACCOUNT' ? (
-              <Select label="Conta" items={accounts} selectedId={accountId} onSelect={setAccountId} />
-            ) : (
-              <View className="gap-1">
-                <Select label="Cartão" items={cards} selectedId={cardId} onSelect={setCardId} />
-                {modality === 'AVISTA' || modality === 'FIXO' || modality === 'PARCELADO' ? (
-                  <>
-                    <Select
-                      label="Mês da fatura"
-                      items={invoiceOptions}
-                      selectedId={invoiceMonth}
-                      onSelect={(id) => {
-                        setInvoiceMonth(id);
-                        setInvoiceMonthTouched(true);
-                      }}
-                    />
-                  </>
+            {isEdit ? (
+              <>
+                <Text className={`text-sm font-medium ${theme.textMuted}`}>Destino</Text>
+                <Text className="text-sm font-semibold text-slate-900">
+                  {target === 'CARD'
+                    ? `Cartão · ${cards.find((c) => c.id === cardId)?.label ?? 'cartão'}`
+                    : `Conta · ${accounts.find((a) => a.id === accountId)?.label ?? 'conta'}`}
+                </Text>
+                <Text className="text-xs text-slate-500 -mt-1">
+                  No modo Alterar o destino não muda — exclua e crie um novo caso precise de outro destino.
+                </Text>
+                {target === 'CARD' ? (
+                  <Select
+                    label="Mês da fatura"
+                    items={invoiceOptions}
+                    selectedId={invoiceMonth}
+                    onSelect={(id) => {
+                      setInvoiceMonth(id);
+                      setInvoiceMonthTouched(true);
+                    }}
+                  />
                 ) : null}
-              </View>
+              </>
+            ) : (
+              <>
+                <Segmented<'ACCOUNT' | 'CARD'>
+                  value={target}
+                  onChange={(v) => {
+                    setTarget(v);
+                    if (v === 'CARD') setInvoiceMonthTouched(false);
+                  }}
+                  options={[
+                    { value: 'ACCOUNT', label: 'Conta' },
+                    { value: 'CARD', label: 'Cartão' },
+                  ]}
+                />
+                {target === 'ACCOUNT' ? (
+                  <Select label="Conta" items={accounts} selectedId={accountId} onSelect={setAccountId} />
+                ) : (
+                  <View className="gap-1">
+                    <Select label="Cartão" items={cards} selectedId={cardId} onSelect={setCardId} />
+                    {modality === 'AVISTA' || modality === 'FIXO' || modality === 'PARCELADO' ? (
+                      <>
+                        <Select
+                          label="Mês da fatura"
+                          items={invoiceOptions}
+                          selectedId={invoiceMonth}
+                          onSelect={(id) => {
+                            setInvoiceMonth(id);
+                            setInvoiceMonthTouched(true);
+                          }}
+                        />
+                      </>
+                    ) : null}
+                  </View>
+                )}
+              </>
             )}
             {modality === 'PARCELADO' ? (
               <>
