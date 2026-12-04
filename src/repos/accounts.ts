@@ -128,6 +128,43 @@ export class CardRepo {
     return this.db.getFirstAsync<CardRow>('SELECT * FROM cards WHERE id = ?', [id]);
   }
 
+  /** Detalhe da tela do cartão — inclui limite e arquivamento. */
+  getDetailById(id: string): Promise<(CardRow & { limit_cents: number | null; archived_at: string | null }) | null> {
+    return this.db.getFirstAsync<CardRow & { limit_cents: number | null; archived_at: string | null }>(
+      'SELECT * FROM cards WHERE id = ?',
+      [id]
+    );
+  }
+
+  setArchivedAt(id: string, archivedAt: string | null): Promise<unknown> {
+    return this.db.runAsync('UPDATE cards SET archived_at = ? WHERE id = ?', [archivedAt, id]);
+  }
+
+  deleteById(id: string): Promise<unknown> {
+    return this.db.runAsync('DELETE FROM cards WHERE id = ?', [id]);
+  }
+
+  /** Guardas da exclusão: parcelamentos e faturas em aberto do cartão. */
+  async getDeleteBlockers(cardId: string): Promise<{ plans: number; openInvoices: number }> {
+    const row = await this.db.getFirstAsync<{ plans: number; open_invoices: number }>(
+      `SELECT (SELECT COUNT(*) FROM installment_plans WHERE card_id = ?) AS plans,
+              (SELECT COUNT(*) FROM invoices WHERE card_id = ? AND status != 'PAID') AS open_invoices`,
+      [cardId, cardId]
+    );
+    return { plans: row?.plans ?? 0, openInvoices: row?.open_invoices ?? 0 };
+  }
+
+  /** O cartão tem movimentações (compras/parcelas/pagamentos)? */
+  async hasMovements(cardId: string): Promise<boolean> {
+    const row = await this.db.getFirstAsync<{ tx: number; pay: number }>(
+      `SELECT (SELECT COUNT(*) FROM transactions WHERE card_id = ? AND status != 'VOIDED') AS tx,
+              (SELECT COUNT(*) FROM invoice_payments ip JOIN invoices i ON i.id = ip.invoice_id
+                WHERE i.card_id = ? AND ip.status = 'CONFIRMED') AS pay`,
+      [cardId, cardId]
+    );
+    return (row?.tx ?? 0) > 0 || (row?.pay ?? 0) > 0;
+  }
+
   insert(row: CardRow): Promise<unknown> {
     return this.db.runAsync(
       'INSERT INTO cards (id, name, last_four_digits, closing_day, due_day, linked_account_id) VALUES (?,?,?,?,?,?)',

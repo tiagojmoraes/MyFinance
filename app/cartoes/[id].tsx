@@ -16,6 +16,7 @@ import { useDataEffect } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { formatBRL } from '../../src/lib/money';
 import { monthLabel, nowIso, monthOf, todaySP } from '../../src/lib/dates';
+import { CardRepo } from '../../src/repos/accounts';
 import { ICONS } from '../../src/theme/icons';
 
 interface CardRow {
@@ -46,10 +47,8 @@ export default function CartaoDetalheScreen() {
   const [nextOpen, setNextOpen] = React.useState<NextOpenInvoice | null>(null);
 
   const load = React.useCallback(async (svc: typeof services) => {
-    const row = await svc.db.getFirstAsync<{
-      id: string; name: string; last_four_digits: string | null; closing_day: number;
-      due_day: number; linked_account_id: string | null; limit_cents: number | null; archived_at: string | null;
-    }>('SELECT id, name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents, archived_at FROM cards WHERE id = ?', [id]);
+    // v92: as consultas moram no CardRepo.
+    const row = await new CardRepo(svc.db).getDetailById(id);
     setCard(row ? {
       id: row.id,
       name: row.name,
@@ -79,10 +78,7 @@ export default function CartaoDetalheScreen() {
     if (!card) return;
     // v87: sem try/catch, um erro virava unhandled rejection (sem aviso)
     try {
-      await services.db.runAsync(
-        'UPDATE cards SET archived_at = ? WHERE id = ?',
-        [card.archived ? null : nowIso(), card.id]
-      );
+      await new CardRepo(services.db).setArchivedAt(card.id, card.archived ? null : nowIso());
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
@@ -98,27 +94,20 @@ export default function CartaoDetalheScreen() {
   const doDelete = async () => {
     if (!card) return;
     try {
-      const planos = await services.db.getFirstAsync<{ n: number }>(
-        'SELECT COUNT(*) AS n FROM installment_plans WHERE card_id = ?',
-        [card.id]
-      );
-      if ((planos?.n ?? 0) > 0) {
+      const blockers = await new CardRepo(services.db).getDeleteBlockers(card.id);
+      if (blockers.plans > 0) {
         setDeleteBlockReason(
-          `Este cartão tem ${planos?.n} parcelamento(s) — apague ou arquive os parcelamentos antes.`
+          `Este cartão tem ${blockers.plans} parcelamento(s) — apague ou arquive os parcelamentos antes.`
         );
         return;
       }
-      const faturas = await services.db.getFirstAsync<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM invoices WHERE card_id = ? AND status != 'PAID'",
-        [card.id]
-      );
-      if ((faturas?.n ?? 0) > 0) {
+      if (blockers.openInvoices > 0) {
         setDeleteBlockReason(
-          `Este cartão tem ${faturas?.n} fatura(s) em aberto — quite-as antes de excluir o cartão.`
+          `Este cartão tem ${blockers.openInvoices} fatura(s) em aberto — quite-as antes de excluir o cartão.`
         );
         return;
       }
-      await services.db.runAsync('DELETE FROM cards WHERE id = ?', [card.id]);
+      await new CardRepo(services.db).deleteById(card.id);
       setDeleteConfirmOpen(false);
       bump();
       router.back();
@@ -129,16 +118,7 @@ export default function CartaoDetalheScreen() {
 
   const [movements, setMovements] = React.useState(true);
   useDataEffect(async (svc) => {
-    const tx = await svc.db.getFirstAsync<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM transactions WHERE card_id = ? AND status != 'VOIDED'",
-      [id]
-    );
-    const pay = await svc.db.getFirstAsync<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM invoice_payments ip JOIN invoices i ON i.id = ip.invoice_id
-        WHERE i.card_id = ? AND ip.status = 'CONFIRMED'`,
-      [id]
-    );
-    setMovements((tx?.n ?? 0) > 0 || (pay?.n ?? 0) > 0);
+    setMovements(await new CardRepo(svc.db).hasMovements(id));
   }, [id]);
 
   const ensureCurrent = async () => {
