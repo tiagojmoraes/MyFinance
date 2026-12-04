@@ -28,6 +28,62 @@ export class AccountRepo {
     return this.db.getAllAsync<AccountRow>('SELECT * FROM accounts ORDER BY name');
   }
 
+  /** Lista da tela Contas — inclui arquivadas (vão para o fim, por nome). */
+  listWithArchived(): Promise<Array<AccountRow & { archived_at: string | null }>> {
+    return this.db.getAllAsync<AccountRow & { archived_at: string | null }>(
+      'SELECT * FROM accounts ORDER BY archived_at IS NOT NULL, name'
+    );
+  }
+
+  /**
+   * v91 — estatísticas da tela Contas EM LOTE (antes: 3 consultas por conta
+   * dentro do loop). Mesmas regras das consultas antigas: movimentos contam
+   * tudo (qualquer status); o somatório só CONFIRMED até `limite`, a partir
+   * da data âncora, sem parcela em aberto.
+   */
+  async getScreenStats(
+    accountIds: string[],
+    limite: string
+  ): Promise<Map<string, { moves: number; linkedCard: number; credits: number; debits: number }>> {
+    const stats = new Map<string, { moves: number; linkedCard: number; credits: number; debits: number }>();
+    const zero = () => ({ moves: 0, linkedCard: 0, credits: 0, debits: 0 });
+    for (const id of accountIds) stats.set(id, zero());
+    if (!accountIds.length) return stats;
+    const placeholders = accountIds.map(() => '?').join(', ');
+    const moves = await this.db.getAllAsync<{ account_id: string; n: number }>(
+      `SELECT account_id, COUNT(*) AS n FROM financial_moves WHERE account_id IN (${placeholders}) GROUP BY account_id`,
+      accountIds as never
+    );
+    for (const r of moves) stats.get(r.account_id)!.moves = r.n;
+    const linked = await this.db.getAllAsync<{ account_id: string; n: number }>(
+      `SELECT linked_account_id AS account_id, COUNT(*) AS n FROM cards WHERE linked_account_id IN (${placeholders}) GROUP BY linked_account_id`,
+      accountIds as never
+    );
+    for (const r of linked) stats.get(r.account_id)!.linkedCard = r.n;
+    const sums = await this.db.getAllAsync<{ account_id: string; credits: number; debits: number }>(
+      `SELECT fm.account_id,
+              COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE 0 END), 0) AS credits,
+              COALESCE(SUM(CASE WHEN fm.direction = 'DEBIT' THEN fm.amount_cents ELSE 0 END), 0) AS debits
+         FROM financial_moves fm
+         JOIN accounts a ON a.id = fm.account_id
+        WHERE fm.account_id IN (${placeholders})
+          AND fm.status = 'CONFIRMED' AND fm.effective_date <= ?
+          AND fm.effective_date >= COALESCE(a.initial_balance_date, '0000-01-01')
+          AND NOT EXISTS (
+            SELECT 1 FROM installments i
+             WHERE i.id = fm.installment_id AND i.status = 'PENDING'
+          )
+        GROUP BY fm.account_id`,
+      [...accountIds, limite] as never
+    );
+    for (const r of sums) {
+      const s = stats.get(r.account_id)!;
+      s.credits = r.credits;
+      s.debits = r.debits;
+    }
+    return stats;
+  }
+
   getById(id: string): Promise<AccountRow | null> {
     return this.db.getFirstAsync<AccountRow>('SELECT * FROM accounts WHERE id = ?', [id]);
   }
@@ -50,6 +106,14 @@ export class AccountRepo {
     if (!sets.length) return Promise.resolve({ changes: 0 });
     params.push(id);
     return this.db.runAsync(`UPDATE accounts SET ${sets.join(', ')} WHERE id = ?`, params as never);
+  }
+
+  deleteById(id: string): Promise<unknown> {
+    return this.db.runAsync('DELETE FROM accounts WHERE id = ?', [id]);
+  }
+
+  setArchivedAt(id: string, archivedAt: string | null): Promise<unknown> {
+    return this.db.runAsync('UPDATE accounts SET archived_at = ? WHERE id = ?', [archivedAt, id]);
   }
 }
 

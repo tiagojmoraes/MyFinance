@@ -22,6 +22,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { nowIso, todaySP, ymdToBr, addDays } from '../src/lib/dates';
+import { AccountRepo } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
 
 interface AccountItem {
@@ -50,47 +51,21 @@ export default function ContasScreen() {
   const [accounts, setAccounts] = React.useState<AccountItem[]>([]);
 
   const load = React.useCallback(async (svc: typeof services) => {
-    const rows = await svc.db.getAllAsync<{
-      id: string; name: string; type: string; initial_balance_cents: number;
-      initial_balance_date: string | null;
-      include_in_general_balance: number; archived_at: string | null;
-    }>("SELECT id, name, type, initial_balance_cents, initial_balance_date, include_in_general_balance, archived_at FROM accounts ORDER BY archived_at IS NOT NULL, name");
+    // v91: as consultas moram no AccountRepo (lista + estatísticas em lote).
+    const repo = new AccountRepo(svc.db);
+    const rows = await repo.listWithArchived();
     const items: AccountItem[] = [];
     // v87 (BUG MÉDIA): a janela era date('now','+1 day') — o 'now' do SQLite é
     // UTC (à noite em SP o UTC já é o dia seguinte) e o '+1 day' incluía
     // lançamentos de AMANHÃ no saldo. Agora a janela vai até a data LOCAL de
     // amanhã (addDays(todaySP(), 1)).
     const limite = addDays(todaySP(), 1);
+    const stats = await repo.getScreenStats(rows.map((r) => r.id), limite);
     for (const r of rows) {
-      // v87 (BUG BAIXA): a guarda de exclusão contava só movimentos CONFIRMED —
-      // movimentos VOIDED (ex.: uma transferência desfeita) e a conta VINCULADA
-      // a um cartão (linked_account_id) quebravam o DELETE com erro cru de
-      // chave estrangeira.
-      const moves = await svc.db.getFirstAsync<{ n: number }>(
-        'SELECT COUNT(*) AS n FROM financial_moves WHERE account_id = ?',
-        [r.id]
-      );
-      const linked = await svc.db.getFirstAsync<{ n: number }>(
-        'SELECT COUNT(*) AS n FROM cards WHERE linked_account_id = ?',
-        [r.id]
-      );
+      const st = stats.get(r.id) ?? { moves: 0, linkedCard: 0, credits: 0, debits: 0 };
       // v20: o saldo exibido respeita a âncora — movimentos ANTERIORES à data
       // do saldo inicial já estão dentro dele (não somam); antes dela, saldo 0.
       const anchored = !r.initial_balance_date || todaySP() >= r.initial_balance_date;
-      const mv = anchored
-        ? await svc.db.getFirstAsync<{ credits: number; debits: number }>(
-            `SELECT COALESCE(SUM(CASE WHEN direction = 'CREDIT' THEN amount_cents ELSE 0 END), 0) AS credits,
-                    COALESCE(SUM(CASE WHEN direction = 'DEBIT' THEN amount_cents ELSE 0 END), 0) AS debits
-               FROM financial_moves WHERE account_id = ? AND status = 'CONFIRMED' AND effective_date <= ?
-                 AND effective_date >= COALESCE(?, '0000-01-01')
-                 -- v87: parcela em ABERTO é previsão (o dinheiro não saiu)
-                 AND NOT EXISTS (
-                   SELECT 1 FROM installments i
-                    WHERE i.id = financial_moves.installment_id AND i.status = 'PENDING'
-                 )`,
-            [r.id, limite, r.initial_balance_date]
-          )
-        : null;
       items.push({
         id: r.id,
         name: r.name,
@@ -100,10 +75,10 @@ export default function ContasScreen() {
         include: r.include_in_general_balance === 1,
         archived: !!r.archived_at,
         balance: anchored
-          ? r.initial_balance_cents + (mv?.credits ?? 0) - (mv?.debits ?? 0)
+          ? r.initial_balance_cents + st.credits - st.debits
           : 0,
-        moves: moves?.n ?? 0,
-        linkedCard: linked?.n ?? 0,
+        moves: st.moves,
+        linkedCard: st.linkedCard,
       });
     }
     setAccounts(items);
@@ -126,10 +101,7 @@ export default function ContasScreen() {
   const toggleInclude = async (a: AccountItem, value: boolean) => {
     // v87: sem try/catch, um erro virava unhandled rejection (sem aviso)
     try {
-      await services.db.runAsync(
-        'UPDATE accounts SET include_in_general_balance = ? WHERE id = ?',
-        [value ? 1 : 0, a.id]
-      );
+      await new AccountRepo(services.db).update(a.id, { include_in_general_balance: value ? 1 : 0 });
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
@@ -141,7 +113,7 @@ export default function ContasScreen() {
   const [deleteConfirm, setDeleteConfirm] = React.useState<AccountItem | null>(null);
   const doDelete = async (acc: AccountItem) => {
     try {
-      await services.db.runAsync('DELETE FROM accounts WHERE id = ?', [acc.id]);
+      await new AccountRepo(services.db).deleteById(acc.id);
       setDeleteConfirm(null);
       bump();
     } catch (err) {
@@ -152,10 +124,7 @@ export default function ContasScreen() {
   /** v19: arquivar/desarquivar direto (sem diálogo). */
   const doArchive = async (acc: AccountItem) => {
     try {
-      await services.db.runAsync(
-        'UPDATE accounts SET archived_at = ? WHERE id = ?',
-        [acc.archived ? null : nowIso(), acc.id]
-      );
+      await new AccountRepo(services.db).setArchivedAt(acc.id, acc.archived ? null : nowIso());
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
