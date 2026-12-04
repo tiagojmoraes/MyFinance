@@ -5,7 +5,7 @@
  * consolidado) abre ESTA tela — não mais a lista genérica de Parcelamentos.
  * Aqui TODOS os campos do lançamento parcelado podem ser alterados, tanto em
  * CONTA quanto em CARTÃO DE CRÉDITO:
- *   · Descrição, categoria e data da compra (âncora do plano);
+ *   · Descrição e categoria;
  *   · Modo de cálculo "Dividir total" / "Parcela fixa" e o valor — valem para
  *     as parcelas EM ABERTO (pagas ficam intocadas);
  *   · Número de parcelas (cria novas ou cancela excedentes em aberto);
@@ -41,7 +41,6 @@ export default function PlanoEditScreen() {
   const [type, setType] = React.useState<'EXPENSE' | 'INCOME'>('EXPENSE');
   const [description, setDescription] = React.useState('');
   const [categoryId, setCategoryId] = React.useState<string | null>(null);
-  const [purchaseDate, setPurchaseDate] = React.useState('');
   const [mode, setMode] = React.useState<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>('DIVIDE_TOTAL');
   const [modeOriginal, setModeOriginal] = React.useState<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>('DIVIDE_TOTAL');
   const [divideTotalCents, setDivideCents] = React.useState(0);
@@ -88,7 +87,6 @@ export default function PlanoEditScreen() {
     setType(data.anchor?.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
     setDescription(data.anchor?.description ?? '');
     setCategoryId(data.anchor?.categoryId ?? null);
-    setPurchaseDate(data.anchor?.occurredOn ?? data.plan.first_due_date);
     setMode(data.plan.mode);
     setModeOriginal(data.plan.mode);
     {
@@ -168,7 +166,6 @@ export default function PlanoEditScreen() {
       const patch: Parameters<typeof services.installments.updatePlanFields>[1] = {};
       if (description.trim()) patch.description = description.trim();
       patch.categoryId = categoryId;
-      if (purchaseDate) patch.purchaseDate = purchaseDate;
       // v69: só envia o modo quando mudou — enviar sempre fazia o serviço
       // redistribuir todas as pendentes e apagar valores pontuais.
       if (mode !== modeOriginal) patch.mode = mode;
@@ -264,12 +261,6 @@ export default function PlanoEditScreen() {
               filter={isIncome ? 'CREDIT' : 'DEBIT'}
               allowEmpty
             />
-            <DateField label="Data da compra" value={purchaseDate} onChange={setPurchaseDate} />
-            {/* v22 (bug 2): deixa claro qual campo move os vencimentos — a data
-                da compra é o registro histórico; o vencimento fica no bloco abaixo */}
-            <Text className="text-xs text-slate-500">
-              A data da compra é o registro histórico do parcelamento. Para mudar os vencimentos das parcelas em aberto, use o campo "Vencimento da parcela" mais abaixo — a nova data vale no mesmo mês (mudando o dia) ou em outro mês.
-            </Text>
           </Card>
 
           <Card className="gap-3 mt-3">
@@ -340,7 +331,7 @@ export default function PlanoEditScreen() {
             <Card className="gap-1.5">
               <Text className="text-xs font-semibold uppercase text-slate-500">Resumo</Text>
               <Text className="text-xs text-slate-500">
-                {paidCount} paga(s) · {pendingCount} em aberto — a edição de valores/data/destino atinge apenas as em aberto; descrição, categoria e data da compra valem para o parcelamento inteiro.
+                {paidCount} paga(s) · {pendingCount} em aberto — a edição de valores/data/destino atinge apenas as em aberto; descrição e categoria valem para o parcelamento inteiro.
               </Text>
             </Card>
           </View>
