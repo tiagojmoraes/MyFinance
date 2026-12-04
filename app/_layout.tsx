@@ -74,7 +74,6 @@ export default function RootLayout() {
             >
           <Stack.Screen name="index" />
           <Stack.Screen name="lancamento" />
-          <Stack.Screen name="transferencia" />
           <Stack.Screen name="contas" />
           {/* v70 (MELHORIA 2.3): telas de CADASTRAMENTO próprias — o "＋" das
               telas Contas e Cartões de Crédito abre tela de verdade (não mais
