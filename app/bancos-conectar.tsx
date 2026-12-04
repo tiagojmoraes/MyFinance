@@ -1,0 +1,169 @@
+/**
+ * Tela Bancos (Open Finance) — v105: conexão gratuita para 1 usuário via
+ * Meu Pluggy (até 5 bancos, sem custo).
+ *
+ * Como funciona (guia oficial de uso pessoal da Pluggy): os bancos são
+ * conectados NO Meu Pluggy (meu.pluggy.ai), fora do app; no painel da Pluggy
+ * a Demo conecta o MeuPluggy e cada banco vira um item — o itemId é copiado
+ * para cá. O CLIENT_SECRET mora SÓ no Worker (pluggy-proxy/); o app nunca o
+ * vê. O widget Connect, no caminho pessoal, roda na Demo do painel — por
+ * isso esta tela abre o painel no navegador em vez de embutir o widget
+ * (não há na documentação um retorno de itemId para navegador externo).
+ *
+ * Esta tela: salva a URL/chave do proxy e os itemIds (SecureStore), testa a
+ * conexão listando as contas e liga cada conta da Pluggy a uma conta/cartão
+ * do MyFinance. A busca e a importação chegam nas v106/v107.
+ */
+
+import React from 'react';
+import { View, Text } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import { Screen, Card, Button, TextField, Select, EmptyState, SectionTitle } from '../src/components/ui';
+import { useDataEffect } from '../src/components/useDataEffect';
+import { showToast } from '../lib/toast';
+import { formatBRL } from '../src/lib/money';
+import { loadAccounts, loadCards } from '../src/lib/formOptions';
+import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink } from '../src/services/PluggyService';
+
+export default function BancosConectarScreen() {
+  const services = useDataEffect();
+  const [proxyUrl, setProxyUrl] = React.useState('');
+  const [proxyKey, setProxyKey] = React.useState('');
+  const [itemIdsText, setItemIdsText] = React.useState('');
+  const [accounts, setAccounts] = React.useState<PluggyAccount[]>([]);
+  const [links, setLinks] = React.useState<Record<string, PluggyAccountLink>>({});
+  const [localAccounts, setLocalAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
+  const [localCards, setLocalCards] = React.useState<Array<{ id: string; label: string }>>([]);
+  const [busy, setBusy] = React.useState(false);
+  const [tested, setTested] = React.useState(false);
+
+  useDataEffect(async (svc) => {
+    const [cfg, savedLinks, accs, cards] = await Promise.all([
+      svc.pluggy.getConfig(),
+      svc.pluggy.getAccountLinks(),
+      loadAccounts(svc.db),
+      loadCards(svc.db),
+    ]);
+    setProxyUrl(cfg.proxyUrl);
+    setProxyKey(cfg.proxyKey);
+    setItemIdsText(cfg.itemIds.join(', '));
+    setLinks(savedLinks);
+    setLocalAccounts(accs);
+    setLocalCards(cards);
+  });
+
+  const saveConfig = async () => {
+    try {
+      const itemIds = itemIdsText.split(',').map((s) => s.trim()).filter(Boolean);
+      await services.pluggy.saveConfig({ proxyUrl, proxyKey, itemIds });
+      showToast('Configuração dos bancos salva');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  const openUrl = async (url: string) => {
+    await WebBrowser.openBrowserAsync(url);
+  };
+
+  const testConnection = async () => {
+    setBusy(true);
+    try {
+      await saveConfig();
+      const accs = await services.pluggy.testConnection();
+      setAccounts(accs);
+      setTested(true);
+      showToast(`${accs.length} conta(s) encontrada(s) na Pluggy`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setLink = async (pluggyAccountId: string, kind: 'account' | 'card', localId: string, label: string) => {
+    const next = { ...links, [pluggyAccountId]: { kind, localId, label } };
+    setLinks(next);
+    await services.pluggy.saveAccountLinks(next);
+  };
+
+  const typeLabel = (type: string) => {
+    const mapped = mapPluggyAccountType(type);
+    if (mapped === 'CHECKING') return 'Conta corrente';
+    if (mapped === 'SAVINGS') return 'Poupança';
+    if (mapped === 'CREDIT') return 'Cartão de crédito';
+    return `Tipo ${type} (sem destino no app)`;
+  };
+
+  return (
+    <Screen title="Bancos (Open Finance)">
+      <Card className="gap-3">
+        <Text className="text-sm text-slate-700">
+          Sincronização gratuita para você, pelo Meu Pluggy (até 5 bancos). Os bancos são conectados no site do Meu Pluggy; aqui você só cola os códigos e liga cada conta ao MyFinance.
+        </Text>
+        <Text className="text-xs text-slate-500">
+          1) Crie a conta em meu.pluggy.ai e conecte os bancos. 2) No painel da Pluggy, ative o conector MeuPluggy e, na Demo, conecte o MeuPluggy — cada banco vira um item; copie o itemId de cada um. 3) Cole os itemIds abaixo, separados por vírgula. 4) Suba o Worker (pluggy-proxy/README.md) e cole a URL e a senha dele.
+        </Text>
+        <Button label="Abrir o Meu Pluggy" variant="outline" onPress={() => openUrl('https://meu.pluggy.ai')} />
+        <Button label="Abrir o painel da Pluggy" variant="outline" onPress={() => openUrl('https://dashboard.pluggy.ai')} />
+      </Card>
+
+      <Card className="gap-3 mt-3">
+        <TextField label="URL do proxy (Worker)" value={proxyUrl} onChangeText={setProxyUrl} placeholder="https://myfinance-pluggy-proxy.seu-dominio.workers.dev" autoCapitalize="none" autoCorrect={false} />
+        <TextField label="Senha do proxy (PROXY_KEY)" value={proxyKey} onChangeText={setProxyKey} placeholder="A senha que você inventou no deploy" autoCapitalize="none" autoCorrect={false} />
+        <TextField label="ItemIds dos bancos (separados por vírgula)" value={itemIdsText} onChangeText={setItemIdsText} placeholder="id-do-inter, id-do-itau, id-do-nubank" multiline autoCapitalize="none" autoCorrect={false} />
+        <Button label="Salvar" onPress={saveConfig} />
+        <Button label="Testar conexão" variant="outline" onPress={testConnection} loading={busy} />
+        <Text className="text-xs text-slate-500">
+          A chave secreta da Pluggy fica só no Worker — ela nunca entra no app.
+        </Text>
+      </Card>
+
+      <SectionTitle>Contas encontradas</SectionTitle>
+      {!tested ? (
+        <EmptyState icon="🏦" title="Nenhum teste ainda" hint="Salve a configuração e toque em Testar conexão." />
+      ) : accounts.length === 0 ? (
+        <EmptyState icon="🏦" title="Nenhuma conta" hint="Confira os itemIds e se os bancos estão conectados no Meu Pluggy." />
+      ) : (
+        accounts.map((acc) => {
+          const mapped = mapPluggyAccountType(acc.type);
+          const link = links[acc.id];
+          return (
+            <Card key={acc.id} className="gap-3 mb-2">
+              <View>
+                <Text className="font-semibold text-slate-900">{acc.name}</Text>
+                <Text className="text-xs text-slate-500">
+                  {typeLabel(acc.type)}
+                  {acc.balance != null ? ` · saldo ${formatBRL(Math.round(Math.abs(acc.balance) * 100))}` : ''}
+                </Text>
+              </View>
+              {mapped === 'CREDIT' ? (
+                <Select
+                  label="Cartão no MyFinance"
+                  items={localCards}
+                  selectedId={link?.kind === 'card' ? link.localId : null}
+                  onSelect={(id) => {
+                    const card = localCards.find((c) => c.id === id);
+                    if (card) void setLink(acc.id, 'card', card.id, card.label);
+                  }}
+                />
+              ) : mapped ? (
+                <Select
+                  label="Conta no MyFinance"
+                  items={localAccounts}
+                  selectedId={link?.kind === 'account' ? link.localId : null}
+                  onSelect={(id) => {
+                    const account = localAccounts.find((a) => a.id === id);
+                    if (account) void setLink(acc.id, 'account', account.id, account.label);
+                  }}
+                />
+              ) : (
+                <Text className="text-xs text-slate-500">Esta conta não tem destino no MyFinance e será ignorada na sincronização.</Text>
+              )}
+            </Card>
+          );
+        })
+      )}
+    </Screen>
+  );
+}

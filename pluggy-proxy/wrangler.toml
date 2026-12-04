@@ -1,0 +1,9 @@
+name = "myfinance-pluggy-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-04"
+
+# Segredos: NUNCA neste arquivo. Configurar com:
+#   npx wrangler secret put PLUGGY_CLIENT_ID
+#   npx wrangler secret put PLUGGY_CLIENT_SECRET
+#   npx wrangler secret put PROXY_KEY
+# (PROXY_KEY é uma senha que você inventa — a mesma que vai no app, em Bancos.)

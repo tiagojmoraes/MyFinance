@@ -2,7 +2,7 @@
   "expo": {
     "name": "MyFinance",
     "slug": "myfinance",
-    "version": "104.0.0",
+    "version": "105.0.0",
     "scheme": "myfinance",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -39,7 +39,9 @@
       ],
       "expo-document-picker",
       "expo-asset",
-      "./plugins/withWebViewSefazSsl"
+      "./plugins/withWebViewSefazSsl",
+      "expo-secure-store",
+      "expo-web-browser"
     ],
     "extra": {
       "router": {},

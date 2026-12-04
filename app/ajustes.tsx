@@ -24,6 +24,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import * as SQLite from 'expo-sqlite';
+import { router } from 'expo-router';
 import { Screen, Card, Button, KeyValue, ToggleRow } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { useDataEffect } from '../src/components/useDataEffect';
@@ -408,6 +409,20 @@ export default function AjustesScreen() {
           value={wishlistOn}
           onChange={setWishlistOnPref}
         />
+      </Group>
+
+      {/* v105 — BANCOS (OPEN FINANCE): sincronização gratuita para 1 usuário
+          via Meu Pluggy (até 5 bancos). Configuração e vínculo de contas na
+          tela própria; o segredo da Pluggy fica só no Worker. */}
+      <Group
+        icon="🏦"
+        title="Bancos (Open Finance)"
+        summary="Sincronizar contas e cartão com o banco"
+      >
+        <Button label="Conectar bancos" onPress={() => router.push('/bancos-conectar')} />
+        <Text className="text-xs text-slate-500">
+          Gratuito para você, pelo Meu Pluggy (até 5 bancos). Os bancos são conectados no site do Meu Pluggy; aqui você cola os códigos e liga cada conta ao MyFinance.
+        </Text>
       </Group>
 
       {/* v68/v69 — BACKUP: seta antes, resumo com a quantidade de backups.
