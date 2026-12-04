@@ -1181,15 +1181,16 @@ export default function FluxoScreen() {
       amount: `${tx.type === 'INCOME' ? '+' : tx.type === 'TRANSFER' ? '⇄ ' : '−'}${formatBRL(tx.amount_cents)}`,
       amountClass: `${amountColor(tx)} ${tx.status === 'VOIDED' ? 'line-through opacity-50' : ''}`,
       accentClass: txAccent(tx, settled),
-      primary: primaryForTx(tx),
-      actions: leftActionsForTx(tx, !!opts.child),
+      primary: opts.child ? null : primaryForTx(tx),
+      actions: opts.child ? [] : leftActionsForTx(tx, !!opts.child),
       demo: opts.demo,
     });
   };
 
   /** v14 → v68: consolidado — cor pelo SALDO do grupo (positivo verde,
    *  negativo vermelho, quitado cinza), valor sem o prefixo "Saldo:" e seta à
-   *  esquerda. Itens internos mantêm a própria cor e deslizam individualmente. */
+   *  esquerda. v109: itens internos mantêm a própria cor e NÃO deslizam —
+   *  o comando (efetivar, alterar, excluir) é só do CABEÇALHO do grupo. */
   const renderGroupCard = (grp: GroupMonth, opts: { demo?: boolean } = {}) => {
     const tx = grp.header;
     const children = childrenMap[tx.id] ?? [];
@@ -1377,13 +1378,15 @@ export default function FluxoScreen() {
     const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} />;
     const late = !paid && !isIncome && inst.dueDate < today;
     const statusText = paid ? (isIncome ? 'Recebido' : 'Pago') : late ? `Venceu ${ymdToBr(inst.dueDate).slice(0, 5)}` : undefined;
-    const primary: SwipeAction = paid
-      ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => toggleInstallment(inst) }
-      : {
-          label: isIncome ? 'Receber' : 'Pagar',
-          bgClass: isIncome ? 'bg-emerald-600' : 'bg-rose-600',
-          onPress: () => toggleInstallment(inst),
-        };
+    const primary: SwipeAction | null = opts.child
+      ? null
+      : paid
+        ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => toggleInstallment(inst) }
+        : {
+            label: isIncome ? 'Receber' : 'Pagar',
+            bgClass: isIncome ? 'bg-emerald-600' : 'bg-rose-600',
+            onPress: () => toggleInstallment(inst),
+          };
     const actions: SwipeAction[] = [
       {
         label: 'Alterar',
@@ -1413,7 +1416,7 @@ export default function FluxoScreen() {
       amountClass: paid ? 'text-slate-400' : isIncome ? 'text-emerald-600' : 'text-rose-600',
       accentClass: paid ? 'bg-slate-300' : isIncome ? 'bg-emerald-500' : 'bg-rose-500',
       primary,
-      actions,
+      actions: opts.child ? [] : actions,
       demo: opts.demo,
     });
   };
