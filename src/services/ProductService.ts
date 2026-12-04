@@ -17,6 +17,7 @@
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { productSimilarity, FUZZY_ASK_THRESHOLD } from '../lib/text';
+import { normalizeEan } from '../lib/productsCatalog';
 import { displayName, productKey } from '../lib/productName';
 import { ProductRepo, ProductAliasRepo } from '../repos/catalog';
 import type { ProductRow } from '../repos/catalog';
@@ -230,8 +231,10 @@ export class ProductService {
   async resolveOrRegister(storeName: string | null | undefined, input: ItemInput & { unitBase?: 'G' | 'ML' | 'UN' | null }, ctx?: ResolveCtx): Promise<ResolutionResult> {
     const cnpj = ctx?.cnpj ?? null;
     // v37 (passo 1): EAN GLOBAL — casa em qualquer loja e VENCE TUDO
-    if (input.ean) {
-      const byEan = await this.products.getByEan(input.ean);
+    // v89: normaliza o EAN ('SEM GTIN'/vazio = sem EAN) antes de buscar.
+    const ean = normalizeEan(input.ean);
+    if (ean) {
+      const byEan = await this.products.getByEan(ean);
       if (byEan) {
         if (input.storeProductCode) {
           await this.aliasRepo.ensureCnpjCodeAlias(byEan.id, cnpj, input.storeProductCode, storeName ?? null, null);
@@ -298,7 +301,9 @@ export class ProductService {
       if (ignored) return { product: null, matchType: 'IGNORE', needsReview: false };
     }
     if (input.ean) {
-      const byEan = await this.products.getByEan(input.ean);
+      // v89: normaliza o EAN ('SEM GTIN'/vazio = sem EAN) antes de buscar.
+      const ean = normalizeEan(input.ean);
+      const byEan = ean ? await this.products.getByEan(ean) : null;
       if (byEan) {
         if (input.storeProductCode) {
           await this.aliases.ensureCnpjCodeAlias(byEan.id, cnpj, input.storeProductCode, storeName ?? null, null);

@@ -92,6 +92,7 @@ import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { spDateOfIso, nowIso, noonUtcIsoOf } from '../lib/dates';
 import { nfceLog, nfceHtmlSummary, nfceStep, nfceMs, nfceBRL, nfceClip, NFCE_STEP } from '../lib/nfcelog';
+import { normalizeEan } from '../lib/productsCatalog';
 import {
   extractAccessKey,
   listConsultUrls,
@@ -1142,11 +1143,26 @@ export class NfceService {
         storeProductCode: item.store_product_code,
       });
     }
+    await this.learnEan(item.product_id, item.ean_extracted);
     await this.items.setMatch(itemId, 'MANUAL', item.match_score ?? null);
     await this.pantryService.applySingleNfceItem(item.access_key, itemId, item.product_id, conversion.deltaBase);
     await this.documents.updateHeader(item.access_key, { needs_review: await this.hasPendingReview(item.access_key) });
     // v101: classificação tardia - reescreve split de orçamento na categoria do produto
     await this.recomputeBudgetSplit(item.access_key);
+  }
+
+  /**
+   * v89 — metade do learnAlias (productsCatalog) que faltava: ao confirmar um
+   * vínculo, se o item trouxe EAN e o produto ainda não tem, grava o EAN no
+   * produto — a próxima nota (de qualquer loja) casa por EAN sozinha.
+   */
+  private async learnEan(productId: string, eanRaw: string | null): Promise<void> {
+    const ean = normalizeEan(eanRaw);
+    if (!ean) return;
+    await this.db.runAsync(
+      "UPDATE products_catalog SET ean = ? WHERE id = ? AND (ean IS NULL OR ean = '')",
+      [ean, productId]
+    );
   }
 
   /**
@@ -1170,6 +1186,7 @@ export class NfceService {
       storeProductCode: item.store_product_code,
       aliasText: item.description,
     });
+    await this.learnEan(productId, item.ean_extracted);
     await this.items.setProductId(itemId, productId);
     await this.items.setMatch(itemId, 'MANUAL', 1);
     await this.items.setStatus(itemId, 'PARSED');
@@ -1404,8 +1421,8 @@ export class NfceService {
     await this.db.transactionAsync(async () => {
       // v7: casa EXATAMENTE o grupo tocado (CNPJ + código da loja). Antes o
       // `OR` pegava a loja inteira e 1 toque classificava TODOS os pendentes.
-      const matched = await this.db.getAllAsync<{ id: string; access_key: string; qty: number | null; unit_original: string | null }>(
-        `SELECT ni.id, ni.access_key, ni.qty, ni.unit_original
+      const matched = await this.db.getAllAsync<{ id: string; access_key: string; qty: number | null; unit_original: string | null; ean_extracted: string | null }>(
+        `SELECT ni.id, ni.access_key, ni.qty, ni.unit_original, ni.ean_extracted
            FROM nfce_items ni
            JOIN nfce_documents d ON d.access_key = ni.access_key
           WHERE ni.status = 'PARSED' AND ni.product_id IS NULL
@@ -1416,6 +1433,7 @@ export class NfceService {
       for (const r of matched) {
         await this.items.setProductId(r.id, input.productId);
         await this.items.setMatch(r.id, 'MANUAL', 1);
+        await this.learnEan(input.productId, r.ean_extracted);
         linked++;
         affectedDocs.add(r.access_key);
       }
