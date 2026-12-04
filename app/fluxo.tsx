@@ -125,6 +125,7 @@ import { startLoad } from '../src/lib/perf';
 import { MonthScroller } from '../src/components/MonthScroller';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
+import { AccountRepo } from '../src/repos/accounts';
 import { orcadoPrevistoGastoLinha, orcadoGastoLinha } from '../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../src/lib/monthEndBalance';
 import { diffExtrato } from '../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
@@ -503,10 +504,8 @@ export default function FluxoScreen() {
         let ba: DayAdjust | null = null;
         let sa: DayAdjust | null = null;
         if (budgetsFlag || savingsFlag) {
-          const scope = await svc.db.getAllAsync<{ id: string }>(
-            'SELECT id FROM accounts WHERE include_in_general_balance = 1 AND archived_at IS NULL'
-          );
-          const scopeIds = scope.map((r) => r.id);
+          // v98: o escopo do saldo mora no AccountRepo.
+          const scopeIds = await new AccountRepo(svc.db).listScopeIds();
           [ba, sa] = await Promise.all([
             budgetsFlag ? svc.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
             savingsFlag ? svc.savings.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),

@@ -85,6 +85,15 @@ export class AccountRepo {
     return stats;
   }
 
+  /** Contas que entram no saldo do Fluxo (só ids) — ajustes do saldo do dia. */
+  listScopeIds(): Promise<string[]> {
+    return this.db
+      .getAllAsync<{ id: string }>(
+        'SELECT id FROM accounts WHERE include_in_general_balance = 1 AND archived_at IS NULL'
+      )
+      .then((rows) => rows.map((r) => r.id));
+  }
+
   getById(id: string): Promise<AccountRow | null> {
     return this.db.getFirstAsync<AccountRow>('SELECT * FROM accounts WHERE id = ?', [id]);
   }
