@@ -15,7 +15,7 @@ export interface TransactionRow {
   account_id: string | null;
   transfer_account_id: string | null;
   card_id: string | null;
-  source_system: 'MANUAL' | 'OFX_BANK' | 'OFX_CARD' | 'NFCE' | 'RECURRENCE' | 'INSTALLMENT';
+  source_system: 'MANUAL' | 'OFX_BANK' | 'OFX_CARD' | 'NFCE' | 'RECURRENCE' | 'INSTALLMENT' | 'PLUGGY';
   external_ref_id: string | null;
   recurrence_rule_id: string | null;
   status: 'PENDING' | 'CONFIRMED' | 'VOIDED';
@@ -80,6 +80,28 @@ export class TransactionRepo {
     return this.db.getFirstAsync<TransactionRow>(
       'SELECT * FROM transactions WHERE source_system = ? AND external_ref_id = ? LIMIT 1',
       [source, externalRef]
+    );
+  }
+
+  /** v106: candidatos à amarração de uma linha externa (Pluggy/OFX) — mesmo
+   *  valor, mesma direção implícita no tipo, janela de datas, só CONFIRMED. */
+  listMatchCandidates(
+    local: { kind: 'account' | 'card'; localId: string },
+    amountCents: number,
+    fromDate: string,
+    toDate: string
+  ): Promise<Array<{ id: string; amountCents: number; occurredOn: string; type: string; description: string | null; cardId: string | null; accountId: string | null }>> {
+    const scope = local.kind === 'account' ? 't.account_id = ?' : 't.card_id = ?';
+    return this.db.getAllAsync(
+      `SELECT t.id AS "id", t.amount_cents AS "amountCents", t.occurred_on AS "occurredOn",
+              t.type AS "type", t.description AS "description",
+              t.card_id AS "cardId", t.account_id AS "accountId"
+         FROM transactions t
+        WHERE ${scope}
+          AND t.amount_cents = ?
+          AND t.status = 'CONFIRMED'
+          AND julianday(t.occurred_on) BETWEEN julianday(?) AND julianday(?)`,
+      [local.localId, amountCents, fromDate, toDate]
     );
   }
 
@@ -479,5 +501,25 @@ export class InstallmentRepo {
       'SELECT COUNT(*) AS n FROM installments WHERE plan_id = ?',
       [planId]
     ).then((r) => r?.n ?? 0);
+  }
+
+  /** v106: parcelas EM ABERTO de um cartão, com os campos do match de
+   *  cartão (src/lib/ofxMatch.ts) — descrição vem da transação-âncora. */
+  listOpenByCard(cardId: string): Promise<Array<{
+    id: string; sequenceNumber: number; totalInstallments: number;
+    amountCents: number; dueDate: string; cardId: string; description: string;
+  }>> {
+    return this.db.getAllAsync(
+      `SELECT i.id AS "id", i.sequence_number AS "sequenceNumber",
+              p.total_installments AS "totalInstallments",
+              i.amount_cents AS "amountCents", i.due_date AS "dueDate",
+              p.card_id AS "cardId", COALESCE(t.description, '') AS "description"
+         FROM installments i
+         JOIN installment_plans p ON p.id = i.plan_id
+         LEFT JOIN transactions t ON t.id = p.original_transaction_id
+        WHERE p.card_id = ? AND i.status = 'PENDING'
+        ORDER BY i.due_date`,
+      [cardId]
+    );
   }
 }

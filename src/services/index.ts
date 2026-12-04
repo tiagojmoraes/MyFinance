@@ -151,7 +151,8 @@ export function buildServices(db: DbDriver): Omit<Services, 'ready'> {
   // v34: extrato escopado ao mês (lê a abertura do livro-razão sem recalcular).
   const statement = new StatementService(db, monthLedger);
   // v105: Open Finance (Meu Pluggy) — não usa o banco local; config no SecureStore.
-  const pluggy = new PluggyService();
+  // v106: recebe o driver e o TransactionService (revisão + importação).
+  const pluggy = new PluggyService(db, transactions);
   // v17: late-binding — o WishlistService consulta o MonthLedgerService para
   // a cascata persistida (getMonthWishlistEntries). Sem o setter, o ciclo
   // de construção quebraria.

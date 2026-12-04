@@ -1,0 +1,174 @@
+/**
+ * Tela Revisão da sincronização (Open Finance) — v106.
+ *
+ * Busca as transações dos últimos 30 dias nas contas vinculadas e classifica
+ * cada uma no mesmo padrão de conciliação do OFX (DATA+VALOR): já existe,
+ * ambígua ou nova. Parcela de cartão que já existe no plano aparece como
+ * "parcela encontrada" e não cria nada. O usuário escolhe a categoria de
+ * cada item novo e importa — a importação é idempotente (source PLUGGY +
+ * id externo), reimportar não duplica.
+ */
+
+import React from 'react';
+import { View, Text } from 'react-native';
+import { Screen, Card, Button, SectionTitle, EmptyState } from '../src/components/ui';
+import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
+import { useDataEffect } from '../src/components/useDataEffect';
+import { useAppStore } from '../src/store/appStore';
+import { showToast } from '../lib/toast';
+import { formatBRL } from '../src/lib/money';
+import { ymdToBr, todaySP, addDays } from '../src/lib/dates';
+import { loadCategories } from '../src/lib/formOptions';
+import type { PluggyReviewItem, PluggyBill } from '../src/services/PluggyService';
+
+export default function PluggyRevisaoScreen() {
+  const services = useDataEffect();
+  const bump = useAppStore((s) => s.bump);
+  const [items, setItems] = React.useState<PluggyReviewItem[]>([]);
+  const [bills, setBills] = React.useState<Array<{ accountId: string; localLabel: string; bills: PluggyBill[] }>>([]);
+  const [categories, setCategories] = React.useState<CategoryOption[]>([]);
+  const [chosen, setChosen] = React.useState<Record<string, string | null>>({});
+  const [loading, setLoading] = React.useState(true);
+  const [busy, setBusy] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      const cats = await loadCategories(services.db);
+      setCategories(cats);
+      const dateTo = todaySP();
+      const dateFrom = addDays(dateTo, -30);
+      const review = await services.pluggy.fetchReview(dateFrom, dateTo, cats);
+      setItems(review.items);
+      setBills(review.bills);
+      const next: Record<string, string | null> = {};
+      for (const item of review.items) next[item.key] = item.suggestedCategoryId;
+      setChosen(next);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setLoading(false);
+    }
+  }, [services]);
+
+  useDataEffect(load, []);
+
+  const group = (status: PluggyReviewItem['status']) => items.filter((i) => i.status === status);
+  const importable = (item: PluggyReviewItem) => item.status === 'NEW_TX' || item.status === 'AMBIGUOUS';
+
+  const importItems = async (selected: PluggyReviewItem[]) => {
+    if (!selected.length) return;
+    setBusy(true);
+    try {
+      const res = await services.pluggy.importReviewed(
+        selected.map((item) => ({ item, categoryId: chosen[item.key] ?? null }))
+      );
+      showToast(
+        res.errors.length
+          ? `${res.created} importado(s) · ${res.errors.length} erro(s): ${res.errors[0]}`
+          : `${res.created} lançamento(s) importado(s)${res.skipped ? ` · ${res.skipped} já existiam` : ''}`
+      );
+      bump();
+      await load();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderItem = (item: PluggyReviewItem, withActions: boolean) => (
+    <Card key={item.key} className="!py-3 mb-1">
+      <View className="flex-row justify-between items-center gap-2">
+        <View className="flex-1">
+          <Text className="font-semibold text-slate-900" numberOfLines={2}>{item.description}</Text>
+          <Text className="text-xs text-slate-500">
+            {ymdToBr(item.date)} · {item.localLabel}
+            {item.installmentLabel ? ` · ${item.installmentLabel}` : ''}
+            {item.reason ? ` · ${item.reason}` : ''}
+          </Text>
+        </View>
+        <Text className={`font-bold ${item.pluggyTx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
+          {formatBRL(item.amountCents)}
+        </Text>
+      </View>
+      {withActions ? (
+        <View className="mt-2 gap-2">
+          <CategorySelect
+            label="Categoria (opcional)"
+            categories={categories}
+            value={chosen[item.key] ?? null}
+            onChange={(id) => setChosen((prev) => ({ ...prev, [item.key]: id }))}
+            filter={item.pluggyTx.type === 'CREDIT' ? 'CREDIT' : 'DEBIT'}
+            allowEmpty
+          />
+          <Button label="Importar este" variant="outline" onPress={() => importItems([item])} loading={busy} />
+        </View>
+      ) : null}
+    </Card>
+  );
+
+  const novos = group('NEW_TX');
+  const ambiguos = group('AMBIGUOUS');
+  const existentes = items.filter((i) => ['MATCHED_AUTO', 'ALREADY_IMPORTED', 'INSTALLMENT_MATCHED'].includes(i.status));
+
+  return (
+    <Screen title="Revisão da sincronização" subtitle="Últimos 30 dias nas contas vinculadas">
+      {loading ? (
+        <Card><Text className="text-slate-500 text-sm">Buscando transações nos bancos…</Text></Card>
+      ) : (
+        <>
+          {bills.length > 0 ? (
+            <>
+              <SectionTitle>Faturas do cartão</SectionTitle>
+              {bills.map((b) => (
+                <Card key={b.accountId} className="!py-3 mb-1">
+                  <Text className="font-semibold text-slate-900">{b.localLabel}</Text>
+                  {b.bills.length === 0 ? (
+                    <Text className="text-xs text-slate-500">Nenhuma fatura retornada.</Text>
+                  ) : (
+                    b.bills.slice(0, 3).map((bill) => (
+                      <Text key={bill.id} className="text-xs text-slate-500">
+                        Vence {bill.dueDate ? ymdToBr(bill.dueDate.slice(0, 10)) : '—'}
+                        {bill.totalAmount != null ? ` · total ${formatBRL(Math.round(Math.abs(bill.totalAmount) * 100))}` : ''}
+                      </Text>
+                    ))
+                  )}
+                </Card>
+              ))}
+            </>
+          ) : null}
+
+          <SectionTitle>Novos lançamentos ({novos.length})</SectionTitle>
+          {novos.length === 0 ? (
+            <Card><Text className="text-slate-500 text-sm">Nenhum.</Text></Card>
+          ) : (
+            <>
+              <View className="mb-2">
+                <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busy} />
+              </View>
+              {novos.map((item) => renderItem(item, true))}
+            </>
+          )}
+
+          <SectionTitle>Ambíguos ({ambiguos.length})</SectionTitle>
+          {ambiguos.length === 0 ? (
+            <Card><Text className="text-slate-500 text-sm">Nada a revisar.</Text></Card>
+          ) : (
+            <>
+              <Card><Text className="text-xs text-slate-500">Mesmo valor e data de um lançamento que já existe — confira antes de importar para não duplicar.</Text></Card>
+              {ambiguos.map((item) => renderItem(item, true))}
+            </>
+          )}
+
+          <SectionTitle>Já existe ({existentes.length})</SectionTitle>
+          {existentes.length === 0 ? (
+            <Card><Text className="text-slate-500 text-sm">Nenhum.</Text></Card>
+          ) : (
+            existentes.map((item) => renderItem(item, false))
+          )}
+        </>
+      )}
+    </Screen>
+  );
+}

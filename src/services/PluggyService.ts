@@ -25,6 +25,13 @@ type SecureStoreLike = {
   deleteItemAsync(key: string): Promise<void>;
 };
 
+import type { DbDriver } from '../db/types';
+import { TransactionRepo, InstallmentRepo } from '../repos/finance';
+import type { TransactionService } from './TransactionService';
+import { matchOfxLine, matchCardInstallment, type ExistingTx } from '../lib/ofxMatch';
+import { normalizeText } from '../lib/text';
+import { addDays } from '../lib/dates';
+
 let memStore: SecureStoreLike | null = null;
 
 function secureStore(): SecureStoreLike {
@@ -133,6 +140,16 @@ export function mapPluggyAccountType(type: string): 'CHECKING' | 'SAVINGS' | 'CR
 export class PluggyService {
   private apiKey: string | null = null;
   private apiKeyExpiresAt = 0;
+  private transactionsRepo: TransactionRepo;
+  private installmentsRepo: InstallmentRepo;
+
+  constructor(
+    private db: DbDriver,
+    private transactions: TransactionService
+  ) {
+    this.transactionsRepo = new TransactionRepo(db);
+    this.installmentsRepo = new InstallmentRepo(db);
+  }
 
   // --- configuração (SecureStore) ---
 
@@ -353,4 +370,210 @@ export class PluggyService {
   async testConnection(): Promise<PluggyAccount[]> {
     return this.listAllAccounts();
   }
+
+  // --- revisão e importação (v106) ---
+
+  /** Sugestão de categoria: nome da categoria da Pluggy (por CNAE do
+   *  estabelecimento) batendo com o nome da categoria local. Não há no app
+   *  aprendizado descrição→categoria — fora o nome, o usuário escolhe na
+   *  revisão. */
+  private suggestCategory(
+    pluggyCategory: string | null,
+    direction: 'DEBIT' | 'CREDIT',
+    categories: Array<{ id: string; name: string; direction: string | null }>
+  ): string | null {
+    if (!pluggyCategory) return null;
+    const want = direction === 'DEBIT' ? 'DEBIT' : 'CREDIT';
+    const norm = normalizeText(pluggyCategory);
+    if (!norm) return null;
+    const hit = categories.find((c) => c.direction === want && normalizeText(c.name) === norm);
+    return hit?.id ?? null;
+  }
+
+  /** Busca as transações do período nas contas vinculadas e classifica cada
+   *  uma — mesmo padrão de conciliação do OFX (DATA+VALOR, v88).
+   *  `categories` vem da tela (loadCategories) para a sugestão. */
+  async fetchReview(
+    dateFrom: string,
+    dateTo: string,
+    categories: Array<{ id: string; name: string; direction: string | null }>
+  ): Promise<{ items: PluggyReviewItem[]; bills: Array<{ accountId: string; localLabel: string; bills: PluggyBill[] }> }> {
+    const links = await this.getAccountLinks();
+    const linkedIds = Object.keys(links);
+    if (!linkedIds.length) throw new Error('Nenhuma conta vinculada — ligue as contas em Ajustes → Bancos');
+
+    const items: PluggyReviewItem[] = [];
+    const bills: Array<{ accountId: string; localLabel: string; bills: PluggyBill[] }> = [];
+
+    for (const pluggyAccountId of linkedIds) {
+      const link = links[pluggyAccountId];
+      if (!link) continue;
+      const txs = await this.fetchAllTransactions(pluggyAccountId, { dateFrom, dateTo });
+      if (link.kind === 'card') {
+        const cardBills = await this.listBills(pluggyAccountId);
+        bills.push({ accountId: pluggyAccountId, localLabel: link.label, bills: cardBills });
+      }
+      const windowDays = link.kind === 'card' ? 5 : 10;
+      const openInstallments =
+        link.kind === 'card' ? await this.installmentsRepo.listOpenByCard(link.localId) : [];
+
+      for (const tx of txs) {
+        const amountCents = pluggyTxToCents(tx.amount);
+        const date = pluggyDateToYmd(tx.date);
+        if (!tx.id || !amountCents || !date) continue;
+        const signed = tx.type === 'DEBIT' ? -amountCents : amountCents;
+        const base: PluggyReviewItem = {
+          key: tx.id,
+          pluggyTx: tx,
+          localKind: link.kind,
+          localId: link.localId,
+          localLabel: link.label,
+          amountCents,
+          date,
+          description: tx.description,
+          status: 'NEW_TX',
+          matchedTxId: null,
+          installmentId: null,
+          installmentLabel: null,
+          suggestedCategoryId: this.suggestCategory(tx.category, tx.type, categories),
+          reason: '',
+          referenceMonth: tx.creditCardMetadata?.billForecastDate ?? undefined,
+        };
+
+        // Idempotência ARQ-003: já importado antes, não aparece como novo.
+        const already = await this.transactionsRepo.findByExternalRef('PLUGGY', tx.id);
+        if (already) {
+          items.push({ ...base, status: 'ALREADY_IMPORTED', matchedTxId: already.id, reason: 'Já importado antes' });
+          continue;
+        }
+
+        const candidates = await this.transactionsRepo.listMatchCandidates(
+          { kind: link.kind, localId: link.localId },
+          amountCents,
+          addDays(date, -windowDays),
+          addDays(date, windowDays)
+        );
+        const result = matchOfxLine(
+          { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
+          candidates.map((c) => ({
+            id: c.id,
+            amountCents: c.amountCents,
+            occurredOn: c.occurredOn,
+            type: c.type as ExistingTx['type'],
+            description: c.description,
+            cardId: c.cardId,
+            accountId: c.accountId,
+          })),
+          windowDays
+        );
+        if (result.status === 'MATCHED_AUTO' && result.txId) {
+          items.push({ ...base, status: 'MATCHED_AUTO', matchedTxId: result.txId, reason: result.reason });
+          continue;
+        }
+        if (result.status === 'AMBIGUOUS') {
+          items.push({ ...base, status: 'AMBIGUOUS', reason: result.reason });
+          continue;
+        }
+
+        // Cartão: a linha pode ser a parcela de um plano que já existe.
+        if (link.kind === 'card') {
+          const inst = matchCardInstallment(
+            { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
+            openInstallments,
+            5
+          );
+          if (inst.status === 'MATCHED_AUTO' && inst.installmentId) {
+            const row = openInstallments.find((i) => i.id === inst.installmentId);
+            items.push({
+              ...base,
+              status: 'INSTALLMENT_MATCHED',
+              installmentId: inst.installmentId,
+              installmentLabel: row ? `Parcela ${row.sequenceNumber}/${row.totalInstallments} — ${row.description}` : inst.reason,
+              reason: inst.reason,
+            });
+            continue;
+          }
+        }
+
+        items.push({ ...base, status: 'NEW_TX', reason: 'Sem lançamento com esse valor e data' });
+      }
+    }
+
+    items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    return { items, bills };
+  }
+
+  /** Importa os itens revisados que o usuário confirmou. Idempotente por
+   *  (source_system='PLUGGY', external_ref_id) — reimportar não duplica. */
+  async importReviewed(
+    selected: Array<{ item: PluggyReviewItem; categoryId: string | null }>
+  ): Promise<{ created: number; skipped: number; errors: string[] }> {
+    let created = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+
+    for (const { item, categoryId } of selected) {
+      try {
+        const already = await this.transactionsRepo.findByExternalRef('PLUGGY', item.key);
+        if (already) {
+          skipped++;
+          continue;
+        }
+        if (item.localKind === 'card') {
+          await this.transactions.createCardExpense({
+            description: item.description,
+            amountCents: item.amountCents,
+            date: item.date,
+            categoryId,
+            cardId: item.localId,
+            source: 'PLUGGY',
+            externalRefId: item.key,
+            referenceMonth: item.referenceMonth,
+          });
+        } else if (item.pluggyTx.type === 'DEBIT') {
+          await this.transactions.createAccountExpense({
+            description: item.description,
+            amountCents: item.amountCents,
+            date: item.date,
+            categoryId,
+            accountId: item.localId,
+            source: 'PLUGGY',
+            externalRefId: item.key,
+          });
+        } else {
+          await this.transactions.createAccountIncome({
+            description: item.description,
+            amountCents: item.amountCents,
+            date: item.date,
+            categoryId,
+            accountId: item.localId,
+            source: 'PLUGGY',
+            externalRefId: item.key,
+          });
+        }
+        created++;
+      } catch (err) {
+        errors.push(`${item.description}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return { created, skipped, errors };
+  }
+}
+
+export interface PluggyReviewItem {
+  key: string;
+  pluggyTx: PluggyTransaction;
+  localKind: 'account' | 'card';
+  localId: string;
+  localLabel: string;
+  amountCents: number;
+  date: string;
+  description: string;
+  status: 'ALREADY_IMPORTED' | 'MATCHED_AUTO' | 'AMBIGUOUS' | 'NEW_TX' | 'INSTALLMENT_MATCHED';
+  matchedTxId: string | null;
+  installmentId: string | null;
+  installmentLabel: string | null;
+  suggestedCategoryId: string | null;
+  reason: string;
+  referenceMonth?: string;
 }

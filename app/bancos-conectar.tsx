@@ -18,6 +18,7 @@
 import React from 'react';
 import { View, Text } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
+import { router } from 'expo-router';
 import { Screen, Card, Button, TextField, Select, EmptyState, SectionTitle } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { showToast } from '../lib/toast';
@@ -114,6 +115,7 @@ export default function BancosConectarScreen() {
         <TextField label="ItemIds dos bancos (separados por vírgula)" value={itemIdsText} onChangeText={setItemIdsText} placeholder="id-do-inter, id-do-itau, id-do-nubank" multiline autoCapitalize="none" autoCorrect={false} />
         <Button label="Salvar" onPress={saveConfig} />
         <Button label="Testar conexão" variant="outline" onPress={testConnection} loading={busy} />
+        <Button label="Revisar e importar lançamentos" variant="outline" onPress={() => router.push('/pluggy-revisao')} />
         <Text className="text-xs text-slate-500">
           A chave secreta da Pluggy fica só no Worker — ela nunca entra no app.
         </Text>
