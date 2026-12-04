@@ -26,6 +26,7 @@ import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { todaySP, monthOf } from '../src/lib/dates';
 import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
+import { RecurrenceRepo } from '../src/repos/misc';
 
 export default function RecorrenciaAlterarScreen() {
   const services = useDataEffect();
@@ -62,16 +63,13 @@ export default function RecorrenciaAlterarScreen() {
     ]);
     setAccounts(accs);
     setCards(cds);
-    const rule = await svc.db.getFirstAsync<{
-      description: string; amount_cents: number; day_of_month: number; category_id: string | null;
-      step_months: number | null; step_days: number | null; type: 'INCOME' | 'EXPENSE';
-      account_id: string | null; card_id: string | null;
-    }>('SELECT description, amount_cents, day_of_month, category_id, step_months, step_days, type, account_id, card_id FROM recurrence_rules WHERE id = ?', [ruleId]);
+    // v95: a regra mora no RecurrenceRepo.
+    const rule = await new RecurrenceRepo(svc.db).getById(ruleId);
     if (rule) {
       setDescription(rule.description);
       setCents(rule.amount_cents);
       setDay(String(rule.day_of_month));
-      setCategoryId(rule.category_id);
+      setCategoryId(rule.category_id ?? null);
       setRuleType(rule.type);
       const rp = repeatFromStep(rule.step_months, rule.step_days);
       setRepeat(rp);
