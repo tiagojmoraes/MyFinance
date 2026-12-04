@@ -128,6 +128,14 @@ export class CardRepo {
     return this.db.getFirstAsync<CardRow>('SELECT * FROM cards WHERE id = ?', [id]);
   }
 
+  /** Cartão pelo final (últimos 4 dígitos) — notificação bancária "Lançar". */
+  getByLastFour(lastFour: string): Promise<CardRow | null> {
+    return this.db.getFirstAsync<CardRow>(
+      'SELECT * FROM cards WHERE last_four_digits = ? AND archived_at IS NULL LIMIT 1',
+      [lastFour]
+    );
+  }
+
   /** Detalhe da tela do cartão — inclui limite e arquivamento. */
   getDetailById(id: string): Promise<(CardRow & { limit_cents: number | null; archived_at: string | null }) | null> {
     return this.db.getFirstAsync<CardRow & { limit_cents: number | null; archived_at: string | null }>(

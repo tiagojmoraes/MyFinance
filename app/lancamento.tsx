@@ -55,6 +55,9 @@ import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions'
 import { consolidatedGroupTotals } from '../src/lib/consolidado';
 import { repeatFromStep, type Repeat } from '../src/lib/repeat';
 import { saveLancamento, lineStartSeq, type ConsolidatedLine, type Modality } from '../src/lib/saveLancamento';
+import { TransactionRepo } from '../src/repos/finance';
+import { RecurrenceRepo } from '../src/repos/misc';
+import { AccountRepo, CardRepo } from '../src/repos/accounts';
 
 const KIND_ICONS: Record<TxKind, string> = {
   EXPENSE: ICONS.despesa,
@@ -258,11 +261,8 @@ export default function LancamentoScreen() {
       // v100 — categoria por CNPJ (lembrada pelo Banco): SE não houver escolha,
       // já abre com a categoria que o usuário usou na última nota deste CNPJ.
       if (prepared.header.cnpj) {
-        services.db.getFirstAsync<{ category_id: string | null }>(
-          'SELECT category_id FROM nfce_store_categories WHERE cnpj = ?',
-          [prepared.header.cnpj]
-        ).then((row) => {
-          if (row?.category_id) setCategoryId(row.category_id);
+        services.nfce.getRememberedCategoryByCnpj(prepared.header.cnpj).then((categoryId) => {
+          if (categoryId) setCategoryId(categoryId);
         });
       }
       setCents(total ?? 0);
@@ -300,16 +300,10 @@ export default function LancamentoScreen() {
     if (params.edit) {
       // v40 — transferência: origem E DESTINO originais entram na lista (a
       // caixinha de reserva é CASH e ficava de fora — o "Para" aparecia vazio).
-      const originalAccId = await svc.db.getFirstAsync<{ account_id: string | null; transfer_account_id: string | null }>(
-        'SELECT account_id, transfer_account_id FROM transactions WHERE id = ?',
-        [String(params.edit)]
-      );
-      for (const oid of [originalAccId?.account_id, originalAccId?.transfer_account_id]) {
+      const originalAcc = await new TransactionRepo(svc.db).getById(String(params.edit));
+      for (const oid of [originalAcc?.account_id, originalAcc?.transfer_account_id]) {
         if (oid && !accList.some((a) => a.id === oid)) {
-          const orig = await svc.db.getFirstAsync<{ name: string }>(
-            'SELECT name FROM accounts WHERE id = ?',
-            [oid]
-          );
+          const orig = await new AccountRepo(svc.db).getById(oid);
           if (orig) accList = [...accList, { id: oid, label: `${orig.name} (orig.)` }];
         }
       }
@@ -331,56 +325,13 @@ export default function LancamentoScreen() {
 
     // ---------- ALTERAR (v9/v10): preenche o formulário com o lançamento real ----------
     if (params.edit) {
-      const row = await svc.db.getFirstAsync<{
-        kind: string; type: string; amount_cents: number; description: string;
-        occurred_on: string; category_id: string | null; account_id: string | null;
-        transfer_account_id: string | null; card_id: string | null; source_system: string;
-        status: string; recurrence_rule_id: string | null;
-        anticipated_installments: number | null; anticipated_discount_cents: number | null;
-      }>('SELECT kind, type, amount_cents, description, occurred_on, category_id, account_id, transfer_account_id, card_id, source_system, status, recurrence_rule_id, anticipated_installments, anticipated_discount_cents FROM transactions WHERE id = ?', [params.edit]);
+      const row = await new TransactionRepo(svc.db).getById(String(params.edit));
       // v10: GRUPO CONSOLIDADO — edição do cabeçalho (Descrição do Grupo Geral + data)
       if (row && row.kind === 'CONSOLIDATED') {
         const [children, rules, plans] = await Promise.all([
-          svc.db.getAllAsync<{
-            id: string; type: string; amount_cents: number; description: string;
-            category_id: string | null; account_id: string | null;
-          }>(
-            `SELECT id, type, amount_cents, description, category_id, account_id
-               FROM transactions
-              WHERE parent_transaction_id = ? AND status != 'VOIDED'
-              ORDER BY occurred_on, occurred_at`,
-            [params.edit]
-          ),
-          svc.db.getAllAsync<{
-            id: string; type: string; amount_cents: number; description: string;
-            category_id: string | null; account_id: string | null; card_id: string | null;
-            step_months: number | null; step_days: number | null;
-          }>(
-            `SELECT id, type, amount_cents, description, category_id, account_id, card_id,
-                    step_months, step_days
-               FROM recurrence_rules
-              WHERE group_transaction_id = ?`,
-            [params.edit]
-          ),
-          svc.db.getAllAsync<{
-            plan_id: string; anchor_id: string | null; type: string; amount_cents: number;
-            description: string; category_id: string | null; account_id: string | null;
-            card_id: string | null; total_installments: number; mode: 'DIVIDE_TOTAL' | 'FIXED_PER_MONTH';
-            total_cents: number | null; fixed_amount_cents: number | null;
-            step_months: number | null; step_days: number | null; pending_count: number;
-            paid_cents: number;
-          }>(
-            `SELECT p.id AS plan_id, t.id AS anchor_id, t.type, t.amount_cents, t.description,
-                    t.category_id, p.account_id, p.card_id, p.total_installments, p.mode,
-                    p.total_cents, p.fixed_amount_cents, p.step_months, p.step_days,
-                    (SELECT COUNT(*) FROM installments i WHERE i.plan_id = p.id AND i.status = 'PENDING') AS pending_count,
-                    COALESCE((SELECT SUM(i.amount_cents) FROM installments i WHERE i.plan_id = p.id AND i.status = 'PAID'), 0) AS paid_cents
-               FROM installment_plans p
-               LEFT JOIN transactions t ON t.id = p.original_transaction_id
-              WHERE p.group_transaction_id = ?
-              ORDER BY p.first_due_date`,
-            [params.edit]
-          ),
+          new TransactionRepo(svc.db).listChildrenForEdit(String(params.edit)),
+          new RecurrenceRepo(svc.db).listByGroup(String(params.edit)),
+          svc.installments.listPlansByGroup(String(params.edit)),
         ]);
         const existingLines: ConsolidatedLine[] = [
           ...children.map((item) => ({
@@ -408,7 +359,7 @@ export default function LancamentoScreen() {
             cents: rule.amount_cents,
             modality: 'FIXO' as const,
             parcelas: '2',
-            categoryId: rule.category_id,
+            categoryId: rule.category_id ?? null,
             target: rule.card_id ? 'CARD' as const : 'ACCOUNT' as const,
             cardId: rule.card_id,
             planMode: 'DIVIDE_TOTAL' as const,
@@ -494,12 +445,9 @@ export default function LancamentoScreen() {
         } else if (row.card_id) {
           setTarget('CARD');
           setCardId(row.card_id);
-          const inv = await svc.db.getFirstAsync<{ reference_month: string }>(
-            `SELECT i.reference_month FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id
-              WHERE ii.transaction_id = ?`, [params.edit]
-          );
-          if (inv) {
-            setInvoiceMonth(inv.reference_month);
+          const invMonth = await svc.invoices.getReferenceMonthByTransaction(String(params.edit));
+          if (invMonth) {
+            setInvoiceMonth(invMonth);
             setInvoiceMonthTouched(true);
           }
         } else if (row.account_id) {
@@ -529,11 +477,7 @@ export default function LancamentoScreen() {
     // Duplicar (v7.0.4): preenche o formulário com os dados do lançamento de origem.
     // A data vem como hoje — duplicar registra um lançamento NOVO, não um retroativo.
     if (params.dup) {
-      const row = await svc.db.getFirstAsync<{
-        type: string; amount_cents: number; description: string;
-        category_id: string | null; account_id: string | null;
-        transfer_account_id: string | null; card_id: string | null;
-      }>('SELECT type, amount_cents, description, category_id, account_id, transfer_account_id, card_id FROM transactions WHERE id = ?', [params.dup]);
+      const row = await new TransactionRepo(svc.db).getById(String(params.dup));
       if (row) {
         setDupFrom(row.description);
         setKind(row.type === 'TRANSFER' ? 'TRANSFER' : row.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
@@ -573,10 +517,7 @@ export default function LancamentoScreen() {
         // lançamento vai para o CARTÃO com final 6830 (quando cadastrado);
         // sem forma de pagamento ou no débito, segue em CONTA.
         if (m.payment_method === 'CREDITO' && m.card_final) {
-          const card = await svc.db.getFirstAsync<{ id: string }>(
-            'SELECT id FROM cards WHERE last_four_digits = ? AND archived_at IS NULL LIMIT 1',
-            [m.card_final]
-          );
+          const card = await new CardRepo(svc.db).getByLastFour(m.card_final);
           if (card) {
             setCardId(card.id);
             setTarget('CARD');

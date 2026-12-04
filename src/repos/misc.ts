@@ -44,6 +44,14 @@ export class RecurrenceRepo {
     return this.db.getFirstAsync<RecurrenceRuleRow>('SELECT * FROM recurrence_rules WHERE id = ?', [id]);
   }
 
+  /** Regras (linhas Fixas) de um grupo consolidado. */
+  listByGroup(groupId: string): Promise<RecurrenceRuleRow[]> {
+    return this.db.getAllAsync<RecurrenceRuleRow>(
+      'SELECT * FROM recurrence_rules WHERE group_transaction_id = ?',
+      [groupId]
+    );
+  }
+
   insert(row: RecurrenceRuleRow): Promise<unknown> {
     return this.db.runAsync(
       `INSERT INTO recurrence_rules

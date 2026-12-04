@@ -218,6 +218,20 @@ export class TransactionRepo {
       [parentId]
     );
   }
+
+  /** Filhos À vista de um grupo (edição do consolidado) — ordem cronológica. */
+  listChildrenForEdit(parentId: string): Promise<Array<{
+    id: string; type: string; amount_cents: number; description: string;
+    category_id: string | null; account_id: string | null;
+  }>> {
+    return this.db.getAllAsync(
+      `SELECT id, type, amount_cents, description, category_id, account_id
+         FROM transactions
+        WHERE parent_transaction_id = ? AND status != 'VOIDED'
+        ORDER BY occurred_on, occurred_at`,
+      [parentId]
+    );
+  }
 }
 
 export class FinancialMoveRepo {

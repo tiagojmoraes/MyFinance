@@ -550,6 +550,16 @@ export class CardInvoiceService {
     return this.getInvoiceDetail(invoice.id);
   }
 
+  /** Mês da fatura de um lançamento no cartão (edição do lançamento). */
+  async getReferenceMonthByTransaction(transactionId: string): Promise<string | null> {
+    const row = await this.db.getFirstAsync<{ reference_month: string }>(
+      `SELECT i.reference_month FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id
+        WHERE ii.transaction_id = ?`,
+      [transactionId]
+    );
+    return row?.reference_month ?? null;
+  }
+
   /** Lista faturas de um cartão com status ao vivo. */
   async listInvoicesByCard(cardId: string) {
     const rows = await this.invoices.listByCard(cardId);

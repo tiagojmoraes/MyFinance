@@ -997,6 +997,15 @@ export class NfceService {
    *    nfce_store_categories) e serve para a tela Lançamento mostrar/lembrar.
    *  · Idempotente: reaplicar não duplica movimento no ledger.
    */
+  /** Categoria lembrada por CNPJ (tela Lançamento sugere a última usada). */
+  async getRememberedCategoryByCnpj(cnpj: string): Promise<string | null> {
+    const row = await this.db.getFirstAsync<{ category_id: string | null }>(
+      'SELECT category_id FROM nfce_store_categories WHERE cnpj = ?',
+      [cnpj]
+    );
+    return row?.category_id ?? null;
+  }
+
   async attachToTransaction(
     accessKey: string,
     txId: string,

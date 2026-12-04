@@ -66,6 +66,26 @@ export interface PlanFieldsPatch {
   cardId?: string | null;
 }
 
+/** Linha Parcelada de um grupo (plano + âncora + contadores) — edição do consolidado. */
+export interface GroupPlanRow {
+  plan_id: string;
+  anchor_id: string | null;
+  type: string;
+  amount_cents: number;
+  description: string;
+  category_id: string | null;
+  account_id: string | null;
+  card_id: string | null;
+  total_installments: number;
+  mode: 'DIVIDE_TOTAL' | 'FIXED_PER_MONTH';
+  total_cents: number | null;
+  fixed_amount_cents: number | null;
+  step_months: number | null;
+  step_days: number | null;
+  pending_count: number;
+  paid_cents: number;
+}
+
 export class InstallmentService {
   private plans: InstallmentPlanRepo;
   private installments: InstallmentRepo;
@@ -422,6 +442,22 @@ export class InstallmentService {
         await this.updatePlanFields(p.id, { firstPendingDueDate: newDate });
       }
     }
+  }
+
+  /** Planos (linhas Parceladas) de um grupo consolidado — com a âncora e os contadores. */
+  async listPlansByGroup(groupId: string): Promise<GroupPlanRow[]> {
+    return this.db.getAllAsync<GroupPlanRow>(
+      `SELECT p.id AS plan_id, t.id AS anchor_id, t.type, t.amount_cents, t.description,
+              t.category_id, p.account_id, p.card_id, p.total_installments, p.mode,
+              p.total_cents, p.fixed_amount_cents, p.step_months, p.step_days,
+              (SELECT COUNT(*) FROM installments i WHERE i.plan_id = p.id AND i.status = 'PENDING') AS pending_count,
+              COALESCE((SELECT SUM(i.amount_cents) FROM installments i WHERE i.plan_id = p.id AND i.status = 'PAID'), 0) AS paid_cents
+         FROM installment_plans p
+         LEFT JOIN transactions t ON t.id = p.original_transaction_id
+        WHERE p.group_transaction_id = ?
+        ORDER BY p.first_due_date`,
+      [groupId]
+    );
   }
 
   /**
