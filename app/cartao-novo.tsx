@@ -9,7 +9,7 @@
 
 import React from 'react';
 import { View, Text } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button } from '../src/components/ui';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect } from '../src/components/useDataEffect';
@@ -21,6 +21,8 @@ import { ICONS } from '../src/theme/icons';
 export default function CartaoNovoScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
+  const params = useLocalSearchParams<{ edit?: string }>();
+  const editId = params.edit ? String(params.edit) : null;
   const [name, setName] = React.useState('');
   const [last4, setLast4] = React.useState('');
   const [closingDay, setClosingDay] = React.useState('15');
@@ -29,12 +31,32 @@ export default function CartaoNovoScreen() {
   const [limitCents, setLimitCents] = React.useState(0);
   const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
   const [saving, setSaving] = React.useState(false);
+  const [loaded, setLoaded] = React.useState(false);
 
   useDataEffect(async (svc) => {
+    if (loaded) return;
     const accs = await svc.db.getAllAsync<{ id: string; name: string }>(
       'SELECT id, name FROM accounts WHERE archived_at IS NULL ORDER BY name'
     );
     setAccounts(accs.map((a) => ({ id: a.id, label: a.name })));
+    if (editId) {
+      const row = await svc.db.getFirstAsync<{
+        name: string; last_four_digits: string | null; closing_day: number; due_day: number;
+        linked_account_id: string | null; limit_cents: number | null;
+      }>('SELECT name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents FROM cards WHERE id = ?', [editId]);
+      if (row) {
+        setName(row.name);
+        setLast4(row.last_four_digits ?? '');
+        setClosingDay(String(row.closing_day));
+        setDueDay(String(row.due_day));
+        setLinkedId(row.linked_account_id);
+        setLimitCents(row.limit_cents ?? 0);
+      } else {
+        showToast('Cartão não encontrado', 'err');
+        router.back();
+      }
+    }
+    setLoaded(true);
   });
 
   const save = async () => {
@@ -44,10 +66,17 @@ export default function CartaoNovoScreen() {
       if (!name.trim()) throw new Error('Informe o nome do cartão');
       if (!Number.isInteger(closing) || closing < 1 || closing > 31) throw new Error('Dia do fechamento entre 1 e 31');
       if (!Number.isInteger(due) || due < 1 || due > 31) throw new Error('Dia do vencimento entre 1 e 31');
-      await services.db.runAsync(
-        'INSERT INTO cards (id, name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents, archived_at) VALUES (?,?,?,?,?,?,?,NULL)',
-        [genId(), name.trim(), last4.trim() || null, closing, due, linkedId, limitCents > 0 ? limitCents : null]
-      );
+      if (editId) {
+        await services.db.runAsync(
+          'UPDATE cards SET name = ?, last_four_digits = ?, closing_day = ?, due_day = ?, linked_account_id = ?, limit_cents = ? WHERE id = ?',
+          [name.trim(), last4.trim() || null, closing, due, linkedId, limitCents > 0 ? limitCents : null, editId]
+        );
+      } else {
+        await services.db.runAsync(
+          'INSERT INTO cards (id, name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents, archived_at) VALUES (?,?,?,?,?,?,?,NULL)',
+          [genId(), name.trim(), last4.trim() || null, closing, due, linkedId, limitCents > 0 ? limitCents : null]
+        );
+      }
       bump();
       router.back();
     } catch (err) {
@@ -56,7 +85,7 @@ export default function CartaoNovoScreen() {
   };
 
   return (
-    <Screen title="Novo cartão de crédito" subtitle="Fechamento, vencimento e conta de pagamento">
+    <Screen title={editId ? 'Alterar cartão' : 'Novo cartão de crédito'} subtitle={editId ? undefined : 'Fechamento, vencimento e conta de pagamento'}>
       <Card className="gap-3">
         <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Nubank" />
         <TextField label="Últimos 4 dígitos (opcional)" value={last4} onChangeText={setLast4} placeholder="1234" keyboardType="numeric" />
@@ -78,12 +107,12 @@ export default function CartaoNovoScreen() {
             <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
           </View>
           <View className="flex-1">
-            <Button label="Criar cartão" onPress={save} loading={saving} />
+            <Button label={editId ? 'Salvar' : 'Criar cartão'} onPress={save} loading={saving} />
           </View>
         </View>
       </Card>
       <Text className="text-xs text-slate-400 text-center px-6">
-        {ICONS.cartoes} Depois de criar, o arquivamento fica no detalhe do cartão (toque no cartão na lista).
+        {ICONS.cartoes} {editId ? 'O arquivamento fica no detalhe do cartão.' : 'Depois de criar, o arquivamento fica no detalhe do cartão (toque no cartão na lista).'}
       </Text>
     </Screen>
   );

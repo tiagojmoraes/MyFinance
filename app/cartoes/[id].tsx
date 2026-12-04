@@ -1,4 +1,5 @@
-/** Detalhe do cartão (v8) — faturas (mês de referência) + EDITAR com LIMITE.
+/** Detalhe do cartão (v8) — faturas (mês de referência).
+ *  v76: Alterar abre /cartao-novo?edit=ID (criar e alterar na mesma tela).
  *  Regras de ciclo de vida (v8):
  *   - Alterar (incl. Limite): sempre permitido.
  *   - Excluir: APENAS se o cartão não tem movimentações (compras/parcelas/pagamentos);
@@ -9,9 +10,8 @@ import React from 'react';
 import { View, Text, Pressable,  } from 'react-native';
 import { showToast } from '../../lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, EmptyState, Badge, Button, SectionTitle, TextField, Select } from '../../src/components/ui';
+import { Screen, Card, EmptyState, Badge, Button, SectionTitle } from '../../src/components/ui';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
-import { MoneyInput } from '../../src/components/MoneyInput';
 import { useDataEffect } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { formatBRL } from '../../src/lib/money';
@@ -44,19 +44,6 @@ export default function CartaoDetalheScreen() {
   const [invoices, setInvoices] = React.useState<Array<{ invoice: { id: string; reference_month: string; total_cents: number }; dueCents: number; liveStatus: string }>>([]);
   /** v67 (BUG 6): saldo do topo = próxima fatura em aberto (null → R$ 0,00). */
   const [nextOpen, setNextOpen] = React.useState<NextOpenInvoice | null>(null);
-  const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
-
-  // Edição (v8)
-  const [editOpen, setEditOpen] = React.useState(false);
-  const [name, setName] = React.useState('');
-  const [last4, setLast4] = React.useState('');
-  const [closingDay, setClosingDay] = React.useState('15');
-  const [dueDay, setDueDay] = React.useState('10');
-  const [linkedId, setLinkedId] = React.useState<string | null>(null);
-  const [limitCents, setLimitCents] = React.useState(0);
-  const [hasLimit, setHasLimit] = React.useState(false);
-  const [saving, setSaving] = React.useState(false);
-
 
   const load = React.useCallback(async (svc: typeof services) => {
     const row = await svc.db.getFirstAsync<{
@@ -82,47 +69,11 @@ export default function CartaoDetalheScreen() {
     // v67 (BUG 6): topo = a PRÓXIMA fatura em aberto (mais antiga não quitada)
     const next = await svc.invoices.getNextOpenInvoice(id);
     setNextOpen(next ? { dueCents: next.dueCents, liveStatus: next.liveStatus, referenceMonth: next.invoice.reference_month } : null);
-    const accs = await svc.db.getAllAsync<{ id: string; name: string }>('SELECT id, name FROM accounts WHERE archived_at IS NULL ORDER BY name');
-    setAccounts(accs.map((a) => ({ id: a.id, label: a.name })));
   }, [services, id]);
 
   useDataEffect(async (svc) => {
     await load(svc);
   });
-
-  const openEdit = () => {
-    if (!card) return;
-    setName(card.name);
-    setLast4(card.last_four_digits ?? '');
-    setClosingDay(String(card.closing_day));
-    setDueDay(String(card.due_day));
-    setLinkedId(card.linked_account_id);
-    setLimitCents(card.limit_cents ?? 0);
-    setHasLimit(card.limit_cents != null);
-    setEditOpen(true);
-  };
-
-  const saveEdit = async () => {
-    if (!card) return;
-    setSaving(true);
-    try {
-      const closing = parseInt(closingDay, 10);
-      const due = parseInt(dueDay, 10);
-      if (!name.trim()) throw new Error('Informe o nome do cartão');
-      if (!Number.isInteger(closing) || closing < 1 || closing > 31) throw new Error('Dia de fechamento entre 1 e 31');
-      if (!Number.isInteger(due) || due < 1 || due > 31) throw new Error('Dia de vencimento entre 1 e 31');
-      await services.db.runAsync(
-        'UPDATE cards SET name = ?, last_four_digits = ?, closing_day = ?, due_day = ?, linked_account_id = ?, limit_cents = ? WHERE id = ?',
-        [name.trim(), last4.trim() || null, closing, due, linkedId, hasLimit ? limitCents : null, card.id]
-      );
-      setEditOpen(false);
-      bump();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const doArchive = async () => {
     if (!card) return;
@@ -253,7 +204,7 @@ export default function CartaoDetalheScreen() {
           {/* Ações de ciclo de vida (v8): Alterar · Arquivar · Excluir (só sem histórico) */}
           <Card className="gap-2">
             <View className="flex-row gap-2">
-              <Pressable onPress={openEdit} className="flex-1 bg-emerald-50 rounded-xl px-3 py-2.5 items-center">
+              <Pressable onPress={() => router.push({ pathname: '/cartao-novo', params: { edit: id } })} className="flex-1 bg-emerald-50 rounded-xl px-3 py-2.5 items-center">
                 <Text className="text-emerald-700 font-semibold text-sm">{ICONS.editar} Alterar</Text>
               </Pressable>
               <Pressable onPress={doArchive} className="flex-1 bg-slate-100 rounded-xl px-3 py-2.5 items-center">
@@ -272,33 +223,6 @@ export default function CartaoDetalheScreen() {
               </Text>
             )}
           </Card>
-
-          {/* Formulário de edição com LIMITE (v8) */}
-          {editOpen ? (
-            <Card className="gap-3">
-              <Text className="font-semibold text-slate-900">Alterar cartão</Text>
-              <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Nubank" />
-              <TextField label="Últimos 4 dígitos (opcional)" value={last4} onChangeText={setLast4} placeholder="1234" keyboardType="numeric" />
-              <View className="flex-row gap-2">
-                <View className="flex-1">
-                  <TextField label="Dia do fechamento" value={closingDay} onChangeText={setClosingDay} keyboardType="numeric" />
-                </View>
-                <View className="flex-1">
-                  <TextField label="Dia do vencimento" value={dueDay} onChangeText={setDueDay} keyboardType="numeric" />
-                </View>
-              </View>
-              <Select label="Conta de pagamento (opcional)" items={accounts} selectedId={linkedId} onSelect={setLinkedId} allowEmpty />
-              <MoneyInput label={`${ICONS.limite} Limite do cartão`} cents={limitCents} onChangeCents={setLimitCents} />
-              <View className="flex-row gap-2">
-                <View className="flex-1">
-                  <Button label="Cancelar" variant="outline" onPress={() => setEditOpen(false)} />
-                </View>
-                <View className="flex-1">
-                  <Button label="Salvar" onPress={saveEdit} loading={saving} />
-                </View>
-              </View>
-            </Card>
-          ) : null}
         </>
       ) : null}
 
