@@ -19,7 +19,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { genId } from '../src/lib/id';
-import { todaySP } from '../src/lib/dates';
+import { todaySP, ymdToBr } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';
 import { ICONS } from '../src/theme/icons';
 
@@ -105,8 +105,22 @@ export default function ContaNovaScreen() {
           selectedId={type}
           onSelect={(v) => setType(v)}
         />
-        <MoneyInput label="Saldo inicial" cents={initialCents} onChangeCents={setInitialCents} />
-        <DateField label="Data do saldo inicial" value={initialDate} onChange={setInitialDate} />
+        {editId ? (
+          <>
+            <Text className="text-sm font-medium text-slate-500">Saldo inicial</Text>
+            <Text className="text-sm font-semibold text-slate-900">{formatBRL(initialCents)}</Text>
+            <Text className="text-sm font-medium text-slate-500">Data do saldo inicial</Text>
+            <Text className="text-sm font-semibold text-slate-900">{initialDate ? ymdToBr(initialDate) : 'Desde sempre'}</Text>
+            <Text className="text-xs text-slate-500 -mt-1">
+              O saldo inicial não muda na alteração — ele é a âncora histórica da conta.
+            </Text>
+          </>
+        ) : (
+          <>
+            <MoneyInput label="Saldo inicial" cents={initialCents} onChangeCents={setInitialCents} />
+            <DateField label="Data do saldo inicial" value={initialDate} onChange={setInitialDate} />
+          </>
+        )}
         <Text className="text-xs text-slate-400 leading-4 -mt-1">
           O valor acima é o saldo da conta NO INÍCIO do dia escolhido. Lançamentos ANTERIORES a ele já estão dentro do saldo (não somam de novo) e dias anteriores mostram 0,00. Em branco = vale desde sempre.
         </Text>
