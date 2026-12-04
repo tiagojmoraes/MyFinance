@@ -22,6 +22,7 @@ import { genId } from '../src/lib/id';
 import { todaySP, ymdToBr } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';
 import { BANKS_BY_CODE, bankByName } from '../src/lib/banks';
+import { AccountRepo } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
 
 export default function ContaNovaScreen() {
@@ -51,9 +52,8 @@ export default function ContaNovaScreen() {
   useDataEffect(async (svc) => {
     if (loaded) return;
     if (editId) {
-      const acc = await svc.db.getFirstAsync<{
-        name: string; type: string; initial_balance_cents: number; initial_balance_date: string | null;
-      }>('SELECT name, type, initial_balance_cents, initial_balance_date FROM accounts WHERE id = ?', [editId]);
+      // v96: o carregar e o salvar moram no AccountRepo.
+      const acc = await new AccountRepo(svc.db).getById(editId);
       if (acc) {
         setName(acc.name);
         setBankCode(bankByName(acc.name)?.code ?? null);
@@ -83,16 +83,24 @@ export default function ContaNovaScreen() {
     const includeFlag = type === 'SAVINGS' ? 0 : 1;
     setSaving(true);
     try {
+      const repo = new AccountRepo(services.db);
       if (editId) {
-        await services.db.runAsync(
-          'UPDATE accounts SET name = ?, type = ?, initial_balance_cents = ?, initial_balance_date = ?, include_in_general_balance = ? WHERE id = ?',
-          [name.trim(), type, initialCents, initialDate || null, includeFlag, editId]
-        );
+        await repo.update(editId, {
+          name: name.trim(),
+          type: type as 'CHECKING' | 'SAVINGS' | 'CASH',
+          initial_balance_cents: initialCents,
+          initial_balance_date: initialDate || null,
+          include_in_general_balance: includeFlag,
+        });
       } else {
-        await services.db.runAsync(
-          'INSERT INTO accounts (id, name, type, initial_balance_cents, initial_balance_date, include_in_general_balance, archived_at) VALUES (?,?,?,?,?,?,NULL)',
-          [genId(), name.trim(), type, initialCents, initialDate || null, includeFlag]
-        );
+        await repo.insert({
+          id: genId(),
+          name: name.trim(),
+          type: type as 'CHECKING' | 'SAVINGS' | 'CASH',
+          initial_balance_cents: initialCents,
+          initial_balance_date: initialDate || null,
+          include_in_general_balance: includeFlag,
+        });
       }
       bump();
       router.back();
