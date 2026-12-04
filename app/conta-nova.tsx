@@ -21,6 +21,7 @@ import { showToast } from '../lib/toast';
 import { genId } from '../src/lib/id';
 import { todaySP, ymdToBr } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';
+import { BANKS_BY_CODE, bankByName } from '../src/lib/banks';
 import { ICONS } from '../src/theme/icons';
 
 export default function ContaNovaScreen() {
@@ -30,6 +31,16 @@ export default function ContaNovaScreen() {
   const editId = params.edit ? String(params.edit) : null;
 
   const [name, setName] = React.useState('');
+  // v87: banco escolhido no catálogo (BANK_CATALOG) — só sugere o nome;
+  // a tabela accounts não tem coluna de banco, então nada é persistido.
+  const [bankCode, setBankCode] = React.useState<string | null>(null);
+  const onSelectBank = (code: string | null) => {
+    setBankCode(code);
+    if (code && code !== '000') {
+      const bank = BANKS_BY_CODE.get(code);
+      if (bank && !name.trim()) setName(bank.name);
+    }
+  };
   const [type, setType] = React.useState<string | null>('CHECKING');
   const [initialCents, setInitialCents] = React.useState(0);
   // v20: data âncora do saldo inicial — nova conta nasce com HOJE
@@ -45,6 +56,7 @@ export default function ContaNovaScreen() {
       }>('SELECT name, type, initial_balance_cents, initial_balance_date FROM accounts WHERE id = ?', [editId]);
       if (acc) {
         setName(acc.name);
+        setBankCode(bankByName(acc.name)?.code ?? null);
         setType(acc.type);
         setInitialCents(acc.initial_balance_cents);
         setInitialDate(acc.initial_balance_date ?? '');
@@ -95,6 +107,14 @@ export default function ContaNovaScreen() {
     <Screen title={editId ? 'Alterar conta' : 'Nova conta'} subtitle={editId ? undefined : 'Cadastre corrente, poupança ou dinheiro'}>
       <Card className="gap-3">
         <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Banco Principal" />
+        <Select
+          label="Banco (opcional)"
+          items={[...BANKS_BY_CODE.values()].map((b) => ({ id: b.code, label: b.name }))}
+          selectedId={bankCode}
+          onSelect={onSelectBank}
+          allowEmpty
+          emptyLabel="Selecione o banco"
+        />
         <Select
           label="Tipo"
           items={[
