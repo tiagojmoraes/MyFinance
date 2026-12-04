@@ -195,10 +195,7 @@ export default function FaturaScreen() {
                       // v87: sem try/catch (erro virava unhandled rejection) e sem
                       // navegar com id VAZIO (a tela do plano abria em branco).
                       try {
-                        const row = await services.db.getFirstAsync<{ plan_id: string }>(
-                          'SELECT plan_id FROM installments WHERE id = ?',
-                          [item.installment_id!]
-                        );
+                        const row = await services.installments.getPlanRefByInstallment(item.installment_id!);
                         if (!row?.plan_id) {
                           showToast('Parcelamento não encontrado', 'err');
                           return;
@@ -217,10 +214,7 @@ export default function FaturaScreen() {
                     onPress={async () => {
                       // v87: sem try/catch (erro virava unhandled rejection)
                       try {
-                        const row = await services.db.getFirstAsync<{ plan_id: string; sequence_number: number }>(
-                          'SELECT plan_id, sequence_number FROM installments WHERE id = ?',
-                          [item.installment_id!]
-                        );
+                        const row = await services.installments.getPlanRefByInstallment(item.installment_id!);
                         if (row) {
                           // v21 (bug 4): exclusão com confirmação (escopo no modal)
                           setConfirm({ kind: 'parcela', planId: row.plan_id, sequence: row.sequence_number, label: item.description });

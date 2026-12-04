@@ -444,6 +444,14 @@ export class InstallmentService {
     }
   }
 
+  /** Plano e sequência de uma parcela (tela da fatura — Alterar/Excluir). */
+  async getPlanRefByInstallment(installmentId: string): Promise<{ plan_id: string; sequence_number: number } | null> {
+    return this.db.getFirstAsync<{ plan_id: string; sequence_number: number }>(
+      'SELECT plan_id, sequence_number FROM installments WHERE id = ?',
+      [installmentId]
+    );
+  }
+
   /** Planos (linhas Parceladas) de um grupo consolidado — com a âncora e os contadores. */
   async listPlansByGroup(groupId: string): Promise<GroupPlanRow[]> {
     return this.db.getAllAsync<GroupPlanRow>(
