@@ -94,6 +94,21 @@ export class AccountRepo {
       .then((rows) => rows.map((r) => r.id));
   }
 
+  /** Contas da Programação de Compras — com o flag de saldo geral, incluindo primeiro. */
+  listWithInclude(): Promise<Array<{ id: string; name: string; type: string; include: number }>> {
+    return this.db.getAllAsync<{ id: string; name: string; type: string; include: number }>(
+      `SELECT id, name, type, include_in_general_balance AS include
+         FROM accounts WHERE archived_at IS NULL ORDER BY include_in_general_balance DESC, name`
+    );
+  }
+
+  getByName(name: string): Promise<AccountRow | null> {
+    return this.db.getFirstAsync<AccountRow>(
+      'SELECT * FROM accounts WHERE name = ? AND archived_at IS NULL LIMIT 1',
+      [name]
+    );
+  }
+
   getById(id: string): Promise<AccountRow | null> {
     return this.db.getFirstAsync<AccountRow>('SELECT * FROM accounts WHERE id = ?', [id]);
   }

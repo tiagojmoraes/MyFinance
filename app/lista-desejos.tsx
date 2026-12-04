@@ -50,6 +50,7 @@ import type {
   WishlistClass, WishlistClassView, WishlistItemView, WishlistMethodology,
 } from '../src/services/WishlistService';
 import { RESERVA_ACCOUNT_NAME } from '../src/services/WishlistService';
+import { AccountRepo } from '../src/repos/accounts';
 
 const CLASSES: Array<{ id: WishlistClass; label: string }> = [
   { id: 'PRIORIDADE', label: 'Prioridade' },
@@ -107,15 +108,10 @@ export default function ListaDesejosScreen() {
     } catch {
       setMethod(null);
     }
-    const accs = await services.db.getAllAsync<{ id: string; name: string; type: string; include: number }>(
-      `SELECT id, name, type, include_in_general_balance AS include
-         FROM accounts WHERE archived_at IS NULL ORDER BY include_in_general_balance DESC, name`
-    );
+    // v99: as contas moram no AccountRepo.
+    const accs = await new AccountRepo(services.db).listWithInclude();
     setAccounts(accs.map((a) => ({ id: a.id, label: a.name, include: a.include, type: a.type })));
-    const box = await services.db.getFirstAsync<{ id: string }>(
-      'SELECT id FROM accounts WHERE name = ? AND archived_at IS NULL LIMIT 1',
-      [RESERVA_ACCOUNT_NAME]
-    );
+    const box = await new AccountRepo(services.db).getByName(RESERVA_ACCOUNT_NAME);
     setBoxId(box?.id ?? null);
     // v87 (BUG BAIXO): o `load` dependia de `origem` e DEFINIA `origem` dentro
     // dele → o useCallback mudava e a carga rodava DUAS vezes na primeira
