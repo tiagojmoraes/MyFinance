@@ -56,8 +56,6 @@ export interface LancamentoRowProps {
   categoryIcon?: string | null;
   /** Lançamento liquidado (pago/recebido): ✓ verde + valor apagado (v70) — sem deixar a linha toda cinza. */
   settled?: boolean;
-  /** Botões de ação fixos na cabeça do card (v71; só o consolidado usa). */
-  headerActions?: React.ReactNode | null;
 }
 
 export function LancamentoRowBase(a: LancamentoRowProps) {
@@ -120,9 +118,6 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`}>{a.amount}</Text>
           </View>
         </View>
-        {a.headerActions ? (
-          <View className={`flex-row gap-1.5 mt-2 ${indent} pr-2`}>{a.headerActions}</View>
-        ) : null}
         {a.subtitle || a.statusText || a.subLeading ? (
           <View className={`flex-row items-center gap-1.5 ${indent} mt-1 pr-2`}>
             {a.subLeading}
