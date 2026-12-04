@@ -37,7 +37,8 @@ import { View, Text, ScrollView,  Pressable } from 'react-native';
 import { showToast } from '../lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button, DateField, Segmented, QrGlyph } from '../src/components/ui';
-import { ConfirmDialog } from '../src/components/ConfirmDialog';
+import { ScopeConfirmDialog } from '../src/components/ScopeConfirmDialog';
+import { InstallmentPreview } from '../src/components/InstallmentPreview';
 import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
 import { NfceScannerModal } from '../src/components/NfceScannerModal';
 import { MoneyInput } from '../src/components/MoneyInput';
@@ -49,7 +50,7 @@ import { nfceLog, nfceHtmlSummary } from '../src/lib/nfcelog';
 import { kindTheme, theme, type TxKind } from '../src/theme';
 import { ICONS } from '../src/theme/icons';
 import { todaySP, spDateOfIso, monthOf, monthAdd, monthLabel, lastDayOfMonth, dayInMonth, lastDayNumberOf } from '../src/lib/dates';
-import { formatBRL, divideCents } from '../src/lib/money';
+import { formatBRL } from '../src/lib/money';
 import { consolidatedGroupTotals } from '../src/lib/consolidado';
 
 const KIND_ICONS: Record<TxKind, string> = {
@@ -2009,14 +2010,7 @@ export default function LancamentoScreen() {
                             </Text>
                           );
                         }
-                        const parts = divideCents(l.cents, n);
-                        const resto = parts[n - 1] !== parts[0];
-                        return (
-                          <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">
-                            Cada parcela: {formatBRL(parts[0])}
-                            {resto ? ` · última parcela ${formatBRL(parts[n - 1])} (ajuste de centavos)` : ` × ${n}`}
-                          </Text>
-                        );
+                        return <InstallmentPreview totalCents={l.cents} count={n} />;
                       })()}
                     </>
                   ) : null}
@@ -2184,18 +2178,9 @@ export default function LancamentoScreen() {
                   <Text className="text-xs text-slate-500 -mt-1">
                     Total {emAndamento ? 'restante' : 'do parcelamento'}: {formatBRL(cents * restantes)} em {restantes} parcela(s) · cada parcela: {formatBRL(cents)}
                   </Text>
-                ) : (() => {
-                  const n = restantes;
-                  if (!Number.isInteger(nParc) || nParc < 2 || n < 1 || cents <= 0) return null;
-                  const parts = divideCents(cents, n);
-                  const resto = parts[n - 1] !== parts[0];
-                  return (
-                    <Text className="text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg px-2.5 py-1.5 -mt-1">
-                      Cada parcela: {formatBRL(parts[0])}
-                      {resto ? ` · última parcela ${formatBRL(parts[n - 1])} (ajuste de centavos)` : ` × ${n}`}
-                    </Text>
-                  );
-                })()}
+                ) : Number.isInteger(nParc) && nParc >= 2 && restantes >= 1 && cents > 0 ? (
+                  <InstallmentPreview totalCents={cents} count={restantes} className="text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg px-2.5 py-1.5 -mt-1" />
+                ) : null}
               </>
             ) : null}
             {kind === 'INCOME' && target === 'CARD' && modality === 'AVISTA' ? (
@@ -2229,7 +2214,7 @@ export default function LancamentoScreen() {
       />
 
       {/* v21 (bug 4): confirmação da ALTERAÇÃO antes de gravar */}
-      <ConfirmDialog
+      <ScopeConfirmDialog
         visible={confirmEditOpen}
         title="Confirmar alterações?"
         message={
@@ -2239,23 +2224,11 @@ export default function LancamentoScreen() {
               ? `"${groupDescription.trim() || 'Consolidado'}" tem linhas fixas ou parceladas. Alterar só este mês (os próximos seguem o normal) ou também os próximos?`
               : `As mudanças em "${editLabel ?? (description || 'lançamento')}" serão gravadas.`
         }
-        buttons={
-          grupoComEscopo
-            ? [
-                { label: 'Só este mês', color: 'green', onPress: () => { groupScopeRef.current = 'ONE'; save(); } },
-                { label: 'Este e os próximos', color: 'green', onPress: () => { groupScopeRef.current = 'FROM_HERE'; save(); } },
-                { label: 'Cancelar', color: 'red', onPress: () => setConfirmEditOpen(false) },
-              ]
-            : editIsRecurrence && editRuleId
-            ? [
-                { label: 'Só este lançamento', color: 'green', onPress: save },
-                { label: 'Cancelar', color: 'red', onPress: () => setConfirmEditOpen(false) },
-              ]
-            : [
-                { label: 'Salvar alterações', color: 'green', onPress: save },
-                { label: 'Cancelar', color: 'red', onPress: () => setConfirmEditOpen(false) },
-              ]
-        }
+        oneLabel={grupoComEscopo ? 'Só este mês' : undefined}
+        fromHereLabel={grupoComEscopo ? 'Este e os próximos' : undefined}
+        confirmLabel={grupoComEscopo ? undefined : editIsRecurrence && editRuleId ? 'Só este lançamento' : 'Salvar alterações'}
+        onChoose={grupoComEscopo ? (s) => { groupScopeRef.current = s; save(); } : undefined}
+        onConfirm={grupoComEscopo ? undefined : save}
         onClose={() => setConfirmEditOpen(false)}
       />
     </Screen>

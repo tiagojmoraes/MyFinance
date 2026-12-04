@@ -19,7 +19,7 @@ import { Screen, Card, TextField, Button, Select, Segmented } from '../src/compo
 import { MoneyInput } from '../src/components/MoneyInput';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
 import { RepeatButtons, repeatToStep, repeatFromStep, type Repeat } from './lancamento';
-import { ConfirmDialog } from '../src/components/ConfirmDialog';
+import { ScopeConfirmDialog } from '../src/components/ScopeConfirmDialog';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
@@ -180,14 +180,12 @@ export default function RecorrenciaAlterarScreen() {
         </View>
       </Card>
 
-      <ConfirmDialog
+      <ScopeConfirmDialog
         visible={confirmOpen}
         title="Confirmar alteração da conta fixa?"
         message={`"${description}" muda da competência atual em diante — valor, dia, categoria e frequência (meses anteriores ficam como estão).${destChanged ? ' A troca de destino vale para as previsões — o lançamento já efetivado deste mês fica onde está.' : ''}`}
-        buttons={[
-          { label: 'Salvar alteração', color: 'green', onPress: saveEdit },
-          { label: 'Cancelar', color: 'red', onPress: () => setConfirmOpen(false) },
-        ]}
+        confirmLabel="Salvar alteração"
+        onConfirm={saveEdit}
         onClose={() => setConfirmOpen(false)}
       />
     </Screen>

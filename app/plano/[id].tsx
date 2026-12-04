@@ -21,13 +21,14 @@ import React from 'react';
 import { View, Text } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Screen, Card, TextField, Select, Button, DateField, Segmented } from '../../src/components/ui';
-import { ConfirmDialog } from '../../src/components/ConfirmDialog';
+import { ScopeConfirmDialog } from '../../src/components/ScopeConfirmDialog';
+import { InstallmentPreview } from '../../src/components/InstallmentPreview';
 import { MoneyInput } from '../../src/components/MoneyInput';
 import { CategorySelect } from '../../src/components/CategorySelect';
 import { useDataEffect } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { showToast } from '../../lib/toast';
-import { formatBRL, divideCents } from '../../src/lib/money';
+import { formatBRL } from '../../src/lib/money';
 
 type CategoryOption = { id: string; name: string; parent_id: string | null; icon: string | null; direction: string };
 
@@ -147,16 +148,14 @@ export default function PlanoEditScreen() {
     return Math.max(n - paidCount, 0);
   })();
 
+  /** Prévia do modo Parcela fixa (o Dividir total usa InstallmentPreview). */
   const previewParcelas = (() => {
     const cnt = Math.max(pendCountPreview, 0);
     if (cnt === 0) return null;
     if (mode === 'FIXED_PER_MONTH') {
       return `Serão ${cnt} parcela(s) em aberto de ${formatBRL(fixedCents)} — total ${formatBRL(fixedCents * cnt)}. As ${paidCount} paga(s) ficam intactas.`;
     }
-    if (divideTotalCents <= 0) return null;
-    const parts = divideCents(divideTotalCents, cnt);
-    const resto = parts[parts.length - 1] !== parts[0];
-    return `Cada parcela: ${formatBRL(parts[0])}${resto ? ` · última ${formatBRL(parts[parts.length - 1])} (ajuste de centavos)` : ` × ${cnt}`} — as ${paidCount} paga(s) ficam intactas.`;
+    return null;
   })();
 
   /** Parcela-alvo existe e está em aberto → a confirmação pergunta o escopo. */
@@ -282,9 +281,13 @@ export default function PlanoEditScreen() {
             ) : (
               <MoneyInput label="Total restante (R$)" cents={divideTotalCents} onChangeCents={setDivideCents} />
             )}
-            {previewParcelas ? (
-              <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">{previewParcelas}</Text>
-            ) : null}
+            {mode === 'FIXED_PER_MONTH' ? (
+              previewParcelas ? (
+                <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">{previewParcelas}</Text>
+              ) : null
+            ) : (
+              <InstallmentPreview totalCents={divideTotalCents} count={Math.max(pendCountPreview, 0)} shortLast suffix={` — as ${paidCount} paga(s) ficam intactas.`} />
+            )}
           </Card>
 
           <Card className="gap-3 mt-3">
@@ -344,7 +347,7 @@ export default function PlanoEditScreen() {
         </>
       )}
 
-      <ConfirmDialog
+      <ScopeConfirmDialog
         visible={confirmOpen}
         title="Confirmar alterações?"
         message={
@@ -352,18 +355,11 @@ export default function PlanoEditScreen() {
             ? `"${description.trim() || 'Parcelamento'}": alterar só a parcela ${parcelSeq} (as demais ficam como estão) ou ela e as próximas?\nParcelas pagas (${paidCount}) ficam intactas.`
             : `"${description.trim() || 'Parcelamento'}" será atualizado com os campos que você mudou.\nParcelas pagas (${paidCount}) ficam intactas.`
         }
-        buttons={
-          temAlvo
-            ? [
-                { label: 'Alterar esta parcela', color: 'green', onPress: () => save('ONE') },
-                { label: 'Alterar esta e as próximas', color: 'green', onPress: () => save('FROM_HERE') },
-                { label: 'Cancelar', color: 'red', onPress: () => setConfirmOpen(false) },
-              ]
-            : [
-                { label: 'Salvar alterações', color: 'green', onPress: () => save() },
-                { label: 'Cancelar', color: 'red', onPress: () => setConfirmOpen(false) },
-              ]
-        }
+        oneLabel={temAlvo ? 'Alterar esta parcela' : undefined}
+        fromHereLabel={temAlvo ? 'Alterar esta e as próximas' : undefined}
+        confirmLabel={temAlvo ? undefined : 'Salvar alterações'}
+        onChoose={temAlvo ? (s) => save(s) : undefined}
+        onConfirm={temAlvo ? undefined : () => save()}
         onClose={() => setConfirmOpen(false)}
       />
     </Screen>
