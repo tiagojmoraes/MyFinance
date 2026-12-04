@@ -23,6 +23,7 @@ import { showToast } from '../lib/toast';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
+import { loadAccounts } from '../src/lib/formOptions';
 import type { SavingsPlanRow, SavingsMode } from '../src/services/SavingsService';
 
 interface AccOption { id: string; label: string }
@@ -47,17 +48,12 @@ export default function PoupancaScreen() {
   // transferência programada de poupança (estamos guardando dinheiro, não
   // esvaziando uma caderneta).
   const load = React.useCallback(async () => {
-    const accs = await services.db.getAllAsync<{ id: string; name: string; type: string }>(
-      "SELECT id, name, type FROM accounts WHERE archived_at IS NULL AND type = 'CHECKING' ORDER BY name"
-    );
-    setAccounts(accs.map((a) => ({ id: a.id, label: a.name })));
+    // v100: as listas moram no carregador central (formOptions).
+    setAccounts(await loadAccounts(services.db, { checkingOnly: true }));
     // v87 (BUG BAIXO): o destino era QUALQUER conta — o usuário podia escolher
     // a própria conta corrente como "conta poupança". Agora o destino lista
     // só contas de POUPANÇA (type = 'SAVINGS').
-    const allSavingCandidates = await services.db.getAllAsync<{ id: string; name: string; type: string }>(
-      "SELECT id, name, type FROM accounts WHERE archived_at IS NULL AND type = 'SAVINGS' ORDER BY name"
-    );
-    setSavingsAccounts(allSavingCandidates.map((a) => ({ id: a.id, label: a.name })));
+    setSavingsAccounts(await loadAccounts(services.db, { type: 'SAVINGS' }));
     setPlans(await services.savings.listPlans());
   }, [services]);
 

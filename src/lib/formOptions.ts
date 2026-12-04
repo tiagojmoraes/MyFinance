@@ -19,11 +19,12 @@ export interface CardOption extends FormOption {
 /** Contas ativas (arquivadas fora), já mapeadas para { id, label }. */
 export async function loadAccounts(
   db: DbDriver,
-  opts: { checkingOnly?: boolean; includeArchived?: boolean } = {}
+  opts: { checkingOnly?: boolean; includeArchived?: boolean; type?: 'CHECKING' | 'SAVINGS' | 'CASH' } = {}
 ): Promise<FormOption[]> {
   const conds: string[] = [];
   if (!opts.includeArchived) conds.push('archived_at IS NULL');
-  if (opts.checkingOnly) conds.push("type = 'CHECKING'");
+  if (opts.type) conds.push(`type = '${opts.type}'`);
+  else if (opts.checkingOnly) conds.push("type = 'CHECKING'");
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const rows = await db.getAllAsync<{ id: string; name: string }>(
     `SELECT id, name FROM accounts ${where} ORDER BY name`
