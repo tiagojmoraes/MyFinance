@@ -51,6 +51,7 @@ import { kindTheme, theme, type TxKind } from '../src/theme';
 import { ICONS } from '../src/theme/icons';
 import { todaySP, spDateOfIso, monthOf, monthAdd, monthLabel, lastDayOfMonth, dayInMonth, lastDayNumberOf } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';
+import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
 import { consolidatedGroupTotals } from '../src/lib/consolidado';
 
 const KIND_ICONS: Record<TxKind, string> = {
@@ -371,22 +372,19 @@ export default function LancamentoScreen() {
   useDataEffect(async (svc) => {
     const [cats, accs, cds] = await Promise.all([
       // v17 (melhoria 5): categorias ARQUIVADAS saem das escolhas de lançamento
-      svc.db.getAllAsync<CategoryOption>('SELECT id, name, parent_id, icon, direction FROM categories WHERE archived_at IS NULL ORDER BY name'),
-      // contas/cartões ARQUIVADOS não aparecem nas escolhas (regra de arquivamento)
-// v94: no cadastro de RECEITA e DESPESA só conta CORRENTE entra — poupança/
-// dinheiro ficam fora (não são destino/débito do lançamento à vista). A edição
-// mantém a conta original SOMANDO o id dela à lista (legacy).
-      svc.db.getAllAsync<{ id: string; name: string }>("SELECT id, name FROM accounts WHERE archived_at IS NULL AND type = 'CHECKING' ORDER BY name"),
-      svc.db.getAllAsync<{ id: string; name: string; last_four_digits: string | null; closing_day: number }>(
-        'SELECT id, name, last_four_digits, closing_day FROM cards WHERE archived_at IS NULL ORDER BY name'
-      ),
+      loadCategories(svc.db),
+      // v94: no cadastro de RECEITA e DESPESA só conta CORRENTE entra — poupança/
+      // dinheiro ficam fora (não são destino/débito do lançamento à vista). A edição
+      // mantém a conta original SOMANDO o id dela à lista (legacy).
+      loadAccounts(svc.db, { checkingOnly: true }),
+      loadCards(svc.db),
     ]);
     setCategories(cats);
     // v94: lista é só CORRENTE; mas, em modo EDIÇÃO, devolvemos também a conta
     // do lançamento original (cacheada do banco), caso ela seja POUPANÇA/
     // DINHEIRO de um registro já criado — sem isso, a tela Editar não
     // conseguiria nem mostrar o nome.
-    let accList = accs.map((a) => ({ id: a.id, label: a.name }));
+    let accList = accs;
     if (params.edit) {
       // v40 — transferência: origem E DESTINO originais entram na lista (a
       // caixinha de reserva é CASH e ficava de fora — o "Para" aparecia vazio).
@@ -417,7 +415,7 @@ export default function LancamentoScreen() {
       }
     }
     setAccounts(accList);
-    setCards(cds.map((c) => ({ id: c.id, closingDay: c.closing_day, label: c.last_four_digits ? `${c.name} ••${c.last_four_digits}` : c.name })));
+    setCards(cds);
 
     // ---------- ALTERAR (v9/v10): preenche o formulário com o lançamento real ----------
     if (params.edit) {

@@ -23,6 +23,7 @@ import { useDataEffect } from '../../../../../src/components/useDataEffect';
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
 import { monthLabel } from '../../../../../src/lib/dates';
+import { loadAccounts } from '../../../../../src/lib/formOptions';
 import { showToast } from '../../../../../lib/toast';
 
 export default function RegistrarPagamentoScreen() {
@@ -40,10 +41,8 @@ export default function RegistrarPagamentoScreen() {
 
   useDataEffect(async (svc) => {
     const d = await svc.invoices.getInvoiceDetailByCardMonth(id, mes);
-    const accs = await svc.db.getAllAsync<{ id: string; name: string }>(
-      'SELECT id, name FROM accounts WHERE archived_at IS NULL ORDER BY name'
-    );
-    setAccounts(accs.map((a) => ({ id: a.id, label: a.name })));
+    const accs = await loadAccounts(svc.db);
+    setAccounts(accs);
     if (d) {
       setInvoiceId(d.invoice.id);
       setDueCents(d.dueCents);

@@ -27,6 +27,7 @@ import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr, todaySP } from '../src/lib/dates';
+import { loadAccounts } from '../src/lib/formOptions';
 
 export default function ParcelamentosScreen() {
   const services = useDataEffect();
@@ -66,7 +67,7 @@ export default function ParcelamentosScreen() {
     const [list, accs] = await Promise.all([
       svc.installments.listPlans(),
       // mesma lista do Novo Lançamento: só CONTA CORRENTE ativa paga a antecipação
-      svc.db.getAllAsync<{ id: string; name: string }>("SELECT id, name FROM accounts WHERE archived_at IS NULL AND type = 'CHECKING' ORDER BY name"),
+      loadAccounts(svc.db, { checkingOnly: true }),
     ]);
     const mapped = list.map((p) => ({
       id: p.id,
@@ -77,7 +78,7 @@ export default function ParcelamentosScreen() {
       mode: p.mode,
     }));
     setPlans(mapped);
-    setAccounts(accs.map((a) => ({ id: a.id, label: a.name })));
+    setAccounts(accs);
     // v18 (bug 5): deep-link do "Alterar" da parcela — abre a visão dual
     const planParam = typeof params.plan === 'string' ? params.plan : '';
     if (planParam) {

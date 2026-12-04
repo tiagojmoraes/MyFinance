@@ -24,6 +24,7 @@ import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { useDataEffect } from '../../../../../src/components/useDataEffect';
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
+import { loadAccounts } from '../../../../../src/lib/formOptions';
 import { ymdToBr, monthLabel } from '../../../../../src/lib/dates';
 import { ICONS } from '../../../../../src/theme/icons';
 
@@ -60,7 +61,7 @@ export default function FaturaScreen() {
     const d = await services.invoices.getInvoiceDetailByCardMonth(id, mes);
     if (!d) return;
     const accNames = new Map<string, string>(
-      (await services.db.getAllAsync<{ id: string; name: string }>('SELECT id, name FROM accounts')).map((a) => [a.id, a.name])
+      (await loadAccounts(services.db, { includeArchived: true })).map((a) => [a.id, a.label])
     );
     setDetail({
       liveStatus: d.liveStatus,

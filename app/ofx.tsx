@@ -12,6 +12,7 @@ import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr } from '../src/lib/dates';
 import { pareceLatin1, textoOfx } from '../src/lib/ofxEncoding';
+import { loadAccounts } from '../src/lib/formOptions';
 
 interface ImportRow {
   id: string;
@@ -33,10 +34,10 @@ export default function OfxScreen() {
   useDataEffect(async (svc) => {
     const [list, accs] = await Promise.all([
       svc.ofx.listImports(),
-      svc.db.getAllAsync<{ id: string; name: string }>('SELECT id, name FROM accounts WHERE archived_at IS NULL ORDER BY name'),
+      loadAccounts(svc.db),
     ]);
     setImports(list as unknown as ImportRow[]);
-    setAccounts(accs.map((a) => ({ id: a.id, label: a.name })));
+    setAccounts(accs);
   });
 
   const pickAndImport = async () => {

@@ -24,6 +24,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { todaySP, monthOf } from '../src/lib/dates';
+import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
 
 export default function RecorrenciaAlterarScreen() {
   const services = useDataEffect();
@@ -52,18 +53,14 @@ export default function RecorrenciaAlterarScreen() {
 
   useDataEffect(async (svc) => {
     if (loaded || !ruleId) return;
-    const cats = await svc.db.getAllAsync<CategoryOption>(
-      'SELECT id, name, parent_id, icon, direction FROM categories WHERE archived_at IS NULL ORDER BY name'
-    );
+    const cats = await loadCategories(svc.db);
     setCategories(cats);
     const [accs, cds] = await Promise.all([
-      svc.db.getAllAsync<{ id: string; name: string }>("SELECT id, name FROM accounts WHERE archived_at IS NULL AND type = 'CHECKING' ORDER BY name"),
-      svc.db.getAllAsync<{ id: string; name: string; last_four_digits: string | null }>(
-        'SELECT id, name, last_four_digits FROM cards WHERE archived_at IS NULL ORDER BY name'
-      ),
+      loadAccounts(svc.db, { checkingOnly: true }),
+      loadCards(svc.db),
     ]);
-    setAccounts(accs.map((a) => ({ id: a.id, label: a.name })));
-    setCards(cds.map((c) => ({ id: c.id, label: c.last_four_digits ? `${c.name} ••${c.last_four_digits}` : c.name })));
+    setAccounts(accs);
+    setCards(cds);
     const rule = await svc.db.getFirstAsync<{
       description: string; amount_cents: number; day_of_month: number; category_id: string | null;
       step_months: number | null; step_days: number | null; type: 'INCOME' | 'EXPENSE';

@@ -24,13 +24,12 @@ import { Screen, Card, TextField, Select, Button, DateField, Segmented } from '.
 import { ScopeConfirmDialog } from '../../src/components/ScopeConfirmDialog';
 import { InstallmentPreview } from '../../src/components/InstallmentPreview';
 import { MoneyInput } from '../../src/components/MoneyInput';
-import { CategorySelect } from '../../src/components/CategorySelect';
+import { CategorySelect, type CategoryOption } from '../../src/components/CategorySelect';
 import { useDataEffect } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { showToast } from '../../lib/toast';
 import { formatBRL } from '../../src/lib/money';
-
-type CategoryOption = { id: string; name: string; parent_id: string | null; icon: string | null; direction: string };
+import { loadAccounts, loadCards, loadCategories } from '../../src/lib/formOptions';
 
 export default function PlanoEditScreen() {
   const { id, seq } = useLocalSearchParams<{ id: string; seq?: string }>();
@@ -128,12 +127,12 @@ export default function PlanoEditScreen() {
       setAccountId(data.plan.account_id);
     }
     const [accs, cds, cats] = await Promise.all([
-      svc.db.getAllAsync<{ id: string; name: string }>('SELECT id, name FROM accounts WHERE archived_at IS NULL ORDER BY name'),
-      svc.db.getAllAsync<{ id: string; name: string; last_four_digits: string | null }>('SELECT id, name, last_four_digits FROM cards WHERE archived_at IS NULL ORDER BY name'),
-      svc.db.getAllAsync<CategoryOption>('SELECT id, name, parent_id, icon, direction FROM categories WHERE archived_at IS NULL ORDER BY name'),
+      loadAccounts(svc.db),
+      loadCards(svc.db),
+      loadCategories(svc.db),
     ]);
-    setAccounts(accs.map((a) => ({ id: a.id, label: a.name })));
-    setCards(cds.map((c) => ({ id: c.id, label: c.last_four_digits ? `${c.name} ••${c.last_four_digits}` : c.name })));
+    setAccounts(accs);
+    setCards(cds);
     setCategories(cats);
     setLoading(false);
   }, [id]);

@@ -14,6 +14,7 @@ import { Screen, Card, TextField, Select, Button } from '../src/components/ui';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
+import { loadAccounts } from '../src/lib/formOptions';
 import { showToast } from '../lib/toast';
 import { genId } from '../src/lib/id';
 import { ICONS } from '../src/theme/icons';
@@ -35,10 +36,8 @@ export default function CartaoNovoScreen() {
 
   useDataEffect(async (svc) => {
     if (loaded) return;
-    const accs = await svc.db.getAllAsync<{ id: string; name: string }>(
-      'SELECT id, name FROM accounts WHERE archived_at IS NULL ORDER BY name'
-    );
-    setAccounts(accs.map((a) => ({ id: a.id, label: a.name })));
+    const accs = await loadAccounts(svc.db);
+    setAccounts(accs);
     if (editId) {
       const row = await svc.db.getFirstAsync<{
         name: string; last_four_digits: string | null; closing_day: number; due_day: number;
