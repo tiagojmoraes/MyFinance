@@ -114,7 +114,7 @@
 
 import React from 'react';
 import { View, Text, Pressable, TextInput, Keyboard } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
@@ -222,7 +222,17 @@ export default function FluxoScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
   const dataVersion = useAppStore((s) => s.dataVersion); // v49 — GARANTIA: qualquer alteração chama bump() -> dataVersion++ -> cache invalidado
-  const [month, setMonth] = React.useState(monthOf(todaySP()));
+  // v129 — abre no mês passado no endereço, quando houver (volta do
+  // Alterar); sem mês, abre no mês de hoje, como sempre.
+  const params = useLocalSearchParams<{ month?: string }>();
+  const [month, setMonth] = React.useState(() => {
+    const m = params.month ? String(params.month) : '';
+    return /^\d{4}-\d{2}$/.test(m) ? m : monthOf(todaySP());
+  });
+  React.useEffect(() => {
+    const m = params.month ? String(params.month) : '';
+    if (/^\d{4}-\d{2}$/.test(m)) setMonth(m);
+  }, [params.month]);
   const [filter, setFilter] = React.useState<Filter>('ALL');
   // v51: filtros (Tudo/Entradas/Saídas) saíram da tela e moraram no menu ⋮ do cabeçalho
   const [filterOpen, setFilterOpen] = React.useState(false);

@@ -710,7 +710,9 @@ export default function LancamentoScreen() {
         attachNfceNote,
         onSaved: () => {
           bump();
-          router.replace('/fluxo');
+          // v129 — volta para o Fluxo no mês do lançamento (data do
+          // vencimento), em vez de cair sempre no mês de hoje.
+          router.replace({ pathname: '/fluxo', params: { month: date.slice(0, 7) } });
         },
       });
     } catch (err) {
