@@ -230,6 +230,28 @@ export class PluggyService {
     await secureStore().setItemAsync(KEY_LAST_SYNC_AT, iso);
   }
 
+  // --- ignorados da revisão (v111) ---
+
+  /** Marca um lançamento da Pluggy como ignorado: não volta como novo na
+   *  revisão nem entra no sincronizar. Só some da lista de novos. */
+  async dismissPluggyTx(txId: string): Promise<void> {
+    await this.db.runAsync(
+      'INSERT OR IGNORE INTO pluggy_dismissed (pluggy_tx_id, dismissed_at) VALUES (?, ?)',
+      [txId, nowIso()]
+    );
+  }
+
+  async restorePluggyTx(txId: string): Promise<void> {
+    await this.db.runAsync('DELETE FROM pluggy_dismissed WHERE pluggy_tx_id = ?', [txId]);
+  }
+
+  async listDismissedTxIds(): Promise<string[]> {
+    const rows = await this.db.getAllAsync<{ pluggy_tx_id: string }>(
+      'SELECT pluggy_tx_id FROM pluggy_dismissed'
+    );
+    return rows.map((r) => r.pluggy_tx_id);
+  }
+
   // --- rede (via proxy para o segredo; direto na Pluggy com a apiKey) ---
 
   private async proxyPost(path: string, body: unknown): Promise<Record<string, unknown>> {
@@ -470,6 +492,7 @@ export class PluggyService {
 
     const items: PluggyReviewItem[] = [];
     const bills: Array<{ accountId: string; localLabel: string; bills: PluggyBill[] }> = [];
+    const dismissed = new Set(await this.listDismissedTxIds());
 
     for (const pluggyAccountId of linkedIds) {
       const link = links[pluggyAccountId];
@@ -506,6 +529,13 @@ export class PluggyService {
           reason: '',
           referenceMonth: tx.creditCardMetadata?.billForecastDate ?? undefined,
         };
+
+        // v111 — ignorado na revisão: não volta como novo, aparece só na
+        // seção "Ignorados" (de onde pode ser restaurado).
+        if (dismissed.has(tx.id)) {
+          items.push({ ...base, status: 'DISMISSED', matchedTxId: null, reason: 'Ignorado na revisão' });
+          continue;
+        }
 
         // Idempotência ARQ-003: já importado antes, não aparece como novo.
         // Formato v110 (OFX_* + 'PLUGGY:<id>') ou legado ('PLUGGY').
@@ -667,7 +697,7 @@ export interface PluggyReviewItem {
   amountCents: number;
   date: string;
   description: string;
-  status: 'ALREADY_IMPORTED' | 'MATCHED_AUTO' | 'AMBIGUOUS' | 'NEW_TX' | 'INSTALLMENT_MATCHED';
+  status: 'ALREADY_IMPORTED' | 'MATCHED_AUTO' | 'AMBIGUOUS' | 'NEW_TX' | 'INSTALLMENT_MATCHED' | 'DISMISSED';
   matchedTxId: string | null;
   installmentId: string | null;
   installmentLabel: string | null;

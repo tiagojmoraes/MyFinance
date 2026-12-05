@@ -7,11 +7,16 @@
  * "parcela encontrada" e não cria nada. O usuário escolhe a categoria de
  * cada item novo e importa — a importação é idempotente (source PLUGGY +
  * id externo), reimportar não duplica.
+ *
+ * v111: swipe igual ao Fluxo em cada item novo — para a direita importa,
+ * para a esquerda ignora (não volta mais na revisão nem no sincronizar);
+ * ignorados ficam na seção "Ignorados", de onde podem ser restaurados.
  */
 
 import React from 'react';
 import { View, Text } from 'react-native';
 import { Screen, Card, Button, SectionTitle, EmptyState } from '../src/components/ui';
+import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
@@ -77,40 +82,81 @@ export default function PluggyRevisaoScreen() {
     }
   };
 
-  const renderItem = (item: PluggyReviewItem, withActions: boolean) => (
-    <Card key={item.key} className="!py-3 mb-1">
-      <View className="flex-row justify-between items-center gap-2">
-        <View className="flex-1">
-          <Text className="font-semibold text-slate-900" numberOfLines={2}>{item.description}</Text>
-          <Text className="text-xs text-slate-500">
-            {ymdToBr(item.date)} · {item.localLabel}
-            {item.installmentLabel ? ` · ${item.installmentLabel}` : ''}
-            {item.reason ? ` · ${item.reason}` : ''}
+  const renderItem = (item: PluggyReviewItem, withActions: boolean) => {
+    const card = (
+      <Card key={item.key} className="!py-3 mb-1">
+        <View className="flex-row justify-between items-center gap-2">
+          <View className="flex-1">
+            <Text className="font-semibold text-slate-900" numberOfLines={2}>{item.description}</Text>
+            <Text className="text-xs text-slate-500">
+              {ymdToBr(item.date)} · {item.localLabel}
+              {item.installmentLabel ? ` · ${item.installmentLabel}` : ''}
+              {item.reason ? ` · ${item.reason}` : ''}
+            </Text>
+          </View>
+          <Text className={`font-bold ${item.pluggyTx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
+            {formatBRL(item.amountCents)}
           </Text>
         </View>
-        <Text className={`font-bold ${item.pluggyTx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
-          {formatBRL(item.amountCents)}
-        </Text>
-      </View>
-      {withActions ? (
-        <View className="mt-2 gap-2">
-          <CategorySelect
-            label="Categoria (opcional)"
-            categories={categories}
-            value={chosen[item.key] ?? null}
-            onChange={(id) => setChosen((prev) => ({ ...prev, [item.key]: id }))}
-            filter={item.pluggyTx.type === 'CREDIT' ? 'CREDIT' : 'DEBIT'}
-            allowEmpty
-          />
-          <Button label="Importar este" variant="outline" onPress={() => importItems([item])} loading={busy} />
-        </View>
-      ) : null}
-    </Card>
-  );
+        {withActions ? (
+          <View className="mt-2 gap-2">
+            <CategorySelect
+              label="Categoria (opcional)"
+              categories={categories}
+              value={chosen[item.key] ?? null}
+              onChange={(id) => setChosen((prev) => ({ ...prev, [item.key]: id }))}
+              filter={item.pluggyTx.type === 'CREDIT' ? 'CREDIT' : 'DEBIT'}
+              allowEmpty
+            />
+            <Button label="Importar este" variant="outline" onPress={() => importItems([item])} loading={busy} />
+          </View>
+        ) : null}
+      </Card>
+    );
+    // v111 — swipe igual ao Fluxo: direita importa, esquerda ignora.
+    if (!importable(item)) return card;
+    return (
+      <FlowSwipeRow
+        key={item.key}
+        primary={{ label: 'Importar', bgClass: 'bg-emerald-600', onPress: () => void importItems([item]) }}
+        actions={[{ label: 'Ignorar', bgClass: 'bg-slate-500', onPress: () => void dismissItem(item) }]}
+      >
+        {card}
+      </FlowSwipeRow>
+    );
+  };
+
+  /** v111 — ignora o lançamento: não volta mais na revisão nem no sincronizar. */
+  const dismissItem = async (item: PluggyReviewItem) => {
+    setBusy(true);
+    try {
+      await services.pluggy.dismissPluggyTx(item.key);
+      showToast('Ignorado — não volta mais na revisão');
+      await load();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restoreItem = async (item: PluggyReviewItem) => {
+    setBusy(true);
+    try {
+      await services.pluggy.restorePluggyTx(item.key);
+      showToast('De volta aos novos');
+      await load();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const novos = group('NEW_TX');
   const ambiguos = group('AMBIGUOUS');
   const existentes = items.filter((i) => ['MATCHED_AUTO', 'ALREADY_IMPORTED', 'INSTALLMENT_MATCHED'].includes(i.status));
+  const ignorados = group('DISMISSED');
 
   return (
     <Screen title="Revisão da sincronização" subtitle="Últimos 30 dias nas contas vinculadas">
@@ -147,6 +193,7 @@ export default function PluggyRevisaoScreen() {
               <View className="mb-2">
                 <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busy} />
               </View>
+              <Text className="text-xs text-slate-500 mb-2">Arraste para a direita para importar, para a esquerda para ignorar.</Text>
               {novos.map((item) => renderItem(item, true))}
             </>
           )}
@@ -167,6 +214,31 @@ export default function PluggyRevisaoScreen() {
           ) : (
             existentes.map((item) => renderItem(item, false))
           )}
+
+          {ignorados.length > 0 ? (
+            <>
+              <SectionTitle>Ignorados ({ignorados.length})</SectionTitle>
+              {ignorados.map((item) => (
+                <Card key={item.key} className="!py-3 mb-1">
+                  <View className="flex-row justify-between items-center gap-2">
+                    <View className="flex-1">
+                      <Text className="font-semibold text-slate-900" numberOfLines={2}>{item.description}</Text>
+                      <Text className="text-xs text-slate-500">
+                        {ymdToBr(item.date)} · {item.localLabel}
+                        {item.reason ? ` · ${item.reason}` : ''}
+                      </Text>
+                    </View>
+                    <Text className={`font-bold ${item.pluggyTx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      {formatBRL(item.amountCents)}
+                    </Text>
+                  </View>
+                  <View className="mt-2">
+                    <Button label="Restaurar" variant="outline" onPress={() => restoreItem(item)} loading={busy} />
+                  </View>
+                </Card>
+              ))}
+            </>
+          ) : null}
         </>
       )}
     </Screen>

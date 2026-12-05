@@ -1263,6 +1263,19 @@ END;
         await driver.execAsync('ALTER TABLE transactions ADD COLUMN anticipated_discount_cents INTEGER;');
       },
     },
+    // v111 — Revisão da sincronização: o usuário pode IGNORAR um lançamento
+    // da Pluggy (swipe na revisão) e ele não volta mais — nem na revisão
+    // nem no sincronizar. Tabela nova, só cria; não toca nos dados.
+    {
+      version: 71,
+      name: 'v111_pluggy_dismissed',
+      sql: `
+CREATE TABLE IF NOT EXISTS pluggy_dismissed (
+  pluggy_tx_id TEXT PRIMARY KEY NOT NULL,
+  dismissed_at TEXT NOT NULL
+);
+`,
+    },
 ];
 
 /**
