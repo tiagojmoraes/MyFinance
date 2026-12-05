@@ -165,9 +165,11 @@ export default function LancamentoScreen() {
   const [editIsRecurrence, setEditIsRecurrence] = React.useState(false);
   /** v65 — antecipação de parcelas: quantidade quitada e desconto gravados no lançamento. */
   const [editAntecipacao, setEditAntecipacao] = React.useState<{ qtd: number; descontoCents: number } | null>(null);
-  /** v21 (bug 3): regra da conta fixa da ocorrência em edição — v80: a edição
-   *  da ocorrência NÃO toca mais na regra (só este lançamento). */
+  /** v21 (bug 3): regra da conta fixa da ocorrência em edição — v125: a
+   *  confirmação pergunta o escopo (só este / este e os próximos). */
   const [editRuleId, setEditRuleId] = React.useState<string | null>(null);
+  // v125 — conta fixa simples: escopo escolhido na confirmação (padrão: só este).
+  const recurrenceScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('ONE');
   // v62 — consolidado: o escopo (só este mês / este e os próximos) vale para as linhas Fixas e Parceladas
   const groupScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('FROM_HERE');
   /** v10: tipo do lançamento em edição (grupo consolidado tem edição própria). */
@@ -702,6 +704,8 @@ export default function LancamentoScreen() {
         lines,
         deletedGroupLines,
         groupScope: groupScopeRef.current,
+        editRuleId,
+        recurrenceScope: recurrenceScopeRef.current,
         viewMonth: params.month ? String(params.month) : null,
         attachNfceNote,
         onSaved: () => {
@@ -896,7 +900,7 @@ export default function LancamentoScreen() {
           ) : null}
           {isEdit && editIsRecurrence ? (
             <Text className="text-xs text-slate-500 bg-slate-100 rounded-lg px-2.5 py-2">
-              Conta fixa — a alteração vale só para este lançamento; o mês seguinte segue o normal. Para mudar a regra, altere a conta fixa em Recorrências.
+              Conta fixa — ao salvar você escolhe se vale só para este lançamento ou também para os próximos.
             </Text>
           ) : null}
           {isEdit && editAntecipacao ? (
@@ -1394,25 +1398,27 @@ export default function LancamentoScreen() {
             {isEdit ? (
               <>
                 <Text className={`text-sm font-medium ${theme.textMuted}`}>Destino</Text>
-                <Text className="text-sm font-semibold text-slate-900">
-                  {target === 'CARD'
-                    ? `Cartão · ${cards.find((c) => c.id === cardId)?.label ?? 'cartão'}`
-                    : `Conta · ${accounts.find((a) => a.id === accountId)?.label ?? 'conta'}`}
-                </Text>
-                <Text className="text-xs text-slate-500 -mt-1">
-                  No modo Alterar o destino não muda — exclua e crie um novo caso precise de outro destino.
-                </Text>
                 {target === 'CARD' ? (
-                  <Select
-                    label="Mês da fatura"
-                    items={invoiceOptions}
-                    selectedId={invoiceMonth}
-                    onSelect={(id) => {
-                      setInvoiceMonth(id);
-                      setInvoiceMonthTouched(true);
-                    }}
-                  />
-                ) : null}
+                  <>
+                    <Text className="text-sm font-semibold text-slate-900">
+                      {`Cartão · ${cards.find((c) => c.id === cardId)?.label ?? 'cartão'}`}
+                    </Text>
+                    <Text className="text-xs text-slate-500 -mt-1">
+                      No cartão, o destino não muda neste lançamento — a fatura não deixa.
+                    </Text>
+                    <Select
+                      label="Mês da fatura"
+                      items={invoiceOptions}
+                      selectedId={invoiceMonth}
+                      onSelect={(id) => {
+                        setInvoiceMonth(id);
+                        setInvoiceMonthTouched(true);
+                      }}
+                    />
+                  </>
+                ) : (
+                  <Select label="Conta" items={accounts} selectedId={accountId} onSelect={setAccountId} />
+                )}
               </>
             ) : (
               <>
@@ -1527,16 +1533,22 @@ export default function LancamentoScreen() {
         title="Confirmar alterações?"
         message={
           editIsRecurrence && editRuleId
-            ? `"${editLabel ?? (description || 'Conta fixa')}" é uma conta fixa. A alteração vale só para este lançamento (o mês seguinte segue o normal). Para mudar a regra, altere a conta fixa em Recorrências.`
+            ? `"${editLabel ?? (description || 'Conta fixa')}" é uma conta fixa. Alterar só este lançamento ou também os próximos? Na opção "Este e os próximos", o mês já pago fica onde está.`
             : grupoComEscopo
               ? `"${groupDescription.trim() || 'Consolidado'}" tem linhas fixas ou parceladas. Alterar só este mês (os próximos seguem o normal) ou também os próximos?`
               : `As mudanças em "${editLabel ?? (description || 'lançamento')}" serão gravadas.`
         }
-        oneLabel={grupoComEscopo ? 'Só este mês' : undefined}
-        fromHereLabel={grupoComEscopo ? 'Este e os próximos' : undefined}
-        confirmLabel={grupoComEscopo ? undefined : editIsRecurrence && editRuleId ? 'Só este lançamento' : 'Salvar alterações'}
-        onChoose={grupoComEscopo ? (s) => { groupScopeRef.current = s; save(); } : undefined}
-        onConfirm={grupoComEscopo ? undefined : save}
+        oneLabel={grupoComEscopo ? 'Só este mês' : editIsRecurrence && editRuleId ? 'Só este lançamento' : undefined}
+        fromHereLabel={grupoComEscopo || (editIsRecurrence && editRuleId) ? 'Este e os próximos' : undefined}
+        confirmLabel={grupoComEscopo || (editIsRecurrence && editRuleId) ? undefined : 'Salvar alterações'}
+        onChoose={
+          grupoComEscopo
+            ? (s) => { groupScopeRef.current = s; save(); }
+            : editIsRecurrence && editRuleId
+              ? (s) => { recurrenceScopeRef.current = s; save(); }
+              : undefined
+        }
+        onConfirm={grupoComEscopo || (editIsRecurrence && editRuleId) ? undefined : save}
         onClose={() => setConfirmEditOpen(false)}
       />
     </Screen>

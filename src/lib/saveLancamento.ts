@@ -212,6 +212,9 @@ export interface SaveLancamentoInput {
   lines: ConsolidatedLine[];
   deletedGroupLines: ConsolidatedLine[];
   groupScope: 'ONE' | 'FROM_HERE';
+  /** v125 — conta fixa simples em edição: id da regra e escopo escolhido na confirmação. */
+  editRuleId?: string | null;
+  recurrenceScope?: 'ONE' | 'FROM_HERE';
   /** Mês que o Fluxo mostrava ao abrir (params.month) — null = mês do cabeçalho. */
   viewMonth: string | null;
   attachNfceNote: (txId: string) => Promise<void>;
@@ -309,6 +312,7 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
     accountId, cardId, invoiceMonth, repeat, installments, atualParc, atualOk, planMode,
     fromId, toId, msgId, wishId, groupDescription, lines, deletedGroupLines,
     groupScope, viewMonth, attachNfceNote, onSaved,
+    editRuleId, recurrenceScope,
   } = input;
   const fail = (msg: string | null): void => {
     if (msg) throw new Error(msg);
@@ -460,11 +464,27 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
 
         await createGroupLines(services, { date, accountId }, editId, valid.filter((l) => !l.persistedId), groupMonth);
       });
+    } else if (recurrenceScope === 'FROM_HERE' && editRuleId) {
+      // v125 — CONTA FIXA "Este e os próximos": a alteração vale da
+      // competência editada em diante (updateRule já sabe trocar o destino;
+      // o mês já pago fica onde está).
+      const fromMonth = viewMonth && /^\d{4}-\d{2}$/.test(viewMonth) ? viewMonth : date.slice(0, 7);
+      const day = parseInt(date.slice(8, 10), 10);
+      await services.recurrences.updateRule(editRuleId, {
+        amountCents: cents,
+        dayOfMonth: Number.isInteger(day) && day >= 1 && day <= 31 ? day : undefined,
+        description,
+        categoryId,
+        ...(target === 'ACCOUNT' && accountId
+          ? { accountId, cardId: null }
+          : target === 'CARD' && cardId
+            ? { accountId: null, cardId }
+            : {}),
+        fromMonth,
+      });
     } else {
-      // v80 — CONTA FIXA: a edição da ocorrência vale SÓ para este
-      // lançamento (a regra e os meses seguintes NÃO mudam). Para mudar
-      // a regra (valor, dia, descrição, categoria, frequência), altere
-      // a conta fixa em Recorrências (/recorrencia-alterar).
+      // v80 — CONTA FIXA "Só este": a edição da ocorrência vale SÓ para este
+      // lançamento (a regra e os meses seguintes NÃO mudam).
       await services.transactions.updateSimple(editId, {
         description,
         amountCents: cents,
