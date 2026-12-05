@@ -105,8 +105,18 @@ export default function PlanoEditScreen() {
     setDivideOriginal(restante);
     setFixedCents(data.plan.fixed_amount_cents ?? 0);
     setFixedOriginal(data.plan.fixed_amount_cents ?? 0);
-    setTotalInst(String(data.installments.length));
-    setTotalInstOriginal(data.installments.length);
+    // v117 — contagens reais: o serviço já devolve paidCount/pendingCount,
+    // mas a tela nunca os carregava (ficava sempre 0). Planos que começam
+    // na parcela atual (ex.: 12/46) têm as anteriores ao cadastro como
+    // pagas: primeira sequência - 1.
+    const firstSeq = data.installments.reduce((m, i) => Math.min(m, i.sequence), Infinity);
+    const paidBefore = Number.isFinite(firstSeq) ? firstSeq - 1 : 0;
+    setPaidCount(data.paidCount + paidBefore);
+    setPendingCount(data.pendingCount);
+    // v117 — total é o do plano (46), igual ao Fluxo, não a quantidade de
+    // linhas (35): o plano começou na parcela 12.
+    setTotalInst(String(data.plan.total_installments));
+    setTotalInstOriginal(data.plan.total_installments);
     setFirstPendingDue(data.firstPending?.due_date ?? null);
     setFirstPendingSeq(data.firstPending?.sequence_number ?? null);
     const alvoSeq = seqNum ?? data.firstPending?.sequence_number ?? null;
@@ -118,6 +128,15 @@ export default function PlanoEditScreen() {
       if (data.plan.mode === 'FIXED_PER_MONTH') {
         setFixedCents(alvo.amountCents);
         setFixedOriginal(alvo.amountCents);
+      }
+    }
+    // v117 — parcela tocada já paga: mostra o valor dela (o da tela), sem
+    // virar alvo de edição (paga nunca muda).
+    if (!alvo && seqNum != null && data.plan.mode === 'FIXED_PER_MONTH') {
+      const tocada = data.installments.find((i) => i.sequence === seqNum);
+      if (tocada) {
+        setFixedCents(tocada.amountCents);
+        setFixedOriginal(tocada.amountCents);
       }
     }
     if (data.plan.card_id) {
