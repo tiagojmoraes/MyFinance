@@ -1117,8 +1117,6 @@ export default function FluxoScreen() {
     demo?: boolean;
     footer?: React.ReactNode | null;
     footerOpen?: boolean;
-    /** Pictograma da categoria à esquerda da linha (v70). */
-    categoryIcon?: string | null;
   }) => (
     <FlowSwipeRow
       key={a.key}
@@ -1133,7 +1131,6 @@ export default function FluxoScreen() {
         longPress={a.longPress}
         disabled={a.disabled}
         arrow={a.arrow}
-        categoryIcon={a.categoryIcon}
         title={a.title}
         voided={a.voided}
         subtitle={a.subtitle}
@@ -1174,7 +1171,6 @@ export default function FluxoScreen() {
       settled,
       title: tx.description,
       voided: tx.status === 'VOIDED',
-      categoryIcon: tx.category_icon ?? (tx.type === 'TRANSFER' ? ICONS.transferencia : tx.type === 'INCOME' ? ICONS.receita : ICONS.despesa),
       subtitle: txSubtitle(tx),
       statusText: status.text,
       statusClassName: status.cls,
@@ -1412,7 +1408,6 @@ export default function FluxoScreen() {
       dashed: opts.child,
       settled: paid,
       title: inst.description,
-      categoryIcon: ICONS.parcelas,
       subtitle: inst.accountName ?? '',
       statusText,
       statusClassName: late ? 'text-rose-600 font-semibold' : undefined,
