@@ -1116,6 +1116,7 @@ export default function FluxoScreen() {
     subtitle: string;
     statusText?: string | null;
     statusClassName?: string;
+    statusTone?: 'income' | 'expense' | 'neutral';
     subLeading?: React.ReactNode | null;
     onBodyPress?: (() => void) | null;
     amount: string;
@@ -1146,6 +1147,7 @@ export default function FluxoScreen() {
         subtitle={a.subtitle}
         statusText={a.statusText}
         statusClassName={a.statusClassName}
+        statusTone={a.statusTone}
         subLeading={a.subLeading}
         onBodyPress={a.onBodyPress}
         amount={a.amount}
@@ -1184,6 +1186,7 @@ export default function FluxoScreen() {
       subtitle: txSubtitle(tx),
       statusText: status.text,
       statusClassName: status.cls,
+      statusTone: tx.type === 'INCOME' ? 'income' : tx.type === 'EXPENSE' ? 'expense' : 'neutral',
       subLeading: childMarker,
       amount: `${tx.type === 'INCOME' ? '+' : tx.type === 'TRANSFER' ? '⇄ ' : '−'}${formatBRL(tx.amount_cents)}`,
       amountClass: `${amountColor(tx)} ${tx.status === 'VOIDED' ? 'line-through opacity-50' : ''}`,
@@ -1268,6 +1271,7 @@ export default function FluxoScreen() {
           statusText: settled
             ? (groupSaldo > 0 ? 'Recebido' : groupSaldo < 0 ? 'Pago' : 'Efetivado')
             : (groupSaldo > 0 ? 'Não recebido' : 'Não pago'),
+          statusTone: groupSaldo > 0 ? 'income' : groupSaldo < 0 ? 'expense' : 'neutral',
           amount: formatBRL(groupSaldo),
           amountClass,
           accentClass,
@@ -1344,6 +1348,7 @@ export default function FluxoScreen() {
           settled: paid,
           subtitle: `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`,
           statusText: paid ? 'Paga' : 'Não paga',
+          statusTone: 'expense',
           amount: `−${formatBRL(inv.dueCents)}`,
           amountClass: paid ? undefined : 'text-rose-600',
           accentClass: paid ? 'bg-slate-300' : 'bg-rose-500',
@@ -1429,6 +1434,7 @@ export default function FluxoScreen() {
       subtitle: inst.accountName ?? '',
       statusText,
       statusClassName: late ? 'text-rose-600 font-semibold' : undefined,
+      statusTone: isIncome ? 'income' : 'expense',
       subLeading: pill,
       amount: `${isIncome ? '+' : '−'}${formatBRL(inst.amountCents)}`,
       amountClass: paid ? 'text-slate-400' : isIncome ? 'text-emerald-600' : 'text-rose-600',

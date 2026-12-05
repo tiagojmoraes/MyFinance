@@ -42,6 +42,8 @@ export interface LancamentoRowProps {
   statusText?: string | null;
   /** Classe de cor do status (ex.: text-rose-600). Ignorada quando `settled`. */
   statusClassName?: string;
+  /** v130 — cor do chip do status: receita verde, despesa vermelho. */
+  statusTone?: 'income' | 'expense' | 'neutral';
   /** Marcador do item interno (bolinha ✓ / pill X/N) ANTES do subtítulo. */
   subLeading?: React.ReactNode | null;
   /** Press no corpo da linha (fatura abre a tela da fatura). */
@@ -56,17 +58,25 @@ export interface LancamentoRowProps {
   footer?: React.ReactNode | null;
   /** Quando definido, o rodapé só aparece se footerOpen. */
   footerOpen?: boolean;
-  /** Lançamento liquidado (pago/recebido): ✓ verde + valor apagado (v70) — sem deixar a linha toda cinza. */
+  /** Lançamento liquidado (pago/recebido): valor apagado (v70) — sem deixar a linha toda cinza. */
   settled?: boolean;
 }
 
 export function LancamentoRowBase(a: LancamentoRowProps) {
   const { footerOpen = true } = a;
   const bodyPress = a.onBodyPress ?? undefined;
-  // v70: liquidado ganha ✓ verde no status — título e subtítulo continuam legíveis.
-  const statusCls = a.settled
-    ? 'text-emerald-600 font-semibold'
-    : (a.statusClassName ?? 'text-slate-400');
+  // v130 — status em chip redondo na cor da receita/despesa (como o chip
+  // v10): pago/recebido = cor forte com texto branco; não pago = fundo
+  // claro com borda. Sem ✓ — o texto já diz que foi pago.
+  const tone = a.statusTone ?? 'neutral';
+  const chipCls = tone === 'income'
+    ? (a.settled ? 'bg-emerald-600' : 'bg-emerald-50 border border-emerald-300')
+    : tone === 'expense'
+      ? (a.settled ? 'bg-rose-600' : 'bg-rose-50 border border-rose-300')
+      : (a.settled ? 'bg-slate-500' : 'bg-slate-100 border border-slate-300');
+  const chipTxt = a.settled
+    ? 'text-white'
+    : tone === 'income' ? 'text-emerald-700' : tone === 'expense' ? 'text-rose-700' : 'text-slate-600';
   return (
     <Pressable
       onLongPress={a.longPress ?? undefined}
@@ -103,9 +113,6 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           ) : null}
           <View className="flex-1">
             <View className="flex-row justify-between items-start gap-2">
-              {a.settled ? (
-                <Text className="text-sm font-bold text-emerald-600 mt-0.5">✓</Text>
-              ) : null}
               <Pressable
                 onPress={bodyPress}
                 disabled={!bodyPress}
@@ -134,7 +141,9 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                   </Pressable>
                 </View>
                 {a.statusText ? (
-                  <Text className={`text-xs leading-4 shrink-0 ${statusCls}`}>{a.statusText}</Text>
+                  <View className={`rounded-full px-2 py-0.5 shrink-0 ${chipCls}`}>
+                    <Text className={`text-[10px] font-bold leading-4 ${chipTxt}`}>{a.statusText}</Text>
+                  </View>
                 ) : null}
               </View>
             ) : null}
