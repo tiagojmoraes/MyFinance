@@ -21,7 +21,7 @@ import { useDataEffect } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { ICONS } from '../../src/theme/icons';
 import { theme } from '../../src/theme';
-import { displayProductName, productKey } from '../../src/lib/productName';
+import { displayProductName, productKey, normalizeForSave } from '../../src/lib/productName';
 import { parseKgToGrams, gramsToKgText } from '../../src/lib/money';
 
 type StockControl = 0 | 1;
@@ -56,8 +56,9 @@ export default function ProdutoEditScreen() {
   const bump = useAppStore((s) => s.bump);
   const [loaded, setLoaded] = React.useState(isNew);
   const [name, setNameRaw] = React.useState(pending?.description ?? '');
-  // O usuário NUNCA digita bullet — a tela renderiza com bullet pelo displayName().
-  const setName = (v: string) => setNameRaw(v.replace(/\u2022/g, ' '));
+  // v122 — o campo mostra o nome com • (igual à lista); o usuário não
+  // precisa digitar a bolinha, ela já vem do nome guardado/formatado.
+  const setName = (v: string) => setNameRaw(v);
   const [ean, setEan] = React.useState('');
   const [categoryId, setCategoryId] = React.useState<string | null>(null);
   const [subcategoryId, setSubcategoryId] = React.useState<string | null>(null);
@@ -101,7 +102,7 @@ export default function ProdutoEditScreen() {
         return { parent: r.id, sub: null };
       };
       const sp = split(row.category_id);
-      setNameRaw((row.name ?? '').replace(/\u2022/g, ' '));
+      setNameRaw(displayProductName(row.name ?? ''));
       setProductName(row.name ?? '');
       setEan(row.ean ?? '');
       setCategoryId(sp.parent);
@@ -241,7 +242,7 @@ export default function ProdutoEditScreen() {
     try {
       const row = await services.products.getProduct(productId);
       if (!row) return;
-      setName(row.name ?? '');
+      setName(displayProductName(row.name ?? ''));
       let cats = categories;
       if (cats.length === 0) {
         cats = (await services.categories.listActive()) as unknown as CategoryRow[];
@@ -282,7 +283,7 @@ export default function ProdutoEditScreen() {
       let productId: string;
       if (isNew) {
         const created = await services.products.createManualProduct({
-          name: name.trim(),
+          name: normalizeForSave(name.trim()),
           // v103: EAN do item pendente (pré-preenchido) OU null; o usuário não digita.
           ean: pendingEan ?? null,
           baseUnit, categoryId: finalCategoryId,
@@ -300,7 +301,7 @@ export default function ProdutoEditScreen() {
         }
       } else {
         await services.products.updateProduct(params.id!, {
-          name: name.trim(),
+          name: normalizeForSave(name.trim()),
           // v103: edição — preserva o EAN carregado (campo removido da tela);
           // null se o produto original não tinha EAN.
           ean: ean.trim() ? ean.trim() : null,
