@@ -20,6 +20,7 @@ import { useAppStore } from '../src/store/appStore';
 import { ICONS } from '../src/theme/icons';
 import { theme } from '../src/theme';
 import { displayProductName } from '../src/lib/productName';
+import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { showToast } from '../src/lib/toast';
 import { formatStockQty } from '../src/lib/money';
 
@@ -141,6 +142,18 @@ export default function ProdutosScreen() {
     return formatStockQty(unit, q);
   }, [pantry]);
 
+  /** v123 — swipe do card: inativa (ou reativa) o produto. Com saldo > 0
+   *  o serviço bloqueia e o erro aparece no aviso. */
+  const toggleProductStatus = React.useCallback(async (p: ProductRow) => {
+    const inactive = (p.status ?? 'ATIVO') === 'INATIVO';
+    try {
+      await services.products.setStatus(p.id, inactive ? 'ATIVO' : 'INATIVO');
+      bump();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), 'err');
+    }
+  }, [services, bump]);
+
   // v103: 3 abas. CLASSIFICADOS reúne COM/SEM estoque — a separação é só visual.
   // A regra da aba é só pelos campos do próprio produto (decisão do usuário):
   // origin='USER' + status + stock_control. SEM query em loop: tudo em memória.
@@ -203,7 +216,7 @@ export default function ProdutosScreen() {
           <Card className="!py-3 border-amber-300">
             <Text className={`font-bold ${theme.primaryText}`}>Pendentes de classificação ({pending.length})</Text>
             <Text className="text-xs text-slate-500 mt-0.5">
-              Toque em "＋ Criar produto" para classificar 1 vez — só então o produto entra na Despensa ou na Lista de Compra.
+              Arraste para a direita para cadastrar, para a esquerda para dizer que não é produto.
             </Text>
             <View className="mt-2 gap-2">
               {pending.map((g) => (
@@ -233,6 +246,7 @@ export default function ProdutosScreen() {
                 categoryLabel={categoryLabelOf(p)}
                 stockLabel={stockLabelOf(p)}
                 unitLabel={unitLabelOf(p.base_unit)}
+                onToggleStatus={() => void toggleProductStatus(p)}
               />
             ))}
             {ignoredFiltered.length > 0 ? (
@@ -280,6 +294,7 @@ export default function ProdutosScreen() {
                   categoryLabel={categoryLabelOf(p)}
                   stockLabel={stockLabelOf(p)}
                   unitLabel={unitLabelOf(p.base_unit)}
+                  onToggleStatus={() => void toggleProductStatus(p)}
                 />
               ))
             )
@@ -297,6 +312,7 @@ export default function ProdutosScreen() {
                 categoryLabel={categoryLabelOf(p)}
                 stockLabel={stockLabelOf(p)}
                 unitLabel={unitLabelOf(p.base_unit)}
+                onToggleStatus={() => void toggleProductStatus(p)}
               />
             ))
           )}
@@ -308,22 +324,30 @@ export default function ProdutosScreen() {
   );
 }
 
-const ProductCard = React.memo(function ProductCard({ product, categoryLabel, stockLabel, unitLabel }: {
+const ProductCard = React.memo(function ProductCard({ product, categoryLabel, stockLabel, unitLabel, onToggleStatus }: {
   product: ProductRow;
   categoryLabel: string;
   stockLabel: string;
   unitLabel: string;
+  /** v123 — swipe para a esquerda: inativa (ou reativa) o produto. */
+  onToggleStatus: () => void;
 }) {
   const inactive = (product.status ?? 'ATIVO') === 'INATIVO';
   const hasStock = (product.stock_control ?? 0) === 1;
   return (
-    <Pressable
-      onPress={() => router.push(`/produtos/${product.id}`)}
-      accessibilityRole="button"
-      accessibilityLabel={`Editar ${product.name}`}
+    <FlowSwipeRow
+      actions={[{
+        label: inactive ? 'Reativar' : 'Inativar',
+        bgClass: inactive ? 'bg-emerald-600' : 'bg-rose-600',
+        onPress: onToggleStatus,
+      }]}
     >
-      <Card className={inactive ? '!py-3 opacity-60' : '!py-3'}>
-        <View className="flex-row justify-between items-start gap-2">
+      <Pressable
+        onPress={() => router.push(`/produtos/${product.id}`)}
+        accessibilityRole="button"
+        accessibilityLabel={`Editar ${product.name}`}
+      >
+        <Card className={inactive ? '!py-3 opacity-60' : '!py-3'}>
           <View className="flex-1">
             <Text className="font-semibold text-slate-900">{displayProductName(product.name)}</Text>
             <Text className="text-xs text-slate-500 mt-0.5">{categoryLabel}</Text>
@@ -333,25 +357,10 @@ const ProductCard = React.memo(function ProductCard({ product, categoryLabel, st
             {hasStock ? (
               <Text className={`text-sm font-bold mt-0.5 ${theme.primaryText}`}>{stockLabel}</Text>
             ) : null}
-            <View className="mt-1">
-              <View className={`self-start px-2 py-0.5 rounded-full ${hasStock ? 'bg-emerald-50' : 'bg-slate-100'}`}>
-                <Text className={`text-xs font-semibold ${hasStock ? 'text-emerald-700' : 'text-slate-600'}`}>
-                  {hasStock ? 'Com controle' : 'Sem controle'}
-                </Text>
-              </View>
-            </View>
           </View>
-          <Pressable
-            onPress={() => router.push(`/produtos/${product.id}`)}
-            accessibilityRole="button"
-            accessibilityLabel={`Editar ${product.name}`}
-            className="bg-amber-50 rounded-lg px-3 py-2"
-          >
-            <Text className="font-bold text-amber-700">{ICONS.editar}</Text>
-          </Pressable>
-        </View>
-      </Card>
-    </Pressable>
+        </Card>
+      </Pressable>
+    </FlowSwipeRow>
   );
 });
 
@@ -362,16 +371,17 @@ const PendingRow = React.memo(function PendingRow({ group, onCreateNew, onIgnore
 }) {
   const sampleName = displayProductName(group.sampleDescription) || group.sampleDescription || '(sem descrição)';
   return (
-    <View className="border border-slate-200 rounded-lg p-3 bg-white">
-      <Text className="font-medium text-slate-900">{sampleName}</Text>
-      <Text className="text-xs text-slate-500 mt-0.5">
-        {group.storeName ?? 'Loja'}{group.storeProductCode ? ` · código ${group.storeProductCode}` : ''} · {group.n} item(ns) desta nota
-      </Text>
-      <View className="mt-2 flex-row gap-2">
-        <Button label="＋ Criar produto" variant="primary" onPress={onCreateNew} />
-        <Button label="Não é produto" variant="danger" onPress={onIgnore} />
+    <FlowSwipeRow
+      primary={{ label: 'Cadastrar', bgClass: 'bg-emerald-600', onPress: onCreateNew }}
+      actions={[{ label: 'Não é produto', bgClass: 'bg-rose-600', onPress: onIgnore }]}
+    >
+      <View className="border border-slate-200 rounded-lg p-3 bg-white">
+        <Text className="font-medium text-slate-900">{sampleName}</Text>
+        <Text className="text-xs text-slate-500 mt-0.5">
+          {group.storeName ?? 'Loja'}{group.storeProductCode ? ` · código ${group.storeProductCode}` : ''} · {group.n} item(ns) desta nota
+        </Text>
       </View>
-    </View>
+    </FlowSwipeRow>
   );
 });
 
