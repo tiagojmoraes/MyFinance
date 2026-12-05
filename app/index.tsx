@@ -114,7 +114,7 @@ export default function HomeScreen() {
       ) : (
         <Card className="items-center py-6">
           <Text className="text-slate-500 text-sm">Saldo geral (liquidez)</Text>
-          <Text className="text-4xl font-bold text-emerald-700 mt-1">{formatBRL(general)}</Text>
+          <Text className={`text-4xl font-bold mt-1 ${general < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{formatBRL(general)}</Text>
         </Card>
       )}
 

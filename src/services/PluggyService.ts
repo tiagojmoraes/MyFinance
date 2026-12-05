@@ -505,7 +505,9 @@ export class PluggyService {
       }
       const windowDays = link.kind === 'card' ? 5 : 10;
       const openInstallments =
-        link.kind === 'card' ? await this.installmentsRepo.listOpenByCard(link.localId) : [];
+        link.kind === 'card'
+          ? await this.installmentsRepo.listOpenByCard(link.localId)
+          : await this.installmentsRepo.listOpenByAccount(link.localId);
 
       for (const tx of txs) {
         const amountCents = pluggyTxToCents(tx.amount);
@@ -573,8 +575,10 @@ export class PluggyService {
           continue;
         }
 
-        // Cartão: a linha pode ser a parcela de um plano que já existe.
-        if (link.kind === 'card') {
+        // v112 — a linha pode ser a parcela de um plano que já existe
+        // (cartão ou conta: o parcelamento em conta não casava e a linha
+        // entrava de novo como lançamento novo).
+        if (openInstallments.length > 0) {
           const inst = matchCardInstallment(
             { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
             openInstallments,

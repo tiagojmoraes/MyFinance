@@ -522,4 +522,26 @@ export class InstallmentRepo {
       [cardId]
     );
   }
+
+  /** v112: parcelas EM ABERTO de uma conta — espelho do listOpenByCard.
+   *  A revisão da Pluggy só procurava parcelas no cartão; o débito em
+   *  conta de um parcelamento não casava e entrava de novo como
+   *  lançamento novo. `cardId` vazio: o match só usa valor e data. */
+  listOpenByAccount(accountId: string): Promise<Array<{
+    id: string; sequenceNumber: number; totalInstallments: number;
+    amountCents: number; dueDate: string; cardId: string; description: string;
+  }>> {
+    return this.db.getAllAsync(
+      `SELECT i.id AS "id", i.sequence_number AS "sequenceNumber",
+              p.total_installments AS "totalInstallments",
+              i.amount_cents AS "amountCents", i.due_date AS "dueDate",
+              '' AS "cardId", COALESCE(t.description, '') AS "description"
+         FROM installments i
+         JOIN installment_plans p ON p.id = i.plan_id
+         LEFT JOIN transactions t ON t.id = p.original_transaction_id
+        WHERE p.account_id = ? AND i.status = 'PENDING'
+        ORDER BY i.due_date`,
+      [accountId]
+    );
+  }
 }
