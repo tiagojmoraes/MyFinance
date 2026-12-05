@@ -26,6 +26,17 @@ import { ymdToBr, todaySP, addDays } from '../src/lib/dates';
 import { loadCategories } from '../src/lib/formOptions';
 import type { PluggyReviewItem, PluggyBill } from '../src/services/PluggyService';
 
+/** v126 — agrupa os itens por conta/cartão vinculado, na ordem em que aparecem. */
+function groupByLocalLabel(items: PluggyReviewItem[]): Array<{ label: string; items: PluggyReviewItem[] }> {
+  const groups: Array<{ label: string; items: PluggyReviewItem[] }> = [];
+  for (const item of items) {
+    const found = groups.find((g) => g.label === item.localLabel);
+    if (found) found.items.push(item);
+    else groups.push({ label: item.localLabel, items: [item] });
+  }
+  return groups;
+}
+
 export default function PluggyRevisaoScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
@@ -167,6 +178,18 @@ export default function PluggyRevisaoScreen() {
   const existentes = items.filter((i) => ['MATCHED_AUTO', 'ALREADY_IMPORTED', 'INSTALLMENT_MATCHED'].includes(i.status));
   const ignorados = group('DISMISSED');
 
+  /** v126 — cada seção sai agrupada por conta/cartão vinculado. */
+  const renderGrouped = (list: PluggyReviewItem[], withActions: boolean) => (
+    <>
+      {groupByLocalLabel(list).map((g) => (
+        <View key={g.label} className="mb-2">
+          <Text className="text-sm font-semibold text-slate-900 mb-1">{g.label} ({g.items.length})</Text>
+          {g.items.map((item) => renderItem(item, withActions))}
+        </View>
+      ))}
+    </>
+  );
+
   return (
     <Screen title="Revisão da sincronização" subtitle="Últimos 30 dias nas contas vinculadas">
       {loading ? (
@@ -203,7 +226,7 @@ export default function PluggyRevisaoScreen() {
                 <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busy} />
               </View>
               <Text className="text-xs text-slate-500 mb-2">Arraste até o fim para a direita para importar, até o fim para a esquerda para ignorar.</Text>
-              {novos.map((item) => renderItem(item, true))}
+              {renderGrouped(novos, true)}
             </>
           )}
 
@@ -213,7 +236,7 @@ export default function PluggyRevisaoScreen() {
           ) : (
             <>
               <Card><Text className="text-xs text-slate-500">Mesmo valor e data de um lançamento que já existe — confira antes de importar para não duplicar.</Text></Card>
-              {ambiguos.map((item) => renderItem(item, true))}
+              {renderGrouped(ambiguos, true)}
             </>
           )}
 
@@ -221,7 +244,7 @@ export default function PluggyRevisaoScreen() {
           {existentes.length === 0 ? (
             <Card><Text className="text-slate-500 text-sm">Nenhum.</Text></Card>
           ) : (
-            existentes.map((item) => renderItem(item, false))
+            renderGrouped(existentes, false)
           )}
 
           {ignorados.length > 0 ? (
