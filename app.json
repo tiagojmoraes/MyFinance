@@ -2,7 +2,7 @@
   "expo": {
     "name": "MyFinance",
     "slug": "myfinance",
-    "version": "113.0.0",
+    "version": "116.0.0",
     "scheme": "myfinance",
     "orientation": "portrait",
     "icon": "./assets/icon.png",

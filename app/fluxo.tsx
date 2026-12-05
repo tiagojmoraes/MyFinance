@@ -1074,7 +1074,8 @@ export default function FluxoScreen() {
     if (tx.type === 'EXPENSE' && tx.occurred_on < today) {
       return { text: `Venceu ${ymdToBr(tx.occurred_on).slice(0, 5)}`, cls: 'text-rose-600 font-semibold' };
     }
-    return {};
+    // v116 — não efetivado volta a aparecer: "Não pago" / "Não recebido".
+    return { text: tx.type === 'INCOME' ? 'Não recebido' : 'Não pago' };
   };
 
   const txSubtitle = (tx: FlowTx): string => {
@@ -1257,6 +1258,10 @@ export default function FluxoScreen() {
           settled,
           title: tx.description,
           subtitle: `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
+          // v116 — grupo também mostra status: pelo sinal do saldo.
+          statusText: settled
+            ? (groupSaldo > 0 ? 'Recebido' : groupSaldo < 0 ? 'Pago' : 'Efetivado')
+            : (groupSaldo > 0 ? 'Não recebido' : 'Não pago'),
           amount: formatBRL(groupSaldo),
           amountClass,
           accentClass,
@@ -1328,7 +1333,7 @@ export default function FluxoScreen() {
       title: `${ICONS.cartoes} Fatura ${inv.cardName}`,
       settled: paid,
       subtitle: `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`,
-      statusText: paid ? 'Paga' : undefined,
+      statusText: paid ? 'Paga' : 'Não paga',
       amount: `−${formatBRL(inv.dueCents)}`,
       amountClass: paid ? undefined : 'text-rose-600',
       accentClass: paid ? 'bg-slate-300' : 'bg-rose-500',
@@ -1377,7 +1382,7 @@ export default function FluxoScreen() {
     const isIncome = inst.type === 'INCOME';
     const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} />;
     const late = !paid && !isIncome && inst.dueDate < today;
-    const statusText = paid ? (isIncome ? 'Recebido' : 'Pago') : late ? `Venceu ${ymdToBr(inst.dueDate).slice(0, 5)}` : undefined;
+    const statusText = paid ? (isIncome ? 'Recebido' : 'Pago') : late ? `Venceu ${ymdToBr(inst.dueDate).slice(0, 5)}` : (isIncome ? 'Não recebido' : 'Não pago');
     const primary: SwipeAction | null = opts.child
       ? null
       : paid

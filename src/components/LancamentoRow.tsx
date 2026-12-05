@@ -3,7 +3,9 @@
  *
  * Linha padrão (todos os tipos):
  *   Linha 1: título + valor à direita.
- *   Linha 2: subtítulo "categoria · conta" + status pequeno ("Pago", "Venceu dd/mm").
+ *   Linha 2: subtítulo "categoria · conta".
+ *   Status ("Pago", "Não pago", "Recebido", "Não recebido", "Venceu dd/mm")
+ *   debaixo do valor, alinhado à direita — o mesmo lugar em todas as linhas.
  *   Faixa lateral esquerda de 4px na cor do tipo (quando `accentClass` é passado)
  *   e barrinha cinza discreta na borda direita (dica de swipe).
  *
@@ -34,7 +36,7 @@ export interface LancamentoRowProps {
   title: string;
   voided?: boolean;
   subtitle: string;
-  /** Texto pequeno de status no fim do subtítulo (ex.: "Pago", "Venceu 02/12"). */
+  /** Texto pequeno de status debaixo do valor, à direita (ex.: "Pago", "Não pago", "Venceu 02/12"). */
   statusText?: string | null;
   /** Classe de cor do status (ex.: text-rose-600). Ignorada quando `settled`. */
   statusClassName?: string;
@@ -116,9 +118,12 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           </Pressable>
           <View className="items-end gap-1">
             <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`}>{a.amount}</Text>
+            {a.statusText ? (
+              <Text className={`text-xs leading-4 ${statusCls}`}>{a.statusText}</Text>
+            ) : null}
           </View>
         </View>
-        {a.subtitle || a.statusText || a.subLeading ? (
+        {a.subtitle || a.subLeading ? (
           <View className={`flex-row items-center gap-1.5 ${indent} mt-1 pr-2`}>
             {a.subLeading}
             <Pressable onPress={bodyPress} disabled={!bodyPress} className="flex-1">
@@ -127,11 +132,6 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 className="text-xs leading-4 text-slate-500"
               >
                 {a.subtitle}
-                {a.statusText ? (
-                  <Text className={statusCls}>
-                    {a.subtitle ? ' · ' : ''}{a.statusText}
-                  </Text>
-                ) : null}
               </Text>
             </Pressable>
           </View>
