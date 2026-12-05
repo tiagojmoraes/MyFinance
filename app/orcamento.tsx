@@ -19,7 +19,8 @@
 
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
-import { Screen, Card, Button, SectionTitle, EmptyState, ProgressBar } from '../src/components/ui';
+import { Screen, Card, Button, SectionTitle, EmptyState, ProgressBar, Select } from '../src/components/ui';
+import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { showToast } from '../lib/toast';
@@ -29,25 +30,13 @@ import { formatBRL } from '../src/lib/money';
 import { todaySP, monthOf, monthLabel } from '../src/lib/dates';
 import type { BudgetRow, BudgetMonthSummary } from '../src/services/BudgetService';
 
-interface CatOption {
-  id: string;
-  label: string;
-  direction: string | null;
-}
-
-/** v67 (BUG 4): linha crua de categoria — para saber quem é subitem de quem. */
-interface CatRowLite {
-  id: string;
-  parent_id: string | null;
-}
-
 export default function OrcamentoScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
 
-  const [cats, setCats] = React.useState<CatOption[]>([]);
-  /** v67 (BUG 4): categorias cruas (id + parent) para a hierarquia item ▸ subitem. */
-  const [catRows, setCatRows] = React.useState<CatRowLite[]>([]);
+  /** v120: categorias completas — o seletor em dois passos (categoria,
+   *  depois subcategoria) usa a mesma lista do lançamento. */
+  const [catRows, setCatRows] = React.useState<CategoryOption[]>([]);
   const [catId, setCatId] = React.useState<string | null>(null);
   const [amount, setAmount] = React.useState(0);
   const [editingId, setEditingId] = React.useState<string | null>(null);
@@ -58,22 +47,24 @@ export default function OrcamentoScreen() {
 
   const month = monthOf(todaySP());
 
+  /** v120 — categoria pai da escolhida (ou ela mesma, se já for pai). */
+  const catPaiId = catId ? (catRows.find((c) => c.id === catId)?.parent_id ?? catId) : null;
+  /** v120 — subcategorias do pai escolhido (só despesa). */
+  const subcats = catPaiId
+    ? catRows.filter((c) => c.parent_id === catPaiId && categoryMatchesFilter(c, 'DEBIT'))
+    : [];
+  /** v120 — categorias pai de despesa (para a mensagem de lista vazia). */
+  const parents = catRows.filter((c) => !c.parent_id && categoryMatchesFilter(c, 'DEBIT'));
+
   const load = React.useCallback(async () => {
     const rows = await services.categories.listActive();
-    const options: CatOption[] = rows
-      // orçamento é de DESPESA: só categorias Débito/Ambas
-      .filter((c: { direction?: string | null }) => c.direction !== 'CREDIT')
-      .map((c: { id: string; name: string; parent_id?: string | null; direction?: string | null }) => {
-        const parent = rows.find((p: { id: string; name: string }) => p.id === c.parent_id);
-        return {
-          id: c.id,
-          direction: c.direction ?? null,
-          label: parent ? `${parent.name} ▸ ${c.name}` : c.name,
-        };
-      });
-    setCats(options);
-    // v67 (BUG 4): guarda id + parent_id de TODAS as categorias ativas
-    setCatRows(rows.map((c: { id: string; parent_id?: string | null }) => ({ id: c.id, parent_id: c.parent_id ?? null })));
+    setCatRows(rows.map((c: { id: string; name: string; parent_id?: string | null; icon?: string | null; direction?: string | null }) => ({
+      id: c.id,
+      name: c.name,
+      parent_id: c.parent_id ?? null,
+      icon: c.icon ?? null,
+      direction: c.direction ?? null,
+    })));
     setList(await services.budgets.list());
     setSummary(await services.budgets.getMonthSummary(month));
   }, [services, month]);
@@ -94,7 +85,7 @@ export default function OrcamentoScreen() {
 
   const save = async () => {
     if (!catId) {
-      showToast('Escolha a categoria (item ▸ subitem)', 'err');
+      showToast('Escolha a categoria', 'err');
       return;
     }
     if (amount <= 0) {
@@ -168,22 +159,27 @@ export default function OrcamentoScreen() {
       <SectionTitle>{editingId ? 'Alterar orçamento' : 'Novo orçamento'}</SectionTitle>
       <Card className="gap-2">
         <Text className="text-xs text-slate-500">
-          Categoria (item ▸ subitem) — o valor se repete TODO MÊS até você desativar. v67: orçando o item e os subitens, o item passa a mostrar a SOMA dos subitens (pai R$ 100 = 60 + 40) — sem contar em dobro.
+          Escolha a categoria e o valor por mês. O valor se repete todo mês até você desativar.
         </Text>
-        <View className="flex-row flex-wrap gap-1.5">
-          {cats.map((c) => (
-            <Text
-              key={c.id}
-              onPress={() => setCatId(catId === c.id ? null : c.id)}
-              className={`text-xs px-2 py-1 rounded-full ${
-                catId === c.id ? 'bg-emerald-600 text-white font-semibold' : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              {c.label}
-            </Text>
-          ))}
-        </View>
-        {cats.length === 0 ? (
+        <CategorySelect
+          label="Categoria"
+          categories={catRows}
+          value={catPaiId}
+          onChange={setCatId}
+          filter="DEBIT"
+          onlyParents
+        />
+        {subcats.length > 0 ? (
+          <Select
+            label="Subcategoria (opcional)"
+            items={subcats.map((c) => ({ id: c.id, label: c.name }))}
+            selectedId={catId && catId !== catPaiId ? catId : null}
+            onSelect={(id) => setCatId(id ?? catPaiId)}
+            allowEmpty
+            emptyLabel="A categoria toda"
+          />
+        ) : null}
+        {parents.length === 0 ? (
           <Text className="text-xs text-slate-400">Nenhuma categoria de despesa ativa — crie em Cadastro › Categorias.</Text>
         ) : null}
         <MoneyInput label="Valor por mês" cents={amount} onChangeCents={setAmount} />
