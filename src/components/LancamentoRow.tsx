@@ -3,9 +3,10 @@
  *
  * Linha padrão (todos os tipos):
  *   Linha 1: título + valor à direita.
- *   Linha 2: subtítulo "categoria · conta".
+ *   Linha 2: subtítulo "categoria · conta" à esquerda e status à direita.
  *   Status ("Pago", "Não pago", "Recebido", "Não recebido", "Venceu dd/mm")
- *   debaixo do valor, alinhado à direita — o mesmo lugar em todas as linhas.
+ *   na mesma linha do subtítulo, alinhado à direita — o mesmo lugar em
+ *   todas as linhas.
  *   Faixa lateral esquerda de 4px na cor do tipo (quando `accentClass` é passado)
  *   e barrinha cinza discreta na borda direita (dica de swipe).
  *
@@ -13,8 +14,9 @@
  * (FlowSwipeRow) e no toque longo. Os cards de Orçamento/Poupança continuam
  * usando o mesmo componente (sem faixa/dica) e mantêm o rodapé expansível.
  *
- * v119: sem pictograma de categoria (ocupava espaço sem ajudar); a
- * setinha/ícone à esquerda fica centralizada na vertical do card.
+ * v119: sem pictograma de categoria (ocupava espaço sem ajudar).
+ * v124: status na mesma linha do subtítulo (card 1 linha mais baixo);
+ * setinha fixa em cima, do lado do título — não desce ao expandir.
  */
 
 import React from 'react';
@@ -36,7 +38,7 @@ export interface LancamentoRowProps {
   title: string;
   voided?: boolean;
   subtitle: string;
-  /** Texto pequeno de status debaixo do valor, à direita (ex.: "Pago", "Não pago", "Venceu 02/12"). */
+  /** Texto pequeno de status na linha do subtítulo, à direita (ex.: "Pago", "Não pago", "Venceu 02/12"). */
   statusText?: string | null;
   /** Classe de cor do status (ex.: text-rose-600). Ignorada quando `settled`. */
   statusClassName?: string;
@@ -82,10 +84,10 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
         {a.swipeHint ? (
           <View className="absolute right-0.5 top-3 bottom-3 w-[2px] rounded-full bg-slate-200" />
         ) : null}
-        {/* v119 — setinha/ícone à esquerda, centralizada na vertical do card. */}
+        {/* v124 — setinha fixa em cima, do lado do título (como antes da v119). */}
         <View className="flex-row gap-2">
           {a.arrow || a.icon ? (
-            <View className="justify-center">
+            <View className="justify-start">
               <Pressable
                 onPress={a.arrow?.onPress}
                 accessibilityLabel={a.arrow?.label}
@@ -114,24 +116,26 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                   {a.title}
                 </Text>
               </Pressable>
-              <View className="items-end gap-1">
+              <View className="items-end">
                 <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`}>{a.amount}</Text>
-                {a.statusText ? (
-                  <Text className={`text-xs leading-4 ${statusCls}`}>{a.statusText}</Text>
-                ) : null}
               </View>
             </View>
-            {a.subtitle || a.subLeading ? (
-              <View className="flex-row items-center gap-1.5 mt-1 pr-2">
-                {a.subLeading}
-                <Pressable onPress={bodyPress} disabled={!bodyPress} className="flex-1">
-                  <Text
-                    numberOfLines={1}
-                    className="text-xs leading-4 text-slate-500"
-                  >
-                    {a.subtitle}
-                  </Text>
-                </Pressable>
+            {a.subtitle || a.subLeading || a.statusText ? (
+              <View className="flex-row items-center justify-between gap-2 mt-1 pr-2">
+                <View className="flex-row items-center gap-1.5 flex-1">
+                  {a.subLeading}
+                  <Pressable onPress={bodyPress} disabled={!bodyPress} className="flex-1">
+                    <Text
+                      numberOfLines={1}
+                      className="text-xs leading-4 text-slate-500"
+                    >
+                      {a.subtitle}
+                    </Text>
+                  </Pressable>
+                </View>
+                {a.statusText ? (
+                  <Text className={`text-xs leading-4 shrink-0 ${statusCls}`}>{a.statusText}</Text>
+                ) : null}
               </View>
             ) : null}
             {a.footer && footerOpen ? (
