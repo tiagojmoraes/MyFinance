@@ -19,7 +19,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { ICONS } from '../src/theme/icons';
 import { theme } from '../src/theme';
-import { displayProductName } from '../src/lib/productName';
+import { displayProductName, productKey } from '../src/lib/productName';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { showToast } from '../src/lib/toast';
 import { formatStockQty } from '../src/lib/money';
@@ -158,8 +158,10 @@ export default function ProdutosScreen() {
   // A regra da aba é só pelos campos do próprio produto (decisão do usuário):
   // origin='USER' + status + stock_control. SEM query em loop: tudo em memória.
   const classifiedProdutos = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const match = (p: ProductRow): boolean => (q ? p.name.toLowerCase().includes(q) : true);
+    // v128 — busca pela chave: ignora ` • `, acento e maiúscula, então
+    // digitar "ovos bco gd 12und" acha "OVOS • BCO GD 12UND".
+    const q = productKey(search);
+    const match = (p: ProductRow): boolean => (q ? productKey(p.name).includes(q) : true);
     const ativo = (p: ProductRow): boolean => (p.status ?? 'ATIVO') === 'ATIVO';
     const userDecided = (p: ProductRow): boolean => (p.origin ?? 'NFCE') === 'USER';
     const list = products
@@ -172,8 +174,8 @@ export default function ProdutosScreen() {
   }, [products, search]);
 
   const filteredByTab = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const match = (p: ProductRow): boolean => (q ? p.name.toLowerCase().includes(q) : true);
+    const q = productKey(search);
+    const match = (p: ProductRow): boolean => (q ? productKey(p.name).includes(q) : true);
     return {
       INATIVO: products.filter((p) => ((p.status ?? 'ATIVO') === 'INATIVO') && match(p)),
     };
@@ -181,7 +183,7 @@ export default function ProdutosScreen() {
 
   // v102 — regras ignoradas filtradas pela busca (descrição e loja).
   const ignoredFiltered = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = productKey(search);
     if (!q) return ignoredRules;
     return ignoredRules.filter((r) =>
       r.description_norm.includes(q) || (r.store_name ?? '').toLowerCase().includes(q)

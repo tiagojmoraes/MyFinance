@@ -5,7 +5,9 @@
  *  · CHAVE     = "cafe gourmet 500g"        (minúsculas, sem acento, sem ` • `)
  *
  * Regras (conferidas com o prompt):
- *  · Usuário NÃO digita ` • `. O sistema quebra o nome em pedaços e remonta.
+ *  · v128 — o usuário ESCOLHE onde vai a bolinha digitando ` • ` ou ` - `;
+ *    cada parte separada vira um qualificador e desce assim para o banco.
+ *    Sem separador, o sistema quebra o nome em pedaços e remonta.
  *  · Nunca exibir nome sem ` • ` em Catálogo, Despensa, Lista de Compra e
  *    histórico. A partir daqui, `displayName()` é a única forma de renderizar.
  *  · A chave é derivada do nome em minúscula sem acento; comparar pela chave
@@ -26,12 +28,14 @@ function stripAccents(s: string): string {
   return s.normalize('NFD').replace(/\p{Diacritic}/gu, '');
 }
 
-/** Limpa texto cru (descrição da NF ou digitação do usuário). */
+/** Limpa texto cru (descrição da NF ou digitação do usuário).
+ *  v128 — `•`, `-` e `_` digitados viram marcador de separador: o usuário
+ *  escolhe onde vai a bolinha; o resto fica junto, com espaço normal. */
 function cleanRaw(raw: string): string {
   return raw
     .replace(/\u2022/g, '*') // unifica bullets em marcador temporário
     .replace(/[|]/g, ' ')
-    .replace(/[-_]/g, ' ')
+    .replace(/[-_]/g, '*')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -60,14 +64,16 @@ export function displayName(raw: string | null | undefined): string {
   if (!raw) return '';
   const cleaned = cleanRaw(raw);
   if (!cleaned) return '';
-  // Se já tem marcadores (vindo de re-edição do user), quebra por eles.
+  // v128 — com separador digitado (`•` ou `-`), cada parte vira um
+  // qualificador com ` • ` e desce assim para o banco: "MILHO VERDE -
+  // LATA - 170G" → "MILHO VERDE • LATA • 170G". Sem separador, vale a
+  // regra de antes (1º termo + resto junto + tamanho separado).
   const byStar = cleaned.split('*').map((s) => s.trim()).filter(Boolean);
-  let tokens: string[] = [];
   if (byStar.length > 1) {
-    tokens = byStar.flatMap((seg) => seg.split(/\s+/).filter(Boolean));
-  } else {
-    tokens = cleaned.split(/\s+/).filter(Boolean);
+    return byStar.map((seg) => seg.toUpperCase().replace(/\s+/g, ' ').trim()).join(' • ');
   }
+  let tokens: string[] = [];
+  tokens = cleaned.split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return '';
   // 1º = o que é; tamanho separado; resto = um qualificador único.
   const noun = tokens[0];
