@@ -329,7 +329,7 @@ export default function AjustesScreen() {
   const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, mensagensOn, wishlistOn].filter(Boolean).length;
 
   return (
-    <Screen title="Ajustes" subtitle="Preferências salvas no banco do aplicativo">
+    <Screen title="Ajustes" subtitle="Preferências salvas no aparelho">
       {/* v90 — PREFERENCIAS reorganizadas em DUAS sub-seções dentro do grupo
           Preferencias:
           · "Atalhos na tela inicial" — o que aparece em AÇÕES RÁPIDAS
@@ -506,7 +506,6 @@ export default function AjustesScreen() {
       <AboutBlock>
         <KeyValue k="App" v="MyFinance" />
         <KeyValue k="Versão" v={APP_VERSION} bold />
-        <KeyValue k="Versão do Schema" v={String(schemaVersion ?? '—')} />
       </AboutBlock>
     </Screen>
   );

@@ -216,7 +216,7 @@ export default function PoupancaScreen() {
         title="Excluir plano de poupança?"
         message={
           deleting
-            ? 'As PREVISÕES ainda não efetivadas saem do Fluxo; transferências JÁ EFETIVADAS permanecem no histórico (exclua lá, se quiser).'
+            ? 'As parcelas ainda não pagas saem do Fluxo. O que já foi transferido continua no histórico — apague lá, se quiser.'
             : undefined
         }
         buttons={[

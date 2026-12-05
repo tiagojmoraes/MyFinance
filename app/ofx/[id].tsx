@@ -118,7 +118,7 @@ export default function OfxReviewScreen() {
 
       <SectionTitle>Conciliadas automaticamente ({group('MATCHED_AUTO').length})</SectionTitle>
       {group('MATCHED_AUTO').length === 0 ? (
-        <Card><Text className="text-slate-500 text-sm">Nenhum match nesta importação.</Text></Card>
+        <Card><Text className="text-slate-500 text-sm">Nenhuma conciliada nesta importação.</Text></Card>
       ) : (
         group('MATCHED_AUTO').map((line) => renderMatched(line))
       )}
@@ -165,7 +165,7 @@ function AmbiguousCard({ line, services, reload }: {
         </View>
         <Text className={`font-bold ${line.amount_cents != null ? (line.amount_cents > 0 ? 'text-emerald-600' : 'text-rose-600') : 'text-slate-900'}`}>{line.amount_cents != null ? formatBRL(line.amount_cents) : '—'}</Text>
       </View>
-      <Text className="text-xs font-semibold text-amber-700 mt-2">Candidatos (mesmo valor na janela de datas):</Text>
+      <Text className="text-xs font-semibold text-amber-700 mt-2">Lançamentos com o mesmo valor:</Text>
       {/* v42: selo de sugestão — esta linha parece uma NFC-e já lançada */}
       <NfceSuggestionBox line={line} onLink={linkNfce} />
       {candidates.length === 0 ? (

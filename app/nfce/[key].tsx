@@ -239,7 +239,7 @@ export default function NfceReviewScreen() {
       }
       await services.nfce.ignoreItem(item.id);
       setStockAskId(null);
-      showToast('Sempre NUNCA: este produto não entra no estoque (memória gravada)');
+      showToast('Este produto não entra no estoque.');
       bump();
       await load();
     } catch (err) {

@@ -80,7 +80,7 @@ export default function CategoriaNovaScreen() {
         <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Mercado" />
         {editId ? (
           <View className="gap-1">
-            <Text className="text-sm font-medium text-slate-500">Direção (v8: débito vermelho, crédito verde)</Text>
+            <Text className="text-sm font-medium text-slate-500">Direção</Text>
             <Text className="text-sm font-semibold text-slate-900">
               {direction === 'DEBIT' ? `${ICONS.despesa} Débito` : `${ICONS.receita} Crédito`}
             </Text>
@@ -90,7 +90,7 @@ export default function CategoriaNovaScreen() {
           </View>
         ) : (
           <View className="gap-1">
-            <Text className="text-sm font-medium text-slate-500">Direção (v8: débito vermelho, crédito verde)</Text>
+            <Text className="text-sm font-medium text-slate-500">Direção</Text>
             <Segmented<CategoryDirection>
               value={direction}
               onChange={setDirection}

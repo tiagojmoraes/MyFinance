@@ -200,9 +200,9 @@ export default function BancosConectarScreen() {
           summary={configured ? `${itemIdsCount} banco(s) · proxy configurado` : 'Toque para configurar'}
           defaultOpen={!configured}
         >
-          <TextField label="URL do proxy (Worker)" value={proxyUrl} onChangeText={setProxyUrl} placeholder="https://myfinance-pluggy-proxy.seu-dominio.workers.dev" autoCapitalize="none" autoCorrect={false} />
-          <TextField label="Senha do proxy (PROXY_KEY)" value={proxyKey} onChangeText={setProxyKey} placeholder="A senha que você inventou no deploy" autoCapitalize="none" autoCorrect={false} />
-          <TextField label="ItemIds dos bancos (separados por vírgula)" value={itemIdsText} onChangeText={setItemIdsText} placeholder="id-do-inter, id-do-itau, id-do-nubank" multiline autoCapitalize="none" autoCorrect={false} />
+          <TextField label="Endereço do servidor" value={proxyUrl} onChangeText={setProxyUrl} placeholder="https://myfinance-pluggy-proxy.seu-dominio.workers.dev" autoCapitalize="none" autoCorrect={false} />
+          <TextField label="Senha do servidor" value={proxyKey} onChangeText={setProxyKey} placeholder="A senha que você inventou no deploy" autoCapitalize="none" autoCorrect={false} />
+          <TextField label="Códigos dos bancos (separados por vírgula)" value={itemIdsText} onChangeText={setItemIdsText} placeholder="id-do-inter, id-do-itau, id-do-nubank" multiline autoCapitalize="none" autoCorrect={false} />
           <Button label="Salvar" onPress={saveAll} loading={busy || syncing} />
           <Text className="text-xs text-slate-500">Salvar já testa a conexão e sincroniza os lançamentos novos.</Text>
           <Button label="Testar conexão" variant="outline" onPress={testConnection} loading={busy} />
@@ -282,7 +282,7 @@ export default function BancosConectarScreen() {
           {!tested ? (
             <EmptyState icon="📈" title="Nenhum teste ainda" hint="Elas carregam sozinhas ao entrar na tela, junto com as contas." />
           ) : investments.length === 0 ? (
-            <EmptyState icon="📈" title="Nenhum investimento" hint="A Pluggy não devolveu investimentos para estes bancos." />
+            <EmptyState icon="📈" title="Nenhum investimento" hint="Nenhum investimento encontrado nestes bancos." />
           ) : (
             investments.map((inv) => {
               const link = links[inv.id];

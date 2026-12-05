@@ -72,7 +72,7 @@ export class OfxService {
     const hash = await sha256Hex(fileContent);
     const existing = await this.imports.findByHash(hash);
     if (existing) {
-      throw new Error(`Arquivo já importado em ${existing.imported_at} (dedupe por SHA-256)`);
+      throw new Error(`Arquivo já importado em ${existing.imported_at}`);
     }
 
     const importId = genId();

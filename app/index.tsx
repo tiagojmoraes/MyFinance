@@ -108,12 +108,12 @@ export default function HomeScreen() {
   ), [showOfx, showDespensa, showMensagens]);
 
   return (
-    <Screen title="MyFinance" subtitle="Liquidez atual">
+    <Screen title="MyFinance" subtitle="Saldo atual">
       {loading || general == null ? (
         <Card><Text className="text-slate-500">Calculando saldos...</Text></Card>
       ) : (
         <Card className="items-center py-6">
-          <Text className="text-slate-500 text-sm">Saldo geral (liquidez)</Text>
+          <Text className="text-slate-500 text-sm">Saldo geral</Text>
           <Text className={`text-4xl font-bold mt-1 ${general < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{formatBRL(general)}</Text>
         </Card>
       )}
