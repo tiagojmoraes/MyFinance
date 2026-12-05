@@ -20,6 +20,7 @@ import { Screen, Card, Button, EmptyState, SectionTitle } from '../src/component
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL, formatStockQty } from '../src/lib/money';
+import { displayProductName } from '../src/lib/productName';
 import { ymdToBr } from '../src/lib/dates';
 import type { ListaCompraProduct, ListaCompraOffer } from '../src/services/PantryService';
 import type { ShoppingListSummary } from '../src/services/ShoppingListService';
@@ -254,7 +255,7 @@ export default function DespensaScreen() {
         ? porCategoria.map((g) => ({
             title: g.cat,
             lines: g.items.map(({ p, melhor, subtotalCents }) => ({
-              productName: p.name,
+              productName: displayProductName(p.name),
               qty: formatQtyForPdf(p),
               // v106 — "R$ 19,90/kg · R$ 9,95" (preço unitário + total do item).
               priceLabel: melhor
@@ -267,7 +268,7 @@ export default function DespensaScreen() {
         : porLoja.map((g) => ({
             title: `${g.loja} · ${formatBRL(Math.round(g.total * 100) / 100)}`,
             lines: g.cats.flatMap(([cat, prods]) => prods.map(({ p, offer, subtotalCents }) => ({
-              productName: p.name,
+              productName: displayProductName(p.name),
               qty: formatQtyForPdf(p),
               priceLabel: `${priceLabel(offer)} · ${formatBRL(Math.round(subtotalCents * 100) / 100)}`,
               categoryLabel: cat,
@@ -490,7 +491,7 @@ const PantryRow = React.memo(function PantryRow({ item, qtyLabel, onMove }: {
     <Card className="!py-3">
       <View className="flex-row justify-between items-center">
         <View className="flex-1">
-          <Text className="font-semibold text-slate-900">{item.name}</Text>
+          <Text className="font-semibold text-slate-900">{displayProductName(item.name)}</Text>
           <Text className={`text-sm font-bold ${item.isLow ? 'text-rose-600' : 'text-emerald-700'}`}>{qtyLabel}</Text>
           {item.isLow ? <Text className="text-xs text-rose-500 mt-0.5">⚠ Estoque baixo</Text> : null}
         </View>
@@ -787,7 +788,7 @@ function PreviewItemCard(props: {
           direita; preço unitário e loja/data numa linha de detalhe embaixo,
           na largura toda — nada de nome cortado em "ALF…". */}
       <View className="flex-row justify-between items-start gap-2">
-        <Text className="flex-1 text-sm font-medium text-slate-800">{props.p.name}</Text>
+        <Text className="flex-1 text-sm font-medium text-slate-800">{displayProductName(props.p.name)}</Text>
         {props.subtotalLabel ? (
           <Text className="text-sm font-bold text-slate-900">{props.subtotalLabel}</Text>
         ) : null}

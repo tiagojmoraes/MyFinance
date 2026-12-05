@@ -15,6 +15,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatStockQty, parseKgToGrams } from '../src/lib/money';
+import { displayProductName } from '../src/lib/productName';
 
 interface ClassifiedItem {
   product_id: string;
@@ -178,7 +179,7 @@ export default function ListaCompraNovaScreen() {
             >
               <View className="flex-1 min-w-0">
                 <Text className={`text-sm font-medium ${nameColor}`} numberOfLines={1}>
-                  {item.name}
+                  {displayProductName(item.name)}
                 </Text>
                 <Text className="text-xs text-slate-400">
                   {formatStockQty(item.base_unit, item.quantity_base)}{item.isLow ? ' · ⚠ estoque baixo' : ''}

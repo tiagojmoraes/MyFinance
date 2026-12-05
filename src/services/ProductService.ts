@@ -196,6 +196,29 @@ export class ProductService {
       .slice(0, limit);
   }
 
+  /**
+   * v121 — parecidos por TRECHO do nome (para as sugestões "Parecidos"):
+   * o digitado ("ovos") acha todo produto cujo nome contenha cada palavra
+   * digitada. SUGERE, nunca vincula sozinho. Uma consulta em lote.
+   */
+  async searchByNameSubstring(
+    typed: string,
+    opts: { limit?: number; excludeIds?: string[] } = {}
+  ): Promise<ProductRow[]> {
+    const tokens = productKey(typed).split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return [];
+    const { limit = 5, excludeIds = [] } = opts;
+    const excluded = new Set(excludeIds);
+    const catalog = await this.products.getAll(1000);
+    return catalog
+      .filter((product) => {
+        if (excluded.has(product.id)) return false;
+        const key = productKey(product.name);
+        return tokens.every((t) => key.includes(t));
+      })
+      .slice(0, limit);
+  }
+
   // ---------------------- COMPAT (v7/v37) — usa testes existentes ---------
 
   /** Exposição pública do repo de aliases (legacy). */

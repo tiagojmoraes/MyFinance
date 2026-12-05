@@ -71,6 +71,8 @@ export default function ProdutoEditScreen() {
   const [categories, setCategories] = React.useState<CategoryRow[]>([]);
   // v8 — sugestões por semelhança: SÓ na criação (nunca na edição).
   const [suggestions, setSuggestions] = React.useState<Suggestion[]>([]);
+  // v121 — parecidos por trecho do nome ("ovos" acha os ovos): SÓ na criação.
+  const [similar, setSimilar] = React.useState<Suggestion[]>([]);
   const suggestionCache = React.useRef(new Map<string, Suggestion[]>());
   // v103: EAN só vem da NF quando o form nasceu de um pendente (o usuário NÃO digita EAN).
   // Pré-preenchido UMA vez na abertura; permanece durante a edição da tela.
@@ -123,23 +125,30 @@ export default function ProdutoEditScreen() {
 
   // v8 — compara o nome digitado com o catálogo (debounce 250 ms + cache por
   // nome). Sem sugestão acima do limiar: nada aparece (sem aviso).
+  // v121 — junto, busca os parecidos por trecho do nome (ex.: "ovos").
   React.useEffect(() => {
-    if (!isNew) { setSuggestions([]); return; }
+    if (!isNew) { setSuggestions([]); setSimilar([]); return; }
     const typed = name.trim();
-    if (typed.length < 3) { setSuggestions([]); return; }
+    if (typed.length < 3) { setSuggestions([]); setSimilar([]); return; }
     const key = productKey(typed);
     const cached = suggestionCache.current.get(key);
-    if (cached) { setSuggestions(cached); return; }
+    if (cached) { setSuggestions(cached); }
     let alive = true;
     const timer = setTimeout(async () => {
       try {
-        const found = await services.products.suggestTop3(typed, { limit: 3, excludeId: params.id ?? null });
+        let top = cached;
+        if (!top) {
+          const found = await services.products.suggestTop3(typed, { limit: 3, excludeId: params.id ?? null });
+          if (!alive) return;
+          top = found.map((s) => ({ id: s.product.id, name: s.product.name, score: s.score }));
+          suggestionCache.current.set(key, top);
+          setSuggestions(top);
+        }
+        const near = await services.products.searchByNameSubstring(typed, { limit: 5, excludeIds: top.map((s) => s.id) });
         if (!alive) return;
-        const list: Suggestion[] = found.map((s) => ({ id: s.product.id, name: s.product.name, score: s.score }));
-        suggestionCache.current.set(key, list);
-        setSuggestions(list);
+        setSimilar(near.map((p) => ({ id: p.id, name: p.name, score: 0 })));
       } catch {
-        if (alive) setSuggestions([]);
+        if (alive) { setSuggestions([]); setSimilar([]); }
       }
     }, 250);
     return () => { alive = false; clearTimeout(timer); };
@@ -223,6 +232,43 @@ export default function ProdutoEditScreen() {
       return;
     }
     router.replace(`/produtos/${productId}`);
+  };
+
+  /** v121 — tocar num parecido: preenche o formulário com os dados dele
+   *  (nome, categoria, unidade, controle, mínimo). O usuário ajusta o que
+   *  for diferente e salva como produto novo. O EAN nunca é copiado. */
+  const applySimilar = async (productId: string) => {
+    try {
+      const row = await services.products.getProduct(productId);
+      if (!row) return;
+      setName(row.name ?? '');
+      let cats = categories;
+      if (cats.length === 0) {
+        cats = (await services.categories.listActive()) as unknown as CategoryRow[];
+        if (cats.length > 0) setCategories(cats);
+      }
+      const split = (id: string | null): { parent: string | null; sub: string | null } => {
+        if (!id) return { parent: null, sub: null };
+        const r = cats.find((c) => c.id === id);
+        if (!r) return { parent: id, sub: null };
+        if (r.parent_id) return { parent: r.parent_id, sub: r.id };
+        return { parent: r.id, sub: null };
+      };
+      const sp = split(row.category_id ?? null);
+      setCategoryId(sp.parent);
+      setSubcategoryId(sp.sub);
+      setBaseUnit((row.base_unit as BaseUnit) ?? 'UN');
+      setStockControl(((row.stock_control ?? 1) as StockControl));
+      const lowThreshold = await services.pantry.getLowThreshold(row.id);
+      if (row.base_unit === 'G') {
+        setThreshold(gramsToKgText(lowThreshold));
+      } else {
+        setThreshold(lowThreshold != null ? String(lowThreshold) : '');
+      }
+      showToast('Preenchido com o parecido — ajuste o que for diferente e salve');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
   };
 
   const save = async () => {
@@ -316,6 +362,9 @@ export default function ProdutoEditScreen() {
           )}
 
           <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Café" />
+          {name.trim() ? (
+            <Text className="text-xs text-slate-500">Vai ficar assim: {displayProductName(name)}</Text>
+          ) : null}
           {isNew && suggestions.length > 0 ? (
             <View className="gap-1">
               <Text className="text-xs text-slate-500">Já existe no catálogo — toque para usar:</Text>
@@ -324,6 +373,19 @@ export default function ProdutoEditScreen() {
                   accessibilityLabel={`Usar ${s.name}`} className="bg-emerald-50 px-3 py-2 rounded-lg">
                   <Text className="text-emerald-900 font-medium">
                     {displayProductName(s.name)} · {Math.round(s.score * 100)}%
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          {isNew && similar.length > 0 ? (
+            <View className="gap-1">
+              <Text className="text-xs text-slate-500">Parecidos — toque para preencher o formulário:</Text>
+              {similar.map((s) => (
+                <Pressable key={s.id} onPress={() => applySimilar(s.id)} accessibilityRole="button"
+                  accessibilityLabel={`Preencher com ${s.name}`} className="bg-slate-100 px-3 py-2 rounded-lg">
+                  <Text className="text-slate-900 font-medium">
+                    {displayProductName(s.name)}
                   </Text>
                 </Pressable>
               ))}
