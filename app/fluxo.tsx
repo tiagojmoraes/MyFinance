@@ -1314,61 +1314,69 @@ export default function FluxoScreen() {
         onPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
       },
     ];
-    return renderFlowRow({
-      key: `inv-${inv.invoiceId}`,
-      arrow: {
-        open: isOpen,
-        onPress: () => {
-          setExpandedInv((cur) => ({ ...cur, [inv.invoiceId]: !isOpen }));
-          // v87: avisa o FlashList (a lista é virtualizada)
-          setExpansaoTick((t) => t + 1);
-        },
-        label: isOpen ? `Recolher fatura ${inv.cardName}` : `Ver lançamentos da fatura ${inv.cardName}`,
-      },
-      onBodyPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
-      title: `${ICONS.cartoes} Fatura ${inv.cardName}`,
-      settled: paid,
-      subtitle: `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`,
-      statusText: paid ? 'Paga' : 'Não paga',
-      amount: `−${formatBRL(inv.dueCents)}`,
-      amountClass: paid ? undefined : 'text-rose-600',
-      accentClass: paid ? 'bg-slate-300' : 'bg-rose-500',
-      primary,
-      actions,
-      demo: opts.demo,
-      footerOpen: isOpen,
-      footer:
-        items.length === 0 ? (
-          <Text className="text-xs text-slate-400">Sem lançamentos nesta fatura.</Text>
-        ) : (
-          <>
-            {items.map((it, idx) => (
-              <View key={`${inv.invoiceId}-it-${idx}`} className="flex-row justify-between items-center gap-2">
-                <View className="flex-1 flex-row items-center gap-1.5">
-                  {/* v16 (bug 3): CONTA FIXA no cartão com a MESMA iconografia
-                      padrão do app (bolinha ✓ preta) — igual à tela da fatura */}
-                  {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} /> : null}
-                  {it.sequenceNumber != null && it.totalInstallments != null ? (
-                    <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} />
-                  ) : null}
-                  {/* v10: descrição do item SEM truncamento (detalhe da fatura) */}
-                  <Text className="text-xs text-slate-700 flex-1 flex-shrink">
-                    {it.description}
-                    {it.date ? ` · ${ymdToBr(it.date)}` : ''}
-                  </Text>
-                </View>
-                <Text className="text-xs font-bold text-rose-600">−{formatBRL(it.amountCents)}</Text>
+    // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
+    // um card separado embaixo do cabeçalho (antes era rodapé dentro do card).
+    return (
+      <View key={`inv-${inv.invoiceId}`} className="gap-1.5">
+        {renderFlowRow({
+          key: `inv-${inv.invoiceId}`,
+          arrow: {
+            open: isOpen,
+            onPress: () => {
+              setExpandedInv((cur) => ({ ...cur, [inv.invoiceId]: !isOpen }));
+              // v87: avisa o FlashList (a lista é virtualizada)
+              setExpansaoTick((t) => t + 1);
+            },
+            label: isOpen ? `Recolher fatura ${inv.cardName}` : `Ver lançamentos da fatura ${inv.cardName}`,
+          },
+          onBodyPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
+          title: `${ICONS.cartoes} Fatura ${inv.cardName}`,
+          settled: paid,
+          subtitle: `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`,
+          statusText: paid ? 'Paga' : 'Não paga',
+          amount: `−${formatBRL(inv.dueCents)}`,
+          amountClass: paid ? undefined : 'text-rose-600',
+          accentClass: paid ? 'bg-slate-300' : 'bg-rose-500',
+          primary,
+          actions,
+          demo: opts.demo,
+        })}
+        {isOpen ? (
+          <Card className="!py-3 ml-3">
+            {items.length === 0 ? (
+              <Text className="text-xs text-slate-400">Sem lançamentos nesta fatura.</Text>
+            ) : (
+              <View className="gap-1">
+                {items.map((it, idx) => (
+                  <View key={`${inv.invoiceId}-it-${idx}`} className="flex-row justify-between items-center gap-2">
+                    <View className="flex-1 flex-row items-center gap-1.5">
+                      {/* v16 (bug 3): CONTA FIXA no cartão com a MESMA iconografia
+                          padrão do app (bolinha ✓ preta) — igual à tela da fatura */}
+                      {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} /> : null}
+                      {it.sequenceNumber != null && it.totalInstallments != null ? (
+                        <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} />
+                      ) : null}
+                      {/* v10: descrição do item SEM truncamento (detalhe da fatura) */}
+                      <Text className="text-xs text-slate-700 flex-1 flex-shrink">
+                        {it.description}
+                        {it.date ? ` · ${ymdToBr(it.date)}` : ''}
+                      </Text>
+                    </View>
+                    <Text className="text-xs font-bold text-rose-600">−{formatBRL(it.amountCents)}</Text>
+                  </View>
+                ))}
+                <Pressable
+                  onPress={() => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`)}
+                  className="mt-1 self-start bg-slate-100 rounded-lg px-2.5 py-1.5"
+                >
+                  <Text className="text-xs font-semibold text-slate-600">Abrir fatura completa</Text>
+                </Pressable>
               </View>
-            ))}
-            <Pressable
-              onPress={() => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`)}
-              className="mt-1 self-start bg-slate-100 rounded-lg px-2.5 py-1.5"
-            >
-              <Text className="text-xs font-semibold text-slate-600">Abrir fatura completa</Text>
-            </Pressable>
-          </>
-        ),
-    });
+            )}
+          </Card>
+        ) : null}
+      </View>
+    );
   };
 
   /** v14 (bug 4) → v68: parcela de PARCELADO em CONTA — mesma linha padrão,
@@ -1461,15 +1469,18 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
    *     guardado/falta.
    *  A linha de orçamentos do cabeçalho dos dias SAIU — a participação
    *  do orçamento agora é DENTRO do saldo do dia (v68 BUG 1). */
+  // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
+  // cards separados embaixo do cabeçalho (antes era rodapé dentro do card).
   const budgetCard = showBudgetCard ? (
-    <LancamentoRow
-      key="card-orcamento"
-      arrow={{ open: budgetOpen, onPress: () => setBudgetOpen((v) => !v), label: budgetOpen ? 'Recolher orçamento' : 'Expandir orçamento' }}
-      title={`${ICONS.orcamento} Orçamento`}
-      subtitle={budgetSum && budgetSum.items.length > 0 ? `${budgetSum.items.length} orçamento(s) ativo(s) no mês` : 'Nenhum orçamento ativo'}
-      amount={formatBRL(budgetSum?.remainingCents ?? 0)}
-      amountClass={(budgetSum?.remainingCents ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'}
-      footer={
+    <View key="card-orcamento" className="gap-1.5">
+      <LancamentoRow
+        arrow={{ open: budgetOpen, onPress: () => setBudgetOpen((v) => !v), label: budgetOpen ? 'Recolher orçamento' : 'Expandir orçamento' }}
+        title={`${ICONS.orcamento} Orçamento`}
+        subtitle={budgetSum && budgetSum.items.length > 0 ? `${budgetSum.items.length} orçamento(s) ativo(s) no mês` : 'Nenhum orçamento ativo'}
+        amount={formatBRL(budgetSum?.remainingCents ?? 0)}
+        amountClass={(budgetSum?.remainingCents ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'}
+      />
+      {budgetOpen ? (
         budgetSum && budgetSum.items.length > 0 ? (
           <View className="gap-1.5">
             {/* v94: o card mostra "Orçado R$ (x%) • Gasto R$ (x%)" na MESMA
@@ -1490,7 +1501,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                 footer={<ProgressBar pct={it.pct} />}
               />
             ))}
-            {/* v98: botão "Cadastrar / alterar" dentro do footer (o link verde do
+            {/* v98: botão "Cadastrar / alterar" (o link verde do
                 LancamentoRow saiu — regra geral dos cards aqui). Vai para a
                 tela de configuração do plano do orçamento (cadastro/altera os
                 orçamentos do mês). */}
@@ -1502,9 +1513,8 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             <Button label="Cadastrar / alterar orçamento ›" variant="outline" onPress={() => router.push('/orcamento')} />
           </View>
         )
-      }
-      footerOpen={budgetOpen}
-    />
+      ) : null}
+    </View>
   ) : null;
 
   // ---------- v70 (BUG 1.1 + MELHORIA 2.1) → v95: BLOCO PRÓPRIO da PROGRAMAÇÃO DE COMPRA
@@ -1532,15 +1542,18 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       : wishMonthPlan.planoCents > 0
         ? `${wishTotalItens} item(ns) · cabe neste mês`
         : `${wishTotalItens} item(ns) na lista`;
+  // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
+  // cards separados embaixo do cabeçalho (antes era rodapé dentro do card).
   const wishlistCard = wishlistOn ? (
-    <LancamentoRow
-      key="card-lista-desejos"
-      arrow={{ open: wishOpen, onPress: () => setWishOpen((v) => !v), label: wishOpen ? 'Recolher programação de compra' : 'Expandir programação de compra' }}
-      title={`${ICONS.listaDesejos} Programação de Compra`}
-      subtitle={wishCardSubtitle}
-      amount={formatBRL(wishMonthPlan.planoCents)}
-      amountClass={wishMonthPlan.planoCents > 0 ? 'text-violet-700' : 'text-emerald-700'}
-      footer={
+    <View key="card-lista-desejos" className="gap-1.5">
+      <LancamentoRow
+        arrow={{ open: wishOpen, onPress: () => setWishOpen((v) => !v), label: wishOpen ? 'Recolher programação de compra' : 'Expandir programação de compra' }}
+        title={`${ICONS.listaDesejos} Programação de Compra`}
+        subtitle={wishCardSubtitle}
+        amount={formatBRL(wishMonthPlan.planoCents)}
+        amountClass={wishMonthPlan.planoCents > 0 ? 'text-violet-700' : 'text-emerald-700'}
+      />
+      {wishOpen ? (
         <View className="gap-1.5">
           {/* v94: a barra de progress\u00e3o por m\u00eas (v90) saiu do rodap\u00e9
               (o saldo din\u00e2mico do cabe\u00e7alho j\u00e1 mostra o resultado). */}
@@ -1597,13 +1610,12 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
               </View>
             );
           })}
-          {/* v94: "Cadastrar / alterar" agora vive dentro do footer (o link
-              verde do LancamentoRow saiu — regra geral dos cards aqui). */}
+          {/* v94: "Cadastrar / alterar" (o link verde do LancamentoRow saiu —
+              regra geral dos cards aqui). */}
           <Button label="Cadastrar / alterar programação ›" variant="outline" onPress={() => router.push({ pathname: '/lista-desejos', params: { month } })} />
         </View>
-      }
-      footerOpen={wishOpen}
-    />
+      ) : null}
+    </View>
   ) : null;
 
   // v94: estado/busy do botão "Efetivar" do Fechamento do Mês (cria+efetiva
@@ -1627,23 +1639,27 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       setEfetivandoFechamento(false);
     }
   };
+  // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
+  // um card separado embaixo do cabeçalho (antes era rodapé dentro do card).
   const savingsCard = showSavingsCard ? (
-    <LancamentoRow
-      key="card-poupanca"
-      arrow={{ open: savingsOpen, onPress: () => setSavingsOpen((v) => !v), label: savingsOpen ? 'Recolher poupança' : 'Expandir poupança' }}
-      title={`${ICONS.poupanca} Poupança`}
-      // v94: cabeçalho mantém o QUE importa — quanto JÁ está guardado e quanto
-      // falta — sem contar "N plano(s) cadastrado(s)".
-      subtitle={
-        savingsSum && savingsSum.plans.length > 0
-          ? `Guardado no mês ${formatBRL(savingsSum.effectedCents)} de ${formatBRL(savingsSum.programadoCents || 1)}`
-          : 'Nenhum plano de poupança'
-      }
-      amount={formatBRL(savingsSum?.programadoCents ?? 0)}
-      amountClass={(savingsSum?.programadoCents ?? 0) < 0 ? 'text-rose-600' : 'text-slate-900'}
-      footer={
+    <View key="card-poupanca" className="gap-1.5">
+      <LancamentoRow
+        arrow={{ open: savingsOpen, onPress: () => setSavingsOpen((v) => !v), label: savingsOpen ? 'Recolher poupança' : 'Expandir poupança' }}
+        title={`${ICONS.poupanca} Poupança`}
+        // v94: cabeçalho mantém o QUE importa — quanto JÁ está guardado e quanto
+        // falta — sem contar "N plano(s) cadastrado(s)".
+        subtitle={
+          savingsSum && savingsSum.plans.length > 0
+            ? `Guardado no mês ${formatBRL(savingsSum.effectedCents)} de ${formatBRL(savingsSum.programadoCents || 1)}`
+            : 'Nenhum plano de poupança'
+        }
+        amount={formatBRL(savingsSum?.programadoCents ?? 0)}
+        amountClass={(savingsSum?.programadoCents ?? 0) < 0 ? 'text-rose-600' : 'text-slate-900'}
+      />
+      {savingsOpen ? (
         savingsSum && savingsSum.plans.length > 0 ? (
-          <View className="gap-1.5">
+          <Card className="!py-3">
+            <View className="gap-1.5">
             {/* v94 — Card Poupança expandido: DUAS informações (a lista por
                 plano saiu — o usuário só precisa do CONSOLIDADO por modalidade).
                 · Linha 1 — Mensal: soma de TODAS as programações planejadas
@@ -1672,19 +1688,21 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                 loading={efetivandoFechamento}
               />
             ) : null}
-            {/* v94 — botão "Cadastrar / alterar" dentro do footer (o link verde
-                do LancamentoRow saiu — regra geral dos cards aqui). */}
+            {/* v94 — botão "Cadastrar / alterar" (o link verde do
+                LancamentoRow saiu — regra geral dos cards aqui). */}
             <Button label="Cadastrar / alterar poupança ›" variant="outline" onPress={() => router.push('/poupanca')} />
-          </View>
+            </View>
+          </Card>
         ) : (
-          <View className="gap-2">
-            <Text className="text-xs text-slate-500">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
-            <Button label="Cadastrar / alterar poupança ›" variant="outline" onPress={() => router.push('/poupanca')} />
-          </View>
+          <Card className="!py-3">
+            <View className="gap-2">
+              <Text className="text-xs text-slate-500">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
+              <Button label="Cadastrar / alterar poupança ›" variant="outline" onPress={() => router.push('/poupanca')} />
+            </View>
+          </Card>
         )
-      }
-      footerOpen={savingsOpen}
-    />
+      ) : null}
+    </View>
   ) : null;
 
   /** v25 (menos é mais): com 2+ módulos ativos (Orçamento, Programação,
@@ -1716,11 +1734,14 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
 
   // ---------- v11 (Req 2): topo SEM "Saldo Consolidado" e SEM os textos
   //  "Saldo Efetivado"/"Saldo Previsto" — fica só o seletor de Mês/Ano ----------
+  // v127 — Resumo do mês FIXO no topo, abaixo do seletor de mês: não some
+  // quando a lista rola para hoje (antes era o cabeçalho da lista e sumia).
   const headerArea = (
     <View className="gap-2">
       {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
           tocar em um mês ANIMA o chip até o CENTRO da barra */}
       <MonthScroller value={month} onChange={setMonth} />
+      {searchOpen ? null : resumoMes}
     </View>
   );
 
@@ -1802,7 +1823,6 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 32 }}
           ListHeaderComponent={
             <View className="gap-3 pb-3">
-              {searchQuery ? null : resumoMes}
               {loading ? (
                 <Card>
                   <Text className="text-slate-500">Carregando...</Text>
