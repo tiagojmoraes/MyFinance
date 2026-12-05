@@ -74,7 +74,14 @@ export default function PluggyRevisaoScreen() {
           : `${res.created} lançamento(s) importado(s)${res.skipped ? ` · ${res.skipped} já existiam` : ''}`
       );
       bump();
-      await load();
+      // v113 — atualiza só a lista na tela: sem erro, o importado vira
+      // "já existe" na hora; com erro, recarrega para mostrar o real.
+      if (res.errors.length === 0) {
+        const keys = new Set(selected.map((i) => i.key));
+        setItems((prev) => prev.map((i) => (keys.has(i.key) ? { ...i, status: 'ALREADY_IMPORTED', reason: 'Importado agora' } : i)));
+      } else {
+        await load();
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
@@ -131,8 +138,9 @@ export default function PluggyRevisaoScreen() {
     setBusy(true);
     try {
       await services.pluggy.dismissPluggyTx(item.key);
+      // v113 — some da lista na hora, sem buscar tudo de novo nos bancos.
+      setItems((prev) => prev.map((i) => (i.key === item.key ? { ...i, status: 'DISMISSED', reason: 'Ignorado na revisão' } : i)));
       showToast('Ignorado — não volta mais na revisão');
-      await load();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
@@ -144,8 +152,9 @@ export default function PluggyRevisaoScreen() {
     setBusy(true);
     try {
       await services.pluggy.restorePluggyTx(item.key);
+      // v113 — volta para os novos na hora, sem buscar tudo de novo.
+      setItems((prev) => prev.map((i) => (i.key === item.key ? { ...i, status: 'NEW_TX', reason: '' } : i)));
       showToast('De volta aos novos');
-      await load();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
@@ -193,7 +202,7 @@ export default function PluggyRevisaoScreen() {
               <View className="mb-2">
                 <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busy} />
               </View>
-              <Text className="text-xs text-slate-500 mb-2">Arraste para a direita para importar, para a esquerda para ignorar.</Text>
+              <Text className="text-xs text-slate-500 mb-2">Arraste até o fim para a direita para importar, até o fim para a esquerda para ignorar.</Text>
               {novos.map((item) => renderItem(item, true))}
             </>
           )}

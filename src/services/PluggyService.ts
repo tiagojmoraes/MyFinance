@@ -503,7 +503,10 @@ export class PluggyService {
         const cardBills = await this.listBills(pluggyAccountId);
         bills.push({ accountId: pluggyAccountId, localLabel: link.label, bills: cardBills });
       }
-      const windowDays = link.kind === 'card' ? 5 : 10;
+      // v113 — conciliação por valor exato em 30 dias corridos (antes ±5
+      // cartão / ±10 conta): o valor exato já é um sinal forte, e o dia
+      // mais perto vence; empate fica ambíguo, sem adivinhar.
+      const windowDays = 30;
       const openInstallments =
         link.kind === 'card'
           ? await this.installmentsRepo.listOpenByCard(link.localId)
@@ -582,7 +585,7 @@ export class PluggyService {
           const inst = matchCardInstallment(
             { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
             openInstallments,
-            5
+            windowDays
           );
           if (inst.status === 'MATCHED_AUTO' && inst.installmentId) {
             const row = openInstallments.find((i) => i.id === inst.installmentId);

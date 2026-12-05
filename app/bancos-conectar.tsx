@@ -22,7 +22,6 @@
 
 import React from 'react';
 import { View, Text } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
 import { router } from 'expo-router';
 import { Screen, Card, Button, TextField, Select, EmptyState, SectionTitle } from '../src/components/ui';
 import { Group } from '../src/components/Group';
@@ -102,10 +101,6 @@ export default function BancosConectarScreen() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
-  };
-
-  const openUrl = async (url: string) => {
-    await WebBrowser.openBrowserAsync(url);
   };
 
   /** v107 — sincronização em 1 toque (só os novos entram sozinhos). */
@@ -196,8 +191,6 @@ export default function BancosConectarScreen() {
         <Text className="text-xs text-slate-500">
           1) Crie a conta em meu.pluggy.ai e conecte os bancos. 2) No painel da Pluggy, ative o conector MeuPluggy e, na Demo, conecte o MeuPluggy — cada banco vira um item; copie o itemId de cada um. 3) Cole os itemIds abaixo, separados por vírgula. 4) Suba o Worker (pluggy-proxy/README.md) e cole a URL e a senha dele.
         </Text>
-        <Button label="Abrir o Meu Pluggy" variant="outline" onPress={() => openUrl('https://meu.pluggy.ai')} />
-        <Button label="Abrir o painel da Pluggy" variant="outline" onPress={() => openUrl('https://dashboard.pluggy.ai')} />
       </Card>
 
       {loaded ? (

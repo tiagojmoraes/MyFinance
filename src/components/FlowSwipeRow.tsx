@@ -13,6 +13,9 @@
  * (84/64px) com ícone acima do texto, vão de 8px entre o card e os botões
  * e fechamento sozinho após 3s sem toque.
  *
+ * v113: com 1 ação só na esquerda, arrastar até o fim dispara direto
+ * (antes só abria o botão); com 2+ ações continua abrindo para toque.
+ *
  * O eixo vertical continua com a lista: o Pan só vence depois de 18px no
  * horizontal e falha com 10px no vertical (failOffsetY), então rolar a tela
  * não abre ações sem querer.
@@ -139,6 +142,9 @@ export function FlowSwipeRow({
 
   const firePrimary = React.useCallback(() => fire('primary'), [fire]);
 
+  /** v113 — disparar a ação única da esquerda (só existe quando há 1 ação). */
+  const fireSingleAction = React.useCallback(() => fire(0), [fire]);
+
   const hasPrimary = !!primary;
   const actionCount = actions.length;
 
@@ -185,6 +191,13 @@ export function FlowSwipeRow({
           }
           if (e.translationX < 0 && actionCount > 0) {
             const total = actionCount * ACTION_W;
+            // v113 — com 1 ação só, arrastar até o fim dispara direto
+            // (espelho da direita); com 2+ ações, abre para toque.
+            const fullLeft = -e.translationX > w * 0.5 || (e.velocityX < -1100 && -e.translationX > total);
+            if (actionCount === 1 && fullLeft) {
+              runOnJS(fireSingleAction)();
+              return;
+            }
             if (-e.translationX > total * 0.6) {
               translateX.value = withSpring(-(total + GAP), SPRING);
               runOnJS(setOpenSide)(-1);
@@ -197,7 +210,7 @@ export function FlowSwipeRow({
           translateX.value = withSpring(0, SPRING);
           runOnJS(setOpenSide)(0);
         }),
-    [enabled, hasPrimary, actionCount, firePrimary, translateX, rowWidth, clearAutoClose]
+    [enabled, hasPrimary, actionCount, firePrimary, fireSingleAction, translateX, rowWidth, clearAutoClose]
   );
 
   const rowStyle = useAnimatedStyle(() => ({
