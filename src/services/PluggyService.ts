@@ -111,7 +111,33 @@ export interface PluggyBill {
   [key: string]: unknown;
 }
 
-export type PluggyAccountLink = { kind: 'account' | 'card'; localId: string; label: string };
+export type PluggyAccountLink = { kind: 'account' | 'card' | 'investment'; localId: string; label: string };
+
+/** Investimento da Pluggy (GET /investments?itemId=). `balance` é o saldo
+ *  líquido atual; `amountOriginal` o valor investido; `amountProfit` o lucro
+ *  até hoje. Não tem lançamentos como conta/cartão — só saldo. */
+export interface PluggyInvestment {
+  id: string;
+  itemId: string;
+  name: string;
+  type: string;
+  subtype: string | null;
+  balance: number | null;
+  amountOriginal: number | null;
+  amountProfit: number | null;
+  status: string | null;
+}
+
+/** Origem gravada para lançamentos da Pluggy (v110): o CHECK do banco não
+ *  aceita 'PLUGGY' (src/db/schema.ts), então grava OFX_BANK/OFX_CARD com a
+ *  marca da Pluggy na referência — a idempotência continua valendo. */
+export function pluggySourceFor(kind: 'account' | 'card' | 'investment'): 'OFX_BANK' | 'OFX_CARD' {
+  return kind === 'card' ? 'OFX_CARD' : 'OFX_BANK';
+}
+
+export function pluggyRef(txId: string): string {
+  return `PLUGGY:${txId}`;
+}
 
 const KEY_PROXY_URL = 'pluggy.proxyUrl';
 const KEY_PROXY_KEY = 'pluggy.proxyKey';
@@ -368,6 +394,37 @@ export class PluggyService {
     }));
   }
 
+  /** Investimentos (GET /investments?itemId=) — busca separada de /accounts.
+   *  Item sem o produto INVESTMENTS devolve erro: ignora esse item e segue. */
+  async listInvestments(itemId: string): Promise<PluggyInvestment[]> {
+    const data = await this.pluggyGet(`/investments?itemId=${encodeURIComponent(itemId)}`);
+    const results = (data.results as Array<Record<string, unknown>> | undefined) ?? [];
+    return results.map((inv) => ({
+      id: String(inv.id ?? ''),
+      itemId,
+      name: String(inv.name ?? 'Investimento'),
+      type: String(inv.type ?? ''),
+      subtype: (inv.subtype as string | null) ?? null,
+      balance: typeof inv.balance === 'number' ? inv.balance : null,
+      amountOriginal: typeof inv.amountOriginal === 'number' ? inv.amountOriginal : null,
+      amountProfit: typeof inv.amountProfit === 'number' ? inv.amountProfit : null,
+      status: (inv.status as string | null) ?? null,
+    }));
+  }
+
+  async listAllInvestments(): Promise<PluggyInvestment[]> {
+    const cfg = await this.getConfig();
+    const all: PluggyInvestment[] = [];
+    for (const itemId of cfg.itemIds) {
+      try {
+        all.push(...(await this.listInvestments(itemId)));
+      } catch {
+        // sem produto INVESTMENTS neste item — segue sem ele
+      }
+    }
+    return all;
+  }
+
   /** Validação rápida: autentica e lista as contas de todos os itens. */
   async testConnection(): Promise<PluggyAccount[]> {
     return this.listAllAccounts();
@@ -392,6 +449,13 @@ export class PluggyService {
     return hit?.id ?? null;
   }
 
+  /** Já importado? Formato v110 (OFX_* + 'PLUGGY:<id>') ou legado ('PLUGGY'). */
+  private async findAlreadyImported(txId: string, kind: 'account' | 'card' | 'investment') {
+    const hit = await this.transactionsRepo.findByExternalRef(pluggySourceFor(kind), pluggyRef(txId));
+    if (hit) return hit;
+    return this.transactionsRepo.findByExternalRef('PLUGGY', txId);
+  }
+
   /** Busca as transações do período nas contas vinculadas e classifica cada
    *  uma — mesmo padrão de conciliação do OFX (DATA+VALOR, v88).
    *  `categories` vem da tela (loadCategories) para a sugestão. */
@@ -410,6 +474,7 @@ export class PluggyService {
     for (const pluggyAccountId of linkedIds) {
       const link = links[pluggyAccountId];
       if (!link) continue;
+      if (link.kind === 'investment') continue; // investimento não tem lançamentos para importar
       const txs = await this.fetchAllTransactions(pluggyAccountId, { dateFrom, dateTo });
       if (link.kind === 'card') {
         const cardBills = await this.listBills(pluggyAccountId);
@@ -443,7 +508,8 @@ export class PluggyService {
         };
 
         // Idempotência ARQ-003: já importado antes, não aparece como novo.
-        const already = await this.transactionsRepo.findByExternalRef('PLUGGY', tx.id);
+        // Formato v110 (OFX_* + 'PLUGGY:<id>') ou legado ('PLUGGY').
+        const already = await this.findAlreadyImported(tx.id, link.kind);
         if (already) {
           items.push({ ...base, status: 'ALREADY_IMPORTED', matchedTxId: already.id, reason: 'Já importado antes' });
           continue;
@@ -516,7 +582,7 @@ export class PluggyService {
 
     for (const { item, categoryId } of selected) {
       try {
-        const already = await this.transactionsRepo.findByExternalRef('PLUGGY', item.key);
+        const already = await this.findAlreadyImported(item.key, item.localKind);
         if (already) {
           skipped++;
           continue;
@@ -528,8 +594,8 @@ export class PluggyService {
             date: item.date,
             categoryId,
             cardId: item.localId,
-            source: 'PLUGGY',
-            externalRefId: item.key,
+            source: pluggySourceFor(item.localKind),
+            externalRefId: pluggyRef(item.key),
             referenceMonth: item.referenceMonth,
           });
         } else if (item.pluggyTx.type === 'DEBIT') {
@@ -539,8 +605,8 @@ export class PluggyService {
             date: item.date,
             categoryId,
             accountId: item.localId,
-            source: 'PLUGGY',
-            externalRefId: item.key,
+            source: pluggySourceFor(item.localKind),
+            externalRefId: pluggyRef(item.key),
           });
         } else {
           await this.transactions.createAccountIncome({
@@ -549,8 +615,8 @@ export class PluggyService {
             date: item.date,
             categoryId,
             accountId: item.localId,
-            source: 'PLUGGY',
-            externalRefId: item.key,
+            source: pluggySourceFor(item.localKind),
+            externalRefId: pluggyRef(item.key),
           });
         }
         created++;
@@ -579,7 +645,9 @@ export class PluggyService {
     const res = await this.importReviewed(
       novos.map((item) => ({ item, categoryId: item.suggestedCategoryId }))
     );
-    await this.setLastSyncAt(nowIso());
+    // Só avança a última sincronização sem erro: com erro, os que falharam
+    // seguem dentro da janela na próxima vez (v110).
+    if (res.errors.length === 0) await this.setLastSyncAt(nowIso());
     return {
       created: res.created,
       already: items.filter((i) => i.status === 'ALREADY_IMPORTED').length + res.skipped,

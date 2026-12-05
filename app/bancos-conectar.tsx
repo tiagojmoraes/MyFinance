@@ -27,7 +27,7 @@ import { formatBRL } from '../src/lib/money';
 import { ymdToBr } from '../src/lib/dates';
 import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
 import type { CategoryOption } from '../src/components/CategorySelect';
-import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink } from '../src/services/PluggyService';
+import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink, type PluggyInvestment } from '../src/services/PluggyService';
 
 export default function BancosConectarScreen() {
   const services = useDataEffect();
@@ -36,6 +36,7 @@ export default function BancosConectarScreen() {
   const [proxyKey, setProxyKey] = React.useState('');
   const [itemIdsText, setItemIdsText] = React.useState('');
   const [accounts, setAccounts] = React.useState<PluggyAccount[]>([]);
+  const [investments, setInvestments] = React.useState<PluggyInvestment[]>([]);
   const [links, setLinks] = React.useState<Record<string, PluggyAccountLink>>({});
   const [localAccounts, setLocalAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
   const [localCards, setLocalCards] = React.useState<Array<{ id: string; label: string }>>([]);
@@ -84,6 +85,9 @@ export default function BancosConectarScreen() {
       await saveConfig();
       const accs = await services.pluggy.testConnection();
       setAccounts(accs);
+      // Investimentos são busca separada; item sem o produto não devolve nada.
+      const invs = await services.pluggy.listAllInvestments().catch(() => [] as PluggyInvestment[]);
+      setInvestments(invs);
       setTested(true);
       showToast(`${accs.length} conta(s) encontrada(s) na Pluggy`);
     } catch (err) {
@@ -93,7 +97,7 @@ export default function BancosConectarScreen() {
     }
   };
 
-  const setLink = async (pluggyAccountId: string, kind: 'account' | 'card', localId: string, label: string) => {
+  const setLink = async (pluggyAccountId: string, kind: 'account' | 'card' | 'investment', localId: string, label: string) => {
     const next = { ...links, [pluggyAccountId]: { kind, localId, label } };
     setLinks(next);
     await services.pluggy.saveAccountLinks(next);
@@ -199,6 +203,39 @@ export default function BancosConectarScreen() {
               ) : (
                 <Text className="text-xs text-slate-500">Esta conta não tem destino no MyFinance e será ignorada na sincronização.</Text>
               )}
+            </Card>
+          );
+        })
+      )}
+
+      <SectionTitle>Investimentos encontrados</SectionTitle>
+      {!tested ? (
+        <EmptyState icon="📈" title="Nenhum teste ainda" hint="Salve a configuração e toque em Testar conexão." />
+      ) : investments.length === 0 ? (
+        <EmptyState icon="📈" title="Nenhum investimento" hint="A Pluggy não devolveu investimentos para estes bancos." />
+      ) : (
+        investments.map((inv) => {
+          const link = links[inv.id];
+          return (
+            <Card key={inv.id} className="gap-3 mb-2">
+              <View>
+                <Text className="font-semibold text-slate-900">{inv.name}</Text>
+                <Text className="text-xs text-slate-500">
+                  Investimento{inv.subtype ? ` · ${inv.subtype}` : inv.type ? ` · ${inv.type}` : ''}
+                  {inv.balance != null ? ` · saldo ${formatBRL(Math.round(Math.abs(inv.balance) * 100))}` : ''}
+                  {inv.amountOriginal != null ? ` · investido ${formatBRL(Math.round(Math.abs(inv.amountOriginal) * 100))}` : ''}
+                  {inv.amountProfit != null ? ` · lucro ${formatBRL(Math.round(Math.abs(inv.amountProfit) * 100))}` : ''}
+                </Text>
+              </View>
+              <Select
+                label="Conta no MyFinance"
+                items={localAccounts}
+                selectedId={link?.kind === 'investment' ? link.localId : null}
+                onSelect={(id) => {
+                  const account = localAccounts.find((a) => a.id === id);
+                  if (account) void setLink(inv.id, 'investment', account.id, account.label);
+                }}
+              />
             </Card>
           );
         })
