@@ -40,6 +40,14 @@ import { ICONS } from '../src/theme/icons';
  *  sem tocar em nada aqui. */
 const APP_VERSION = Constants.expoConfig?.version ?? '—';
 
+/** v139 (item 56): nome do arquivo de backup
+ *  ("myfinance-backup-2026-12-05T14-06-23.db") vira data legível
+ *  ("05/12 às 14:06"); fora do padrão, mostra o nome cru. */
+function formatBackupName(name: string): string {
+  const m = name.match(/^myfinance-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-\d{2}\.db$/);
+  return m ? `${m[3]}/${m[2]} às ${m[4]}:${m[5]}` : name;
+}
+
 /** v69 — GRUPO EXPANSÍVEL com a SETA ANTES DO NOME (pedido do usuário:
  *  "> PREFERENCIAS") — cabeçalho próprio com pictograma, resumo e seta. */
 function Group({ icon, title, summary, children, defaultOpen = false }: {
@@ -113,6 +121,10 @@ export default function AjustesScreen() {
   const [wishlistOn, setWishlistOn] = React.useState(false);
   /** v86: confirmação do "Começar do zero agora". */
   const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
+  /** v139 (item 56): diálogo "Backup criado" — Guardar ou Compartilhar
+   *  (antes abria o compartilhar sozinho, sem dizer que o backup foi criado). */
+  const [backupCreatedOpen, setBackupCreatedOpen] = React.useState(false);
+  const [createdBackupPath, setCreatedBackupPath] = React.useState<string | null>(null);
 
   const load = React.useCallback(async () => {
     const row = await services.db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -210,6 +222,10 @@ export default function AjustesScreen() {
       },
     });
 
+  /** v139 (item 56): criar o backup mostra "Backup criado" com as opções
+   *  Guardar (fica no aparelho) e Compartilhar — antes abria o compartilhar
+   *  sozinho, sem dizer que o backup foi criado. Sem compartilhar no
+   *  aparelho, só avisa que foi criado. */
   const backupNow = async () => {
     try {
       const backupSvc = makeBackupService(services);
@@ -217,10 +233,23 @@ export default function AjustesScreen() {
       bump();
       await load();
       if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(path, { mimeType: 'application/x-sqlite3', dialogTitle: 'Backup do MyFinance' });
+        setCreatedBackupPath(path);
+        setBackupCreatedOpen(true);
       } else {
         showToast('Backup criado com sucesso');
       }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  /** v139 (item 56): compartilha o backup recém-criado (botão do diálogo
+   *  "Backup criado"). */
+  const shareCreatedBackup = async () => {
+    setBackupCreatedOpen(false);
+    if (!createdBackupPath) return;
+    try {
+      await Sharing.shareAsync(createdBackupPath, { mimeType: 'application/x-sqlite3', dialogTitle: 'Backup do MyFinance' });
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -340,7 +369,7 @@ export default function AjustesScreen() {
           e desatualizada da v68 confundia — agora a tela só mostra o que é). */}
       <Group
         icon={ICONS.ajustes}
-        title="Preferencias"
+        title="Preferências"
         summary={`${totalToggles} de 7 opções ativadas`}
         defaultOpen
       >
@@ -355,7 +384,7 @@ export default function AjustesScreen() {
             v88: o padrão de TODOS os atalhos é DESLIGADO. v90: nesta seção ficam
             só os três atalhos que a tela inicial expõe REALMENTE. */}
         <ToggleRow
-          label="OFX"
+          label="Importar extrato (OFX)"
           description="Importar o extrato do banco e conciliar por data + valor."
           value={ofxOn}
           onChange={setOfxOnPref}
@@ -437,7 +466,9 @@ export default function AjustesScreen() {
           Copia todos os dados do app para um arquivo seguro que você pode guardar ou levar para outro aparelho.
         </Text>
         <View className="border-t border-dashed border-slate-100" />
-        <Button label="Restaurar Dados" variant="danger" onPress={restore} />
+        {/* v139 (item 55): "Restaurar Dados" deixa de ser vermelho — é neutro
+            (outline); vermelho é só para ação destrutiva. */}
+        <Button label="Restaurar Dados" variant="outline" onPress={restore} />
         <Text className="text-xs text-slate-500">
           A restauração substitui o banco atual: depois de concluir, feche e reabra o app.
         </Text>
@@ -445,7 +476,7 @@ export default function AjustesScreen() {
           <View className="gap-0.5 border-t border-dashed border-slate-100 pt-1.5">
             <Text className="text-sm font-semibold text-slate-800">Backups no dispositivo</Text>
             {backups.map((b) => (
-              <KeyValue key={b} k="•" v={b} />
+              <KeyValue key={b} k="•" v={formatBackupName(b)} />
             ))}
           </View>
         ) : null}
@@ -477,6 +508,20 @@ export default function AjustesScreen() {
           Apaga TUDO na hora (lançamentos, contas, cartões, NFC-e, despensa). As categorias que você cadastrou continuam — o app não cria categoria nenhuma sozinho. Não dá para desfazer.
         </Text>
       </Group>
+
+      {/* v139 (item 56): "Backup criado" — Guardar (fica no aparelho) ou
+          Compartilhar. */}
+      <ConfirmDialog
+        visible={backupCreatedOpen}
+        title="Backup criado"
+        message="O backup já está salvo no aparelho. Guarde-o aqui ou compartilhe para levar para outro lugar."
+        buttons={[
+          { label: 'Guardar', color: 'gray', onPress: () => setBackupCreatedOpen(false) },
+          { label: 'Compartilhar', color: 'green', onPress: shareCreatedBackup },
+        ]}
+        onClose={() => setBackupCreatedOpen(false)}
+        hint={null}
+      />
 
       {/* v21 (bug 4): confirmação da limpeza total */}
       <ConfirmDialog

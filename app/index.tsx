@@ -98,7 +98,7 @@ export default function HomeScreen() {
   const anyQuickAction = showOfx || showDespensa || showMensagens;
   const quickActions = React.useMemo(() => (
     <View className="flex-row flex-wrap gap-2">
-      {showOfx ? <QuickAction icon={ICONS.ofx} label="OFX" onPress={() => router.push('/ofx')} /> : null}
+      {showOfx ? <QuickAction icon={ICONS.ofx} label="Importar extrato (OFX)" onPress={() => router.push('/ofx')} /> : null}
       {showDespensa ? <QuickAction icon={ICONS.despensa} label="Despensa" onPress={() => router.push('/despensa')} /> : null}
       {/* v69→v70: Notificações do banco (toggle em Ajustes) */}
       {showMensagens ? (
@@ -186,6 +186,9 @@ export default function HomeScreen() {
                     {c.hasInvoice ? formatBRL(c.dueCents) : '—'}
                   </Text>
                 </View>
+                {/* v139 (item 12): só o CARTÃO tem setinha "›" — ele abre ao
+                    tocar; as linhas de conta não abrem nada e ficam sem seta. */}
+                <Text className="text-xl leading-none text-slate-300">›</Text>
               </View>
             </Pressable>
           </Card>
