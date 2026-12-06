@@ -31,7 +31,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
-import { ymdToBr, todaySP, addDays } from '../src/lib/dates';
+import { ymdToBr, todaySP, addDays, monthLabel } from '../src/lib/dates';
 import { loadCategories } from '../src/lib/formOptions';
 import type { PluggyReviewItem, PluggyBill } from '../src/services/PluggyService';
 
@@ -44,6 +44,30 @@ function groupByLocalLabel(items: PluggyReviewItem[]): Array<{ label: string; it
     else groups.push({ label: item.localLabel, items: [item] });
   }
   return groups;
+}
+
+/** v153 — agrupa os itens por ano/mês, do mês mais recente para o mais antigo. */
+function groupByMonth(items: PluggyReviewItem[]): Array<{ ym: string; label: string; items: PluggyReviewItem[] }> {
+  const groups: Array<{ ym: string; label: string; items: PluggyReviewItem[] }> = [];
+  for (const item of items) {
+    const ym = item.date.slice(0, 7);
+    const found = groups.find((g) => g.ym === ym);
+    if (found) found.items.push(item);
+    else groups.push({ ym, label: monthLabel(ym), items: [item] });
+  }
+  groups.sort((a, b) => (a.ym < b.ym ? 1 : a.ym > b.ym ? -1 : 0));
+  return groups;
+}
+
+/** v153 — total líquido da seção em centavos (receita soma, despesa subtrai). */
+function sectionTotalCents(list: PluggyReviewItem[]): number {
+  return list.reduce((n, i) => n + (i.pluggyTx.type === 'CREDIT' ? i.amountCents : -i.amountCents), 0);
+}
+
+/** v153 — mês da fatura (mês do vencimento; sem vencimento, o do fechamento). */
+function billMonthLabel(bill: PluggyBill): string | null {
+  const d = bill.dueDate ?? bill.closeDate;
+  return d ? monthLabel(d.slice(0, 7)) : null;
 }
 
 export default function PluggyRevisaoScreen() {
@@ -226,17 +250,50 @@ export default function PluggyRevisaoScreen() {
   const ambiguos = group('AMBIGUOUS');
   const existentes = items.filter((i) => ['MATCHED_AUTO', 'ALREADY_IMPORTED', 'INSTALLMENT_MATCHED'].includes(i.status));
   const ignorados = group('DISMISSED');
+  /** v153 — nº total de faturas (não de cartões com fatura). */
+  const totalBills = bills.reduce((n, b) => n + b.bills.length, 0);
 
-  /** v126 — cada seção sai agrupada por conta/cartão vinculado. */
-  const renderGrouped = (list: PluggyReviewItem[], withActions: boolean) => (
+  /** v126 — cada seção sai agrupada por conta/cartão vinculado. v153: com
+   *  `byMonth`, agrupa também por ano/mês dentro de cada conta. */
+  const renderGrouped = (list: PluggyReviewItem[], withActions: boolean, byMonth = false) => (
     <>
       {groupByLocalLabel(list).map((g) => (
         <View key={g.label} className="mb-2">
           <Text className="text-sm font-semibold text-slate-900 mb-1">{g.label} ({g.items.length})</Text>
-          {g.items.map((item) => renderItem(item, withActions))}
+          {byMonth ? (
+            groupByMonth(g.items).map((m) => (
+              <View key={m.ym} className="mb-1">
+                <Text className="text-xs font-semibold text-slate-500 mb-1">{m.label} ({m.items.length})</Text>
+                {m.items.map((item) => renderItem(item, withActions))}
+              </View>
+            ))
+          ) : (
+            g.items.map((item) => renderItem(item, withActions))
+          )}
         </View>
       ))}
     </>
+  );
+
+  /** v153 — cartão do item ignorado, com o botão Restaurar. */
+  const renderIgnoredItem = (item: PluggyReviewItem) => (
+    <Card key={item.key} className="!py-3 mb-1">
+      <View className="flex-row justify-between items-center gap-2">
+        <View className="flex-1">
+          <Text className="font-semibold text-slate-900" numberOfLines={2}>{item.description}</Text>
+          <Text className="text-xs text-slate-500">
+            {ymdToBr(item.date)} · {item.localLabel}
+            {item.reason ? ` · ${item.reason}` : ''}
+          </Text>
+        </View>
+        <Text className={`font-bold ${item.pluggyTx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
+          {formatBRL(item.amountCents)}
+        </Text>
+      </View>
+      <View className="mt-2">
+        <Button label="Restaurar" variant="outline" onPress={() => restoreItem(item)} loading={busyKey === item.key} />
+      </View>
+    </Card>
   );
 
   return (
@@ -259,7 +316,7 @@ export default function PluggyRevisaoScreen() {
           {bills.length > 0 ? (
             <>
               <Pressable onPress={() => setBillsOpen((v) => !v)} className="flex-row items-center justify-between">
-                <SectionTitle>Faturas do cartão ({bills.length})</SectionTitle>
+                <SectionTitle>Faturas do cartão ({totalBills})</SectionTitle>
                 <Text className="text-slate-500 mt-2">{billsOpen ? '▾' : '▸'}</Text>
               </Pressable>
               {billsOpen ? (
@@ -269,12 +326,15 @@ export default function PluggyRevisaoScreen() {
                     {b.bills.length === 0 ? (
                       <Text className="text-xs text-slate-500">Nenhuma fatura retornada.</Text>
                     ) : (
-                      b.bills.slice(0, 3).map((bill) => (
-                        <Text key={bill.id} className="text-xs text-slate-500">
-                          Vence {bill.dueDate ? ymdToBr(bill.dueDate.slice(0, 10)) : '—'}
-                          {bill.totalAmount != null ? ` · total ${formatBRL(Math.round(Math.abs(bill.totalAmount) * 100))}` : ''}
-                        </Text>
-                      ))
+                      [...b.bills]
+                        .sort((x, y) => (y.dueDate ?? '').localeCompare(x.dueDate ?? ''))
+                        .map((bill) => (
+                          <Text key={bill.id} className="text-xs text-slate-500">
+                            {billMonthLabel(bill) ? `Fatura de ${billMonthLabel(bill)} · ` : ''}
+                            Vence {bill.dueDate ? ymdToBr(bill.dueDate.slice(0, 10)) : '—'}
+                            {bill.totalAmount != null ? ` · total ${formatBRL(Math.round(Math.abs(bill.totalAmount) * 100))}` : ''}
+                          </Text>
+                        ))
                     )}
                   </Card>
                 ))
@@ -304,37 +364,24 @@ export default function PluggyRevisaoScreen() {
           {existentes.length > 0 ? (
             <>
               <Pressable onPress={() => setExistentesOpen((v) => !v)} className="flex-row items-center justify-between">
-                <SectionTitle>{existentesOpen ? `Já existe (${existentes.length})` : `${existentes.length} já no app — tocar para ver`}</SectionTitle>
+                <SectionTitle>{existentesOpen ? `Já existe (${existentes.length}) · ${formatBRL(sectionTotalCents(existentes))}` : `${existentes.length} já no app · ${formatBRL(sectionTotalCents(existentes))} — tocar para ver`}</SectionTitle>
                 <Text className="text-slate-500 mt-2">{existentesOpen ? '▾' : '▸'}</Text>
               </Pressable>
-              {existentesOpen ? renderGrouped(existentes, false) : null}
+              {existentesOpen ? renderGrouped(existentes, false, true) : null}
             </>
           ) : null}
 
           {ignorados.length > 0 ? (
             <>
               <Pressable onPress={() => setIgnoradosOpen((v) => !v)} className="flex-row items-center justify-between">
-                <SectionTitle>{ignoradosOpen ? `Ignorados (${ignorados.length})` : `${ignorados.length} ignorados — tocar para ver`}</SectionTitle>
+                <SectionTitle>{ignoradosOpen ? `Ignorados (${ignorados.length}) · ${formatBRL(sectionTotalCents(ignorados))}` : `${ignorados.length} ignorados · ${formatBRL(sectionTotalCents(ignorados))} — tocar para ver`}</SectionTitle>
                 <Text className="text-slate-500 mt-2">{ignoradosOpen ? '▾' : '▸'}</Text>
               </Pressable>
-              {ignoradosOpen ? ignorados.map((item) => (
-                <Card key={item.key} className="!py-3 mb-1">
-                  <View className="flex-row justify-between items-center gap-2">
-                    <View className="flex-1">
-                      <Text className="font-semibold text-slate-900" numberOfLines={2}>{item.description}</Text>
-                      <Text className="text-xs text-slate-500">
-                        {ymdToBr(item.date)} · {item.localLabel}
-                        {item.reason ? ` · ${item.reason}` : ''}
-                      </Text>
-                    </View>
-                    <Text className={`font-bold ${item.pluggyTx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
-                      {formatBRL(item.amountCents)}
-                    </Text>
-                  </View>
-                  <View className="mt-2">
-                    <Button label="Restaurar" variant="outline" onPress={() => restoreItem(item)} loading={busyKey === item.key} />
-                  </View>
-                </Card>
+              {ignoradosOpen ? groupByMonth(ignorados).map((m) => (
+                <View key={m.ym} className="mb-2">
+                  <Text className="text-xs font-semibold text-slate-500 mb-1">{m.label} ({m.items.length})</Text>
+                  {m.items.map((item) => renderIgnoredItem(item))}
+                </View>
               )) : null}
             </>
           ) : null}
