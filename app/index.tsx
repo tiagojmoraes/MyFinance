@@ -69,7 +69,7 @@ export default function HomeScreen() {
   const totalCardsDue = React.useMemo(() => cardsSummary.reduce((s, c) => s + (c.dueCents || 0), 0), [cardsSummary]);
 
   useDataEffect(async (svc) => {
-    const [list, cards, oFlag, dFlag, mFlag, sbFlag, reservasMap] = await Promise.all([
+    const [list, cards, oFlag, dFlag, mFlag, sbFlag, reservasMap, invBalances] = await Promise.all([
       svc.balance.listAccountBalances(),
       svc.invoices.listCardsWithCurrentInvoice(),
       svc.settings.getBool(SETTING_KEYS.ofxNaHome, false),
@@ -77,13 +77,22 @@ export default function HomeScreen() {
       svc.settings.getBool(SETTING_KEYS.mensagensNaHome, false),
       svc.settings.getBool(SETTING_KEYS.sincronizarBancoNaHome, true),
       svc.wishlist.reservesByAccount(),
+      // v171 — saldo guardado dos investimentos vinculados (somado por
+      // conta, v171 no serviço); poupança vinculada mostra o saldo da
+      // Pluggy em vez do saldo local, igual à tela de Contas (v168).
+      svc.pluggy.getInvestmentBalancesByAccount(),
     ]);
     const g = list.reduce(
       (total, account) => total + (account.includeInGeneral ? account.balanceCents : 0),
       0
     );
     setGeneral(g);
-    setAccounts(list);
+    // v171 — o saldo geral não muda (poupança continua fora dele, v94):
+    // a sobreposição vale só para a exibição de cada conta.
+    setAccounts(list.map((account) => {
+      const inv = account.type === 'SAVINGS' ? invBalances[account.accountId] : undefined;
+      return inv?.balanceCents != null ? { ...account, balanceCents: inv.balanceCents } : account;
+    }));
     setCardsSummary(cards as unknown as CardInvoiceSummary[]);
     setShowOfx(oFlag);
     setShowDespensa(dFlag);

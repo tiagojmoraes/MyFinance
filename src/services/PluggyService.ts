@@ -281,17 +281,31 @@ export class PluggyService {
   }
 
   /** v168 — saldo guardado do investimento vinculado a cada conta local
-   *  (chave: id da conta; só entra vínculo com saldo já buscado). */
+   *  (chave: id da conta; só entra vínculo com saldo já buscado).
+   *  v171 — SOMA por conta: vários investimentos vinculados à mesma
+   *  poupança somam saldo, investido e lucro (antes sobrescrevia e só
+   *  o último CDB aparecia). */
   async getInvestmentBalancesByAccount(): Promise<Record<string, PluggyInvestmentBalance>> {
     const links = await this.getAccountLinks();
     const out: Record<string, PluggyInvestmentBalance> = {};
     for (const link of Object.values(links)) {
       if (link.kind !== 'investment' || link.balanceCents == null) continue;
+      const cur = out[link.localId];
+      const updatedAt = link.balanceUpdatedAt ?? null;
       out[link.localId] = {
-        balanceCents: link.balanceCents,
-        investedCents: link.investedCents ?? null,
-        profitCents: link.profitCents ?? null,
-        updatedAt: link.balanceUpdatedAt ?? null,
+        balanceCents: (cur?.balanceCents ?? 0) + link.balanceCents,
+        investedCents:
+          cur?.investedCents == null && link.investedCents == null
+            ? null
+            : (cur?.investedCents ?? 0) + (link.investedCents ?? 0),
+        profitCents:
+          cur?.profitCents == null && link.profitCents == null
+            ? null
+            : (cur?.profitCents ?? 0) + (link.profitCents ?? 0),
+        updatedAt:
+          cur?.updatedAt == null || (updatedAt != null && updatedAt > cur.updatedAt)
+            ? updatedAt
+            : cur.updatedAt,
       };
     }
     return out;
