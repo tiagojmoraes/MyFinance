@@ -44,10 +44,9 @@ function isValidQty(item: ClassifiedItem, text: string): boolean {
   return parseBaseQty(item, text) > 0;
 }
 
-function placeholderFor(unit: 'G' | 'ML' | 'UN' | null): string {
-  if (unit === 'G') return 'qtn (kg)';
-  if (unit === 'ML') return 'qtn (ml)';
-  return 'qtn (uni)';
+/** v133 (item 33) — placeholder claro e igual para toda unidade. */
+function placeholderFor(_unit: 'G' | 'ML' | 'UN' | null): string {
+  return 'Ex.: 2';
 }
 
 export default function ListaCompraNovaScreen() {
@@ -133,7 +132,13 @@ export default function ListaCompraNovaScreen() {
   };
 
   return (
-    <Screen title="Nova Lista de Compra">
+    <Screen
+      title="Nova Lista de Compra"
+      footerArea={
+        // v133 (item 32) — "Criar Lista (n)" fixo no rodapé, sempre visível.
+        <Button label={`Criar Lista (${validCount})`} onPress={save} loading={saving} disabled={saving} />
+      }
+    >
       <Card className="gap-2">
         <TextField
           label="Nome da lista"
@@ -141,19 +146,15 @@ export default function ListaCompraNovaScreen() {
           onChangeText={setName}
           placeholder="Ex.: Feira da semana"
         />
-        <View className="flex-row gap-2 mt-1">
-          <View className="flex-1">
-            <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
-          </View>
-          <View className="flex-1">
-            <Button label={`Criar Lista (${validCount})`} onPress={save} loading={saving} />
-          </View>
-        </View>
+        <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
       </Card>
 
-      <Button label={`＋ Abaixo do mínimo (${classified.filter((i) => i.isLow).length})`} variant="outline" onPress={addBelowMinimum} />
+      {/* v133 (item 34) — nome explica o que o botão faz. */}
+      <Button label={`＋ Colocar na lista o que está abaixo do mínimo (${classified.filter((i) => i.isLow).length})`} variant="outline" onPress={addBelowMinimum} />
 
       <SectionTitle>Produtos classificados ({classified.length})</SectionTitle>
+      {/* v133 (item 33) — orientação: digitar a quantidade inclui o produto. */}
+      <Text className="text-xs text-slate-500 -mt-1">Digite a quantidade para incluir o produto na lista</Text>
       {classified.length === 0 ? (
         <EmptyState icon="🧺" title="Sem produtos classificados" hint="Classifique itens pelas notas ou cadastre no catálogo para montar a lista." />
       ) : (

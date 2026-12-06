@@ -9,18 +9,18 @@
  *  para que o usuário VEJA o efeito do toque na base em gramas. */
 
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, TextInput } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import * as Print from 'expo-print';
 import * as FileSystem from 'expo-file-system/legacy';
 import { showToast } from '../lib/toast';
-import { Screen, Card, Button, EmptyState, SectionTitle } from '../src/components/ui';
+import { Screen, Card, Button, EmptyState, SectionTitle, TextField } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
-import { formatBRL, formatStockQty } from '../src/lib/money';
-import { displayProductName } from '../src/lib/productName';
+import { formatBRL, formatStockQty, parseKgToGrams, gramsToKgText } from '../src/lib/money';
+import { displayProductName, productKey } from '../src/lib/productName';
 import { ymdToBr } from '../src/lib/dates';
 import type { ListaCompraProduct, ListaCompraOffer } from '../src/services/PantryService';
 import type { ShoppingListSummary } from '../src/services/ShoppingListService';
@@ -59,7 +59,14 @@ export default function DespensaScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
   const [listaTab, setListaTab] = React.useState<'ESTOQUE' | 'COMPRA'>('ESTOQUE');
+  /** v133 (item 25) — busca na aba Estoque, mesmo campo do Catálogo. */
+  const [search, setSearch] = React.useState('');
   const [items, setItems] = React.useState<PantryItem[]>([]);
+  const filteredItems = React.useMemo(() => {
+    const q = productKey(search);
+    if (!q) return items;
+    return items.filter((i) => productKey(i.name).includes(q));
+  }, [items, search]);
   /** v101 — base da aba Lista de Compra: classificados pelo usuário (USER) com ou
    *  sem controle — independentes de `listPantry` que filtra Com controle. */
   // const [classifiedActive, setClassifiedActive] = React.useState<PantryItem[]>([]);
@@ -144,6 +151,21 @@ export default function DespensaScreen() {
       const step = baseUnit === 'G' ? 100 : 1; // KG → 100 g; UN/ML → 1 un/ml
       const deltaBase = deltaUi * step;
       await services.pantry.registerManualMovement({ productId, deltaBase, reason });
+      bump();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  }, [services, bump, items]);
+
+  // v133 (item 24) — quantidade digitada: ajusta o estoque para o valor
+  // absoluto (diferença vira movimento de CORRECTION). 0 zera o estoque.
+  const setQtyById = React.useCallback(async (productId: string, targetBase: number) => {
+    try {
+      const item = items.find((i) => i.product_id === productId);
+      if (!item) return;
+      const delta = targetBase - item.quantity_base;
+      if (delta === 0) return;
+      await services.pantry.registerManualMovement({ productId, deltaBase: delta, reason: 'CORRECTION' });
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
@@ -363,36 +385,53 @@ export default function DespensaScreen() {
 
   // v104: action do header — o "+" abre TELA PRÓPRIA para cadastrar produto /
   // criar lista conforme a aba ativa. Padrão do app (app/contas.tsx:171).
+  // v133 (item 29) — o botão agora DIZ o que vai abrir (rótulo fixo por aba),
+  // em vez de um ＋ sem rótulo que mudava de função.
   const headerAction = (
     <Pressable
       onPress={() => router.push(listaTab === 'ESTOQUE' ? '/produtos/novo' : '/lista-compra-nova')}
       accessibilityRole="button"
       accessibilityLabel={listaTab === 'ESTOQUE' ? 'Adicionar novo produto' : 'Criar nova lista'}
-      className="bg-emerald-600 rounded-xl px-4 py-2"
+      className="bg-emerald-600 rounded-xl px-3 py-2 flex-row items-center gap-1"
     >
       <Text className="text-white font-bold text-lg leading-6">＋</Text>
+      <Text className="text-white font-semibold text-sm">
+        {listaTab === 'ESTOQUE' ? 'Novo produto' : 'Nova lista'}
+      </Text>
     </Pressable>
   );
 
   return (
     <Screen
       title="Despensa"
-      headerArea={tabs}
+      headerArea={
+        // v133 (item 25) — busca só na aba Estoque, fixa abaixo das abas.
+        listaTab === 'ESTOQUE' ? (
+          <View className="gap-2">
+            {tabs}
+            <TextField label="Buscar produto" value={search} onChangeText={setSearch} placeholder="Ex.: Café • Gourmet • 500G" />
+          </View>
+        ) : tabs
+      }
       action={headerAction}
       body={
         listaTab === 'ESTOQUE' ? (
           <FlashList
-            data={items}
+            data={filteredItems}
             keyExtractor={(item) => item.product_id}
             renderItem={({ item }) => (
               <View className="pb-1.5">
-                <PantryRow item={item} qtyLabel={fmtQty(item)} onMove={moveById} />
+                <PantryRow item={item} qtyLabel={fmtQty(item)} onMove={moveById} onSetQty={setQtyById} />
               </View>
             )}
             contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 32 }}
             ListEmptyComponent={
               <View className="pt-4">
-                <EmptyState icon="🧺" title="Despensa vazia" hint="Produtos aparecem aqui via NFC-e ou cadastro manual. Toque no ＋ para cadastrar." />
+                {search.trim() ? (
+                  <EmptyState icon="🔍" title="Nada encontrado" hint="Nenhum produto do estoque combina com essa busca." />
+                ) : (
+                  <EmptyState icon="🧺" title="Despensa vazia" hint="Produtos aparecem aqui via NFC-e ou cadastro manual. Toque no ＋ para cadastrar." />
+                )}
               </View>
             }
           />
@@ -481,18 +520,68 @@ function formatQtyForPdf(p: ListaCompraProduct): string {
 }
 
 /** v68 — linha MEMOIZADA da despensa (props primitivas + callback estável).
- *  v104 — removeu o botão "=" (era ajuste rápido da v19, sem util). */
-const PantryRow = React.memo(function PantryRow({ item, qtyLabel, onMove }: {
+ *  v104 — removeu o botão "=" (era ajuste rápido da v19, sem util).
+ *  v133 (item 24) — tocar no número da quantidade abre campo para digitar
+ *  (kg com vírgula, ex.: 0,5); confirmar ajusta o estoque para o valor.
+ *  v133 (item 26) — tocar no nome abre a edição do produto. */
+const PantryRow = React.memo(function PantryRow({ item, qtyLabel, onMove, onSetQty }: {
   item: PantryItem;
   qtyLabel: string;
   onMove: (productId: string, deltaUi: number, reason: 'CONSUMPTION' | 'WASTE' | 'CORRECTION') => void;
+  onSetQty: (productId: string, targetBase: number) => void;
 }) {
+  const editable = (item.stock_control ?? 0) === 1;
+  const isKg = item.base_unit === 'G';
+  const [editing, setEditing] = React.useState(false);
+  const [text, setText] = React.useState('');
+  /** Trava o commit (onBlur + onSubmitEditing disparam juntos — sem ela o
+   *  ajuste seria registrado duas vezes). */
+  const committedRef = React.useRef(false);
+  // Texto inicial da edição: quantidade atual na unidade da UI (kg / un / ml).
+  const startEditing = () => {
+    if (!editable) return;
+    setText(isKg ? gramsToKgText(item.quantity_base) : String(item.quantity_base));
+    committedRef.current = false;
+    setEditing(true);
+  };
+  const commit = () => {
+    if (committedRef.current) return;
+    committedRef.current = true;
+    setEditing(false);
+    const target = isKg ? parseKgToGrams(text) : Number.parseInt(text.replace(',', '.'), 10);
+    if (!Number.isFinite(target) || target < 0) return;
+    onSetQty(item.product_id, Math.round(target));
+  };
   return (
     <Card className="!py-3">
       <View className="flex-row justify-between items-center">
         <View className="flex-1">
-          <Text className="font-semibold text-slate-900">{displayProductName(item.name)}</Text>
-          <Text className={`text-sm font-bold ${item.isLow ? 'text-rose-600' : 'text-emerald-700'}`}>{qtyLabel}</Text>
+          <Pressable
+            onPress={() => router.push(`/produtos/${item.product_id}`)}
+            accessibilityRole="button"
+            accessibilityLabel={`Editar ${item.name}`}
+          >
+            <Text className="font-semibold text-slate-900">{displayProductName(item.name)}</Text>
+          </Pressable>
+          {editing ? (
+            <TextInput
+              value={text}
+              onChangeText={setText}
+              keyboardType={isKg ? 'decimal-pad' : 'numeric'}
+              returnKeyType="done"
+              autoFocus
+              onBlur={commit}
+              onSubmitEditing={commit}
+              placeholder={isKg ? 'Ex.: 0,5 kg' : 'Ex.: 2'}
+              placeholderTextColor="#94a3b8"
+              accessibilityLabel="Quantidade em estoque"
+              style={{ fontSize: 14, fontWeight: '700', color: '#065f46', paddingVertical: 2, minWidth: 80 }}
+            />
+          ) : (
+            <Pressable onPress={startEditing} accessibilityRole="button" accessibilityLabel={editable ? 'Editar quantidade' : undefined} disabled={!editable}>
+              <Text className={`text-sm font-bold ${item.isLow ? 'text-rose-600' : 'text-emerald-700'}`}>{qtyLabel}</Text>
+            </Pressable>
+          )}
           {item.isLow ? <Text className="text-xs text-rose-500 mt-0.5">⚠ Estoque baixo</Text> : null}
         </View>
         <View className="flex-row gap-1">
@@ -622,7 +711,10 @@ function ListPreview(props: {
           {/* v47: TOTAL DA LISTA sempre visível, igual nas duas visões */}
           <Card className="!py-3 flex-row justify-between items-center">
             <View className="flex-1">
-              <Text className="text-xs text-slate-500">Total da lista</Text>
+              {/* v133 (item 30) — o total do topo mistura lojas (melhor preço
+                  de cada item), então o rótulo diz isso para não confundir
+                  com o total de uma loja só. */}
+              <Text className="text-xs text-slate-500">Menor total possível (misturando lojas)</Text>
               <Text className="text-xs text-slate-400">
                 {props.data.length} item(ns) · melhor preço de cada um
                 {semPreco > 0 ? ` · ${semPreco} sem preço` : ''}
@@ -673,9 +765,7 @@ function ListPreview(props: {
                   ))}
                 </View>
               ))}
-              <Text className="text-xs text-slate-400 px-1">
-                Soma de quantidade × melhor preço entre lojas, por item.
-              </Text>
+              {/* v133 (item 31) — rodapé com fórmula removido; o número já fala por si. */}
             </>
           ) : (
             <ListPreviewPorLoja
@@ -759,8 +849,9 @@ function ListPreviewPorLoja(props: {
             ))}
         </Card>
       ) : null}
+      {/* v133 (item 31) — fórmula removida; fica só a ordem (da mais barata para a mais cara). */}
       <Text className="text-xs text-slate-400 px-1">
-        Total de cada loja = quantidade × preço naquela loja. Da mais barata para a mais cara.
+        Da mais barata para a mais cara.
       </Text>
     </>
   );
@@ -782,6 +873,23 @@ function PreviewItemCard(props: {
   const step = isKg ? 100 : 1;
   const [qtyText, setQtyText] = React.useState(toQtyText(props.p.qtyBase, isKg));
   React.useEffect(() => { setQtyText(toQtyText(props.p.qtyBase, isKg)); }, [props.p.qtyBase, isKg]);
+  // v133 (item 27) — quantidade digitável: tocar no número abre o campo.
+  const [editing, setEditing] = React.useState(false);
+  const [editText, setEditText] = React.useState('');
+  const committedRef = React.useRef(false);
+  const startEditing = () => {
+    setEditText(toQtyText(props.p.qtyBase, isKg));
+    committedRef.current = false;
+    setEditing(true);
+  };
+  const commitQty = () => {
+    if (committedRef.current) return;
+    committedRef.current = true;
+    setEditing(false);
+    const target = isKg ? parseKgToGrams(editText) : Number.parseInt(editText.replace(',', '.'), 10);
+    if (!Number.isFinite(target) || target <= 0) return;
+    props.onSetQty(Math.round(target));
+  };
   return (
     <Card className="!py-2 !px-3 border-slate-100">
       {/* v47: nome por inteiro (quebra se precisar) + SUBTOTAL do item à
@@ -809,11 +917,32 @@ function PreviewItemCard(props: {
           >
             <Text className="font-bold text-slate-700">−</Text>
           </Pressable>
-          <View className="bg-white border border-slate-200 rounded-md px-2 py-1">
-            <Text className="text-sm font-semibold text-slate-800">
-              {qtyText}{isKg ? ' kg' : baseUnit === 'ML' ? ' ml' : ' un'}
-            </Text>
-          </View>
+          {editing ? (
+            <TextInput
+              value={editText}
+              onChangeText={setEditText}
+              keyboardType={isKg ? 'decimal-pad' : 'numeric'}
+              returnKeyType="done"
+              autoFocus
+              onBlur={commitQty}
+              onSubmitEditing={commitQty}
+              placeholder={isKg ? 'Ex.: 0,5' : 'Ex.: 2'}
+              placeholderTextColor="#94a3b8"
+              accessibilityLabel="Quantidade na lista"
+              style={{ minWidth: 64, fontSize: 14, fontWeight: '600', color: '#0f172a', paddingVertical: 4, textAlign: 'center' }}
+            />
+          ) : (
+            <Pressable
+              onPress={startEditing}
+              accessibilityRole="button"
+              accessibilityLabel="Editar quantidade"
+              className="bg-white border border-slate-200 rounded-md px-2 py-1"
+            >
+              <Text className="text-sm font-semibold text-slate-800">
+                {qtyText}{isKg ? ' kg' : baseUnit === 'ML' ? ' ml' : ' un'}
+              </Text>
+            </Pressable>
+          )}
           <Pressable
             onPress={() => props.onSetQty(props.p.qtyBase + step)}
             accessibilityRole="button"
@@ -822,11 +951,12 @@ function PreviewItemCard(props: {
             <Text className="font-bold text-emerald-700">＋</Text>
           </Pressable>
         </View>
+        {/* v133 (item 27) — remover maior (alvo mínimo de 44px). */}
         <Pressable
           onPress={props.onRemove}
           accessibilityRole="button"
           accessibilityLabel={`Remover ${props.p.name} da lista`}
-          className="bg-rose-50 rounded-md px-2 py-1"
+          className="bg-rose-50 rounded-md px-4 py-2.5 min-h-[44px] items-center justify-center"
         >
           <Text className="font-bold text-rose-700">remover</Text>
         </Pressable>
