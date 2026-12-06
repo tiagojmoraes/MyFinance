@@ -5,8 +5,13 @@
  *  · Itens com AÇÕES: "Alterar" e "Excluir" em cada lançamento da fatura.
  *    - Lançamento simples: exclusão FÍSICA (sai do banco de verdade).
  *    - Lançamento PARCELADO: regra padrão "daquela parcela em diante".
- *  · Bloco PAGAMENTO limpo: SEM campos de conta/valor — apenas o botão
- *    "Registrar Pagamento", que abre a tela/modal própria.
+ *  · Bloco PAGAMENTO limpo: SEM campos de conta/valor — o botão "Pagar fatura"
+ *    fica em destaque logo abaixo do resumo e abre a tela própria.
+ *    (v157: o botão subiu para baixo do resumo; a seção só mostra os
+ *    pagamentos feitos, quando há algum.)
+ *  · v157: carrossel de meses no topo (troca de fatura sem voltar) e itens
+ *    agrupados por data ("24 de junho"), com o nome do cartão em destaque
+ *    no cartão de resumo — no estilo do print que o usuário mandou.
  *  · Pagamentos registrados aparecem com pictograma de confirmação ✓, DATA e
  *    VALOR. Exclusão do pagamento: SEGURAR o toque por 3 SEGUNDOS → alerta de
  *    "Exclusão" → confirmado, o pagamento é apagado do banco e todo o
@@ -21,6 +26,7 @@ import { showToast } from '../../../../../lib/toast';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Screen, Card, Badge, SectionTitle, Button, KeyValue, FixedDot, InstallmentPill } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
+import { MonthScroller } from '../../../../../src/components/MonthScroller';
 import { useDataEffect } from '../../../../../src/components/useDataEffect';
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
@@ -44,6 +50,27 @@ interface Detail {
     transaction_id: string | null; installment_id: string | null;
   }>;
   payments: Array<{ id: string; amount_cents: number; paid_on: string | null; account_name: string | null }>;
+}
+
+/** v157 — "24 de junho" (ou "Sem data"). */
+function dayMonthLabel(ymd: string | null): string {
+  if (!ymd) return 'Sem data';
+  const [y, m, d] = ymd.split('-').map((x) => parseInt(x, 10));
+  return new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(
+    new Date(Date.UTC(y, m - 1, d))
+  );
+}
+
+/** v157 — itens agrupados por data (ordem original preservada). */
+function groupItemsByDate(items: Detail['items']): Array<{ key: string; label: string; items: Detail['items'] }> {
+  const groups: Array<{ key: string; label: string; items: Detail['items'] }> = [];
+  for (const item of items) {
+    const key = item.occurred_on ?? 'sem-data';
+    const found = groups.find((g) => g.key === key);
+    if (found) found.items.push(item);
+    else groups.push({ key, label: dayMonthLabel(item.occurred_on), items: [item] });
+  }
+  return groups;
 }
 
 export default function FaturaScreen() {
@@ -189,11 +216,28 @@ export default function FaturaScreen() {
       title={`Fatura ${monthLabel(detail.invoice.reference_month)}`}
       subtitle={`Total ${formatBRL(detail.invoice.total_cents)}`}
       action={<Badge status={detail.liveStatus} />}
+      headerArea={
+        <MonthScroller
+          value={mes}
+          onChange={(m) => router.replace({ pathname: '/cartoes/[id]/fatura/[mes]', params: { id, mes: m } })}
+        />
+      }
     >
       <Card>
+        {/* v157: cartão de resumo — nome do cartão em destaque + Fechou/Vence
+            + totais agrupados (mesmos dados de antes; sem logo de banco no app). */}
+        <Text className="text-lg font-bold text-slate-900">{detail.card?.name ?? 'Cartão'}</Text>
+        <View className="flex-row gap-4 mt-0.5">
+          <Text className="text-xs text-slate-500">
+            Fechou em {detail.invoice.period_end ? ymdToBr(detail.invoice.period_end) : '—'}
+          </Text>
+          <Text className="text-xs text-slate-500">
+            Vence em {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date) : '—'}
+          </Text>
+        </View>
         {/* v148: Devido em destaque — valor grande em vermelho + vencimento junto.
             Crédito anterior e Pago só aparecem quando têm valor. */}
-        <View className="items-center pb-1">
+        <View className="items-center pb-1 pt-2">
           <Text className="text-xs font-medium text-slate-500">
             {detail.dueCents > 0 ? 'Devido' : 'Quitado'}
           </Text>
@@ -205,7 +249,6 @@ export default function FaturaScreen() {
           ) : null}
         </View>
         <KeyValue k="Período" v={`${detail.invoice.period_start ? ymdToBr(detail.invoice.period_start) : '—'} → ${detail.invoice.period_end ? ymdToBr(detail.invoice.period_end) : '—'}`} />
-        <KeyValue k="Vencimento" v={detail.invoice.due_date ? ymdToBr(detail.invoice.due_date) : '—'} />
         <KeyValue k="Total da fatura" v={formatBRL(detail.invoice.total_cents)} />
         {detail.invoice.credit_from_prev_cents !== 0 ? (
           <KeyValue k="Crédito anterior" v={`− ${formatBRL(detail.invoice.credit_from_prev_cents)}`} />
@@ -216,11 +259,20 @@ export default function FaturaScreen() {
         <KeyValue k="Itens" v={`${detail.items.length} ${detail.items.length === 1 ? 'item' : 'itens'}`} />
       </Card>
 
+      {/* v157: pagar a fatura — botão em destaque logo abaixo do resumo. */}
+      <Button
+        label="Pagar fatura"
+        onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
+      />
+
       <SectionTitle>Itens</SectionTitle>
       {detail.items.length === 0 ? (
         <Card><Text className="text-slate-500 text-sm">Nenhum item nesta fatura.</Text></Card>
       ) : (
-        detail.items.map((item) => {
+        groupItemsByDate(detail.items).map((g) => (
+          <View key={g.key}>
+            <Text className="text-xs font-bold uppercase tracking-wide text-slate-500 mt-1 mb-1">{g.label}</Text>
+            {g.items.map((item) => {
           // v149: item já estornado (crédito registrado) — sem botão, com marca.
           const refundKey = item.transaction_id
             ? `TX:${item.transaction_id}`
@@ -245,9 +297,6 @@ export default function FaturaScreen() {
                     <Text className="text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5">Estornado</Text>
                   ) : null}
                 </View>
-                {item.occurred_on ? (
-                  <Text className="text-xs text-slate-500">{ymdToBr(item.occurred_on)}</Text>
-                ) : null}
               </View>
               <View className="items-end gap-1">
                 {/* v12: receita fixa no cartão entra como item NEGATIVO (crédito) */}
@@ -331,24 +380,20 @@ export default function FaturaScreen() {
             </View>
           </Card>
           );
-        })
+            })}
+          </View>
+        ))
       )}
 
-      {/* v10 (Req 6): bloco PAGAMENTO — só o botão (campos foram para a tela/modal) */}
+      {/* v157: o botão de pagar subiu para baixo do resumo — aqui ficam só os
+          pagamentos feitos (nada para mostrar quando ainda não pagou). */}
+      {detail.payments.length > 0 ? (
+        <>
       <SectionTitle>Pagamento</SectionTitle>
       <Card className="gap-3">
-        <Button
-          label="Registrar Pagamento"
-          onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
-        />
-        <Text className="text-xs text-slate-500">
-          Abre a tela de pagamento com o saldo devido da fatura já preenchido — informe a conta e confirme.
-        </Text>
-
         {/* v10 (Req 7): pictograma de confirmação + data + valor de cada pagamento.
             Exclusão: SEGURAR o toque por 3 SEGUNDOS. */}
-        {detail.payments.length > 0 ? (
-          <View className="gap-1.5 mt-1 border-t border-dashed border-slate-200 pt-2">
+          <View className="gap-1.5">
             {detail.payments.map((p) => (
               <Pressable
                 key={p.id}
@@ -373,8 +418,9 @@ export default function FaturaScreen() {
               Segure o pagamento por 3 segundos para excluir (com estorno total).
             </Text>
           </View>
-        ) : null}
       </Card>
+        </>
+      ) : null}
 
       {/* v21 (bug 4): modais de confirmação — exclusões só acontecem após confirmar */}
       <ConfirmDialog
