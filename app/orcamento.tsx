@@ -239,15 +239,15 @@ export default function OrcamentoScreen() {
         <>
           {summary && summary.items.length > 0 ? (
             <Card>
-              <View className="flex-row justify-between items-center">
-                <Text className="font-semibold text-slate-900">Total dos orçamentos</Text>
-                <Text className={`font-bold ${summary.remainingCents < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                  {/* v137 (59): "falta R$ X" vira "ainda dá para gastar R$ X" */}
-                  {summary.remainingCents < 0
-                    ? `estourou ${formatBRL(-summary.remainingCents)}`
-                    : `ainda dá para gastar ${formatBRL(summary.remainingCents)}`}
-                </Text>
-              </View>
+              <Text className="font-semibold text-slate-900">Total dos orçamentos</Text>
+              {/* v142: "ainda dá para gastar" na linha de baixo — na mesma linha
+                  do título o texto estourava para fora da tela. */}
+              <Text className={`font-bold mt-0.5 ${summary.remainingCents < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                {/* v137 (59): "falta R$ X" vira "ainda dá para gastar R$ X" */}
+                {summary.remainingCents < 0
+                  ? `estourou ${formatBRL(-summary.remainingCents)}`
+                  : `ainda dá para gastar ${formatBRL(summary.remainingCents)}`}
+              </Text>
               <Text className="text-xs text-slate-500 mt-0.5">
                 Orçado {formatBRL(summary.budgetedCents)} · gasto {formatBRL(summary.spentCents)}
               </Text>
