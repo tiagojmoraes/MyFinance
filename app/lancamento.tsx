@@ -843,11 +843,11 @@ export default function LancamentoScreen() {
         <Card className="gap-3">
           <Text className={`text-sm font-medium ${theme.textMuted}`}>Tipo de operação</Text>
           {isEdit ? (
-            <Text className="text-xs text-slate-500 -mt-1">
-              {isEditGroup
-                ? 'Edite o grupo e suas linhas no mesmo formulário de criação.'
-                : 'No modo Alterar o tipo não muda — exclua e crie um novo caso precise de outro tipo.'}
-            </Text>
+            isEditGroup ? (
+              <Text className="text-xs text-slate-500 -mt-1">
+                Edite o grupo e suas linhas no mesmo formulário de criação.
+              </Text>
+            ) : null
           ) : (
             <View className="flex-row gap-1.5">
               {(Object.keys(KIND_ICONS) as TxKind[]).filter((k) => advanced || k !== 'CONSOLIDATED').map((k) => {
@@ -919,11 +919,6 @@ export default function LancamentoScreen() {
                 </>
               ) : null}
             </>
-          ) : null}
-          {isEdit && editIsRecurrence ? (
-            <Text className="text-xs text-slate-500 bg-slate-100 rounded-lg px-2.5 py-2">
-              Conta fixa — ao salvar você escolhe se vale só para este lançamento ou também para os próximos.
-            </Text>
           ) : null}
           {isEdit && editAntecipacao ? (
             <Text className="text-xs text-slate-600 bg-slate-100 rounded-lg px-2.5 py-2">
@@ -1119,11 +1114,7 @@ export default function LancamentoScreen() {
                   {/* v10: alternância EXPLÍCITA — Débito e Crédito sempre visíveis.
                       v67 (BUG 5): trocar o lado LIMPA a categoria da linha que
                       não pertence ao novo lado (cada direção com a sua lista). */}
-                  {l.persistedKind === 'FIXO' || l.persistedKind === 'PARCELADO' ? (
-                    <Text className="text-sm font-medium text-slate-600">
-                      Direção: {l.dir === 'DEBIT' ? 'Débito' : 'Crédito'} · para trocar, remova e adicione outra linha.
-                    </Text>
-                  ) : (
+                  {l.persistedKind === 'FIXO' || l.persistedKind === 'PARCELADO' ? null : (
                     <Segmented<'DEBIT' | 'CREDIT'>
                       value={l.dir}
                       onChange={(v) => {
@@ -1139,11 +1130,7 @@ export default function LancamentoScreen() {
                     />
                   )}
                   {/* v10: modalidade da linha — mesmo comportamento das outras formas */}
-                  {l.persistedKind ? (
-                    <Text className="text-sm font-medium text-slate-600">
-                      Modalidade: {l.modality === 'AVISTA' ? 'À vista' : l.modality === 'FIXO' ? 'Fixo' : 'Parcelado'} · para trocar, remova e adicione outra linha.
-                    </Text>
-                  ) : (
+                  {l.persistedKind ? null : (
                     <Segmented<'AVISTA' | 'FIXO' | 'PARCELADO'>
                       value={l.modality}
                       onChange={(v) => updateLine(l.key, { modality: v })}
@@ -1395,9 +1382,6 @@ export default function LancamentoScreen() {
               );
             })}
             <Button label={`＋ Adicionar linha`} variant="outline" onPress={addLine} />
-            <Text className="text-xs text-slate-500">
-              Cada linha à vista vira um lançamento próprio (com descrição e valor próprios) dentro da mesma operação — a CONTA do grupo, definida no cabeçalho, vale para elas. Cada linha também pode ser marcada como FIXA (vira conta fixa mensal) ou PARCELADA (vira parcelamento — despesa OU receita parcelada) e, nessas duas, escolher o DESTINO: a conta do grupo ou um CARTÃO DE CRÉDITO (as ocorrências/parcelas do cartão entram na fatura). Ao adicionar uma linha, as anteriores se retraem; toque nelas para reabrir.
-            </Text>
             {fixoCount > 0 || parceladoCount > 0 ? (
               <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-2">
                 Resumo: {avistaLines.filter((l) => l.cents > 0).length} linha(s) à vista no grupo
