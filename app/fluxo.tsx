@@ -890,19 +890,25 @@ export default function FluxoScreen() {
           {showDaily && item.prev != null ? (
             // v45: Previsto e Efetivado na MESMA linha, separados por um ponto
             // (rótulos abreviados para caber; o número continua inteiro).
+            // v146: cor por sinal — verde se positivo, vermelho se negativo;
+            // o fundo da pílula do Efetivado acompanha a cor.
             <Text
               className="text-xs shrink mt-0.5 text-right"
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.85}
             >
-              <Text className={`font-bold ${item.prev < 0 ? 'text-rose-600' : 'text-slate-700'}`}>
+              <Text className={`font-bold ${item.prev < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
                 Prev. {formatBRL(item.prev)}
               </Text>
               {item.efet != null ? (
-                <Text className={`font-semibold ${item.efet < 0 ? 'text-rose-500' : 'text-slate-500'}`}>
+                <Text className="font-semibold">
                   {' · '}
-                  <Text className="bg-slate-200 rounded-full px-2">
+                  <Text
+                    className={`rounded-full px-2 ${
+                      item.efet < 0 ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-700'
+                    }`}
+                  >
                     Efet. {formatBRL(item.efet)}
                   </Text>
                 </Text>
