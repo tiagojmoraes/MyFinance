@@ -25,6 +25,12 @@
  * contagem + total em R$); "Já existe" e "Ignorados" numa lista contínua
  * agrupada só por mês/ano (a conta fica na linha de cada item); dica de
  * swipe vira pílula com cor. Só visual, nada de lógica.
+ *
+ * v163: revisão mais limpa — sem os totais em R$ dos cabeçalhos (só a
+ * contagem), sem a seção "Faturas do cartão", cada mês de "Já existe" e
+ * "Ignorados" com sua própria setinha e começando recolhido, linha
+ * "Nada pendente" quando não há Novos nem Ambíguos, e layout compacto
+ * (seção seguida direto pelos meses, meses direto pelos itens).
  */
 
 import React from 'react';
@@ -38,7 +44,7 @@ import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr, todaySP, addDays, monthLabel } from '../src/lib/dates';
 import { loadCategories } from '../src/lib/formOptions';
-import type { PluggyReviewItem, PluggyBill } from '../src/services/PluggyService';
+import type { PluggyReviewItem } from '../src/services/PluggyService';
 
 /** v126 — agrupa os itens por conta/cartão vinculado, na ordem em que aparecem. */
 function groupByLocalLabel(items: PluggyReviewItem[]): Array<{ label: string; items: PluggyReviewItem[] }> {
@@ -64,30 +70,19 @@ function groupByMonth(items: PluggyReviewItem[]): Array<{ ym: string; label: str
   return groups;
 }
 
-/** v153 — total líquido da seção em centavos (receita soma, despesa subtrai). */
-function sectionTotalCents(list: PluggyReviewItem[]): number {
-  return list.reduce((n, i) => n + (i.pluggyTx.type === 'CREDIT' ? i.amountCents : -i.amountCents), 0);
-}
-
-/** v153 — mês da fatura (mês do vencimento; sem vencimento, o do fechamento). */
-function billMonthLabel(bill: PluggyBill): string | null {
-  const d = bill.dueDate ?? bill.closeDate;
-  return d ? monthLabel(d.slice(0, 7)) : null;
-}
-
 /** v159 — cores dos cabeçalhos de seção (classes literais, para o NativeWind gerar). */
 const TONES = {
-  emerald: { dot: 'bg-emerald-600', title: 'text-emerald-700', pillBg: 'bg-emerald-100', pillText: 'text-emerald-700', total: 'text-emerald-700' },
-  amber: { dot: 'bg-amber-500', title: 'text-amber-700', pillBg: 'bg-amber-100', pillText: 'text-amber-700', total: 'text-amber-700' },
-  slate: { dot: 'bg-slate-400', title: 'text-slate-700', pillBg: 'bg-slate-100', pillText: 'text-slate-600', total: 'text-slate-600' },
+  emerald: { dot: 'bg-emerald-600', title: 'text-emerald-700', pillBg: 'bg-emerald-100', pillText: 'text-emerald-700' },
+  amber: { dot: 'bg-amber-500', title: 'text-amber-700', pillBg: 'bg-amber-100', pillText: 'text-amber-700' },
+  slate: { dot: 'bg-slate-400', title: 'text-slate-700', pillBg: 'bg-slate-100', pillText: 'text-slate-600' },
 } as const;
 
 type Tone = keyof typeof TONES;
 
-/** v159 — cabeçalho de seção com cor: bolinha, título, pílula de contagem,
- *  total em R$ e a setinha ▸/▾ quando é recolhível. */
-function SectionHead({ tone, title, count, total, open, onPress }: {
-  tone: Tone; title: string; count: number; total?: string; open?: boolean; onPress?: () => void;
+/** v159 — cabeçalho de seção com cor: bolinha, título, pílula de contagem
+ *  e a setinha ▸/▾ quando é recolhível. v163 — sem o total em R$. */
+function SectionHead({ tone, title, count, open, onPress }: {
+  tone: Tone; title: string; count: number; open?: boolean; onPress?: () => void;
 }) {
   const t = TONES[tone];
   const inner = (
@@ -97,7 +92,6 @@ function SectionHead({ tone, title, count, total, open, onPress }: {
       <View className={`rounded-full px-2 py-0.5 ${t.pillBg}`}>
         <Text className={`text-xs font-bold ${t.pillText}`}>{count}</Text>
       </View>
-      {total ? <Text className={`text-sm font-bold ${t.total}`}>{total}</Text> : null}
       {onPress ? <Text className="text-slate-500 ml-auto">{open ? '▾' : '▸'}</Text> : null}
     </View>
   );
@@ -106,13 +100,18 @@ function SectionHead({ tone, title, count, total, open, onPress }: {
 }
 
 /** v159 — cabeçalho de mês dentro da lista contínua, no padrão da Fatura
- *  (v157, "24 de junho"): mês em maiúsculas, contagem e total do mês em R$. */
-function MonthHead({ label, count, total }: { label: string; count: number; total: string }) {
+ *  (v157, "24 de junho"): mês em maiúsculas e contagem. v163 — vira
+ *  tocável, com sua própria setinha ▸/▾; sem o total do mês em R$. */
+function MonthHead({ label, count, open, onPress }: {
+  label: string; count: number; open: boolean; onPress: () => void;
+}) {
   return (
-    <View className="flex-row items-baseline justify-between mt-2 mb-1">
-      <Text className="text-xs font-bold uppercase tracking-wide text-slate-500">{label} ({count})</Text>
-      <Text className="text-xs font-bold text-slate-600">{total}</Text>
-    </View>
+    <Pressable onPress={onPress}>
+      <View className="flex-row items-center gap-2 py-1">
+        <Text className="text-xs font-bold uppercase tracking-wide text-slate-500">{label} ({count})</Text>
+        <Text className="text-slate-500 ml-auto">{open ? '▾' : '▸'}</Text>
+      </View>
+    </Pressable>
   );
 }
 
@@ -120,7 +119,6 @@ export default function PluggyRevisaoScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
   const [items, setItems] = React.useState<PluggyReviewItem[]>([]);
-  const [bills, setBills] = React.useState<Array<{ accountId: string; localLabel: string; bills: PluggyBill[] }>>([]);
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
   const [chosen, setChosen] = React.useState<Record<string, string | null>>({});
   const [loading, setLoading] = React.useState(true);
@@ -128,12 +126,13 @@ export default function PluggyRevisaoScreen() {
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
   /** v136 — categoria sendo trocada (só um item por vez mostra o seletor). */
   const [editingCategoryKey, setEditingCategoryKey] = React.useState<string | null>(null);
-  /** v136 — "Faturas do cartão" começa recolhida para não empurrar os novos. */
-  const [billsOpen, setBillsOpen] = React.useState(false);
   /** v136 — "Já existe" começa recolhido. */
   const [existentesOpen, setExistentesOpen] = React.useState(false);
   /** v140 — "Ignorados" começa recolhido, igual ao "Já existe". */
   const [ignoradosOpen, setIgnoradosOpen] = React.useState(false);
+  /** v163 — meses de "Já existe" e "Ignorados" começam recolhidos, cada um
+   *  com sua própria setinha (chave "seção:AAAAMM"). */
+  const [openMonths, setOpenMonths] = React.useState<Record<string, boolean>>({});
   /** v136 — 1º item importável, que desliza sozinho 1× ao abrir a tela. */
   const [demoKey, setDemoKey] = React.useState<string | null>(null);
 
@@ -146,7 +145,6 @@ export default function PluggyRevisaoScreen() {
       const dateFrom = addDays(dateTo, -30);
       const review = await services.pluggy.fetchReview(dateFrom, dateTo, cats);
       setItems(review.items);
-      setBills(review.bills);
       // v136 — a demonstração do swipe é no 1º item importável da 1ª carga.
       setDemoKey((prev) => prev ?? review.items.find((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS')?.key ?? null);
       const next: Record<string, string | null> = {};
@@ -296,8 +294,6 @@ export default function PluggyRevisaoScreen() {
   const ambiguos = group('AMBIGUOUS');
   const existentes = items.filter((i) => ['MATCHED_AUTO', 'ALREADY_IMPORTED', 'INSTALLMENT_MATCHED'].includes(i.status));
   const ignorados = group('DISMISSED');
-  /** v153 — nº total de faturas (não de cartões com fatura). */
-  const totalBills = bills.reduce((n, b) => n + b.bills.length, 0);
 
   /** v126 — cada seção sai agrupada por conta/cartão vinculado. */
   const renderGrouped = (list: PluggyReviewItem[], withActions: boolean) => (
@@ -313,15 +309,20 @@ export default function PluggyRevisaoScreen() {
 
   /** v159 — lista contínua agrupada só por mês/ano: o mês vira uma linha
    *  dentro da lista (mesmo padrão da Fatura, v157), sem blocos separados
-   *  por conta — a conta já aparece na linha de cada item. */
-  const renderByMonth = (list: PluggyReviewItem[], renderFn: (item: PluggyReviewItem) => React.ReactNode) => (
+   *  por conta — a conta já aparece na linha de cada item. v163 — cada mês
+   *  tem sua própria setinha e começa recolhido. */
+  const renderByMonth = (section: string, list: PluggyReviewItem[], renderFn: (item: PluggyReviewItem) => React.ReactNode) => (
     <>
-      {groupByMonth(list).map((m) => (
-        <View key={m.ym}>
-          <MonthHead label={m.label} count={m.items.length} total={formatBRL(sectionTotalCents(m.items))} />
-          {m.items.map((item) => renderFn(item))}
-        </View>
-      ))}
+      {groupByMonth(list).map((m) => {
+        const key = `${section}:${m.ym}`;
+        const open = openMonths[key] ?? false;
+        return (
+          <View key={m.ym}>
+            <MonthHead label={m.label} count={m.items.length} open={open} onPress={() => setOpenMonths((prev) => ({ ...prev, [key]: !prev[key] }))} />
+            {open ? m.items.map((item) => renderFn(item)) : null}
+          </View>
+        );
+      })}
     </>
   );
 
@@ -365,65 +366,43 @@ export default function PluggyRevisaoScreen() {
         </Card>
       ) : (
         <>
-          {bills.length > 0 ? (
-            <>
-              <SectionHead tone="slate" title="Faturas do cartão" count={totalBills} open={billsOpen} onPress={() => setBillsOpen((v) => !v)} />
-              {billsOpen ? (
-                bills.map((b) => (
-                  <Card key={b.accountId} className="!py-3 mb-1">
-                    <Text className="font-semibold text-slate-900">{b.localLabel}</Text>
-                    {b.bills.length === 0 ? (
-                      <Text className="text-xs text-slate-500">Nenhuma fatura retornada.</Text>
-                    ) : (
-                      [...b.bills]
-                        .sort((x, y) => (y.dueDate ?? '').localeCompare(x.dueDate ?? ''))
-                        .map((bill) => (
-                          <Text key={bill.id} className="text-xs text-slate-500">
-                            {billMonthLabel(bill) ? `Fatura de ${billMonthLabel(bill)} · ` : ''}
-                            Vence {bill.dueDate ? ymdToBr(bill.dueDate.slice(0, 10)) : '—'}
-                            {bill.totalAmount != null ? ` · total ${formatBRL(Math.round(Math.abs(bill.totalAmount) * 100))}` : ''}
-                          </Text>
-                        ))
-                    )}
-                  </Card>
-                ))
-              ) : null}
-            </>
+          {/* v163 — "Nada pendente" quando não há Novos nem Ambíguos (sem
+              voltar o cartão grande "Tudo em dia" que saiu na v140). */}
+          {novos.length === 0 && ambiguos.length === 0 ? (
+            <Text className="text-xs text-slate-500">Nada pendente</Text>
           ) : null}
 
           {novos.length > 0 ? (
-            <>
-              <SectionHead tone="emerald" title="Novos lançamentos" count={novos.length} total={formatBRL(sectionTotalCents(novos))} />
-              <View className="mb-2">
-                <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} />
-              </View>
+            <View className="gap-1">
+              <SectionHead tone="emerald" title="Novos lançamentos" count={novos.length} />
+              <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} />
               {renderGrouped(novos, true)}
-            </>
+            </View>
           ) : null}
 
           {ambiguos.length > 0 ? (
-            <>
-              <SectionHead tone="amber" title="Ambíguos" count={ambiguos.length} total={formatBRL(sectionTotalCents(ambiguos))} />
+            <View className="gap-1">
+              <SectionHead tone="amber" title="Ambíguos" count={ambiguos.length} />
               <Card><Text className="text-xs text-slate-500">Mesmo valor e data de um lançamento que já existe — confira antes de importar para não duplicar.</Text></Card>
-              <View className="self-start rounded-full bg-amber-50 border border-amber-200 px-3 py-1.5 mb-2">
+              <View className="self-start rounded-full bg-amber-50 border border-amber-200 px-3 py-1.5">
                 <Text className="text-xs font-semibold text-amber-700">Arraste para a direita: importa · para a esquerda: ignora</Text>
               </View>
               {renderGrouped(ambiguos, true)}
-            </>
+            </View>
           ) : null}
 
           {existentes.length > 0 ? (
-            <>
-              <SectionHead tone="emerald" title="Já existe" count={existentes.length} total={formatBRL(sectionTotalCents(existentes))} open={existentesOpen} onPress={() => setExistentesOpen((v) => !v)} />
-              {existentesOpen ? renderByMonth(existentes, (item) => renderItem(item, false)) : null}
-            </>
+            <View className="gap-1">
+              <SectionHead tone="emerald" title="Já existe" count={existentes.length} open={existentesOpen} onPress={() => setExistentesOpen((v) => !v)} />
+              {existentesOpen ? renderByMonth('existentes', existentes, (item) => renderItem(item, false)) : null}
+            </View>
           ) : null}
 
           {ignorados.length > 0 ? (
-            <>
-              <SectionHead tone="slate" title="Ignorados" count={ignorados.length} total={formatBRL(sectionTotalCents(ignorados))} open={ignoradosOpen} onPress={() => setIgnoradosOpen((v) => !v)} />
-              {ignoradosOpen ? renderByMonth(ignorados, renderIgnoredItem) : null}
-            </>
+            <View className="gap-1">
+              <SectionHead tone="slate" title="Ignorados" count={ignorados.length} open={ignoradosOpen} onPress={() => setIgnoradosOpen((v) => !v)} />
+              {ignoradosOpen ? renderByMonth('ignorados', ignorados, renderIgnoredItem) : null}
+            </View>
           ) : null}
         </>
       )}
