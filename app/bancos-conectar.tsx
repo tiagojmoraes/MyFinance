@@ -18,11 +18,20 @@
  * entrar na tela com a configuração já salva, as contas carregam sozinhas;
  * Salvar faz tudo (salva + testa + sincroniza); Revisar vem antes de
  * Sincronizar, na ordem lógica de leitura.
+ *
+ * v135: Salvar mostra o passo atual; senha mascarada com olhinho; saldos e
+ * lucros sem Math.abs (negativo aparece com sinal, prejuízo não vira
+ * "lucro"); título "Bancos", passo a passo recolhível sem jargão e com os
+ * endereços em botões; um campo de código por banco (Inter, Itaú, Nubank),
+ * com busca por banco — um código errado não quebra os outros e a tela diz
+ * qual banco falhou; Revisar/Sincronizar depois de "Contas conectadas", com
+ * Sincronizar só habilitado quando há conta vinculada.
  */
 
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable, TextInput, Linking } from 'react-native';
 import { router } from 'expo-router';
+import { theme } from '../src/theme';
 import { Screen, Card, Button, TextField, Select, EmptyState, SectionTitle } from '../src/components/ui';
 import { Group } from '../src/components/Group';
 import { useDataEffect } from '../src/components/useDataEffect';
@@ -46,7 +55,17 @@ export default function BancosConectarScreen() {
   const bump = useAppStore((s) => s.bump);
   const [proxyUrl, setProxyUrl] = React.useState('');
   const [proxyKey, setProxyKey] = React.useState('');
-  const [itemIdsText, setItemIdsText] = React.useState('');
+  const [showKey, setShowKey] = React.useState(false);
+  // v135 — um campo por banco; o armazenamento continua sendo a lista de
+  // códigos (itemIds), na ordem Inter, Itaú, Nubank. Códigos além dos 3
+  // bancos ficam guardados em extraItemIds (sem campo na tela) para não se
+  // perderem ao salvar.
+  const [itemIdInter, setItemIdInter] = React.useState('');
+  const [itemIdItau, setItemIdItau] = React.useState('');
+  const [itemIdNubank, setItemIdNubank] = React.useState('');
+  const [extraItemIds, setExtraItemIds] = React.useState<string[]>([]);
+  const [failedBanks, setFailedBanks] = React.useState<string[]>([]);
+  const [saveStep, setSaveStep] = React.useState<string | null>(null);
   const [accounts, setAccounts] = React.useState<PluggyAccount[]>([]);
   const [investments, setInvestments] = React.useState<PluggyInvestment[]>([]);
   const [links, setLinks] = React.useState<Record<string, PluggyAccountLink>>({});
@@ -60,22 +79,39 @@ export default function BancosConectarScreen() {
   const [loaded, setLoaded] = React.useState(false);
   const autoTestStateRef = React.useRef<'idle' | 'running' | 'done'>('idle');
 
+  const bankItemIds = (): Array<{ label: string; itemId: string }> => [
+    { label: 'Inter', itemId: itemIdInter.trim() },
+    { label: 'Itaú', itemId: itemIdItau.trim() },
+    { label: 'Nubank', itemId: itemIdNubank.trim() },
+  ].filter((b) => b.itemId !== '');
+
   const persistConfig = async () => {
-    const itemIds = itemIdsText.split(',').map((s) => s.trim()).filter(Boolean);
+    const itemIds = [...bankItemIds().map((b) => b.itemId), ...extraItemIds];
     await services.pluggy.saveConfig({ proxyUrl, proxyKey, itemIds });
   };
 
-  /** Busca contas e investimentos da Pluggy (lê a configuração salva). */
+  /** Busca contas e investimentos da Pluggy (lê a configuração salva).
+   *  v135 — busca por banco: um código errado não quebra os outros; os
+   *  bancos que falharam voltam em `failed` para a tela dizer quais são. */
   const runTest = async () => {
     setBusy(true);
     try {
-      const accs = await services.pluggy.testConnection();
+      const accs: PluggyAccount[] = [];
+      const failed: string[] = [];
+      for (const bank of bankItemIds()) {
+        try {
+          accs.push(...(await services.pluggy.listAccounts(bank.itemId)));
+        } catch {
+          failed.push(bank.label);
+        }
+      }
       setAccounts(accs);
+      setFailedBanks(failed);
       // Investimentos são busca separada; item sem o produto não devolve nada.
       const invs = await services.pluggy.listAllInvestments().catch(() => [] as PluggyInvestment[]);
       setInvestments(invs);
       setTested(true);
-      return accs.length;
+      return { count: accs.length, failed };
     } finally {
       setBusy(false);
     }
@@ -84,21 +120,32 @@ export default function BancosConectarScreen() {
   const testConnection = async () => {
     try {
       await persistConfig();
-      const n = await runTest();
-      showToast(`${n} conta(s) encontrada(s) na Pluggy`);
+      const { count, failed } = await runTest();
+      showToast(
+        failed.length
+          ? `${count} conta(s) encontrada(s) — ${failed.join(', ')}: não foi possível buscar, confira o código`
+          : `${count} conta(s) encontrada(s) na Pluggy`
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
   };
 
-  /** v111 — Salvar faz tudo: salva, testa e já sincroniza. */
+  /** v111 — Salvar faz tudo: salva, testa e já sincroniza.
+   *  v135 — mostra o passo atual, na ordem real das operações, e só diz
+   *  "pronto" no fim (antes avisava que salvou antes de testar). */
   const saveAll = async () => {
     try {
+      setSaveStep('Salvando…');
       await persistConfig();
-      showToast('Configuração dos bancos salva');
+      setSaveStep('Buscando contas…');
       await runTest();
+      setSaveStep('Sincronizando…');
       await syncNow();
+      setSaveStep('Pronto');
+      setTimeout(() => setSaveStep(null), 4000);
     } catch (err) {
+      setSaveStep(null);
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
   };
@@ -133,7 +180,13 @@ export default function BancosConectarScreen() {
     ]);
     setProxyUrl(cfg.proxyUrl);
     setProxyKey(cfg.proxyKey);
-    setItemIdsText(cfg.itemIds.join(', '));
+    // v135 — os códigos guardados vão para o campo do banco pela posição
+    // (a ordem antiga era Inter, Itaú, Nubank); o que passar de 3 fica
+    // guardado para não se perder ao salvar.
+    setItemIdInter(cfg.itemIds[0] ?? '');
+    setItemIdItau(cfg.itemIds[1] ?? '');
+    setItemIdNubank(cfg.itemIds[2] ?? '');
+    setExtraItemIds(cfg.itemIds.slice(3));
     setLinks(savedLinks);
     setLocalAccounts(accs);
     setLocalCards(cards);
@@ -171,7 +224,7 @@ export default function BancosConectarScreen() {
     return `Tipo ${type} (sem destino no app)`;
   };
 
-  const itemIdsCount = itemIdsText.split(',').map((s) => s.trim()).filter(Boolean).length;
+  const itemIdsCount = bankItemIds().length + extraItemIds.length;
   const configured = proxyUrl !== '' && proxyKey !== '' && itemIdsCount > 0;
   const linkedCount = [...accounts, ...investments].filter((a) => links[a.id]).length;
   const hasUnlinked =
@@ -183,40 +236,77 @@ export default function BancosConectarScreen() {
     : 'Nunca sincronizado — a primeira sincronização busca os últimos 30 dias.';
 
   return (
-    <Screen title="Bancos (Open Finance)">
+    <Screen title="Bancos">
       <Card className="gap-3">
         <Text className="text-sm text-slate-700">
           Sincronização gratuita para você, pelo Meu Pluggy (até 5 bancos). Os bancos são conectados no site do Meu Pluggy; aqui você só cola os códigos e liga cada conta ao MyFinance.
         </Text>
-        <Text className="text-xs text-slate-500">
-          1) Crie a conta em meu.pluggy.ai e conecte os bancos. 2) No painel da Pluggy, ative o conector MeuPluggy e, na Demo, conecte o MeuPluggy — cada banco vira um item; copie o itemId de cada um. 3) Cole os itemIds abaixo, separados por vírgula. 4) Suba o Worker (pluggy-proxy/README.md) e cole a URL e a senha dele.
-        </Text>
       </Card>
+
+      <Group
+        icon="📋"
+        title="Passo a passo"
+        summary="Como conectar os bancos"
+        defaultOpen={!configured}
+      >
+        <Text className="text-xs text-slate-500">
+          1) Crie a conta no site do Meu Pluggy e conecte os bancos. 2) No painel da Pluggy, ative o conector MeuPluggy e, na demonstração, conecte o MeuPluggy — cada banco vira um código; copie o código de cada um. 3) Cole cada código no campo do banco abaixo. 4) Suba o servidor e cole o endereço e a senha dele.
+        </Text>
+        <Button label="Abrir o site do Meu Pluggy" variant="outline" onPress={() => Linking.openURL('https://meu.pluggy.ai').catch(() => showToast('Não foi possível abrir o endereço', 'err'))} />
+        <Button label="Abrir o painel da Pluggy" variant="outline" onPress={() => Linking.openURL('https://dashboard.pluggy.ai').catch(() => showToast('Não foi possível abrir o endereço', 'err'))} />
+      </Group>
 
       {loaded ? (
         <Group
           icon="🔌"
-          title="Configurações Open Finance"
-          summary={configured ? `${itemIdsCount} banco(s) · proxy configurado` : 'Toque para configurar'}
+          title="Configurações"
+          summary={configured ? `${itemIdsCount} banco(s) · servidor configurado` : 'Toque para configurar'}
           defaultOpen={!configured}
         >
           <TextField label="Endereço do servidor" value={proxyUrl} onChangeText={setProxyUrl} placeholder="https://myfinance-pluggy-proxy.seu-dominio.workers.dev" autoCapitalize="none" autoCorrect={false} />
-          <TextField label="Senha do servidor" value={proxyKey} onChangeText={setProxyKey} placeholder="A senha que você inventou no deploy" autoCapitalize="none" autoCorrect={false} />
-          <TextField label="Códigos dos bancos (separados por vírgula)" value={itemIdsText} onChangeText={setItemIdsText} placeholder="id-do-inter, id-do-itau, id-do-nubank" multiline autoCapitalize="none" autoCorrect={false} />
+          <View className="gap-1">
+            <Text className={`text-sm font-medium ${theme.textMuted}`}>Senha do servidor</Text>
+            <View className="flex-row items-center gap-2">
+              <TextInput
+                className={`flex-1 ${theme.surface} ${theme.border} border rounded-xl px-3 py-2.5 ${theme.text} text-base`}
+                value={proxyKey}
+                onChangeText={setProxyKey}
+                placeholder="A senha que você inventou no deploy"
+                placeholderTextColor="#94a3b8"
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry={!showKey}
+              />
+              <Pressable
+                onPress={() => setShowKey((v) => !v)}
+                accessibilityRole="button"
+                accessibilityLabel={showKey ? 'Esconder a senha' : 'Mostrar a senha'}
+                className="px-2 py-2"
+              >
+                <Text className="text-xl">{showKey ? '🙈' : '👁️'}</Text>
+              </Pressable>
+            </View>
+          </View>
+          <TextField label="Código do Inter" value={itemIdInter} onChangeText={setItemIdInter} placeholder="Código do Inter" autoCapitalize="none" autoCorrect={false} />
+          <TextField label="Código do Itaú" value={itemIdItau} onChangeText={setItemIdItau} placeholder="Código do Itaú" autoCapitalize="none" autoCorrect={false} />
+          <TextField label="Código do Nubank" value={itemIdNubank} onChangeText={setItemIdNubank} placeholder="Código do Nubank" autoCapitalize="none" autoCorrect={false} />
+          {failedBanks.length > 0 ? (
+            <Text className="text-xs text-red-600">
+              Não foi possível buscar: {failedBanks.join(', ')} — confira o código.
+            </Text>
+          ) : null}
           <Button label="Salvar" onPress={saveAll} loading={busy || syncing} />
-          <Text className="text-xs text-slate-500">Salvar já testa a conexão e sincroniza os lançamentos novos.</Text>
+          {saveStep ? (
+            <Text className="text-xs text-slate-700">{saveStep}</Text>
+          ) : (
+            <Text className="text-xs text-slate-500">Salvar já testa a conexão e sincroniza os lançamentos novos.</Text>
+          )}
           <Button label="Testar conexão" variant="outline" onPress={testConnection} loading={busy} />
           <Text className="text-xs text-slate-500">
-            A chave secreta da Pluggy fica só no Worker — ela nunca entra no app.
+            A chave secreta da Pluggy fica só no servidor — ela nunca entra no app.
           </Text>
         </Group>
       ) : null}
-
-      <Card className="gap-3 mt-3">
-        <Button label="Revisar e importar lançamentos" onPress={() => router.push('/pluggy-revisao')} />
-        <Button label="Sincronizar agora" variant="outline" onPress={syncNow} loading={syncing} />
-        <Text className="text-xs text-slate-500">{lastSyncText}</Text>
-      </Card>
 
       {loaded ? (
         <Group
@@ -236,7 +326,7 @@ export default function BancosConectarScreen() {
           {!tested ? (
             <EmptyState icon="🏦" title="Contas ainda não carregadas" hint="Elas carregam sozinhas ao entrar na tela; se falhar, confira a configuração e toque em Testar conexão." />
           ) : accounts.length === 0 ? (
-            <EmptyState icon="🏦" title="Nenhuma conta" hint="Confira os itemIds e se os bancos estão conectados no Meu Pluggy." />
+            <EmptyState icon="🏦" title="Nenhuma conta" hint="Confira os códigos dos bancos e se os bancos estão conectados no Meu Pluggy." />
           ) : (
             accounts.map((acc) => {
               const mapped = mapPluggyAccountType(acc.type);
@@ -247,7 +337,7 @@ export default function BancosConectarScreen() {
                     <Text className="font-semibold text-slate-900">{acc.name}</Text>
                     <Text className="text-xs text-slate-500">
                       {typeLabel(acc.type)}
-                      {acc.balance != null ? ` · saldo ${formatBRL(Math.round(Math.abs(acc.balance) * 100))}` : ''}
+                      {acc.balance != null ? ` · saldo ${formatBRL(Math.round(acc.balance * 100))}` : ''}
                     </Text>
                   </View>
                   {mapped === 'CREDIT' ? (
@@ -292,9 +382,9 @@ export default function BancosConectarScreen() {
                     <Text className="font-semibold text-slate-900">{inv.name}</Text>
                     <Text className="text-xs text-slate-500">
                       Investimento{inv.subtype ? ` · ${inv.subtype}` : inv.type ? ` · ${inv.type}` : ''}
-                      {inv.balance != null ? ` · saldo ${formatBRL(Math.round(Math.abs(inv.balance) * 100))}` : ''}
-                      {inv.amountOriginal != null ? ` · investido ${formatBRL(Math.round(Math.abs(inv.amountOriginal) * 100))}` : ''}
-                      {inv.amountProfit != null ? ` · lucro ${formatBRL(Math.round(Math.abs(inv.amountProfit) * 100))}` : ''}
+                      {inv.balance != null ? ` · saldo ${formatBRL(Math.round(inv.balance * 100))}` : ''}
+                      {inv.amountOriginal != null ? ` · investido ${formatBRL(Math.round(inv.amountOriginal * 100))}` : ''}
+                      {inv.amountProfit != null ? ` · ${inv.amountProfit >= 0 ? 'lucro' : 'prejuízo'} ${formatBRL(Math.round(inv.amountProfit * 100))}` : ''}
                     </Text>
                   </View>
                   <Select
@@ -312,6 +402,12 @@ export default function BancosConectarScreen() {
           )}
         </Group>
       ) : null}
+
+      <Card className="gap-3 mt-3">
+        <Button label="Revisar e importar lançamentos" onPress={() => router.push('/pluggy-revisao')} />
+        <Button label="Sincronizar agora" variant="outline" onPress={syncNow} loading={syncing} disabled={linkedCount === 0} />
+        <Text className="text-xs text-slate-500">{lastSyncText}</Text>
+      </Card>
     </Screen>
   );
 }
