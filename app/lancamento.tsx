@@ -776,6 +776,16 @@ export default function LancamentoScreen() {
     setInvoiceMonth(suggestInvoiceMonth(selectedCard.closingDay, date));
   }, [target, cardId, date, kind, modality, isEdit, invoiceMonthTouched, selectedCard]);
 
+  // v132 (item 19): destino num seletor só — contas e cartões juntos; o
+  // prefixo do id diz se é conta ou cartão (o resto da tela depende disso).
+  const destinationOptions = React.useMemo(
+    () => [
+      ...accounts.map((a) => ({ id: `account:${a.id}`, label: `Conta · ${a.label}` })),
+      ...cards.map((c) => ({ id: `card:${c.id}`, label: `Cartão · ${c.label}` })),
+    ],
+    [accounts, cards],
+  );
+
   // Opções de fatura: mês anterior (retroativo), sugestão e até 6 meses à frente
   const invoiceOptions = React.useMemo(() => {
     if (!invoiceMonth) return [] as Array<{ id: string; label: string }>;
@@ -817,6 +827,16 @@ export default function LancamentoScreen() {
       }
       accent={ks.solid}
       accentTextClass={ks.softText}
+      footerArea={
+        // v132 (item 17): Salvar fixo no rodapé — sempre visível, sem rolar.
+        <Button
+          label={saveLabel}
+          onPress={() => (isEdit ? setConfirmEditOpen(true) : save())}
+          loading={saving}
+          disabled={saving}
+          bg={ks.solid}
+        />
+      }
     >
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Seletor de tipo por pictogramas (regra geral de design) */}
@@ -926,7 +946,9 @@ export default function LancamentoScreen() {
                   label={modality === 'PARCELADO' && planMode === 'FIXED_PER_MONTH' ? 'Valor da parcela (R$)' : emAndamento && planMode === 'DIVIDE_TOTAL' ? 'Valor total restante (R$)' : 'Valor'}
                   cents={cents}
                   onChangeCents={setCents}
-                  autoFocus
+                  // v132 (item 17): na edição o teclado não abre sozinho — só
+                  // quando o usuário tocar num campo.
+                  autoFocus={!isEdit}
                   accentTextClass={ks.softText}
                 />
               )}
@@ -958,7 +980,7 @@ export default function LancamentoScreen() {
               💬 Mensagem bancária ({msgInfo.kind === 'CREDIT' ? 'entrada' : 'saída'}{msgInfo.sender ? ` · ${msgInfo.sender}` : ''}) — ao salvar, sai da lista de mensagens.
             </Text>
           ) : null}
-          <DateField label="Data" value={date} onChange={setDate} />
+          <DateField label="Data de vencimento" value={date} onChange={setDate} />
           {/* v10: no CONSOLIDADO o campo "Categoria (opcional)" foi REMOVIDO de vez —
               fica apenas para despesa/receita (a transferência nunca teve).
               v100: com NF o campo aparece — a categoria do lançamento é a do
@@ -1424,22 +1446,32 @@ export default function LancamentoScreen() {
               </>
             ) : (
               <>
-                <Segmented<'ACCOUNT' | 'CARD'>
-                  value={target}
-                  onChange={(v) => {
-                    setTarget(v);
-                    if (v === 'CARD') setInvoiceMonthTouched(false);
+                <Select
+                  label="Destino"
+                  items={destinationOptions}
+                  selectedId={
+                    target === 'CARD'
+                      ? cardId
+                        ? `card:${cardId}`
+                        : null
+                      : accountId
+                        ? `account:${accountId}`
+                        : null
+                  }
+                  onSelect={(id) => {
+                    if (id == null) return;
+                    if (id.startsWith('card:')) {
+                      setTarget('CARD');
+                      setCardId(id.slice('card:'.length));
+                      setInvoiceMonthTouched(false);
+                    } else {
+                      setTarget('ACCOUNT');
+                      setAccountId(id.slice('account:'.length));
+                    }
                   }}
-                  options={[
-                    { value: 'ACCOUNT', label: 'Conta' },
-                    { value: 'CARD', label: 'Cartão' },
-                  ]}
                 />
-                {target === 'ACCOUNT' ? (
-                  <Select label="Conta" items={accounts} selectedId={accountId} onSelect={setAccountId} />
-                ) : (
+                {target === 'CARD' ? (
                   <View className="gap-1">
-                    <Select label="Cartão" items={cards} selectedId={cardId} onSelect={setCardId} />
                     {modality === 'AVISTA' || modality === 'FIXO' || modality === 'PARCELADO' ? (
                       <>
                         <Select
@@ -1454,7 +1486,7 @@ export default function LancamentoScreen() {
                       </>
                     ) : null}
                   </View>
-                )}
+                ) : null}
               </>
             )}
             {modality === 'PARCELADO' ? (
@@ -1507,16 +1539,6 @@ export default function LancamentoScreen() {
           </Card>
         ) : null}
 
-        <View className="mt-4">
-          {/* v21 (bug 4): ALTERAR exige confirmação antes de efetivar; criar segue direto */}
-          <Button
-            label={saveLabel}
-            onPress={() => (isEdit ? setConfirmEditOpen(true) : save())}
-            loading={saving}
-            disabled={saving}
-            bg={ks.solid}
-          />
-        </View>
       </ScrollView>
 
       <NfceScannerModal
