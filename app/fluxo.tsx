@@ -892,13 +892,19 @@ export default function FluxoScreen() {
             // (rótulos abreviados para caber; o número continua inteiro).
             // v146: cor por sinal — verde se positivo, vermelho se negativo;
             // o fundo da pílula do Efetivado acompanha a cor.
+            // v154: o Previsto ganha a MESMA pílula do Efetivado, no mesmo
+            // formato (o Previsto é o guia do usuário e estava apagado).
             <Text
               className="text-xs shrink mt-0.5 text-right"
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.85}
             >
-              <Text className={`font-bold ${item.prev < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+              <Text
+                className={`rounded-full px-2 font-bold ${
+                  item.prev < 0 ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-700'
+                }`}
+              >
                 Prev. {formatBRL(item.prev)}
               </Text>
               {item.efet != null ? (
