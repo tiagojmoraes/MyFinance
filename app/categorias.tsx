@@ -12,6 +12,11 @@
  *     lançamento e o histórico fica preservado (pode ser desarquivada).
  *   · SEM NENHUMA movimentação: a opção é EXCLUIR definitivamente.
  *   · Arquivadas ficam na seção "Arquivadas" com botão Desarquivar.
+ *
+ * v144: linha compacta de uma só (ícone + nome + pílula "N sub", sem o
+ * subtítulo); Arquivar/Excluir e "+ Subcategoria" só com a categoria
+ * aberta; busca pelo nome no topo; nome sem quebrar no meio da palavra.
+ * Vale para Débito e Crédito — as duas abas usam a mesma linha.
  */
 
 import React from 'react';
@@ -24,6 +29,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { ICONS, CATEGORY_ICON_OPTIONS, type CategoryDirection } from '../src/theme/icons';
 import { kindTheme } from '../src/theme';
+import { normalizeText } from '../src/lib/text';
 
 interface CategoryRow {
   id: string;
@@ -53,6 +59,8 @@ export default function CategoriasScreen() {
   const [subSaving, setSubSaving] = React.useState(false);
   // v14 — subcategorias RECOLHIDAS por padrão; a seta ▸/▾ mostra/oculta a lista.
   const [openCats, setOpenCats] = React.useState<Record<string, boolean>>({});
+  /** v144 — busca pelo nome (vale para Débito e Crédito). */
+  const [search, setSearch] = React.useState('');
   const saveSub = async (parent: CategoryRow) => {
     const nm = subName.trim();
     if (!nm) {
@@ -96,6 +104,16 @@ export default function CategoriasScreen() {
   const mains = cats.filter((c) => !c.parent_id && c.direction === filter && !c.archived_at);
   const archived = cats.filter((c) => c.archived_at);
   const subsOf = (id: string) => cats.filter((c) => c.parent_id === id && !c.archived_at);
+
+  /** v144 — busca pelo nome (sem acento/maiúscula); acha a categoria ou
+   *  uma sub dela — a pai aparece e mostra as subs enquanto busca. */
+  const searchQ = normalizeText(search);
+  const searching = searchQ.length > 0;
+  const matchName = (name: string) => normalizeText(name).includes(searchQ);
+  const shownMains = searching
+    ? mains.filter((c) => matchName(c.name) || subsOf(c.id).some((s) => matchName(s.name)))
+    : mains;
+  const shownArchived = searching ? archived.filter((c) => matchName(c.name)) : archived;
 
   /** v70: criação na TELA PRÓPRIA (pré-ajusta a direção do filtro atual). */
   const openCreate = () => {
@@ -178,10 +196,11 @@ export default function CategoriasScreen() {
       <Pressable key={c.id} onPress={() => openEdit(c)} accessibilityRole="button" accessibilityLabel={`Editar ${c.name}`}>
         <Card className={`!py-2.5 ${isChild ? 'ml-4 border-dashed' : 'mb-1'}`}>
           <View className="flex-row items-center gap-2">
-            {/* v14 — seta ANTES do pictograma (▸ recolhido / ▾ aberto) — só
-                aparece quando há subcategorias ativas; sem sub reserva o mesmo
-                espaço para alinhar. Em RN o Pressable filho consome o toque
-                sem disparar a edição do cartão. */}
+            {/* v14 — seta ANTES do pictograma (▸ recolhido / ▾ aberto).
+                v144: a seta aparece em toda categoria pai — ela abre o grupo
+                (subs + botões), então a categoria sem subs também precisa
+                dela para mostrar Arquivar e "+ Subcategoria". Em RN o
+                Pressable filho consome o toque sem disparar a edição. */}
             {!isChild ? (
               <Pressable
                 onPress={() => setOpenCats((cur) => ({ ...cur, [c.id]: !cur[c.id] }))}
@@ -191,7 +210,7 @@ export default function CategoriasScreen() {
                 className="w-4 items-center justify-center"
               >
                 <Text className="text-sm font-bold text-emerald-700 w-4 text-center">
-                  {hasSubs ? (isOpen ? ICONS.recolher : ICONS.expandir) : ' '}
+                  {isOpen ? ICONS.recolher : ICONS.expandir}
                 </Text>
               </Pressable>
             ) : (
@@ -201,33 +220,41 @@ export default function CategoriasScreen() {
               <Text className="text-lg">{c.icon ?? '🏷️'}</Text>
             </View>
             <View className="flex-1">
-              <Text className="font-semibold text-slate-900 text-sm">
+              {/* v144: nome numa linha só — sem quebrar no meio da palavra. */}
+              <Text className="font-semibold text-slate-900 text-sm" numberOfLines={1}>
                 {isChild ? '↳ ' : ''}{c.name}
               </Text>
-              <Text className="text-xs text-slate-500">
-                {c.direction === 'DEBIT' ? `${ICONS.despesa} Débito` : c.direction === 'CREDIT' ? `${ICONS.receita} Crédito` : 'Ambos'}
-                {' · '}tocar para editar
-                {!isChild && hasSubs && !isOpen ? ` · ${subs.length} subcategoria(s)` : ''}
-              </Text>
             </View>
-            {/* v17 (melhoria 5): Excluir (sem uso) OU Arquivar (com movimentação) */}
-            {renderLifecycleAction(c)}
-            {/* v68: "+ Subcategoria" abre o campo de nome ALI MESMO — sem trocar
-                de tela e sem escolher a categoria de novo em outro lugar */}
-            {!isChild ? (
-              <Pressable
-                onPress={() => {
-                  // v14 — também ABRE o grupo para a nova sub aparecer quando salvar.
-                  setOpenCats((cur) => ({ ...cur, [c.id]: true }));
-                  setSubOpenFor((cur) => (cur === c.id ? null : c.id));
-                  setSubName('');
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={`Adicionar subcategoria em ${c.name}`}
-                className="bg-slate-100 rounded-lg px-2 py-1.5"
-              >
-                <Text className="text-xs font-semibold text-slate-600">+ Subcategoria</Text>
-              </Pressable>
+            {/* v144: pílula com o nº de subs, no lugar do subtítulo. */}
+            {!isChild && hasSubs ? (
+              <View className="bg-slate-100 rounded-full px-2 py-0.5">
+                <Text className="text-xs font-semibold text-slate-600">{subs.length} sub</Text>
+              </View>
+            ) : null}
+            {/* v144: Arquivar/Excluir e "+ Subcategoria" só aparecem com a
+                categoria aberta — a linha fechada fica só com ícone, nome
+                e a pílula. A subcategoria já vive dentro do grupo aberto. */}
+            {isChild ? (
+              renderLifecycleAction(c)
+            ) : isOpen ? (
+              <>
+                {renderLifecycleAction(c)}
+                {/* v68: "+ Subcategoria" abre o campo de nome ALI MESMO — sem trocar
+                    de tela e sem escolher a categoria de novo em outro lugar */}
+                <Pressable
+                  onPress={() => {
+                    // v14 — também ABRE o grupo para a nova sub aparecer quando salvar.
+                    setOpenCats((cur) => ({ ...cur, [c.id]: true }));
+                    setSubOpenFor((cur) => (cur === c.id ? null : c.id));
+                    setSubName('');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Adicionar subcategoria em ${c.name}`}
+                  className="bg-slate-100 rounded-lg px-2 py-1.5"
+                >
+                  <Text className="text-xs font-semibold text-slate-600">+ Subcategoria</Text>
+                </Pressable>
+              </>
             ) : null}
           </View>
         </Card>
@@ -256,12 +283,19 @@ export default function CategoriasScreen() {
         bg={filter === 'DEBIT' ? kindTheme.EXPENSE.solid : kindTheme.INCOME.solid}
       />
 
+      {/* v144 — busca pelo nome, nas duas abas. */}
+      <TextField label="Buscar categoria" value={search} onChangeText={setSearch} placeholder="Ex.: mercado" autoCapitalize="none" autoCorrect={false} />
+
       <SectionTitle>{filter === 'DEBIT' ? `${ICONS.despesa} Categorias de débito` : `${ICONS.receita} Categorias de crédito`}</SectionTitle>
-      {mains.length === 0 ? (
-        <EmptyState icon={ICONS.categorias} title="Nenhuma categoria aqui" hint="Toque no botão acima para criar a primeira." />
+      {shownMains.length === 0 ? (
+        searching ? (
+          <EmptyState icon={ICONS.categorias} title="Nada encontrado" hint="Tente outro nome." />
+        ) : (
+          <EmptyState icon={ICONS.categorias} title="Nenhuma categoria aqui" hint="Toque no botão acima para criar a primeira." />
+        )
       ) : (
         <>
-          {mains.map((c) => (
+          {shownMains.map((c) => (
             <View key={c.id} className="gap-1.5">
               {renderCat(c, false)}
               {/* v68: campo de nome da subcategoria DENTRO do cartão da categoria */}
@@ -287,20 +321,21 @@ export default function CategoriasScreen() {
                   </View>
                 </Card>
               ) : null}
-              {/* v14 — subcategorias só renderizam quando o grupo está ABERTO */}
-              {openCats[c.id] ? subsOf(c.id).map((sub) => renderCat(sub, true)) : null}
+              {/* v14 — subcategorias só renderizam quando o grupo está ABERTO
+                  (v144: enquanto busca, mostra as subs da categoria achada) */}
+              {searching ? subsOf(c.id).map((sub) => renderCat(sub, true)) : openCats[c.id] ? subsOf(c.id).map((sub) => renderCat(sub, true)) : null}
             </View>
           ))}
         </>
       )}
 
       {/* v17 (melhoria 5): arquivadas — histórico preservado, podem voltar */}
-      {archived.length > 0 ? (
+      {shownArchived.length > 0 ? (
         <>
           <View className="mt-2">
             <Text className="text-sm font-semibold uppercase tracking-wide text-slate-400">Arquivadas</Text>
           </View>
-          {archived.map((c) => (
+          {shownArchived.map((c) => (
             <View key={c.id} className="gap-1.5">
               {renderCat(c, !!c.parent_id && !!cats.find((p) => p.id === c.parent_id))}
             </View>
