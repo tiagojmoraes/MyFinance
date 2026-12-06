@@ -354,6 +354,93 @@ export function groupMonthTotals(grp: GroupMonth): { debits: number; credits: nu
 }
 
 /**
+ * v161 — totais de UM grupo no mês visto, para a tela de Alterar: a MESMA
+ * conta do Fluxo (buildGroupMonths + groupMonthTotals), carregada direto
+ * para um só grupo, sem precisar da lista do mês. As consultas de
+ * ocorrências e parcelas são as mesmas dos passos 2–3 de buildGroupMonths
+ * (mesma janela do mês, mesmos filtros de status, só planos em conta).
+ *
+ * Por que a edição precisa disto: ela somava o ESQUEMA das linhas
+ * (consolidatedGroupTotals) — fixa 1x o valor da regra; parcelado =
+ * total / nº total de parcelas — enquanto o Fluxo soma os ITENS REAIS do
+ * mês: ocorrências com o valor gravado (0..n no mês) e parcelas com
+ * vencimento no mês, que dividem o total pelas parcelas RESTANTES quando a
+ * "parcela atual" > 1 e carregam o resto na última. Por isso os dois
+ * divergiam (ex.: R$ 925,93 a mais no Fluxo no grupo do 13º). Agora a
+ * edição lê o mesmo número que o Fluxo mostra.
+ */
+export async function getGroupMonthTotals(
+  db: DbDriver,
+  groupId: string,
+  month: string
+): Promise<{ debits: number; credits: number }> {
+  const [header] = await listGroupHeadersByIds(db, [groupId]);
+  if (!header) return { debits: 0, credits: 0 };
+  const range = monthRange(month);
+
+  const ruleRows = await db.getAllAsync<{ id: string }>(
+    'SELECT id FROM recurrence_rules WHERE group_transaction_id = ?',
+    [groupId] as never
+  );
+  const occurrences: FlowTx[] = [];
+  for (const part of chunk(ruleRows.map((r) => r.id))) {
+    const marks = part.map(() => '?').join(',');
+    const rows = (await db.getAllAsync(
+      `SELECT t.*, c.name AS category_name, a.name AS account_name,
+              cd.name AS card_name, ta.name AS transfer_account_name,
+              NULL AS plan_id, NULL AS plan_total_installments, NULL AS plan_paid_count,
+              0 AS child_count, 0 AS group_debits_cents, 0 AS group_credits_cents
+         FROM transactions t
+         LEFT JOIN categories c ON c.id = t.category_id
+         LEFT JOIN accounts a ON a.id = t.account_id
+         LEFT JOIN cards cd ON cd.id = t.card_id
+         LEFT JOIN accounts ta ON ta.id = t.transfer_account_id
+        WHERE t.recurrence_rule_id IN (${marks})
+          AND t.occurred_on >= ? AND t.occurred_on < ? AND t.status != 'VOIDED'`,
+      [...part, range.start, range.end] as never
+    )) as unknown as FlowTx[];
+    occurrences.push(...rows);
+  }
+
+  const planRows = await db.getAllAsync<{ id: string; card_id: string | null; account_id: string | null }>(
+    'SELECT id, card_id, account_id FROM installment_plans WHERE group_transaction_id = ?',
+    [groupId] as never
+  );
+  const contaPlanIds = planRows.filter((p) => !p.card_id && p.account_id).map((p) => p.id);
+  const installments: InstAgg[] = [];
+  for (const part of chunk(contaPlanIds)) {
+    const marks = part.map(() => '?').join(',');
+    const rows = (await db.getAllAsync(
+      `SELECT ins.id AS installmentId,
+              ins.plan_id AS planId,
+              COALESCE(t.description, 'Parcelamento') AS description,
+              ins.sequence_number AS sequenceNumber,
+              p.total_installments AS totalInstallments,
+              ins.amount_cents AS amountCents,
+              ins.due_date AS dueDate,
+              ins.status AS status,
+              COALESCE(t.type, 'EXPENSE') AS type,
+              a.name AS accountName
+         FROM installments ins
+         JOIN installment_plans p ON p.id = ins.plan_id
+         LEFT JOIN transactions t ON t.id = p.original_transaction_id
+         LEFT JOIN accounts a ON a.id = p.account_id
+        WHERE ins.plan_id IN (${marks}) AND ins.status != 'CANCELED'
+          AND ins.due_date >= ? AND ins.due_date < ?`,
+      [...part, range.start, range.end] as never
+    )) as unknown as InstAgg[];
+    installments.push(...rows);
+  }
+
+  return groupMonthTotals({
+    header,
+    occurrences,
+    installments,
+    isHeaderMonth: header.occurred_on.slice(0, 7) === month,
+  });
+}
+
+/**
  * v13 (2.B): itens do grupo que PARTICIPAM do status Pago/Não pago — linhas à
  * vista + ocorrências de fixas EM CONTA + parcelas em conta. Itens de CARTÃO
  * não entram (são pagos pela fatura, ciclo próprio).

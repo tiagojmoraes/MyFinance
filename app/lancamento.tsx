@@ -33,7 +33,7 @@
  */
 
 import React from 'react';
-import { View, Text, ScrollView,  Pressable } from 'react-native';
+import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-native';
 import { showToast } from '../lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button, DateField, Segmented, QrGlyph } from '../src/components/ui';
@@ -53,6 +53,7 @@ import { todaySP, spDateOfIso, monthOf, monthAdd, monthLabel, lastDayOfMonth } f
 import { formatBRL } from '../src/lib/money';
 import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
 import { consolidatedGroupTotals } from '../src/lib/consolidado';
+import { getGroupMonthTotals } from '../src/lib/flowModel';
 import { repeatFromStep, type Repeat } from '../src/lib/repeat';
 import { saveLancamento, lineStartSeq, type ConsolidatedLine, type Modality } from '../src/lib/saveLancamento';
 import { TransactionRepo } from '../src/repos/finance';
@@ -209,6 +210,14 @@ export default function LancamentoScreen() {
   const [invoiceMonth, setInvoiceMonth] = React.useState<string | null>(null);
   const [invoiceMonthTouched, setInvoiceMonthTouched] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
+  /** v161: edição abre em CARREGANDO — sem o flash de "Novo lançamento
+   *  R$ 0,00" antes dos dados do lançamento/grupo chegarem. */
+  const [loadingEdit, setLoadingEdit] = React.useState(!!params.edit);
+  /** v161: saldo do grupo NO MÊS visto — o MESMO cálculo do Fluxo
+   *  (getGroupMonthTotals), não o esquema das linhas. null = ainda sem
+   *  saldo do mês (criação, ou grupo sem mês visto) — aí valem os totais
+   *  das linhas como antes. */
+  const [groupMonthSaldo, setGroupMonthSaldo] = React.useState<{ month: string; debits: number; credits: number } | null>(null);
   // v21 (bug 4): confirmação antes de efetivar ALTERAÇÕES
   const [confirmEditOpen, setConfirmEditOpen] = React.useState(false);
   const [scannerOpen, setScannerOpen] = React.useState(false);
@@ -335,6 +344,16 @@ export default function LancamentoScreen() {
           new RecurrenceRepo(svc.db).listByGroup(String(params.edit)),
           svc.installments.listPlansByGroup(String(params.edit)),
         ]);
+        // v161: saldo do grupo NO MÊS VISTO (o mês de onde o usuário veio no
+        // Fluxo; sem ele, o mês do cabeçalho) — a MESMA conta do card do
+        // Fluxo. Sem o saldo, a tela segue com os totais das linhas.
+        const viewMonth = params.month ? String(params.month) : row.occurred_on.slice(0, 7);
+        try {
+          const saldo = await getGroupMonthTotals(svc.db, String(params.edit), viewMonth);
+          setGroupMonthSaldo({ month: viewMonth, debits: saldo.debits, credits: saldo.credits });
+        } catch {
+          // sem saldo do mês — a tela abre com os totais das linhas
+        }
         const existingLines: ConsolidatedLine[] = [
           ...children.map((item) => ({
             key: lineKeySeq++,
@@ -421,6 +440,7 @@ export default function LancamentoScreen() {
         setKind('CONSOLIDATED');
         setGroupDescription(row.description ?? '');
         setDate(row.occurred_on);
+        setLoadingEdit(false);
         return;
       }
       if (row && row.kind === 'SIMPLE') {
@@ -457,6 +477,7 @@ export default function LancamentoScreen() {
           setAccountId(row.account_id);
         }
       }
+      setLoadingEdit(false);
       return;
     }
 
@@ -550,6 +571,7 @@ export default function LancamentoScreen() {
         showToast(`Não consegui carregar a nota: ${msg}`, 'err');
       }
     }
+    setLoadingEdit(false);
   });
 
   /** Ingestão NFC-e direto do lançamento (QR Code do "Novo Lançamento").
@@ -659,8 +681,13 @@ export default function LancamentoScreen() {
   // (Dividir total = 1ª parcela; Parcela fixa = valor digitado).
   const avistaLines = lines.filter((l) => l.modality === 'AVISTA');
   const grupoTotais = consolidatedGroupTotals(lines);
-  const debitTotal = grupoTotais.debitCents;
-  const creditTotal = grupoTotais.creditCents;
+  // v161: na EDIÇÃO do grupo valem os totais REAIS do mês visto (os mesmos
+  // do Fluxo) — o esquema das linhas divide o total do plano por TODAS as
+  // parcelas, mas as parcelas reais dividem pelas RESTANTES (parcela atual)
+  // e as fixas contam as ocorrências do mês, não a regra 1x. Na criação, ou
+  // sem saldo do mês, seguem os totais das linhas como antes.
+  const debitTotal = groupMonthSaldo ? groupMonthSaldo.debits : grupoTotais.debitCents;
+  const creditTotal = groupMonthSaldo ? groupMonthSaldo.credits : grupoTotais.creditCents;
   const fixoCount = grupoTotais.fixoCount;
   const parceladoCount = grupoTotais.parceladoCount;
 
@@ -810,6 +837,19 @@ export default function LancamentoScreen() {
           : modality === 'PARCELADO'
             ? 'Criar parcelamento'
             : 'Salvar lançamento';
+
+  // v161: edição ainda carregando — mostra "Carregando…" em vez do
+  // formulário vazio de "Novo lançamento R$ 0,00".
+  if (loadingEdit && editId == null) {
+    return (
+      <Screen title="Alterar lançamento" subtitle="Carregando lançamento…" accent={ks.solid} accentTextClass={ks.softText}>
+        <View className="items-center justify-center py-16">
+          <ActivityIndicator size="large" />
+          <Text className="mt-3 text-sm text-slate-500">Carregando lançamento…</Text>
+        </View>
+      </Screen>
+    );
+  }
 
   return (
     <Screen
@@ -1104,6 +1144,24 @@ export default function LancamentoScreen() {
                 {ICONS.despesa} −{formatBRL(debitTotal)} · {ICONS.receita} +{formatBRL(creditTotal)}
               </Text>
             </View>
+            {isEditGroup && groupMonthSaldo ? (
+              <View className="flex-row justify-between items-center rounded-xl bg-slate-50 px-3 py-2">
+                <Text className="text-xs font-medium text-slate-600">
+                  Saldo do grupo · {monthLabel(groupMonthSaldo.month)}
+                </Text>
+                <Text
+                  className={`text-sm font-bold ${
+                    creditTotal - debitTotal > 0
+                      ? 'text-emerald-600'
+                      : creditTotal - debitTotal < 0
+                        ? 'text-rose-600'
+                        : 'text-slate-500'
+                  }`}
+                >
+                  {formatBRL(creditTotal - debitTotal)}
+                </Text>
+              </View>
+            ) : null}
             {lines.map((l) => {
               const isOpen = l.key === openLineKey;
               const destinationLocked =
