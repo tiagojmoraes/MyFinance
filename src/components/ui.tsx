@@ -314,13 +314,13 @@ export function Badge({ status, className = '' }: { status: string; className?: 
  * Bolinha laranja com "✓" branco no centro — marca visual de CONTA FIXA.
  * Aparece em toda transação gerada por regra de recorrência (receita ou despesa)
  * e nas próprias regras, para o usuário reconhecer de imediato o lançamento fixo.
- * v138 (item 71): era preta, igual a transferência e parcela — agora laranja,
- * cor só dela (ver fixedStyle no tema).
+ * v143: volta a ser preta, como era antes da v138 — o símbolo da despesa
+ * fixa é a bolinha preta com ✓ branco.
  */
 export function FixedDot({ size = 18 }: { size?: number }) {
   return (
     <View
-      className="rounded-full bg-orange-600 items-center justify-center"
+      className="rounded-full bg-slate-900 items-center justify-center"
       style={{ width: size, height: size }}
     >
       <Text className="text-white font-bold leading-none" style={{ fontSize: Math.round(size * 0.58) }}>

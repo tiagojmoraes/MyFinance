@@ -1752,20 +1752,6 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       modulosMes
     );
 
-  /** v131 — SALDO DO MÊS (fim de mês): o último dia com saldo do `dailyShown`
-   *  já é o saldo de fim de mês (nada muda depois da última atividade); quando
-   *  o saldo por dia não foi carregado, usa o fechamento do livro-razão do mês.
-   *  Sem nenhum dos dois (tudo desligado em Ajustes), a linha não aparece. */
-  const saldoMes = React.useMemo(() => {
-    const keys = Object.keys(dailyShown.previsto).sort();
-    const last = keys[keys.length - 1];
-    if (last != null && dailyShown.previsto[last] != null && dailyShown.efetivado[last] != null) {
-      return { prev: dailyShown.previsto[last], efet: dailyShown.efetivado[last] };
-    }
-    if (monthLedgerRow) return { prev: monthLedgerRow.closingPrevCents, efet: monthLedgerRow.closingEfetCents };
-    return null;
-  }, [dailyShown, monthLedgerRow]);
-
   // ---------- v11 (Req 2): topo SEM "Saldo Consolidado" e SEM os textos
   //  "Saldo Efetivado"/"Saldo Previsto" — fica só o seletor de Mês/Ano ----------
   // v127 — Resumo do mês FIXO no topo, abaixo do seletor de mês: não some
@@ -1775,19 +1761,6 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
           tocar em um mês ANIMA o chip até o CENTRO da barra */}
       <MonthScroller value={month} onChange={setMonth} />
-      {/* v131 — Saldo do mês FIXO no topo, abaixo do seletor de mês. */}
-      {saldoMes ? (
-        <View className="px-1">
-          <Text className="text-sm">
-            <Text className={`font-bold ${saldoMes.prev < 0 ? 'text-rose-600' : 'text-slate-700'}`}>
-              Previsto {formatBRL(saldoMes.prev)}
-            </Text>
-            <Text className={`font-semibold ${saldoMes.efet < 0 ? 'text-rose-500' : 'text-slate-500'}`}>
-              {' · '}Efetivado {formatBRL(saldoMes.efet)}
-            </Text>
-          </Text>
-        </View>
-      ) : null}
       {searchOpen ? null : resumoMes}
     </View>
   );
