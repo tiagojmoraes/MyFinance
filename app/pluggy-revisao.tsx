@@ -15,9 +15,11 @@
  * v136: card compacto sem o botão "Importar este" (categoria vira um
  * textinho "tocar para trocar"); dica de swipe fixa no topo + demonstração
  * no 1º item; loading só no item tocado; "Buscando…" com spinner; seções
- * zeradas escondidas ("Tudo em dia" quando não há nada para revisar);
- * "Já existe" recolhido e ambíguo mostra o parecido; "Faturas do cartão"
- * recolhível.
+ * zeradas escondidas; "Já existe" recolhido e ambíguo mostra o parecido;
+ * "Faturas do cartão" recolhível.
+ *
+ * v140: "Ignorados" recolhido igual ao "Já existe"; fim do cartão
+ * "Tudo em dia — nada para revisar".
  */
 
 import React from 'react';
@@ -60,6 +62,8 @@ export default function PluggyRevisaoScreen() {
   const [billsOpen, setBillsOpen] = React.useState(false);
   /** v136 — "Já existe" começa recolhido. */
   const [existentesOpen, setExistentesOpen] = React.useState(false);
+  /** v140 — "Ignorados" começa recolhido, igual ao "Já existe". */
+  const [ignoradosOpen, setIgnoradosOpen] = React.useState(false);
   /** v136 — 1º item importável, que desliza sozinho 1× ao abrir a tela. */
   const [demoKey, setDemoKey] = React.useState<string | null>(null);
 
@@ -235,9 +239,6 @@ export default function PluggyRevisaoScreen() {
     </>
   );
 
-  /** v136 — nada para revisar = sem novos e sem ambíguos. */
-  const nothingToReview = novos.length === 0 && ambiguos.length === 0;
-
   return (
     <Screen
       title="Revisão da sincronização"
@@ -281,10 +282,6 @@ export default function PluggyRevisaoScreen() {
             </>
           ) : null}
 
-          {nothingToReview ? (
-            <Card><Text className="text-slate-500 text-sm">Tudo em dia — nada para revisar</Text></Card>
-          ) : null}
-
           {novos.length > 0 ? (
             <>
               <SectionTitle>Novos lançamentos ({novos.length})</SectionTitle>
@@ -316,8 +313,11 @@ export default function PluggyRevisaoScreen() {
 
           {ignorados.length > 0 ? (
             <>
-              <SectionTitle>Ignorados ({ignorados.length})</SectionTitle>
-              {ignorados.map((item) => (
+              <Pressable onPress={() => setIgnoradosOpen((v) => !v)} className="flex-row items-center justify-between">
+                <SectionTitle>{ignoradosOpen ? `Ignorados (${ignorados.length})` : `${ignorados.length} ignorados — tocar para ver`}</SectionTitle>
+                <Text className="text-slate-500 mt-2">{ignoradosOpen ? '▾' : '▸'}</Text>
+              </Pressable>
+              {ignoradosOpen ? ignorados.map((item) => (
                 <Card key={item.key} className="!py-3 mb-1">
                   <View className="flex-row justify-between items-center gap-2">
                     <View className="flex-1">
@@ -335,7 +335,7 @@ export default function PluggyRevisaoScreen() {
                     <Button label="Restaurar" variant="outline" onPress={() => restoreItem(item)} loading={busyKey === item.key} />
                   </View>
                 </Card>
-              ))}
+              )) : null}
             </>
           ) : null}
         </>
