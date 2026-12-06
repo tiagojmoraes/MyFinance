@@ -55,7 +55,7 @@ export function buildCategoryItems(cats: CategoryOption[], filter: CategoryFilte
   return items;
 }
 
-export function CategorySelect({ label, categories, value, onChange, filter, allowEmpty, emptyLabel, onlyParents }: {
+export function CategorySelect({ label, categories, value, onChange, filter, allowEmpty, emptyLabel, onlyParents, error }: {
   label: string;
   /** Lista completa de categorias (carregada do banco — nunca estática). */
   categories: CategoryOption[];
@@ -67,6 +67,8 @@ export function CategorySelect({ label, categories, value, onChange, filter, all
   emptyLabel?: string;
   /** v102 (BUG 2): mostra SÓ categorias pai (sem subcategorias). */
   onlyParents?: boolean;
+  /** v137: marca o campo com erro (borda vermelha + mensagem embaixo). */
+  error?: string | null;
 }) {
   const items = React.useMemo(
     () => buildCategoryItems(categories, filter, onlyParents),
@@ -80,6 +82,7 @@ export function CategorySelect({ label, categories, value, onChange, filter, all
       onSelect={onChange}
       allowEmpty={allowEmpty}
       emptyLabel={emptyLabel}
+      error={error}
     />
   );
 }

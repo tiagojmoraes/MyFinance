@@ -46,7 +46,7 @@ function digitsFromText(v: string): string {
   return v.replace(/\D/g, '');
 }
 
-export function MoneyInput({ label, cents, onChangeCents, autoFocus, accentTextClass }: {
+export function MoneyInput({ label, cents, onChangeCents, autoFocus, accentTextClass, error }: {
   label: string;
   /** Valor em centavos (fonte única — ARQ-001). */
   cents: number;
@@ -54,6 +54,8 @@ export function MoneyInput({ label, cents, onChangeCents, autoFocus, accentTextC
   autoFocus?: boolean;
   /** Classe text-* do prefixo R$ (segue a cor do tipo — v7.0.3). */
   accentTextClass?: string;
+  /** v137: marca o campo com erro (borda vermelha + mensagem embaixo). */
+  error?: string | null;
 }) {
   /** Estado interno: SOMENTE os dígitos digitados (direita -> esquerda). */
   const [digits, setDigits] = React.useState<string>(() => (cents > 0 ? String(cents) : ''));
@@ -103,7 +105,7 @@ export function MoneyInput({ label, cents, onChangeCents, autoFocus, accentTextC
       <Text className={`text-sm font-medium ${theme.textMuted}`}>{label}</Text>
       {/* v22 (melhoria 1): caixa de valor com ALTURA FIXA — o ícone de QR Code
           (e qualquer elemento lateral) alinha perfeitamente ao CENTRO da caixa */}
-      <View className={`${theme.surface} ${theme.border} border rounded-xl px-3 h-[52px] flex-row items-center`}>
+      <View className={`${theme.surface} border rounded-xl px-3 h-[52px] flex-row items-center ${error ? 'border-rose-500' : theme.border}`}>
         <Text className={`text-lg font-bold mr-2 ${accentTextClass ?? theme.primaryText}`}>R$</Text>
         <TextInput
           className={`${theme.text} text-xl flex-1`}
@@ -118,6 +120,7 @@ export function MoneyInput({ label, cents, onChangeCents, autoFocus, accentTextC
           accessibilityLabel={label}
         />
       </View>
+      {error ? <Text className="text-xs text-rose-600 font-medium">{error}</Text> : null}
     </View>
   );
 }

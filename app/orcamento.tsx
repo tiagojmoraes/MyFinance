@@ -18,7 +18,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, type ScrollViewInstance } from 'react-native';
 import { Screen, Card, Button, SectionTitle, EmptyState, ProgressBar, Select } from '../src/components/ui';
 import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
 import { MoneyInput } from '../src/components/MoneyInput';
@@ -44,6 +44,12 @@ export default function OrcamentoScreen() {
   const [summary, setSummary] = React.useState<BudgetMonthSummary | null>(null);
   const [deleting, setDeleting] = React.useState<BudgetRow | null>(null);
   const [busy, setBusy] = React.useState(false);
+  /** v137 (57): ref da rolagem — "Alterar" rola até o formulário no topo. */
+  const scrollRef = React.useRef<ScrollViewInstance | null>(null);
+  /** v137 (61): campo com erro de validação ('category' | 'amount'). */
+  const [fieldError, setFieldError] = React.useState<'category' | 'amount' | null>(null);
+  /** v137 (60): orçamento em edição — Desativar/Excluir ficam no formulário. */
+  const editingBudget = editingId ? list.find((b) => b.id === editingId) ?? null : null;
 
   const month = monthOf(todaySP());
 
@@ -75,21 +81,26 @@ export default function OrcamentoScreen() {
     setEditingId(b.id);
     setCatId(b.category_id);
     setAmount(b.amount_cents);
+    setFieldError(null);
+    // v137 (57): o formulário fica no topo — rola até ele ficar visível.
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
   };
 
   const resetForm = () => {
     setEditingId(null);
     setCatId(null);
     setAmount(0);
+    setFieldError(null);
   };
 
   const save = async () => {
+    // v137 (61): erro marcado NO campo, em vez de só um toast que some.
     if (!catId) {
-      showToast('Escolha a categoria', 'err');
+      setFieldError('category');
       return;
     }
     if (amount <= 0) {
-      showToast('Informe o valor mensal do orçamento', 'err');
+      setFieldError('amount');
       return;
     }
     setBusy(true);
@@ -120,6 +131,7 @@ export default function OrcamentoScreen() {
     try {
       // v67 (BUG 4): padrão seguro — exclui SÓ o item; subitens ficam independentes.
       await services.budgets.removeWithStrategy(deleting.id, 'ONLY_THIS');
+      if (deleting.id === editingId) resetForm();
       setDeleting(null);
       bump();
       await load();
@@ -133,6 +145,7 @@ export default function OrcamentoScreen() {
     if (!deleting) return;
     try {
       const n = await services.budgets.removeWithStrategy(deleting.id, 'WITH_SUBITEMS');
+      if (deleting.id === editingId) resetForm();
       setDeleting(null);
       bump();
       await load();
@@ -155,7 +168,7 @@ export default function OrcamentoScreen() {
   };
 
   return (
-    <Screen title="Orçamento">
+    <Screen title="Orçamento" scrollRef={scrollRef}>
       <SectionTitle>{editingId ? 'Alterar orçamento' : 'Novo orçamento'}</SectionTitle>
       <Card className="gap-2">
         <Text className="text-xs text-slate-500">
@@ -165,9 +178,10 @@ export default function OrcamentoScreen() {
           label="Categoria"
           categories={catRows}
           value={catPaiId}
-          onChange={setCatId}
+          onChange={(id) => { setCatId(id); if (fieldError === 'category') setFieldError(null); }}
           filter="DEBIT"
           onlyParents
+          error={fieldError === 'category' ? 'Escolha a categoria' : null}
         />
         {subcats.length > 0 ? (
           <Select
@@ -182,7 +196,12 @@ export default function OrcamentoScreen() {
         {parents.length === 0 ? (
           <Text className="text-xs text-slate-400">Nenhuma categoria de despesa ativa — crie em Cadastro › Categorias.</Text>
         ) : null}
-        <MoneyInput label="Valor por mês" cents={amount} onChangeCents={setAmount} />
+        <MoneyInput
+          label="Valor por mês"
+          cents={amount}
+          onChangeCents={(v) => { setAmount(v); if (fieldError === 'amount') setFieldError(null); }}
+          error={fieldError === 'amount' ? 'Informe o valor mensal do orçamento' : null}
+        />
         <View className="flex-row gap-2">
           <View className="flex-1">
             <Button label={editingId ? 'Salvar alterações' : 'Salvar orçamento'} onPress={save} loading={busy} />
@@ -193,79 +212,110 @@ export default function OrcamentoScreen() {
             </View>
           ) : null}
         </View>
+        {/* v137 (60): Desativar/Excluir saíram da linha da lista — ficam aqui, na edição. */}
+        {editingId && editingBudget ? (
+          <View className="flex-row gap-2">
+            <View className="flex-1">
+              <Button
+                label={editingBudget.is_active === 1 ? 'Desativar' : 'Ativar'}
+                variant="outline"
+                onPress={async () => { await toggleActive(editingBudget); resetForm(); }}
+              />
+            </View>
+            <View className="flex-1">
+              <Button label="Excluir" variant="danger" onPress={() => setDeleting(editingBudget)} />
+            </View>
+          </View>
+        ) : null}
       </Card>
 
+      {/* v137 (58): UMA lista só — o resumo do mês ("como está") e "Meus
+          orçamentos" eram a mesma lista duas vezes; agora cada card traz a
+          barrinha + o botão Alterar. Orçamentos inativos não têm barrinha. */}
       <SectionTitle>{monthLabel(month)} — como está</SectionTitle>
-      {!summary || summary.items.length === 0 ? (
-        <Card>
-          <Text className="text-slate-500 text-sm">
-            Nenhum orçamento ativo ainda — cadastre acima para acompanhar aqui e no Fluxo.
-          </Text>
-        </Card>
-      ) : (
-        <>
-          <Card>
-            <View className="flex-row justify-between items-center">
-              <Text className="font-semibold text-slate-900">Total dos orçamentos</Text>
-              <Text className={`font-bold ${summary.remainingCents < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                falta {formatBRL(summary.remainingCents)}
-              </Text>
-            </View>
-            <Text className="text-xs text-slate-500 mt-0.5">
-              Orçado {formatBRL(summary.budgetedCents)} · gasto {formatBRL(summary.spentCents)}
-            </Text>
-          </Card>
-          {summary.items.map((it) => (
-            <Card
-              key={it.budgetId}
-              className={`!py-3 ${it.partOfParent ? 'ml-4 border-dashed' : ''}`}
-            >
-              <View className="flex-row justify-between items-start gap-2">
-                <Text className="font-semibold text-slate-900 flex-1" numberOfLines={1}>
-                  {/* v67 (BUG 4): subitem recua (parte do item); item composto mostra a soma */}
-                  {it.partOfParent ? '↳ ' : ''}{it.label}
-                  {it.composedFromSubs ? ' (soma dos subitens)' : ''}
-                </Text>
-                <Text className={`text-sm font-bold ${it.remainingCents < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
-                  {formatBRL(it.remainingCents)}
-                </Text>
-              </View>
-              <ProgressBar pct={it.pct} className="mt-1.5" />
-              <Text className="text-xs text-slate-500 mt-1">
-                Orçado {formatBRL(it.amountCents)} · gasto {formatBRL(it.spentCents)} · falta {formatBRL(it.remainingCents)} ({it.pct}%)
-                {it.partOfParent ? ' · compõe o item' : ''}
-              </Text>
-            </Card>
-          ))}
-        </>
-      )}
-
-      <SectionTitle>Meus orçamentos ({list.length})</SectionTitle>
       {list.length === 0 ? (
         <EmptyState icon="📊" title="Nenhum orçamento" hint="Cadastre acima: escolha a categoria e o valor mensal." />
       ) : (
-        list.map((b) => (
-          <Card key={b.id} className="!py-3">
-            <View className="flex-row justify-between items-center gap-2">
-              <View className="flex-1">
-                <Text className="font-semibold text-slate-900" numberOfLines={1}>
-                  {b.parent_name ? `${b.parent_name} ▸ ${b.category_name}` : b.category_name}
-                  {b.is_active !== 1 ? '  ·  inativo' : ''}
+        <>
+          {summary && summary.items.length > 0 ? (
+            <Card>
+              <View className="flex-row justify-between items-center">
+                <Text className="font-semibold text-slate-900">Total dos orçamentos</Text>
+                <Text className={`font-bold ${summary.remainingCents < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                  {/* v137 (59): "falta R$ X" vira "ainda dá para gastar R$ X" */}
+                  {summary.remainingCents < 0
+                    ? `estourou ${formatBRL(-summary.remainingCents)}`
+                    : `ainda dá para gastar ${formatBRL(summary.remainingCents)}`}
                 </Text>
-                <Text className="text-xs text-slate-500">{formatBRL(b.amount_cents)} por mês</Text>
               </View>
-              <Pressable onPress={() => toggleActive(b)} className="bg-slate-100 rounded-lg px-2.5 py-1.5">
-                <Text className="text-xs font-semibold text-slate-600">{b.is_active === 1 ? 'Desativar' : 'Ativar'}</Text>
-              </Pressable>
-              <Pressable onPress={() => startEdit(b)} className="bg-sky-50 rounded-lg px-2.5 py-1.5">
-                <Text className="text-xs font-semibold text-sky-700">Alterar</Text>
-              </Pressable>
-              <Pressable onPress={() => setDeleting(b)} className="bg-rose-50 rounded-lg px-2.5 py-1.5">
-                <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
-              </Pressable>
-            </View>
-          </Card>
-        ))
+              <Text className="text-xs text-slate-500 mt-0.5">
+                Orçado {formatBRL(summary.budgetedCents)} · gasto {formatBRL(summary.spentCents)}
+              </Text>
+              {/* v137 (59): legendinha das cores da barrinha de progresso */}
+              <View className="flex-row flex-wrap gap-x-3 gap-y-1 mt-2">
+                <View className="flex-row items-center gap-1">
+                  <View className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                  <Text className="text-xs text-slate-500">até 75%</Text>
+                </View>
+                <View className="flex-row items-center gap-1">
+                  <View className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                  <Text className="text-xs text-slate-500">75–100%</Text>
+                </View>
+                <View className="flex-row items-center gap-1">
+                  <View className="w-2.5 h-2.5 rounded-full bg-rose-500" />
+                  <Text className="text-xs text-slate-500">estourou</Text>
+                </View>
+              </View>
+            </Card>
+          ) : null}
+          {list.map((b) => {
+            const it = summary?.items.find((s) => s.budgetId === b.id);
+            return (
+              <Card key={b.id} className={`!py-3 ${it?.partOfParent ? 'ml-4 border-dashed' : ''}`}>
+                <View className="flex-row justify-between items-center gap-2">
+                  <View className="flex-1">
+                    <Text className="font-semibold text-slate-900" numberOfLines={1}>
+                      {it ? (
+                        <>
+                          {/* v67 (BUG 4): subitem recua (parte do item); item composto mostra a soma */}
+                          {it.partOfParent ? '↳ ' : ''}{it.label}
+                          {it.composedFromSubs ? ' (soma dos subitens)' : ''}
+                        </>
+                      ) : (
+                        <>{b.parent_name ? `${b.parent_name} ▸ ${b.category_name}` : b.category_name}</>
+                      )}
+                      {b.is_active !== 1 ? '  ·  inativo' : ''}
+                    </Text>
+                    <Text className="text-xs text-slate-500">{formatBRL(b.amount_cents)} por mês</Text>
+                  </View>
+                  {/* v137 (60): só "Alterar" na linha, com 44 px de altura mínima;
+                      Desativar/Excluir ficam dentro da edição. */}
+                  <Pressable
+                    onPress={() => startEdit(b)}
+                    className="bg-sky-50 rounded-lg px-3 min-h-[44px] items-center justify-center"
+                  >
+                    <Text className="text-xs font-semibold text-sky-700">Alterar</Text>
+                  </Pressable>
+                </View>
+                {it ? (
+                  <>
+                    <ProgressBar pct={it.pct} className="mt-1.5" />
+                    <Text className="text-xs text-slate-500 mt-1">
+                      Orçado {formatBRL(it.amountCents)} · gasto {formatBRL(it.spentCents)} ({it.pct}%)
+                      {it.partOfParent ? ' · compõe o item' : ''}
+                    </Text>
+                    {/* v137 (59): o que resta aparece UMA vez por card */}
+                    <Text className={`text-xs font-semibold mt-0.5 ${it.remainingCents < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                      {it.remainingCents < 0
+                        ? `estourou ${formatBRL(-it.remainingCents)}`
+                        : `ainda dá para gastar ${formatBRL(it.remainingCents)}`}
+                    </Text>
+                  </>
+                ) : null}
+              </Card>
+            );
+          })}
+        </>
       )}
 
       <ConfirmDialog
@@ -274,21 +324,22 @@ export default function OrcamentoScreen() {
         message={
           deleting
             ? budgetHasSubBudgets(deleting)
-              ? `"${deleting.parent_name ? `${deleting.parent_name} ▸ ${deleting.category_name}` : deleting.category_name}" tem ${subBudgetCount(deleting)} subitem(ns) orçado(s). O que fazer com eles? Lançamentos nunca são afetados.`
+              ? `"${deleting.parent_name ? `${deleting.parent_name} ▸ ${deleting.category_name}` : deleting.category_name}" tem ${subBudgetCount(deleting)} subitem(ns) orçado(s). "Excluir" remove só o item e os subitens ficam independentes; para remover tudo junto, use "Excluir item + subitens". Lançamentos nunca são afetados.`
               : `"${deleting.parent_name ? `${deleting.parent_name} ▸ ${deleting.category_name}` : deleting.category_name}" (${formatBRL(deleting.amount_cents)}/mês) sai da lista e do card no Fluxo. Lançamentos não são afetados.`
             : undefined
         }
         buttons={
           deleting && budgetHasSubBudgets(deleting)
             ? [
-                // v67 (BUG 4): destino dos SUBITENS na exclusão do item
-                { label: 'Só o item — subitens ficam independentes', color: 'red', onPress: remove },
-                { label: 'Item + subitens', color: 'red', onPress: removeWithSubitems },
-                { label: 'Cancelar', color: 'green', onPress: () => setDeleting(null) },
+                // v137 (62): UMA ação vermelha só ("Excluir" — só o item, o padrão
+                // seguro); a opção dos subitens e o Cancelar são neutros.
+                { label: 'Excluir', color: 'red', onPress: remove },
+                { label: 'Excluir item + subitens', color: 'gray', onPress: removeWithSubitems },
+                { label: 'Cancelar', color: 'gray', onPress: () => setDeleting(null) },
               ]
             : [
                 { label: 'Excluir', color: 'red', onPress: remove },
-                { label: 'Cancelar', color: 'green', onPress: () => setDeleting(null) },
+                { label: 'Cancelar', color: 'gray', onPress: () => setDeleting(null) },
               ]
         }
         onClose={() => setDeleting(null)}

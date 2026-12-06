@@ -3,6 +3,7 @@
 import React from 'react';
 import {
   View, Text, TextInput, Pressable, ActivityIndicator, ScrollView, Modal, Switch,
+  type ScrollViewInstance,
 } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,7 +18,7 @@ import { Footer } from './Footer';
 /** Telas "raiz" (rodapé + início): não mostram o botão Voltar. */
 const MAIN_SCREENS = ['/', '/lancamento', '/fluxo', '/cadastro', '/ajustes'];
 
-export function Screen({ title, titleNode, subtitle, children, action, accent, accentTextClass, footerArea, headerArea, body, overlay }: {
+export function Screen({ title, titleNode, subtitle, children, action, accent, accentTextClass, footerArea, headerArea, body, overlay, scrollRef }: {
   title: string;
   /** Substitui o texto do título (ex.: campo de busca inline no Fluxo). */
   titleNode?: React.ReactNode;
@@ -39,6 +40,9 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
   body?: React.ReactNode;
   /** v86: conteúdo flutuante (modais/diálogos) — renderizado sempre. */
   overlay?: React.ReactNode;
+  /** v137: ref da ScrollView interna — a tela rola até o topo (ex.: ao tocar
+   *  em "Alterar" num orçamento lá embaixo, o formulário fica visível). */
+  scrollRef?: React.RefObject<ScrollViewInstance | null>;
 }) {
   const pathname = usePathname() ?? '/';
   const insets = useSafeAreaInsets();
@@ -83,7 +87,7 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
       {/* v10: área fixa abaixo do cabeçalho (não rola) — saldo consolidado + seletor de mês */}
       {headerArea ? <View className="px-4 pt-3 gap-2">{headerArea}</View> : null}
       {body ? <View className="flex-1">{body}</View> : (
-        <ScrollView className="flex-1" contentContainerClassName="px-4 pt-4 pb-8 gap-3">
+        <ScrollView ref={scrollRef} className="flex-1" contentContainerClassName="px-4 pt-4 pb-8 gap-3">
           {children}
         </ScrollView>
       )}
@@ -189,13 +193,15 @@ export function TextField({ label, value, onChangeText, placeholder, keyboardTyp
   );
 }
 
-export function Select<T extends { id: string; label: string }>({ label, items, selectedId, onSelect, allowEmpty, emptyLabel }: {
+export function Select<T extends { id: string; label: string }>({ label, items, selectedId, onSelect, allowEmpty, emptyLabel, error }: {
   label: string;
   items: T[];
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   allowEmpty?: boolean;
   emptyLabel?: string;
+  /** v137: marca o campo com erro (borda vermelha + mensagem embaixo). */
+  error?: string | null;
 }) {
   const [open, setOpen] = React.useState(false);
   const selected = items.find((i) => i.id === selectedId);
@@ -204,13 +210,14 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
       <Text className={`text-sm font-medium ${theme.textMuted}`}>{label}</Text>
       <Pressable
         onPress={() => setOpen(true)}
-        className={`${theme.surface} ${theme.border} border rounded-xl px-3 py-2.5 flex-row items-center justify-between`}
+        className={`${theme.surface} border rounded-xl px-3 py-2.5 flex-row items-center justify-between ${error ? 'border-rose-500' : theme.border}`}
       >
         <Text className={`${selected ? theme.text : theme.textMuted} text-base`}>
           {selected ? selected.label : (emptyLabel ?? 'Selecione...')}
         </Text>
         <Text className={theme.textMuted}>▾</Text>
       </Pressable>
+      {error ? <Text className="text-xs text-rose-600 font-medium">{error}</Text> : null}
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable className="flex-1 bg-black/40 justify-end" onPress={() => setOpen(false)}>
           <View className={`${theme.surface} rounded-t-3xl max-h-[70%] pb-8`}>
