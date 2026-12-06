@@ -26,13 +26,17 @@
  * com busca por banco — um código errado não quebra os outros e a tela diz
  * qual banco falhou; Revisar/Sincronizar depois de "Contas conectadas", com
  * Sincronizar só habilitado quando há conta vinculada.
+ *
+ * v141: fim do texto grande do topo e da seção "Passo a passo" (com os
+ * botões de abrir os sites da Pluggy); olho de mostrar/esconder em todos
+ * os campos de Configurações (endereço do servidor e os 3 códigos).
  */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput, Linking } from 'react-native';
+import { View, Text, Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
 import { theme } from '../src/theme';
-import { Screen, Card, Button, TextField, Select, EmptyState, SectionTitle } from '../src/components/ui';
+import { Screen, Card, Button, Select, EmptyState, SectionTitle } from '../src/components/ui';
 import { Group } from '../src/components/Group';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
@@ -49,6 +53,45 @@ const spTimeOfIso = (iso: string): string => {
   if (Number.isNaN(d.getTime())) return iso.slice(11, 16);
   return new Date(d.getTime() - 3 * 3600 * 1000).toISOString().slice(11, 16);
 };
+
+/**
+ * v141 — campo mascarado com olhinho, mesmo padrão da senha do servidor:
+ * endereço do servidor e códigos dos bancos ficam escondidos por padrão,
+ * cada um com seu olho para mostrar.
+ */
+function SecretField({ label, value, onChangeText, placeholder }: {
+  label: string;
+  value: string;
+  onChangeText: (v: string) => void;
+  placeholder?: string;
+}) {
+  const [show, setShow] = React.useState(false);
+  return (
+    <View className="gap-1">
+      <Text className={`text-sm font-medium ${theme.textMuted}`}>{label}</Text>
+      <View className="flex-row items-center gap-2">
+        <TextInput
+          className={`flex-1 ${theme.surface} ${theme.border} border rounded-xl px-3 py-2.5 ${theme.text} text-base`}
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor="#94a3b8"
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry={!show}
+        />
+        <Pressable
+          onPress={() => setShow((v) => !v)}
+          accessibilityRole="button"
+          accessibilityLabel={show ? `Esconder ${label}` : `Mostrar ${label}`}
+          className="px-2 py-2"
+        >
+          <Text className="text-xl">{show ? '🙈' : '👁️'}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
 
 export default function BancosConectarScreen() {
   const services = useDataEffect();
@@ -237,25 +280,6 @@ export default function BancosConectarScreen() {
 
   return (
     <Screen title="Bancos">
-      <Card className="gap-3">
-        <Text className="text-sm text-slate-700">
-          Sincronização gratuita para você, pelo Meu Pluggy (até 5 bancos). Os bancos são conectados no site do Meu Pluggy; aqui você só cola os códigos e liga cada conta ao MyFinance.
-        </Text>
-      </Card>
-
-      <Group
-        icon="📋"
-        title="Passo a passo"
-        summary="Como conectar os bancos"
-        defaultOpen={!configured}
-      >
-        <Text className="text-xs text-slate-500">
-          1) Crie a conta no site do Meu Pluggy e conecte os bancos. 2) No painel da Pluggy, ative o conector MeuPluggy e, na demonstração, conecte o MeuPluggy — cada banco vira um código; copie o código de cada um. 3) Cole cada código no campo do banco abaixo. 4) Suba o servidor e cole o endereço e a senha dele.
-        </Text>
-        <Button label="Abrir o site do Meu Pluggy" variant="outline" onPress={() => Linking.openURL('https://meu.pluggy.ai').catch(() => showToast('Não foi possível abrir o endereço', 'err'))} />
-        <Button label="Abrir o painel da Pluggy" variant="outline" onPress={() => Linking.openURL('https://dashboard.pluggy.ai').catch(() => showToast('Não foi possível abrir o endereço', 'err'))} />
-      </Group>
-
       {loaded ? (
         <Group
           icon="🔌"
@@ -263,7 +287,7 @@ export default function BancosConectarScreen() {
           summary={configured ? `${itemIdsCount} banco(s) · servidor configurado` : 'Toque para configurar'}
           defaultOpen={!configured}
         >
-          <TextField label="Endereço do servidor" value={proxyUrl} onChangeText={setProxyUrl} placeholder="https://myfinance-pluggy-proxy.seu-dominio.workers.dev" autoCapitalize="none" autoCorrect={false} />
+          <SecretField label="Endereço do servidor" value={proxyUrl} onChangeText={setProxyUrl} placeholder="https://myfinance-pluggy-proxy.seu-dominio.workers.dev" />
           <View className="gap-1">
             <Text className={`text-sm font-medium ${theme.textMuted}`}>Senha do servidor</Text>
             <View className="flex-row items-center gap-2">
@@ -287,9 +311,9 @@ export default function BancosConectarScreen() {
               </Pressable>
             </View>
           </View>
-          <TextField label="Código do Inter" value={itemIdInter} onChangeText={setItemIdInter} placeholder="Código do Inter" autoCapitalize="none" autoCorrect={false} />
-          <TextField label="Código do Itaú" value={itemIdItau} onChangeText={setItemIdItau} placeholder="Código do Itaú" autoCapitalize="none" autoCorrect={false} />
-          <TextField label="Código do Nubank" value={itemIdNubank} onChangeText={setItemIdNubank} placeholder="Código do Nubank" autoCapitalize="none" autoCorrect={false} />
+          <SecretField label="Código do Inter" value={itemIdInter} onChangeText={setItemIdInter} placeholder="Código do Inter" />
+          <SecretField label="Código do Itaú" value={itemIdItau} onChangeText={setItemIdItau} placeholder="Código do Itaú" />
+          <SecretField label="Código do Nubank" value={itemIdNubank} onChangeText={setItemIdNubank} placeholder="Código do Nubank" />
           {failedBanks.length > 0 ? (
             <Text className="text-xs text-red-600">
               Não foi possível buscar: {failedBanks.join(', ')} — confira o código.
