@@ -129,7 +129,7 @@ import { AccountRepo } from '../src/repos/accounts';
 import { orcadoPrevistoGastoLinha, orcadoGastoLinha } from '../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../src/lib/monthEndBalance';
 import { diffExtrato } from '../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
-import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf } from '../src/lib/dates';
+import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf, normalizeYmd } from '../src/lib/dates';
 import {
   buildGroupMonths,
   groupMonthDate,
@@ -214,8 +214,10 @@ function isTxSettled(tx: FlowTx): boolean {
 
 const WEEK = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 function weekdayOf(ymd: string): string {
-  const { y, m, d } = partsOf(ymd);
-  return WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  // v162: a chave do dia pode chegar fora de 'YYYY-MM-DD' (ex.: vencimento
+  // da fatura com hora, vindo do banco) — normaliza e nunca devolve undefined.
+  const { y, m, d } = partsOf(normalizeYmd(ymd));
+  return WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—';
 }
 
 export default function FluxoScreen() {
@@ -655,17 +657,20 @@ export default function FluxoScreen() {
   }, [groupMonths]); // v49 GARANTIA: groupMonths é reconstruído do banco a cada bump, então cache invalida quando valor/data muda. Sem valor novo, sem cache velho.
   const entries: Entry[] = React.useMemo(() => {
     const list: Entry[] = [];
-    for (const t of txs) list.push({ kind: 'tx', date: t.occurred_on, tx: t });
+    // v162: a data da entrada é normalizada para 'YYYY-MM-DD' ao montar a
+    // lista — o vencimento da fatura/parcela vem do banco e pode trazer hora
+    // junto; sem isso a chave do dia quebra o dia da semana do cabeçalho.
+    for (const t of txs) list.push({ kind: 'tx', date: normalizeYmd(t.occurred_on), tx: t });
     // v12 (bug A): o consolidado aparece EM TODO mês com conteúdo — no mês do
     // cabeçalho (linhas à vista) ou onde houver ocorrência/parcela daquele mês.
     for (const grp of Object.values(groupMonths)) {
       // v88 (BUG): a data do card é a DO MÊS VISTO (groupMonthDate) — no mês
       // do cabeçalho a data do lançamento; nos outros meses a 1ª ocorrência/
       // parcela do mês. Antes o card ficava preso na data do lançamento.
-      list.push({ kind: 'group', date: groupMonthDate(grp), grp });
+      list.push({ kind: 'group', date: normalizeYmd(groupMonthDate(grp)), grp });
     }
-    for (const inv of invoicesDue) list.push({ kind: 'invoice', date: inv.dueDate, inv });
-    for (const inst of accountInst) list.push({ kind: 'installment', date: inst.dueDate, inst });
+    for (const inv of invoicesDue) list.push({ kind: 'invoice', date: normalizeYmd(inv.dueDate), inv });
+    for (const inst of accountInst) list.push({ kind: 'installment', date: normalizeYmd(inst.dueDate), inst });
     return list;
   }, [txs, groupMonths, invoicesDue, accountInst]);
 
@@ -884,7 +889,9 @@ export default function FluxoScreen() {
     if (item.kind === 'day') {
       return (
         <View className="flex-row justify-between items-start mt-1 gap-2">
-          <Text className="text-xs font-bold uppercase tracking-wide text-slate-500 mt-0.5">
+          {/* v162: a data nunca é cortada/espremida pelas pílulas — shrink-0
+              + 1 linha garantem que o dia da semana sempre aparece. */}
+          <Text className="text-xs font-bold uppercase tracking-wide text-slate-500 mt-0.5 shrink-0" numberOfLines={1}>
             {ymdToBr(item.day).slice(0, 5)} · {weekdayOf(item.day)}
           </Text>
           {showDaily && item.prev != null ? (

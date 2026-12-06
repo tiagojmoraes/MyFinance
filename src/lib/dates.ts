@@ -170,6 +170,22 @@ export function maskBrDate(text: string): string {
   return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
 }
 
+/**
+ * v162: normaliza uma data vinda de fora (banco/importação) para 'YYYY-MM-DD'.
+ * Aceita 'YYYY-MM-DD', ISO com hora ('2026-12-18T03:00:00.000Z' — o dia são
+ * os 10 primeiros caracteres) e 'dd/mm/aaaa'. Sem formato reconhecível,
+ * devolve os 10 primeiros caracteres aparados; o chamador não deve confiar
+ * no valor — `weekdayOf` (Fluxo) trata o resto como desconhecido.
+ */
+export function normalizeYmd(value: string): Ymd {
+  const t = (value ?? '').trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const br = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
+  if (br) return makeYmd(+br[3], +br[2], +br[1]);
+  return t.slice(0, 10);
+}
+
 /** Data de hoje como instante ISO ao meio-dia UTC (neutro para eventos sem hora). */
 export function noonUtcIsoOf(ymd: Ymd): string {
   const { y, m, d } = partsOf(ymd);
