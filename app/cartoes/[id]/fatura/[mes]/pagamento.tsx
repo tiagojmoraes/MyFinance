@@ -114,6 +114,26 @@ export default function RegistrarPagamentoScreen() {
               onChangeCents={setPayCents}
             />
 
+            {/* v150: previsão em tempo real — quanto vai ficar para pagar. */}
+            {(() => {
+              const remaining = dueCents - payCents;
+              if (remaining > 0) {
+                return (
+                  <Text className="text-base font-bold text-rose-600">
+                    Vai ficar {formatBRL(remaining)} para pagar
+                  </Text>
+                );
+              }
+              if (remaining === 0) {
+                return <Text className="text-base font-bold text-emerald-600">Fatura quitada</Text>;
+              }
+              return (
+                <Text className="text-base font-bold text-amber-700">
+                  Excedente de {formatBRL(-remaining)} vai para a próxima fatura
+                </Text>
+              );
+            })()}
+
             <Button label="Registrar Pagamento" onPress={confirmar} loading={saving} disabled={saving} />
           </Card>
         </>
