@@ -13,9 +13,11 @@
  *  informado vale NO INÍCIO do dia escolhido (tela /conta-nova).
  *  v168: poupança vinculada a um investimento mostra o saldo da Pluggy
  *  (último saldo buscado, guardado junto com o vínculo) em vez do saldo
- *  dos lançamentos, com aviso de que vem da Pluggy; investido e lucro
- *  continuam só na tela de Bancos. A poupança segue fora do saldo geral
- *  (regra v94) e o resto não muda. */
+ *  dos lançamentos, com aviso de que vem da Pluggy. v169: a poupança
+ *  vinculada ganha uma setinha ▸/▾ (recolhida por padrão) que expande
+ *  "Depósito" (investido) e "Juros"/"Prejuízo" (lucro), dados já guardados
+ *  pela v168. A poupança segue fora do saldo geral (regra v94) e o resto
+ *  não muda. */
 
 import React from 'react';
 import { View, Text,  Pressable } from 'react-native';
@@ -45,6 +47,10 @@ interface AccountItem {
   /** v168: poupança vinculada a um investimento — o saldo exibido é o
    *  saldo da Pluggy, não o saldo dos lançamentos. */
   investmentLinked: boolean;
+  /** v169: investido e lucro guardados pela v168 (em centavos; null se a
+   *  Pluggy não devolveu o valor) — aparecem na setinha ▸/▾. */
+  investedCents: number | null;
+  profitCents: number | null;
 }
 
 const TYPE_LABELS: Record<string, string> = {
@@ -57,6 +63,9 @@ export default function ContasScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
   const [accounts, setAccounts] = React.useState<AccountItem[]>([]);
+  /** v169 — setinha ▸/▾ do investimento por conta (chave: id da conta);
+   *  recolhida por padrão; só existe para poupança vinculada. */
+  const [invOpen, setInvOpen] = React.useState<Record<string, boolean>>({});
 
   const load = React.useCallback(async (svc: typeof services) => {
     // v91: as consultas moram no AccountRepo (lista + estatísticas em lote).
@@ -79,8 +88,9 @@ export default function ContasScreen() {
       const anchored = !r.initial_balance_date || todaySP() >= r.initial_balance_date;
       // v168: poupança vinculada ao investimento mostra o saldo da Pluggy
       // em vez do saldo dos lançamentos (sem saldo guardado, segue o normal).
-      const invBalance = r.type === 'SAVINGS' ? invBalances[r.id]?.balanceCents : null;
-      const investmentLinked = invBalance != null;
+      // v169: investido e lucro vêm junto no mesmo objeto guardado.
+      const inv = r.type === 'SAVINGS' ? invBalances[r.id] : undefined;
+      const investmentLinked = inv?.balanceCents != null;
       items.push({
         id: r.id,
         name: r.name,
@@ -90,13 +100,15 @@ export default function ContasScreen() {
         include: r.include_in_general_balance === 1,
         archived: !!r.archived_at,
         balance: investmentLinked
-          ? invBalance
+          ? (inv?.balanceCents ?? 0)
           : anchored
             ? r.initial_balance_cents + st.credits - st.debits
             : 0,
         moves: st.moves,
         linkedCard: st.linkedCard,
         investmentLinked,
+        investedCents: investmentLinked ? (inv?.investedCents ?? null) : null,
+        profitCents: investmentLinked ? (inv?.profitCents ?? null) : null,
       });
     }
     setAccounts(items);
@@ -183,7 +195,40 @@ export default function ContasScreen() {
                   {acc.initialDate ? `em ${ymdToBr(acc.initialDate)}` : '(desde sempre)'}
                 </Text>
                 {acc.investmentLinked ? (
-                  <Text className="text-xs text-emerald-700">Saldo da Pluggy — vem do investimento vinculado (investido e lucro estão na tela de Bancos).</Text>
+                  <>
+                    <Text className="text-xs text-emerald-700">Saldo da Pluggy — vem do investimento vinculado.</Text>
+                    {/* v169: setinha ▸/▾ (recolhida por padrão) com Depósito
+                        (investido) e Juros/Prejuízo (lucro); só aparece se
+                        a Pluggy devolveu ao menos um dos dois valores. O
+                        Pressable filho consome o toque sem disparar a
+                        edição (mesmo padrão das categorias, v144). */}
+                    {acc.investedCents != null || acc.profitCents != null ? (
+                      <>
+                        <Pressable
+                          onPress={() => setInvOpen((cur) => ({ ...cur, [acc.id]: !cur[acc.id] }))}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${invOpen[acc.id] ? 'Recolher' : 'Expandir'} depósito e juros do investimento`}
+                          hitSlop={6}
+                        >
+                          <Text className="text-xs font-semibold text-emerald-700">
+                            {invOpen[acc.id] ? '▾' : '▸'} Depósito e juros
+                          </Text>
+                        </Pressable>
+                        {invOpen[acc.id] ? (
+                          <View className="gap-0.5">
+                            {acc.investedCents != null ? (
+                              <Text className="text-xs text-slate-500">Depósito {formatBRL(acc.investedCents)}</Text>
+                            ) : null}
+                            {acc.profitCents != null ? (
+                              <Text className={`text-xs ${acc.profitCents < 0 ? 'text-rose-600' : 'text-slate-500'}`}>
+                                {acc.profitCents < 0 ? 'Prejuízo' : 'Juros'} {formatBRL(acc.profitCents)}
+                              </Text>
+                            ) : null}
+                          </View>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </>
                 ) : null}
               </Pressable>
               <Text className={`font-bold ${acc.balance < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
