@@ -25,12 +25,15 @@ import { useDataEffect } from '../../../../../src/components/useDataEffect';
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
 import { loadAccounts } from '../../../../../src/lib/formOptions';
-import { ymdToBr, monthLabel } from '../../../../../src/lib/dates';
+import { ymdToBr, monthLabel, todaySP, monthAdd } from '../../../../../src/lib/dates';
 import { ICONS } from '../../../../../src/theme/icons';
 
 interface Detail {
   liveStatus: string;
   dueCents: number;
+  /** v149: fechamento do cartão (sugestão do estorno) + itens já estornados. */
+  card: { closing_day: number; name: string } | null;
+  refundedKeys: string[];
   invoice: {
     id: string; reference_month: string; total_cents: number; paid_cents: number;
     credit_from_prev_cents: number; due_date: string | null; period_start: string | null; period_end: string | null;
@@ -57,15 +60,29 @@ export default function FaturaScreen() {
     | null;
   const [confirm, setConfirm] = React.useState<ConfirmState>(null);
 
+  /** v149 — ESTORNO de um item: fatura sugerida pelo fechamento + escolha final. */
+  type RefundState = {
+    label: string;
+    amountCents: number;
+    txId: string | null;
+    instId: string | null;
+    suggested: string;
+    options: string[];
+  } | null;
+  const [refund, setRefund] = React.useState<RefundState>(null);
+
   const load = React.useCallback(async () => {
     const d = await services.invoices.getInvoiceDetailByCardMonth(id, mes);
     if (!d) return;
     const accNames = new Map<string, string>(
       (await loadAccounts(services.db, { includeArchived: true })).map((a) => [a.id, a.label])
     );
+    const refundedKeys = await services.invoices.listRefundedItemKeys(id);
     setDetail({
       liveStatus: d.liveStatus,
       dueCents: d.dueCents,
+      card: d.card ? { closing_day: d.card.closing_day, name: d.card.name } : null,
+      refundedKeys,
       invoice: d.invoice,
       items: d.items.map((i) => ({
         id: i.id, amount_cents: i.amount_cents,
@@ -122,6 +139,48 @@ export default function FaturaScreen() {
     }
   };
 
+  /** v149 — abre o estorno: sugere a fatura pelo dia de hoje vs. fechamento
+   *  do cartão (até o fechamento = fatura atual; depois = próxima) e deixa o
+   *  usuário escolher a fatura final (a vista + sugerida + próxima). */
+  const openRefund = (item: { description: string; amount_cents: number; transaction_id: string | null; installment_id: string | null }) => {
+    if (!detail.card) {
+      showToast('Cartão não encontrado', 'err');
+      return;
+    }
+    const suggested = services.invoices.suggestReferenceMonth(
+      { closing_day: detail.card.closing_day },
+      todaySP()
+    );
+    const options = Array.from(new Set([mes, suggested, monthAdd(suggested, 1)])).sort();
+    setRefund({
+      label: item.description,
+      amountCents: item.amount_cents,
+      txId: item.transaction_id,
+      instId: item.installment_id,
+      suggested,
+      options,
+    });
+  };
+
+  /** v149 — confirma o estorno na fatura escolhida (crédito no cartão). */
+  const doRefund = async (referenceMonth: string) => {
+    if (!refund) return;
+    try {
+      await services.invoices.registerRefund({
+        cardId: id,
+        referenceMonth,
+        amountCents: refund.amountCents,
+        description: refund.label,
+        originalTransactionId: refund.txId,
+        originalInstallmentId: refund.instId,
+      });
+      setRefund(null);
+      bump();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
 
 
 
@@ -161,7 +220,16 @@ export default function FaturaScreen() {
       {detail.items.length === 0 ? (
         <Card><Text className="text-slate-500 text-sm">Nenhum item nesta fatura.</Text></Card>
       ) : (
-        detail.items.map((item) => (
+        detail.items.map((item) => {
+          // v149: item já estornado (crédito registrado) — sem botão, com marca.
+          const refundKey = item.transaction_id
+            ? `TX:${item.transaction_id}`
+            : item.installment_id
+              ? `INST:${item.installment_id}`
+              : null;
+          const isRefunded = refundKey != null && detail.refundedKeys.includes(refundKey);
+          const canRefund = item.amount_cents > 0 && !isRefunded && refundKey != null;
+          return (
           <Card key={item.id} className="!py-2.5">
             <View className="flex-row justify-between items-center gap-2">
               <View className="flex-1">
@@ -173,6 +241,9 @@ export default function FaturaScreen() {
                     <InstallmentPill current={item.sequence_number} total={item.total_installments} />
                   ) : null}
                   <Text className="font-medium text-slate-900" numberOfLines={2}>{item.description}</Text>
+                  {isRefunded ? (
+                    <Text className="text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5">Estornado</Text>
+                  ) : null}
                 </View>
                 {item.occurred_on ? (
                   <Text className="text-xs text-slate-500">{ymdToBr(item.occurred_on)}</Text>
@@ -187,6 +258,16 @@ export default function FaturaScreen() {
             </View>
             {/* v10 (Req 6): Ações Alterar/Excluir em cada lançamento da fatura */}
             <View className="flex-row gap-1 mt-2 justify-end">
+              {/* v149: Estornar — crédito do item na fatura escolhida */}
+              {canRefund ? (
+                <Pressable
+                  onPress={() => openRefund(item)}
+                  accessibilityLabel={`Estornar ${item.description}`}
+                  className="px-2 py-1 rounded-lg bg-emerald-50"
+                >
+                  <Text className="text-xs font-semibold text-emerald-700">Estornar</Text>
+                </Pressable>
+              ) : null}
               {item.transaction_id ? (
                 <>
                   <Pressable
@@ -249,7 +330,8 @@ export default function FaturaScreen() {
               ) : null}
             </View>
           </Card>
-        ))
+          );
+        })
       )}
 
       {/* v10 (Req 6): bloco PAGAMENTO — só o botão (campos foram para a tela/modal) */}
@@ -329,6 +411,30 @@ export default function FaturaScreen() {
           { label: 'Cancelar', color: 'gray', onPress: () => setConfirm(null) },
         ]}
         onClose={() => setConfirm(null)}
+      />
+      {/* v149: estorno — o usuário escolhe a fatura do crédito; a sugerida vem
+          do fechamento do cartão, mas o banco pode demorar para lançar. */}
+      <ConfirmDialog
+        visible={refund != null}
+        title={refund ? `Estornar "${refund.label}"?` : 'Estornar item?'}
+        message={
+          refund && detail.card
+            ? `O crédito de ${formatBRL(refund.amountCents)} entra na fatura escolhida. Sugerido: ${monthLabel(refund.suggested)} (fechamento dia ${detail.card.closing_day}). A compra continua na fatura — só o valor volta como crédito.`
+            : undefined
+        }
+        buttons={
+          refund
+            ? [
+                ...refund.options.map((m) => ({
+                  label: `Fatura ${monthLabel(m)}${m === refund.suggested ? ' (sugerida)' : ''}`,
+                  color: 'green' as const,
+                  onPress: () => { void doRefund(m); },
+                })),
+                { label: 'Cancelar', color: 'gray' as const, onPress: () => setRefund(null) },
+              ]
+            : []
+        }
+        onClose={() => setRefund(null)}
       />
 
     </Screen>

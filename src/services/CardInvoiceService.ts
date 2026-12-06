@@ -13,10 +13,11 @@ import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import {
   monthAdd, monthOf, effectiveClosingDay, dayInMonth, addDays,
-  monthLabel, firstDayOf, lastDayNumberOf, spDateOfIso, todaySP, monthRange,
+  monthLabel, firstDayOf, lastDayNumberOf, spDateOfIso, todaySP, monthRange, noonUtcIsoOf,
 } from '../lib/dates';
 import { InvoiceRepo, InvoiceItemRepo, InvoicePaymentRepo } from '../repos/invoices';
-import { FinancialMoveRepo, InstallmentRepo } from '../repos/finance';
+import { FinancialMoveRepo, InstallmentRepo, TransactionRepo } from '../repos/finance';
+import type { TransactionRow } from '../repos/finance';
 import type { InvoiceRow } from '../repos/invoices';
 import type { CardRow } from '../repos/accounts';
 import { CardRepo } from '../repos/accounts';
@@ -30,6 +31,7 @@ export class CardInvoiceService {
   private moves: FinancialMoveRepo;
   private installments: InstallmentRepo;
   private cards: CardRepo;
+  private transactions: TransactionRepo;
 
   constructor(private db: DbDriver) {
     this.invoices = new InvoiceRepo(db);
@@ -38,6 +40,7 @@ export class CardInvoiceService {
     this.moves = new FinancialMoveRepo(db);
     this.installments = new InstallmentRepo(db);
     this.cards = new CardRepo(db);
+    this.transactions = new TransactionRepo(db);
   }
 
   /**
@@ -106,6 +109,89 @@ export class CardInvoiceService {
    */
   suggestReferenceMonth(card: Pick<CardRow, 'closing_day'>, dateYmd: string): string {
     return this.referenceMonthForDate(card, dateYmd);
+  }
+
+  /**
+   * v149 — ESTORNO de um item da fatura: cria um CRÉDITO no cartão
+   * (transação INCOME "Estorno de <item>") no valor do item, na fatura
+   * escolhida pelo usuário. A compra original continua na fatura.
+   * Se o item for uma parcela, o estorno é só daquela parcela (o valor dela).
+   * Idempotente por item: external_ref_id `REFUND:TX:<id>` / `REFUND:INST:<id>`
+   * — estornar o mesmo item duas vezes é recusado. O mês segue a mesma
+   * janela do registerPurchase (sugerido −1 até +6) e o bloqueio de fatura
+   * fechada/paga.
+   */
+  async registerRefund(input: {
+    cardId: string;
+    referenceMonth: string;
+    amountCents: number;
+    description: string;
+    originalTransactionId?: string | null;
+    originalInstallmentId?: string | null;
+  }): Promise<InvoiceRow> {
+    const card = await this.cards.getById(input.cardId);
+    if (!card) throw new Error('Cartão não encontrado');
+    if (input.amountCents <= 0) throw new Error('Valor do estorno deve ser maior que zero');
+    const refundKey = input.originalTransactionId
+      ? `REFUND:TX:${input.originalTransactionId}`
+      : input.originalInstallmentId
+        ? `REFUND:INST:${input.originalInstallmentId}`
+        : null;
+    if (!refundKey) throw new Error('Estorno sem item de origem');
+    const today = todaySP();
+    const suggested = this.referenceMonthForDate(card, today);
+    const minMonth = monthAdd(suggested, -1);
+    const maxMonth = monthAdd(suggested, 6);
+    if (input.referenceMonth < minMonth || input.referenceMonth > maxMonth) {
+      throw new Error(`Mês da fatura inválido — permitido de ${monthLabel(minMonth)} até 6 meses à frente (${monthLabel(maxMonth)}).`);
+    }
+    await this.assertInvoiceOpenForEntry(card, input.referenceMonth, today);
+    return this.db.transactionAsync(async () => {
+      const existing = await this.transactions.findByExternalRef('MANUAL', refundKey);
+      if (existing) throw new Error('Este item já foi estornado.');
+      const tx: TransactionRow = {
+        id: genId(),
+        kind: 'SIMPLE',
+        type: 'INCOME',
+        amount_cents: input.amountCents,
+        occurred_on: today,
+        occurred_at: noonUtcIsoOf(today),
+        description: `Estorno de ${input.description}`,
+        category_id: null,
+        account_id: null,
+        transfer_account_id: null,
+        card_id: input.cardId,
+        source_system: 'MANUAL',
+        external_ref_id: refundKey,
+        recurrence_rule_id: null,
+        status: 'CONFIRMED',
+      };
+      await this.transactions.insert(tx);
+      const invoice = await this.ensureInvoice(input.cardId, input.referenceMonth);
+      await this.items.insert({
+        id: genId(),
+        invoice_id: invoice.id,
+        transaction_id: tx.id,
+        installment_id: null,
+        amount_cents: -input.amountCents,
+      });
+      await this.rebuildTotals(invoice.id);
+      return invoice;
+    });
+  }
+
+  /**
+   * v149 — chaves dos itens já estornados do cartão (`TX:<id>` / `INST:<id>`),
+   * para a tela da fatura esconder o botão e marcar o item como estornado.
+   */
+  async listRefundedItemKeys(cardId: string): Promise<string[]> {
+    const rows = await this.db.getAllAsync<{ external_ref_id: string }>(
+      `SELECT external_ref_id FROM transactions
+        WHERE card_id = ? AND source_system = 'MANUAL'
+          AND external_ref_id LIKE 'REFUND:%' AND status != 'VOIDED'`,
+      [cardId]
+    );
+    return rows.map((r) => r.external_ref_id.replace('REFUND:', ''));
   }
 
   /**
