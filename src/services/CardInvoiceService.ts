@@ -149,6 +149,21 @@ export class CardInvoiceService {
     return this.db.transactionAsync(async () => {
       const existing = await this.transactions.findByExternalRef('MANUAL', refundKey);
       if (existing) throw new Error('Este item já foi estornado.');
+      // v166: parcela de plano com alguma parcela já PAGA não pode ser
+      // estornada — o estorno só vale enquanto NADA do plano foi pago.
+      // À vista (originalTransactionId) não passa por aqui.
+      if (input.originalInstallmentId) {
+        const inst = await this.installments.getById(input.originalInstallmentId);
+        if (inst) {
+          const paid = await this.db.getFirstAsync<{ n: number }>(
+            `SELECT COUNT(*) AS n FROM installments WHERE plan_id = ? AND status = 'PAID'`,
+            [inst.plan_id]
+          );
+          if ((paid?.n ?? 0) > 0) {
+            throw new Error('Não dá para estornar: alguma parcela deste parcelamento já foi paga.');
+          }
+        }
+      }
       const tx: TransactionRow = {
         id: genId(),
         kind: 'SIMPLE',
@@ -178,6 +193,25 @@ export class CardInvoiceService {
       await this.rebuildTotals(invoice.id);
       return invoice;
     });
+  }
+
+  /**
+   * v166 — parcelas com estorno BLOQUEADO: todas as parcelas dos planos do
+   * cartão que já têm alguma parcela PAGA. O botão Estornar some de todas
+   * as parcelas do plano (só a 1ª parcela, antes de pagar, tem o botão).
+   * À vista não entra aqui.
+   */
+  async listRefundBlockedInstallmentIds(cardId: string): Promise<string[]> {
+    const rows = await this.db.getAllAsync<{ id: string }>(
+      `SELECT i2.id FROM installments i2
+        WHERE i2.plan_id IN (
+          SELECT DISTINCT i.plan_id FROM installments i
+            JOIN installment_plans p ON p.id = i.plan_id
+           WHERE p.card_id = ? AND i.status = 'PAID'
+        )`,
+      [cardId]
+    );
+    return rows.map((r) => r.id);
   }
 
   /**

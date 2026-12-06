@@ -15,6 +15,9 @@
  *  · v164: mês SEM fatura não trava mais no "Carregando..." — mostra o estado
  *    vazio ("Sem fatura neste mês"), sem criar a fatura só por olhar o mês;
  *    o carrossel continua funcionando para voltar a um mês com fatura.
+ *  · v166: Estornar em parcelado some quando QUALQUER parcela do plano já
+ *    foi paga — na prática, só a 1ª parcela, antes de pagar, tem o botão.
+ *    À vista não muda nada.
  *  · Pagamentos registrados aparecem com pictograma de confirmação ✓, DATA e
  *    VALOR. Exclusão do pagamento: SEGURAR o toque por 3 SEGUNDOS → alerta de
  *    "Exclusão" → confirmado, o pagamento é apagado do banco e todo o
@@ -44,6 +47,8 @@ interface Detail {
   /** v149: fechamento do cartão (sugestão do estorno) + itens já estornados. */
   card: { closing_day: number; name: string } | null;
   refundedKeys: string[];
+  /** v166: parcelas com estorno bloqueado (plano com alguma parcela PAGA). */
+  refundBlockedInstallmentIds: string[];
   invoice: {
     id: string; reference_month: string; total_cents: number; paid_cents: number;
     credit_from_prev_cents: number; due_date: string | null; period_start: string | null; period_end: string | null;
@@ -123,12 +128,15 @@ export default function FaturaScreen() {
       (await loadAccounts(svc.db, { includeArchived: true })).map((a) => [a.id, a.label])
     );
     const refundedKeys = await svc.invoices.listRefundedItemKeys(id);
+    // v166: parcelas de planos com alguma parcela já paga (sem botão Estornar).
+    const refundBlockedInstallmentIds = await svc.invoices.listRefundBlockedInstallmentIds(id);
     if (!isCurrent()) return;
     setDetail({
       liveStatus: d.liveStatus,
       dueCents: d.dueCents,
       card: d.card ? { closing_day: d.card.closing_day, name: d.card.name } : null,
       refundedKeys,
+      refundBlockedInstallmentIds,
       invoice: d.invoice,
       items: d.items.map((i) => ({
         id: i.id, amount_cents: i.amount_cents,
@@ -318,7 +326,11 @@ export default function FaturaScreen() {
               ? `INST:${item.installment_id}`
               : null;
           const isRefunded = refundKey != null && detail.refundedKeys.includes(refundKey);
-          const canRefund = item.amount_cents > 0 && !isRefunded && refundKey != null;
+          // v166: parcela de plano com alguma parcela já PAGA — sem botão
+          // Estornar em nenhuma parcela do plano. À vista não muda.
+          const refundBlocked = item.installment_id != null
+            && detail.refundBlockedInstallmentIds.includes(item.installment_id);
+          const canRefund = item.amount_cents > 0 && !isRefunded && refundKey != null && !refundBlocked;
           return (
           <Card key={item.id} className="!py-2.5">
             <View className="flex-row justify-between items-center gap-2">
