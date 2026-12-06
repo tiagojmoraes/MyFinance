@@ -6,7 +6,7 @@
  *   largura CONFIRMA DIRETO; soltar antes abre a ação para toque.
  * · ESQUERDA → ações secundárias (Alterar / Excluir) que ficam abertas para
  *   toque (Excluir sempre passa pela confirmação do chamador).
- * · `demo` faz a linha deslizar sozinha e voltar (dica da primeira abertura).
+ * · `demo` faz a linha deslizar sozinha e voltar (dica da primeira abertura do mês).
  *
  * v70: gesto mais contido (ativação com 18px, resistência além do botão,
  * abrir só com 55%/60%, mola mais firme, folga de 12px), botões menores
@@ -78,7 +78,7 @@ export function FlowSwipeRow({
   /** Ações reveladas ao deslizar para a ESQUERDA (Alterar/Excluir). */
   actions?: SwipeAction[];
   enabled?: boolean;
-  /** Primeira abertura do Fluxo: desliza sozinha e volta (1× por instalação). */
+  /** Primeira abertura do Fluxo no mês: desliza sozinha e volta (1× por mês, v131). */
   demo?: boolean;
   onDemoDone?: () => void;
 }) {

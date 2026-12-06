@@ -399,13 +399,14 @@ export default function FluxoScreen() {
       let savingsFlag = false;
       let wishlistFlag = false;
       try {
-        const [show, lastDate, bFlag, sFlag, wFlag, swipeFlag] = await Promise.all([
+        const [show, lastDate, bFlag, sFlag, wFlag, swipeFlag, swipeMes] = await Promise.all([
           svc.settings.getBool(SETTING_KEYS.fluxoSaldoPorDia, false),
           svc.balance.getLastActivityDate(month),
           svc.settings.getBool(SETTING_KEYS.budgetsAtivado, false),
           svc.settings.getBool(SETTING_KEYS.poupancaAtivado, false),
           svc.settings.getBool(SETTING_KEYS.wishlistNaHome, false),
           svc.settings.getBool(SETTING_KEYS.fluxoSwipeDicaVista, false),
+          svc.settings.get(SETTING_KEYS.fluxoSwipeDicaVistaEm),
         ]);
         if (!isCurrent()) return;
         showDailyFlag = show;
@@ -415,7 +416,8 @@ export default function FluxoScreen() {
         commits.push(() => setShowDaily(show));
         commits.push(() => setBudgetsOn(bFlag));
         commits.push(() => setSavingsOn(sFlag));
-        commits.push(() => setSwipeHintSeen(swipeFlag));
+        // v131: a dica de swipe reaparece 1× por mês — vista só vale no mês em que foi exibida.
+        commits.push(() => setSwipeHintSeen(swipeFlag && swipeMes === monthOf(todaySP())));
         commits.push(() => setWishlistOn(wFlag));
         commits.push(() => setLastActivityDate(lastDate));
       } catch (err) {
@@ -815,7 +817,7 @@ export default function FluxoScreen() {
     return rows;
   }, [days, dailyShown, month, today, searchQuery]);
 
-  /** Chave da 1ª linha que recebe a dica automática de swipe (uma única vez). */
+  /** Chave da 1ª linha que recebe a dica automática de swipe (1× por mês, v131). */
   const demoKey = React.useMemo(() => {
     if (swipeHintSeen || searchOpen) return null;
     const todayIdx = flowRows.findIndex((r) => r.kind === 'today');
@@ -828,6 +830,8 @@ export default function FluxoScreen() {
   const markSwipeHintSeen = React.useCallback(() => {
     setSwipeHintSeen(true);
     services.settings.setBool(SETTING_KEYS.fluxoSwipeDicaVista, true).catch(() => undefined);
+    // v131: registra o mês da exibição — a dica volta a aparecer no mês seguinte.
+    services.settings.set(SETTING_KEYS.fluxoSwipeDicaVistaEm, monthOf(todaySP())).catch(() => undefined);
   }, [services]);
 
   // Abre a tela já rolada no divisor "Hoje" (só no mês corrente e 1× por mês).
@@ -1748,6 +1752,20 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       modulosMes
     );
 
+  /** v131 — SALDO DO MÊS (fim de mês): o último dia com saldo do `dailyShown`
+   *  já é o saldo de fim de mês (nada muda depois da última atividade); quando
+   *  o saldo por dia não foi carregado, usa o fechamento do livro-razão do mês.
+   *  Sem nenhum dos dois (tudo desligado em Ajustes), a linha não aparece. */
+  const saldoMes = React.useMemo(() => {
+    const keys = Object.keys(dailyShown.previsto).sort();
+    const last = keys[keys.length - 1];
+    if (last != null && dailyShown.previsto[last] != null && dailyShown.efetivado[last] != null) {
+      return { prev: dailyShown.previsto[last], efet: dailyShown.efetivado[last] };
+    }
+    if (monthLedgerRow) return { prev: monthLedgerRow.closingPrevCents, efet: monthLedgerRow.closingEfetCents };
+    return null;
+  }, [dailyShown, monthLedgerRow]);
+
   // ---------- v11 (Req 2): topo SEM "Saldo Consolidado" e SEM os textos
   //  "Saldo Efetivado"/"Saldo Previsto" — fica só o seletor de Mês/Ano ----------
   // v127 — Resumo do mês FIXO no topo, abaixo do seletor de mês: não some
@@ -1757,6 +1775,19 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
           tocar em um mês ANIMA o chip até o CENTRO da barra */}
       <MonthScroller value={month} onChange={setMonth} />
+      {/* v131 — Saldo do mês FIXO no topo, abaixo do seletor de mês. */}
+      {saldoMes ? (
+        <View className="px-1">
+          <Text className="text-sm">
+            <Text className={`font-bold ${saldoMes.prev < 0 ? 'text-rose-600' : 'text-slate-700'}`}>
+              Previsto {formatBRL(saldoMes.prev)}
+            </Text>
+            <Text className={`font-semibold ${saldoMes.efet < 0 ? 'text-rose-500' : 'text-slate-500'}`}>
+              {' · '}Efetivado {formatBRL(saldoMes.efet)}
+            </Text>
+          </Text>
+        </View>
+      ) : null}
       {searchOpen ? null : resumoMes}
     </View>
   );
@@ -1806,14 +1837,36 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           <Pressable
             onPress={() => setFilterOpen(true)}
             accessibilityRole="button"
-            accessibilityLabel={`Opções e filtros${filter === 'ALL' ? '' : ' (filtro ativo)'}`}
+            accessibilityLabel={`Opções e filtros${filter === 'ALL' ? '' : ` (filtro ativo: ${filter === 'INCOME' ? 'Entradas' : 'Saídas'})`}`}
             hitSlop={8}
-            className="bg-slate-100 rounded-xl min-w-[44px] min-h-[44px] items-center justify-center"
+            className={`rounded-xl min-w-[44px] min-h-[44px] items-center justify-center flex-row gap-1.5 px-2 ${filter === 'ALL' ? 'bg-slate-100' : 'bg-emerald-50 border border-emerald-300'}`}
           >
-            <Text className="text-2xl font-bold text-slate-600 leading-7">⋮</Text>
-            {filter !== 'ALL' ? (
-              <View className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-emerald-600 border border-white" />
-            ) : null}
+            {filter === 'ALL' ? (
+              <Text className="text-2xl font-bold text-slate-600 leading-7">⋮</Text>
+            ) : (
+              <>
+                {/* v131 — funil desenhado (não existe glifo de funil no Unicode):
+                    triângulo + haste, na cor do filtro ativo. */}
+                <View className="items-center">
+                  <View
+                    style={{
+                      width: 0,
+                      height: 0,
+                      borderLeftWidth: 7,
+                      borderRightWidth: 7,
+                      borderTopWidth: 8,
+                      borderLeftColor: 'transparent',
+                      borderRightColor: 'transparent',
+                      borderTopColor: '#047857',
+                    }}
+                  />
+                  <View className="w-[2px] h-[5px] bg-emerald-700" />
+                </View>
+                <Text className="text-xs font-bold text-emerald-700">
+                  {filter === 'INCOME' ? 'Entradas' : 'Saídas'}
+                </Text>
+              </>
+            )}
           </Pressable>
         </View>
       }

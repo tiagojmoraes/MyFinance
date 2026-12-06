@@ -20,7 +20,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, Vibration } from 'react-native';
 import { Card } from './ui';
 import { ICONS } from '../theme/icons';
 
@@ -28,7 +28,7 @@ export interface LancamentoRowProps {
   keyHint?: string;
   /** Recuo tracejado dos itens internos do grupo (padrão v14). */
   dashed?: boolean;
-  /** Long-press de 3 s → menu da linha (Duplicar). */
+  /** Long-press de 0,8 s → menu da linha (Duplicar), com vibração. */
   longPress?: (() => void) | null;
   disabled?: boolean;
   /** Setinha de expansão (grupo/fatura/orçamento/poupança). */
@@ -79,8 +79,16 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     : tone === 'income' ? 'text-emerald-700' : tone === 'expense' ? 'text-rose-700' : 'text-slate-600';
   return (
     <Pressable
-      onLongPress={a.longPress ?? undefined}
-      delayLongPress={3000}
+      // v131: toque longo de 0,8 s (era 3 s) + vibração curta ao abrir o menu.
+      onLongPress={
+        a.longPress
+          ? () => {
+              Vibration.vibrate(15);
+              a.longPress?.();
+            }
+          : undefined
+      }
+      delayLongPress={800}
       accessibilityLabel={a.longPress ? `Segurar para abrir ações de ${a.title}` : a.title}
       disabled={a.disabled}
     >
@@ -92,7 +100,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.accentClass}`} />
         ) : null}
         {a.swipeHint ? (
-          <View className="absolute right-0.5 top-3 bottom-3 w-[2px] rounded-full bg-slate-200" />
+          <View className="absolute right-0.5 top-3 bottom-3 w-[3px] rounded-full bg-slate-300" />
         ) : null}
         {/* v124 — setinha fixa em cima, do lado do título (como antes da v119). */}
         <View className="flex-row gap-2">
@@ -102,7 +110,8 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 onPress={a.arrow?.onPress}
                 accessibilityLabel={a.arrow?.label}
                 disabled={!a.arrow}
-                hitSlop={8}
+                // v131: área de toque 44 px (botão visual 24 px + 10 px de cada lado).
+                hitSlop={10}
                 className="w-6 h-6 rounded-md items-center justify-center bg-slate-100"
               >
                 <Text className="text-sm font-bold text-slate-600">
@@ -132,8 +141,9 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 <View className="flex-row items-center gap-1.5 flex-1">
                   {a.subLeading}
                   <Pressable onPress={bodyPress} disabled={!bodyPress} className="flex-1">
+                    {/* v131: subtítulo em até 2 linhas — a conta não é cortada no meio. */}
                     <Text
-                      numberOfLines={1}
+                      numberOfLines={2}
                       className="text-xs leading-4 text-slate-500"
                     >
                       {a.subtitle}
@@ -142,7 +152,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 </View>
                 {a.statusText ? (
                   <View className={`rounded-full px-2 py-0.5 shrink-0 ${chipCls}`}>
-                    <Text className={`text-[10px] font-bold leading-4 ${chipTxt}`}>{a.statusText}</Text>
+                    <Text className={`text-xs font-bold leading-4 ${chipTxt}`}>{a.statusText}</Text>
                   </View>
                 ) : null}
               </View>
