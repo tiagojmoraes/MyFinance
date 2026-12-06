@@ -11,6 +11,9 @@
  *  - v156: chips maiores e mais espaçados (120px, vão de 10px, texto maior),
  *    no estilo do carrossel que o usuário mandou — mês atual em destaque,
  *    vizinhos aparecendo nas bordas. Rolagem, centro automático e setas iguais.
+ *  - v160: chips menores de novo (96px, vão de 8px, texto menor) — os de 120px
+ *    ficaram grandes demais e o nome do mês vizinho saía cortado no meio da
+ *    palavra; setas maiores e redondas, com toque de 44px.
  */
 
 import React from 'react';
@@ -21,8 +24,8 @@ import { ICONS } from '../theme/icons';
 
 const PAST_MONTHS = 18;
 const FUTURE_MONTHS = 18;
-const CHIP_W = 120; // px — largura fixa do chip (v156: maior e mais espaçoso)
-const CHIP_GAP = 10; // px — mr-2.5 entre chips (passo real = 130)
+const CHIP_W = 96; // px — largura fixa do chip (v160: menor que os 120px da v156)
+const CHIP_GAP = 8; // px — mr-2 entre chips (passo real = 104)
 const PITCH = CHIP_W + CHIP_GAP;
 const PAD_X = 4; // paddingHorizontal do conteúdo
 
@@ -93,9 +96,9 @@ export function MonthScroller({ value, onChange }: {
       <Pressable
         onPress={() => nudge(-1)}
         accessibilityLabel="Mês anterior"
-        className="bg-slate-100 rounded-lg px-2.5 py-2"
+        className="w-11 h-11 rounded-full bg-slate-100 items-center justify-center"
       >
-        <Text className="font-bold text-slate-600">{ICONS.voltar}</Text>
+        <Text className="text-xl font-bold text-slate-600">{ICONS.voltar}</Text>
       </Pressable>
       <ScrollView
         ref={scrollerRef}
@@ -115,7 +118,7 @@ export function MonthScroller({ value, onChange }: {
               accessibilityRole="button"
               accessibilityLabel={`Mês ${shortMonthLabel(ym)}`}
               style={{ width: CHIP_W, marginRight: CHIP_GAP }}
-              className={`items-center justify-center rounded-2xl border py-3 ${
+              className={`items-center justify-center rounded-xl border py-2 ${
                 active
                   ? 'bg-emerald-600 border-transparent'
                   : isCurrent
@@ -126,7 +129,7 @@ export function MonthScroller({ value, onChange }: {
               {/* v48: mês numa linha e, embaixo, "atual" ou o ANO (outro ano) —
                   "jan/2027" numa linha só não cabia no chip e o Android quebrava
                   depois da barra, deixando só "jan/" visível. */}
-              <Text numberOfLines={1} className={`text-base font-bold ${active ? 'text-white' : isCurrent ? 'text-emerald-700' : theme.text}`}>
+              <Text numberOfLines={1} className={`text-sm font-bold ${active ? 'text-white' : isCurrent ? 'text-emerald-700' : theme.text}`}>
                 {shortMonthName(ym)}
               </Text>
               {isCurrent || ym.slice(0, 4) !== currentYear ? (
@@ -141,9 +144,9 @@ export function MonthScroller({ value, onChange }: {
       <Pressable
         onPress={() => nudge(1)}
         accessibilityLabel="Próximo mês"
-        className="bg-slate-100 rounded-lg px-2.5 py-2"
+        className="w-11 h-11 rounded-full bg-slate-100 items-center justify-center"
       >
-        <Text className="font-bold text-slate-600">{ICONS.avancar}</Text>
+        <Text className="text-xl font-bold text-slate-600">{ICONS.avancar}</Text>
       </Pressable>
     </View>
   );
