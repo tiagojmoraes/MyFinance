@@ -553,6 +553,42 @@ export class PluggyService {
     return this.transactionsRepo.findByExternalRef('PLUGGY', txId);
   }
 
+  /** v170 — sincronização unificada: uma rotina só busca tudo de uma vez —
+   *  contas e cartões, investimentos (atualizando o saldo guardado dos
+   *  vinculados, v168) e lançamentos/faturas do período (o que o fetchReview
+   *  faz). A Revisão e a tela de Bancos usam a mesma rotina e cada uma usa
+   *  o que precisa do resultado; o investimento continua sem lançamentos
+   *  para importar (o fetchReview pula investimento na classificação).
+   *  Sem vínculo nenhum, a revisão volta vazia — salvo `requireLinks`,
+   *  que deixa o fetchReview jogar o erro "Nenhuma conta vinculada" para
+   *  a Revisão avisar (a tela de Bancos precisa abrir sem vínculo, para
+   *  vincular). */
+  async syncAll(
+    dateFrom: string,
+    dateTo: string,
+    categories: Array<{ id: string; name: string; direction: string | null }>,
+    opts: { requireLinks?: boolean } = {}
+  ): Promise<PluggySyncAllResult> {
+    const cfg = await this.getConfig();
+    const accounts: PluggyAccount[] = [];
+    const failedItemIds: string[] = [];
+    for (const itemId of cfg.itemIds) {
+      try {
+        accounts.push(...(await this.listAccounts(itemId)));
+      } catch {
+        failedItemIds.push(itemId); // v135 — um banco com erro não quebra os outros
+      }
+    }
+    const investments = await this.listAllInvestments().catch(() => [] as PluggyInvestment[]);
+    await this.updateInvestmentBalances(investments);
+    const links = await this.getAccountLinks();
+    let review: PluggyReview = { items: [], bills: [] };
+    if (Object.keys(links).length > 0 || opts.requireLinks) {
+      review = await this.fetchReview(dateFrom, dateTo, categories);
+    }
+    return { accounts, failedItemIds, investments, review };
+  }
+
   /** Busca as transações do período nas contas vinculadas e classifica cada
    *  uma — mesmo padrão de conciliação do OFX (DATA+VALOR, v88).
    *  `categories` vem da tela (loadCategories) para a sugestão. */
@@ -560,7 +596,7 @@ export class PluggyService {
     dateFrom: string,
     dateTo: string,
     categories: Array<{ id: string; name: string; direction: string | null }>
-  ): Promise<{ items: PluggyReviewItem[]; bills: Array<{ accountId: string; localLabel: string; bills: PluggyBill[] }> }> {
+  ): Promise<PluggyReview> {
     const links = await this.getAccountLinks();
     const linkedIds = Object.keys(links);
     if (!linkedIds.length) throw new Error('Nenhuma conta vinculada — ligue as contas em Ajustes → Bancos');
@@ -781,6 +817,20 @@ export class PluggyService {
       errors: res.errors,
     };
   }
+}
+
+export interface PluggyReview {
+  items: PluggyReviewItem[];
+  bills: Array<{ accountId: string; localLabel: string; bills: PluggyBill[] }>;
+}
+
+/** v170 — tudo que a sincronização unificada (syncAll) busca de uma vez. */
+export interface PluggySyncAllResult {
+  accounts: PluggyAccount[];
+  /** itemIds que falharam na busca de contas (v135) — a tela traduz para o nome do banco. */
+  failedItemIds: string[];
+  investments: PluggyInvestment[];
+  review: PluggyReview;
 }
 
 export interface PluggyReviewItem {

@@ -31,6 +31,10 @@
  * "Ignorados" com sua própria setinha e começando recolhido, linha
  * "Nada pendente" quando não há Novos nem Ambíguos, e layout compacto
  * (seção seguida direto pelos meses, meses direto pelos itens).
+ *
+ * v170: a busca passa pela rotina unificada (syncAll) — abrir a Revisão
+ * atualiza também o saldo guardado dos investimentos vinculados; a
+ * classificação e a importação não mudam.
  */
 
 import React from 'react';
@@ -143,7 +147,11 @@ export default function PluggyRevisaoScreen() {
       setCategories(cats);
       const dateTo = todaySP();
       const dateFrom = addDays(dateTo, -30);
-      const review = await services.pluggy.fetchReview(dateFrom, dateTo, cats);
+      // v170 — rotina unificada: a Revisão busca tudo de uma vez (contas,
+      // investimentos com o saldo guardado atualizado, lançamentos e
+      // faturas) e usa só a revisão; a importação continua por swipe/toque.
+      const synced = await services.pluggy.syncAll(dateFrom, dateTo, cats, { requireLinks: true });
+      const review = synced.review;
       setItems(review.items);
       // v136 — a demonstração do swipe é no 1º item importável da 1ª carga.
       setDemoKey((prev) => prev ?? review.items.find((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS')?.key ?? null);

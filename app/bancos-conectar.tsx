@@ -36,6 +36,10 @@
  * poupanças — e o saldo buscado fica guardado junto com o vínculo, para
  * a poupança mostrar o saldo da Pluggy. Cartão de crédito e conta de
  * débito não mudam em nada (Revisão e importação intactas).
+ *
+ * v170: ao abrir, a tela usa a rotina unificada (syncAll) — a mesma da
+ * Revisão — e usa só contas e investimentos; vincular continua aqui,
+ * do mesmo jeito.
  */
 
 import React from 'react';
@@ -48,7 +52,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
-import { ymdToBr, spDateOfIso } from '../src/lib/dates';
+import { ymdToBr, spDateOfIso, todaySP, addDays } from '../src/lib/dates';
 import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
 import type { CategoryOption } from '../src/components/CategorySelect';
 import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink, type PluggyInvestment } from '../src/services/PluggyService';
@@ -142,32 +146,25 @@ export default function BancosConectarScreen() {
     await services.pluggy.saveConfig({ proxyUrl, proxyKey, itemIds });
   };
 
-  /** Busca contas e investimentos da Pluggy (lê a configuração salva).
+  /** v170 — rotina unificada (syncAll): busca tudo de uma vez — contas e
+   *  cartões, investimentos (com o saldo guardado dos vinculados
+   *  atualizado) e a revisão dos últimos 30 dias. A tela usa só contas e
+   *  investimentos (para vincular); a revisão fica para a tela de Revisão.
    *  v135 — busca por banco: um código errado não quebra os outros; os
    *  bancos que falharam voltam em `failed` para a tela dizer quais são. */
   const runTest = async () => {
     setBusy(true);
     try {
-      const accs: PluggyAccount[] = [];
-      const failed: string[] = [];
-      for (const bank of bankItemIds()) {
-        try {
-          accs.push(...(await services.pluggy.listAccounts(bank.itemId)));
-        } catch {
-          failed.push(bank.label);
-        }
-      }
-      setAccounts(accs);
+      const dateTo = todaySP();
+      const dateFrom = addDays(dateTo, -30);
+      const res = await services.pluggy.syncAll(dateFrom, dateTo, categories);
+      const failed = res.failedItemIds.map((id) => bankItemIds().find((b) => b.itemId === id)?.label ?? 'Banco');
+      setAccounts(res.accounts);
       setFailedBanks(failed);
-      // Investimentos são busca separada; item sem o produto não devolve nada.
-      const invs = await services.pluggy.listAllInvestments().catch(() => [] as PluggyInvestment[]);
-      setInvestments(invs);
-      // v168 — atualiza o saldo guardado dos investimentos já vinculados,
-      // para a poupança mostrar o saldo da Pluggy.
-      await services.pluggy.updateInvestmentBalances(invs);
+      setInvestments(res.investments);
       setLinks(await services.pluggy.getAccountLinks());
       setTested(true);
-      return { count: accs.length, failed };
+      return { count: res.accounts.length, failed };
     } finally {
       setBusy(false);
     }
