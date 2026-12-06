@@ -20,11 +20,16 @@
  *
  * v140: "Ignorados" recolhido igual ao "Já existe"; fim do cartão
  * "Tudo em dia — nada para revisar".
+ *
+ * v159: tela caprichada — cabeçalho de cada seção com cor (pílula de
+ * contagem + total em R$); "Já existe" e "Ignorados" numa lista contínua
+ * agrupada só por mês/ano (a conta fica na linha de cada item); dica de
+ * swipe vira pílula com cor. Só visual, nada de lógica.
  */
 
 import React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
-import { Screen, Card, Button, SectionTitle, EmptyState } from '../src/components/ui';
+import { Screen, Card, Button, EmptyState } from '../src/components/ui';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
 import { useDataEffect } from '../src/components/useDataEffect';
@@ -68,6 +73,47 @@ function sectionTotalCents(list: PluggyReviewItem[]): number {
 function billMonthLabel(bill: PluggyBill): string | null {
   const d = bill.dueDate ?? bill.closeDate;
   return d ? monthLabel(d.slice(0, 7)) : null;
+}
+
+/** v159 — cores dos cabeçalhos de seção (classes literais, para o NativeWind gerar). */
+const TONES = {
+  emerald: { dot: 'bg-emerald-600', title: 'text-emerald-700', pillBg: 'bg-emerald-100', pillText: 'text-emerald-700', total: 'text-emerald-700' },
+  amber: { dot: 'bg-amber-500', title: 'text-amber-700', pillBg: 'bg-amber-100', pillText: 'text-amber-700', total: 'text-amber-700' },
+  slate: { dot: 'bg-slate-400', title: 'text-slate-700', pillBg: 'bg-slate-100', pillText: 'text-slate-600', total: 'text-slate-600' },
+} as const;
+
+type Tone = keyof typeof TONES;
+
+/** v159 — cabeçalho de seção com cor: bolinha, título, pílula de contagem,
+ *  total em R$ e a setinha ▸/▾ quando é recolhível. */
+function SectionHead({ tone, title, count, total, open, onPress }: {
+  tone: Tone; title: string; count: number; total?: string; open?: boolean; onPress?: () => void;
+}) {
+  const t = TONES[tone];
+  const inner = (
+    <View className="flex-row items-center gap-2 py-1">
+      <View className={`w-2 h-2 rounded-full ${t.dot}`} />
+      <Text className={`text-base font-bold ${t.title}`}>{title}</Text>
+      <View className={`rounded-full px-2 py-0.5 ${t.pillBg}`}>
+        <Text className={`text-xs font-bold ${t.pillText}`}>{count}</Text>
+      </View>
+      {total ? <Text className={`text-sm font-bold ${t.total}`}>{total}</Text> : null}
+      {onPress ? <Text className="text-slate-500 ml-auto">{open ? '▾' : '▸'}</Text> : null}
+    </View>
+  );
+  if (!onPress) return inner;
+  return <Pressable onPress={onPress}>{inner}</Pressable>;
+}
+
+/** v159 — cabeçalho de mês dentro da lista contínua, no padrão da Fatura
+ *  (v157, "24 de junho"): mês em maiúsculas, contagem e total do mês em R$. */
+function MonthHead({ label, count, total }: { label: string; count: number; total: string }) {
+  return (
+    <View className="flex-row items-baseline justify-between mt-2 mb-1">
+      <Text className="text-xs font-bold uppercase tracking-wide text-slate-500">{label} ({count})</Text>
+      <Text className="text-xs font-bold text-slate-600">{total}</Text>
+    </View>
+  );
 }
 
 export default function PluggyRevisaoScreen() {
@@ -253,23 +299,27 @@ export default function PluggyRevisaoScreen() {
   /** v153 — nº total de faturas (não de cartões com fatura). */
   const totalBills = bills.reduce((n, b) => n + b.bills.length, 0);
 
-  /** v126 — cada seção sai agrupada por conta/cartão vinculado. v153: com
-   *  `byMonth`, agrupa também por ano/mês dentro de cada conta. */
-  const renderGrouped = (list: PluggyReviewItem[], withActions: boolean, byMonth = false) => (
+  /** v126 — cada seção sai agrupada por conta/cartão vinculado. */
+  const renderGrouped = (list: PluggyReviewItem[], withActions: boolean) => (
     <>
       {groupByLocalLabel(list).map((g) => (
         <View key={g.label} className="mb-2">
           <Text className="text-sm font-semibold text-slate-900 mb-1">{g.label} ({g.items.length})</Text>
-          {byMonth ? (
-            groupByMonth(g.items).map((m) => (
-              <View key={m.ym} className="mb-1">
-                <Text className="text-xs font-semibold text-slate-500 mb-1">{m.label} ({m.items.length})</Text>
-                {m.items.map((item) => renderItem(item, withActions))}
-              </View>
-            ))
-          ) : (
-            g.items.map((item) => renderItem(item, withActions))
-          )}
+          {g.items.map((item) => renderItem(item, withActions))}
+        </View>
+      ))}
+    </>
+  );
+
+  /** v159 — lista contínua agrupada só por mês/ano: o mês vira uma linha
+   *  dentro da lista (mesmo padrão da Fatura, v157), sem blocos separados
+   *  por conta — a conta já aparece na linha de cada item. */
+  const renderByMonth = (list: PluggyReviewItem[], renderFn: (item: PluggyReviewItem) => React.ReactNode) => (
+    <>
+      {groupByMonth(list).map((m) => (
+        <View key={m.ym}>
+          <MonthHead label={m.label} count={m.items.length} total={formatBRL(sectionTotalCents(m.items))} />
+          {m.items.map((item) => renderFn(item))}
         </View>
       ))}
     </>
@@ -301,7 +351,9 @@ export default function PluggyRevisaoScreen() {
       title="Revisão da sincronização"
       subtitle="Últimos 30 dias nas contas vinculadas"
       headerArea={
-        <Text className="text-xs text-slate-500">Arraste para a direita: importa · para a esquerda: ignora</Text>
+        <View className="self-start rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5">
+          <Text className="text-xs font-semibold text-emerald-700">Arraste para a direita: importa · para a esquerda: ignora</Text>
+        </View>
       }
     >
       {loading ? (
@@ -315,10 +367,7 @@ export default function PluggyRevisaoScreen() {
         <>
           {bills.length > 0 ? (
             <>
-              <Pressable onPress={() => setBillsOpen((v) => !v)} className="flex-row items-center justify-between">
-                <SectionTitle>Faturas do cartão ({totalBills})</SectionTitle>
-                <Text className="text-slate-500 mt-2">{billsOpen ? '▾' : '▸'}</Text>
-              </Pressable>
+              <SectionHead tone="slate" title="Faturas do cartão" count={totalBills} open={billsOpen} onPress={() => setBillsOpen((v) => !v)} />
               {billsOpen ? (
                 bills.map((b) => (
                   <Card key={b.accountId} className="!py-3 mb-1">
@@ -344,7 +393,7 @@ export default function PluggyRevisaoScreen() {
 
           {novos.length > 0 ? (
             <>
-              <SectionTitle>Novos lançamentos ({novos.length})</SectionTitle>
+              <SectionHead tone="emerald" title="Novos lançamentos" count={novos.length} total={formatBRL(sectionTotalCents(novos))} />
               <View className="mb-2">
                 <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} />
               </View>
@@ -354,35 +403,26 @@ export default function PluggyRevisaoScreen() {
 
           {ambiguos.length > 0 ? (
             <>
-              <SectionTitle>Ambíguos ({ambiguos.length})</SectionTitle>
+              <SectionHead tone="amber" title="Ambíguos" count={ambiguos.length} total={formatBRL(sectionTotalCents(ambiguos))} />
               <Card><Text className="text-xs text-slate-500">Mesmo valor e data de um lançamento que já existe — confira antes de importar para não duplicar.</Text></Card>
-              <Text className="text-xs text-slate-500">Arraste para a direita: importa · para a esquerda: ignora</Text>
+              <View className="self-start rounded-full bg-amber-50 border border-amber-200 px-3 py-1.5 mb-2">
+                <Text className="text-xs font-semibold text-amber-700">Arraste para a direita: importa · para a esquerda: ignora</Text>
+              </View>
               {renderGrouped(ambiguos, true)}
             </>
           ) : null}
 
           {existentes.length > 0 ? (
             <>
-              <Pressable onPress={() => setExistentesOpen((v) => !v)} className="flex-row items-center justify-between">
-                <SectionTitle>{existentesOpen ? `Já existe (${existentes.length}) · ${formatBRL(sectionTotalCents(existentes))}` : `${existentes.length} já no app · ${formatBRL(sectionTotalCents(existentes))} — tocar para ver`}</SectionTitle>
-                <Text className="text-slate-500 mt-2">{existentesOpen ? '▾' : '▸'}</Text>
-              </Pressable>
-              {existentesOpen ? renderGrouped(existentes, false, true) : null}
+              <SectionHead tone="emerald" title="Já existe" count={existentes.length} total={formatBRL(sectionTotalCents(existentes))} open={existentesOpen} onPress={() => setExistentesOpen((v) => !v)} />
+              {existentesOpen ? renderByMonth(existentes, (item) => renderItem(item, false)) : null}
             </>
           ) : null}
 
           {ignorados.length > 0 ? (
             <>
-              <Pressable onPress={() => setIgnoradosOpen((v) => !v)} className="flex-row items-center justify-between">
-                <SectionTitle>{ignoradosOpen ? `Ignorados (${ignorados.length}) · ${formatBRL(sectionTotalCents(ignorados))}` : `${ignorados.length} ignorados · ${formatBRL(sectionTotalCents(ignorados))} — tocar para ver`}</SectionTitle>
-                <Text className="text-slate-500 mt-2">{ignoradosOpen ? '▾' : '▸'}</Text>
-              </Pressable>
-              {ignoradosOpen ? groupByMonth(ignorados).map((m) => (
-                <View key={m.ym} className="mb-2">
-                  <Text className="text-xs font-semibold text-slate-500 mb-1">{m.label} ({m.items.length})</Text>
-                  {m.items.map((item) => renderIgnoredItem(item))}
-                </View>
-              )) : null}
+              <SectionHead tone="slate" title="Ignorados" count={ignorados.length} total={formatBRL(sectionTotalCents(ignorados))} open={ignoradosOpen} onPress={() => setIgnoradosOpen((v) => !v)} />
+              {ignoradosOpen ? renderByMonth(ignorados, renderIgnoredItem) : null}
             </>
           ) : null}
         </>
