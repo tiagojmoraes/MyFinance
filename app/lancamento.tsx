@@ -53,7 +53,7 @@ import { todaySP, spDateOfIso, monthOf, monthAdd, monthLabel, lastDayOfMonth } f
 import { formatBRL } from '../src/lib/money';
 import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
 import { consolidatedGroupTotals } from '../src/lib/consolidado';
-import { getGroupMonthTotals } from '../src/lib/flowModel';
+import { getGroupMonthTotals, getGroupMonthLineValues } from '../src/lib/flowModel';
 import { repeatFromStep, type Repeat } from '../src/lib/repeat';
 import { saveLancamento, lineStartSeq, type ConsolidatedLine, type Modality } from '../src/lib/saveLancamento';
 import { TransactionRepo } from '../src/repos/finance';
@@ -354,6 +354,14 @@ export default function LancamentoScreen() {
         } catch {
           // sem saldo do mês — a tela abre com os totais das linhas
         }
+        // v167: valor DO MÊS por linha (ocorrência da fixa / parcela do mês) —
+        // o mesmo que soma no Fluxo. Sem ele, as linhas abrem com o esquema.
+        let monthLineValues: Awaited<ReturnType<typeof getGroupMonthLineValues>> | null = null;
+        try {
+          monthLineValues = await getGroupMonthLineValues(svc.db, String(params.edit), viewMonth);
+        } catch {
+          // sem valores do mês — as linhas abrem com o esquema
+        }
         const existingLines: ConsolidatedLine[] = [
           ...children.map((item) => ({
             key: lineKeySeq++,
@@ -377,7 +385,9 @@ export default function LancamentoScreen() {
             key: lineKeySeq++,
             dir: rule.type === 'INCOME' ? 'CREDIT' as const : 'DEBIT' as const,
             description: rule.description,
-            cents: rule.amount_cents,
+            // v167: a linha fixa mostra o valor da OCORRÊNCIA DO MÊS (o mesmo
+            // que soma no Fluxo); sem ocorrência no mês, o valor da regra.
+            cents: monthLineValues?.byRuleId[rule.id] ?? rule.amount_cents,
             modality: 'FIXO' as const,
             parcelas: '2',
             categoryId: rule.category_id ?? null,
@@ -393,35 +403,44 @@ export default function LancamentoScreen() {
             persistedTarget: rule.card_id ? 'CARD' as const : 'ACCOUNT' as const,
             persistedCardId: rule.card_id,
             persistedRepeat: repeatFromStep(rule.step_months, rule.step_days),
+            persistedMonthCents: monthLineValues?.byRuleId[rule.id] ?? rule.amount_cents,
           })),
-          ...plans.map((plan) => ({
-            key: lineKeySeq++,
-            dir: plan.type === 'INCOME' ? 'CREDIT' as const : 'DEBIT' as const,
-            description: plan.description,
-            cents: plan.mode === 'FIXED_PER_MONTH' ? plan.fixed_amount_cents ?? 0 : plan.total_cents ?? plan.amount_cents,
-            modality: 'PARCELADO' as const,
-            parcelas: String(plan.total_installments),
-            categoryId: plan.category_id,
-            target: plan.card_id ? 'CARD' as const : 'ACCOUNT' as const,
-            cardId: plan.card_id,
-            planMode: plan.mode,
-            invoiceMonth: null,
-            repeat: repeatFromStep(plan.step_months, plan.step_days),
-            persistedId: plan.anchor_id ?? plan.plan_id,
-            persistedKind: 'PARCELADO' as const,
-            persistedPlanId: plan.plan_id,
-            persistedAnchorId: plan.anchor_id ?? undefined,
-            persistedCents: plan.mode === 'FIXED_PER_MONTH' ? plan.fixed_amount_cents ?? 0 : plan.total_cents ?? plan.amount_cents,
-            persistedDir: plan.type === 'INCOME' ? 'CREDIT' as const : 'DEBIT' as const,
-            persistedModality: 'PARCELADO' as const,
-            persistedTarget: plan.card_id ? 'CARD' as const : 'ACCOUNT' as const,
-            persistedCardId: plan.card_id,
-            persistedPlanMode: plan.mode,
-            persistedParcelas: String(plan.total_installments),
-            persistedRepeat: repeatFromStep(plan.step_months, plan.step_days),
-            pendingInstallments: plan.pending_count,
-            paidCents: plan.paid_cents,
-          })),
+          ...plans.map((plan) => {
+            // v167: a linha parcelada mostra a PARCELA DO MÊS (o mesmo que
+            // soma no Fluxo); sem parcela no mês, a 1ª em aberto; sem em
+            // aberto, o esquema (total / valor fixo, como antes).
+            const schemeCents = plan.mode === 'FIXED_PER_MONTH' ? plan.fixed_amount_cents ?? 0 : plan.total_cents ?? plan.amount_cents;
+            const monthCents = monthLineValues?.byPlanId[plan.plan_id] ?? schemeCents;
+            return {
+              key: lineKeySeq++,
+              dir: plan.type === 'INCOME' ? 'CREDIT' as const : 'DEBIT' as const,
+              description: plan.description,
+              cents: monthCents,
+              modality: 'PARCELADO' as const,
+              parcelas: String(plan.total_installments),
+              categoryId: plan.category_id,
+              target: plan.card_id ? 'CARD' as const : 'ACCOUNT' as const,
+              cardId: plan.card_id,
+              planMode: plan.mode,
+              invoiceMonth: null,
+              repeat: repeatFromStep(plan.step_months, plan.step_days),
+              persistedId: plan.anchor_id ?? plan.plan_id,
+              persistedKind: 'PARCELADO' as const,
+              persistedPlanId: plan.plan_id,
+              persistedAnchorId: plan.anchor_id ?? undefined,
+              persistedCents: monthCents,
+              persistedDir: plan.type === 'INCOME' ? 'CREDIT' as const : 'DEBIT' as const,
+              persistedModality: 'PARCELADO' as const,
+              persistedTarget: plan.card_id ? 'CARD' as const : 'ACCOUNT' as const,
+              persistedCardId: plan.card_id,
+              persistedPlanMode: plan.mode,
+              persistedParcelas: String(plan.total_installments),
+              persistedRepeat: repeatFromStep(plan.step_months, plan.step_days),
+              persistedMonthCents: monthCents,
+              pendingInstallments: plan.pending_count,
+              paidCents: plan.paid_cents,
+            };
+          }),
         ];
         if (existingLines.length > 0) {
           setLines(existingLines);
@@ -1140,10 +1159,11 @@ export default function LancamentoScreen() {
           <Card className="gap-3 mt-3">
             <View className="flex-row justify-between items-center">
               <Text className="font-semibold text-slate-900">Linhas do grupo</Text>
-              <Text className="text-xs text-slate-500">
-                {ICONS.despesa} −{formatBRL(debitTotal)} · {ICONS.receita} +{formatBRL(creditTotal)}
-              </Text>
             </View>
+            {/* v167: o cabeçalho não mostra mais os totais −/+ (eram do esquema
+                das linhas e não batiam com o mês) — fica só o Saldo do grupo
+                (v161), o valor do Fluxo. Na criação, os totais seguem no
+                subtítulo da tela ("Grupo: −… / +…"). */}
             {isEditGroup && groupMonthSaldo ? (
               <View className="flex-row justify-between items-center rounded-xl bg-slate-50 px-3 py-2">
                 <Text className="text-xs font-medium text-slate-600">
@@ -1320,7 +1340,7 @@ export default function LancamentoScreen() {
                     </Text>
                   ) : (
                     <MoneyInput
-                      label={l.modality === 'PARCELADO' && l.planMode === 'FIXED_PER_MONTH' ? 'Valor da parcela (R$)' : l.modality === 'PARCELADO' ? (lineStartSeq(l) > 1 ? 'Valor restante (R$)' : 'Valor total (R$)') : 'Valor'}
+                      label={l.modality === 'PARCELADO' && (l.planMode === 'FIXED_PER_MONTH' || l.persistedKind === 'PARCELADO') ? 'Valor da parcela (R$)' : l.modality === 'PARCELADO' ? (lineStartSeq(l) > 1 ? 'Valor restante (R$)' : 'Valor total (R$)') : 'Valor'}
                       cents={l.cents}
                       onChangeCents={(c) => updateLine(l.key, { cents: c })}
                       accentTextClass={l.dir === 'DEBIT' ? 'text-rose-700' : 'text-emerald-700'}
@@ -1373,7 +1393,11 @@ export default function LancamentoScreen() {
                         const nTotal = parseInt(l.parcelas, 10);
                         if (!Number.isInteger(nTotal) || nTotal < 2 || l.cents <= 0) return null;
                         // v52: com "Parcela atual" > 1 só as parcelas restantes entram na conta
-                        const n = nTotal - lineStartSeq(l) + 1;
+                        // v167: linha já salva — o campo é a PARCELA DO MÊS e o que se
+                        // redivide é o RESTANTE (valor do mês × em aberto); na
+                        // criação segue o total com a parcela atual.
+                        const n = l.persistedKind === 'PARCELADO' ? (l.pendingInstallments ?? 0) : nTotal - lineStartSeq(l) + 1;
+                        if (n < 1) return null;
                         if (l.planMode === 'FIXED_PER_MONTH') {
                           return (
                             <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">
@@ -1381,7 +1405,7 @@ export default function LancamentoScreen() {
                             </Text>
                           );
                         }
-                        return <InstallmentPreview totalCents={l.cents} count={n} />;
+                        return <InstallmentPreview totalCents={l.persistedKind === 'PARCELADO' ? l.cents * n : l.cents} count={n} />;
                       })()}
                     </>
                   ) : null}

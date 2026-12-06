@@ -374,8 +374,88 @@ export async function getGroupMonthTotals(
   groupId: string,
   month: string
 ): Promise<{ debits: number; credits: number }> {
+  const content = await loadGroupMonthContent(db, groupId, month);
+  if (!content.header) return { debits: 0, credits: 0 };
+  return groupMonthTotals({
+    header: content.header,
+    occurrences: content.occurrences,
+    installments: content.installments,
+    isHeaderMonth: content.isHeaderMonth,
+  });
+}
+
+/**
+ * v167 — VALOR DO MÊS POR LINHA, para a tela de Alterar o grupo: a MESMA
+ * conta do Fluxo (ocorrências + parcelas do mês, mesma janela e filtros de
+ * getGroupMonthTotals), mas ABERTA por linha — cada conta fixa soma as
+ * ocorrências da SUA regra no mês; cada parcelamento soma as parcelas EM
+ * CONTA com vencimento no mês. A tela mostra esse valor em cada linha (o
+ * mesmo que soma no Fluxo), em vez do valor do esquema (regra / total).
+ *
+ * Plano sem parcela no mês (cadência que pula o mês, ou plano de CARTÃO —
+ * fora do Fluxo, que só conta conta): vale a 1ª parcela EM ABERTO (o valor
+ * da próxima parcela). Sem parcela em aberto, a linha não entra no mapa e
+ * a tela usa o esquema (total / valor fixo).
+ */
+export interface GroupMonthLineValues {
+  /** Soma das ocorrências do mês por id da regra (conta fixa). */
+  byRuleId: Record<string, number>;
+  /** Soma das parcelas do mês por id do plano (em conta; sem parcela no
+   *  mês, a 1ª em aberto). */
+  byPlanId: Record<string, number>;
+}
+
+export async function getGroupMonthLineValues(
+  db: DbDriver,
+  groupId: string,
+  month: string
+): Promise<GroupMonthLineValues> {
+  const content = await loadGroupMonthContent(db, groupId, month);
+  const byRuleId: Record<string, number> = {};
+  for (const o of content.occurrences) {
+    if (!o.recurrence_rule_id) continue;
+    byRuleId[o.recurrence_rule_id] = (byRuleId[o.recurrence_rule_id] ?? 0) + o.amount_cents;
+  }
+  const byPlanId: Record<string, number> = {};
+  for (const i of content.installments) {
+    byPlanId[i.planId] = (byPlanId[i.planId] ?? 0) + i.amountCents;
+  }
+  // Planos sem parcela no mês: a 1ª em aberto (próxima parcela), em lote.
+  const planRows = await db.getAllAsync<{ id: string }>(
+    'SELECT id FROM installment_plans WHERE group_transaction_id = ?',
+    [groupId] as never
+  );
+  const missing = planRows.map((p) => p.id).filter((id) => byPlanId[id] == null);
+  for (const part of chunk(missing)) {
+    const marks = part.map(() => '?').join(',');
+    const rows = await db.getAllAsync<{ plan_id: string; amount_cents: number }>(
+      `SELECT plan_id, amount_cents FROM installments
+        WHERE plan_id IN (${marks}) AND status = 'PENDING'
+        ORDER BY sequence_number`,
+      part as never
+    );
+    const seen = new Set<string>();
+    for (const r of rows) {
+      if (seen.has(r.plan_id)) continue;
+      seen.add(r.plan_id);
+      byPlanId[r.plan_id] = r.amount_cents;
+    }
+  }
+  return { byRuleId, byPlanId };
+}
+
+/** Conteúdo REAL de um grupo num mês (cabeçalho + ocorrências + parcelas em
+ *  conta) — carga compartilhada por getGroupMonthTotals e
+ *  getGroupMonthLineValues. As consultas são as dos passos 2–3 de
+ *  buildGroupMonths (mesma janela do mês, mesmos filtros de status, só
+ *  planos em conta). */
+async function loadGroupMonthContent(
+  db: DbDriver,
+  groupId: string,
+  month: string
+): Promise<{ header: FlowTx | undefined; occurrences: FlowTx[]; installments: InstAgg[]; isHeaderMonth: boolean }> {
   const [header] = await listGroupHeadersByIds(db, [groupId]);
-  if (!header) return { debits: 0, credits: 0 };
+  if (!header) return { header: undefined, occurrences: [], installments: [], isHeaderMonth: false };
   const range = monthRange(month);
 
   const ruleRows = await db.getAllAsync<{ id: string }>(
@@ -432,12 +512,12 @@ export async function getGroupMonthTotals(
     installments.push(...rows);
   }
 
-  return groupMonthTotals({
+  return {
     header,
     occurrences,
     installments,
     isHeaderMonth: header.occurred_on.slice(0, 7) === month,
-  });
+  };
 }
 
 /**

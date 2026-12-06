@@ -54,6 +54,11 @@ export interface ConsolidatedLine {
   persistedParcelas?: string;
   persistedRepeat?: Repeat;
   persistedCents?: number;
+  /** v167: valor da linha NO MÊS VISTO quando a edição abriu (ocorrência da
+   *  fixa / parcela do mês) — é o que o campo mostra e a base para saber se
+   *  o usuário MUDOU o valor. Sem ele, um valor pontual do mês seria
+   *  confundido com o valor do esquema (regra / total do plano). */
+  persistedMonthCents?: number;
   pendingInstallments?: number;
   paidCents?: number;
 }
@@ -119,11 +124,11 @@ export function validateGroupEditLines(lines: ConsolidatedLine[], groupDescripti
          l.target !== l.persistedTarget || l.cardId !== l.persistedCardId)) {
       return 'Este parcelamento não tem parcelas em aberto; só descrição, categoria e data podem ser alteradas.';
     }
-    if (l.persistedKind === 'PARCELADO' && l.planMode === 'DIVIDE_TOTAL' &&
-        (l.planMode !== l.persistedPlanMode || l.cents !== l.persistedCents) &&
-        l.cents <= (l.paidCents ?? 0)) {
-      return 'O valor total precisa ser maior que o valor das parcelas já pagas.';
-    }
+    // v167: a checagem "valor total > pagas" saiu — o campo da linha
+    // parcelada agora é a PARCELA DO MÊS, não o total do plano (uma parcela
+    // de R$ 1.750,00 é menor que R$ 3.500,00 já pagos e nem por isso é
+    // inválida). O restante novo (parcela × restantes) é sempre > 0, pois
+    // o campo é > 0 e há parcelas em aberto neste ramo.
   }
   const usesAccount = lines.some((l) => l.modality === 'AVISTA' || l.target === 'ACCOUNT');
   if (usesAccount && !accountId) return 'Selecione a conta do grupo';
@@ -352,16 +357,22 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
           } else if (l.persistedKind === 'FIXO' && l.persistedId) {
             // v62 — ESCOPO do consolidado (escolhido na confirmação). O mês é o
             // que o Fluxo estava mostrando (antes valia do mês de HOJE em diante).
+            // v167 — o campo mostra o valor DO MÊS (ocorrência), não o da regra:
+            // sem mudança de valor, o valor NÃO é regravado (só descrição,
+            // categoria e dia) — senão "Só este lançamento" apagaria um valor
+            // pontual do mês e "Este e os próximos" espalharia esse valor
+            // pontual para a regra.
+            const valorMudou = l.persistedMonthCents == null || l.cents !== l.persistedMonthCents;
             if (groupScope === 'ONE') {
               await services.recurrences.updateOccurrence(l.persistedId, groupMonth, {
                 description: l.description,
-                amountCents: l.cents,
+                amountCents: valorMudou ? l.cents : undefined,
                 categoryId: l.categoryId,
               });
             } else {
               await services.recurrences.updateRule(l.persistedId, {
                 description: l.description,
-                amountCents: l.cents,
+                amountCents: valorMudou ? l.cents : undefined,
                 dayOfMonth: parseInt(date.slice(8, 10), 10),
                 categoryId: l.categoryId,
                 fromMonth: groupMonth,
@@ -377,7 +388,23 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
               // v62 — "Parcela fixa" mantida: o valor da parcela segue o ESCOPO
               // (só a parcela deste mês, ou ela e as próximas) via updateParcel.
               const porParcela = newMode === 'FIXED_PER_MONTH' && l.persistedPlanMode === 'FIXED_PER_MONTH';
-              const valorMudou = l.cents !== l.persistedCents;
+              // v167 — o campo é a PARCELA DO MÊS, não o total do plano: a
+              // mudança é medida contra o valor do mês que a tela abriu.
+              const valorMudou =
+                l.persistedMonthCents == null
+                  ? l.cents !== l.persistedCents
+                  : l.cents !== l.persistedMonthCents;
+              // v167 — "Dividir total": o RESTANTE do plano passa a ser o valor
+              // do mês × parcelas restantes (redividido pelas restantes, resto
+              // na última — a mesma conta do Fluxo). A contagem de restantes
+              // acompanha a mudança no nº de parcelas (pagas nunca mudam).
+              const pendingAntes = l.pendingInstallments ?? 0;
+              const totalAntes = parseInt(l.persistedParcelas ?? '', 10);
+              const totalNovo = parseInt(l.parcelas, 10);
+              const restantes =
+                Number.isInteger(totalAntes) && Number.isInteger(totalNovo)
+                  ? Math.max(pendingAntes + (totalNovo - totalAntes), 0)
+                  : pendingAntes;
               await services.installments.updatePlanFields(l.persistedPlanId, {
                 description: l.description,
                 categoryId: l.categoryId,
@@ -386,8 +413,8 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
                 // sempre fazia o serviço redistribuir tudo e apagar valores
                 // pontuais da parcela do mês.
                 mode: newMode !== l.persistedPlanMode ? newMode : undefined,
-                divideTotalCents: newMode === 'DIVIDE_TOTAL' && (newMode !== l.persistedPlanMode || l.cents !== l.persistedCents)
-                  ? l.cents - (l.paidCents ?? 0)
+                divideTotalCents: newMode === 'DIVIDE_TOTAL' && (newMode !== l.persistedPlanMode || valorMudou) && restantes > 0
+                  ? l.cents * restantes
                   : undefined,
                 fixedAmountCents: newMode === 'FIXED_PER_MONTH' && !porParcela && (newMode !== l.persistedPlanMode || valorMudou) ? l.cents : undefined,
                 totalInstallments: l.parcelas !== l.persistedParcelas ? parseInt(l.parcelas, 10) : undefined,
