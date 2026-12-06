@@ -10,7 +10,12 @@
  *  v70 (MELHORIA 2.3): o botão "＋" do cabeçalho abre a TELA DE CADASTRAMENTO
  *  /conta-nova (antes abria o formulário embaixo da lista — fora do padrão).
  *  v20 (bug do saldo do dia): o saldo inicial ganha DATA ÂNCORA — o valor
- *  informado vale NO INÍCIO do dia escolhido (tela /conta-nova). */
+ *  informado vale NO INÍCIO do dia escolhido (tela /conta-nova).
+ *  v168: poupança vinculada a um investimento mostra o saldo da Pluggy
+ *  (último saldo buscado, guardado junto com o vínculo) em vez do saldo
+ *  dos lançamentos, com aviso de que vem da Pluggy; investido e lucro
+ *  continuam só na tela de Bancos. A poupança segue fora do saldo geral
+ *  (regra v94) e o resto não muda. */
 
 import React from 'react';
 import { View, Text,  Pressable } from 'react-native';
@@ -37,6 +42,9 @@ interface AccountItem {
   moves: number;
   /** v87: cartão vinculado a esta conta (não pode excluir a conta). */
   linkedCard: number;
+  /** v168: poupança vinculada a um investimento — o saldo exibido é o
+   *  saldo da Pluggy, não o saldo dos lançamentos. */
+  investmentLinked: boolean;
 }
 
 const TYPE_LABELS: Record<string, string> = {
@@ -61,11 +69,18 @@ export default function ContasScreen() {
     // amanhã (addDays(todaySP(), 1)).
     const limite = addDays(todaySP(), 1);
     const stats = await repo.getScreenStats(rows.map((r) => r.id), limite);
+    // v168 — saldo guardado dos investimentos vinculados (chave: id da
+    // conta); só vale para poupança, que é o único destino do investimento.
+    const invBalances = await svc.pluggy.getInvestmentBalancesByAccount();
     for (const r of rows) {
       const st = stats.get(r.id) ?? { moves: 0, linkedCard: 0, credits: 0, debits: 0 };
       // v20: o saldo exibido respeita a âncora — movimentos ANTERIORES à data
       // do saldo inicial já estão dentro dele (não somam); antes dela, saldo 0.
       const anchored = !r.initial_balance_date || todaySP() >= r.initial_balance_date;
+      // v168: poupança vinculada ao investimento mostra o saldo da Pluggy
+      // em vez do saldo dos lançamentos (sem saldo guardado, segue o normal).
+      const invBalance = r.type === 'SAVINGS' ? invBalances[r.id]?.balanceCents : null;
+      const investmentLinked = invBalance != null;
       items.push({
         id: r.id,
         name: r.name,
@@ -74,11 +89,14 @@ export default function ContasScreen() {
         initialDate: r.initial_balance_date,
         include: r.include_in_general_balance === 1,
         archived: !!r.archived_at,
-        balance: anchored
-          ? r.initial_balance_cents + st.credits - st.debits
-          : 0,
+        balance: investmentLinked
+          ? invBalance
+          : anchored
+            ? r.initial_balance_cents + st.credits - st.debits
+            : 0,
         moves: st.moves,
         linkedCard: st.linkedCard,
+        investmentLinked,
       });
     }
     setAccounts(items);
@@ -164,6 +182,9 @@ export default function ContasScreen() {
                   {TYPE_LABELS[acc.type] ?? acc.type} · inicial {formatBRL(acc.initial)}{' '}
                   {acc.initialDate ? `em ${ymdToBr(acc.initialDate)}` : '(desde sempre)'}
                 </Text>
+                {acc.investmentLinked ? (
+                  <Text className="text-xs text-emerald-700">Saldo da Pluggy — vem do investimento vinculado (investido e lucro estão na tela de Bancos).</Text>
+                ) : null}
               </Pressable>
               <Text className={`font-bold ${acc.balance < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
                 {formatBRL(acc.balance)}

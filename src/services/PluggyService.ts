@@ -111,7 +111,37 @@ export interface PluggyBill {
   [key: string]: unknown;
 }
 
-export type PluggyAccountLink = { kind: 'account' | 'card' | 'investment'; localId: string; label: string };
+export type PluggyAccountLink = {
+  kind: 'account' | 'card' | 'investment';
+  localId: string;
+  label: string;
+  /** v168 — último saldo buscado na Pluggy do investimento vinculado
+   *  (só kind 'investment'): saldo líquido, investido e lucro, em
+   *  centavos, e quando foi buscado (ISO). A poupança vinculada mostra
+   *  esse saldo em vez do saldo dos lançamentos. */
+  balanceCents?: number | null;
+  investedCents?: number | null;
+  profitCents?: number | null;
+  balanceUpdatedAt?: string | null;
+};
+
+/** Saldo guardado do investimento vinculado a uma conta local (v168). */
+export interface PluggyInvestmentBalance {
+  balanceCents: number | null;
+  investedCents: number | null;
+  profitCents: number | null;
+  updatedAt: string | null;
+}
+
+/** Foto do saldo de um investimento da Pluggy, em centavos (v168). */
+function investmentSnapshot(inv: PluggyInvestment) {
+  return {
+    balanceCents: inv.balance != null ? Math.round(inv.balance * 100) : null,
+    investedCents: inv.amountOriginal != null ? Math.round(inv.amountOriginal * 100) : null,
+    profitCents: inv.amountProfit != null ? Math.round(inv.amountProfit * 100) : null,
+    balanceUpdatedAt: nowIso(),
+  };
+}
 
 /** Investimento da Pluggy (GET /investments?itemId=). `balance` é o saldo
  *  líquido atual; `amountOriginal` o valor investido; `amountProfit` o lucro
@@ -224,6 +254,47 @@ export class PluggyService {
 
   async saveAccountLinks(links: Record<string, PluggyAccountLink>): Promise<void> {
     await secureStore().setItemAsync(KEY_ACCOUNT_LINKS, JSON.stringify(links));
+  }
+
+  /** v168 — vincula um investimento a uma poupança guardando junto o
+   *  último saldo buscado na Pluggy (líquido, investido, lucro). Só
+   *  investimento liga em poupança; cartão de crédito e conta de débito
+   *  não passam por aqui e a sincronização deles não muda em nada. */
+  async linkInvestment(inv: PluggyInvestment, localId: string, label: string): Promise<void> {
+    const links = await this.getAccountLinks();
+    links[inv.id] = { kind: 'investment', localId, label, ...investmentSnapshot(inv) };
+    await this.saveAccountLinks(links);
+  }
+
+  /** v168 — ao carregar os investimentos, atualiza o saldo guardado dos
+   *  que já estão vinculados, para a poupança mostrar o saldo da Pluggy. */
+  async updateInvestmentBalances(investments: PluggyInvestment[]): Promise<void> {
+    const links = await this.getAccountLinks();
+    let changed = false;
+    for (const inv of investments) {
+      const link = links[inv.id];
+      if (!link || link.kind !== 'investment') continue;
+      links[inv.id] = { ...link, ...investmentSnapshot(inv) };
+      changed = true;
+    }
+    if (changed) await this.saveAccountLinks(links);
+  }
+
+  /** v168 — saldo guardado do investimento vinculado a cada conta local
+   *  (chave: id da conta; só entra vínculo com saldo já buscado). */
+  async getInvestmentBalancesByAccount(): Promise<Record<string, PluggyInvestmentBalance>> {
+    const links = await this.getAccountLinks();
+    const out: Record<string, PluggyInvestmentBalance> = {};
+    for (const link of Object.values(links)) {
+      if (link.kind !== 'investment' || link.balanceCents == null) continue;
+      out[link.localId] = {
+        balanceCents: link.balanceCents,
+        investedCents: link.investedCents ?? null,
+        profitCents: link.profitCents ?? null,
+        updatedAt: link.balanceUpdatedAt ?? null,
+      };
+    }
+    return out;
   }
 
   async getLastSyncAt(): Promise<string | null> {

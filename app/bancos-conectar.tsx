@@ -30,6 +30,12 @@
  * v141: fim do texto grande do topo e da seção "Passo a passo" (com os
  * botões de abrir os sites da Pluggy); olho de mostrar/esconder em todos
  * os campos de Configurações (endereço do servidor e os 3 códigos).
+ *
+ * v168: investimento (de QUALQUER banco, não só Nubank) só liga em
+ * POUPANÇA — o seletor de destino do investimento oferece só as
+ * poupanças — e o saldo buscado fica guardado junto com o vínculo, para
+ * a poupança mostrar o saldo da Pluggy. Cartão de crédito e conta de
+ * débito não mudam em nada (Revisão e importação intactas).
  */
 
 import React from 'react';
@@ -113,6 +119,9 @@ export default function BancosConectarScreen() {
   const [investments, setInvestments] = React.useState<PluggyInvestment[]>([]);
   const [links, setLinks] = React.useState<Record<string, PluggyAccountLink>>({});
   const [localAccounts, setLocalAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
+  // v168 — investimento só liga em poupança: o seletor de destino do
+  // investimento oferece só as poupanças (não todas as contas).
+  const [localSavings, setLocalSavings] = React.useState<Array<{ id: string; label: string }>>([]);
   const [localCards, setLocalCards] = React.useState<Array<{ id: string; label: string }>>([]);
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
   const [lastSync, setLastSync] = React.useState<string | null>(null);
@@ -153,6 +162,10 @@ export default function BancosConectarScreen() {
       // Investimentos são busca separada; item sem o produto não devolve nada.
       const invs = await services.pluggy.listAllInvestments().catch(() => [] as PluggyInvestment[]);
       setInvestments(invs);
+      // v168 — atualiza o saldo guardado dos investimentos já vinculados,
+      // para a poupança mostrar o saldo da Pluggy.
+      await services.pluggy.updateInvestmentBalances(invs);
+      setLinks(await services.pluggy.getAccountLinks());
       setTested(true);
       return { count: accs.length, failed };
     } finally {
@@ -213,10 +226,11 @@ export default function BancosConectarScreen() {
   };
 
   useDataEffect(async (svc) => {
-    const [cfg, savedLinks, accs, cards, cats, last] = await Promise.all([
+    const [cfg, savedLinks, accs, savings, cards, cats, last] = await Promise.all([
       svc.pluggy.getConfig(),
       svc.pluggy.getAccountLinks(),
       loadAccounts(svc.db),
+      loadAccounts(svc.db, { type: 'SAVINGS' }),
       loadCards(svc.db),
       loadCategories(svc.db),
       svc.pluggy.getLastSyncAt(),
@@ -232,6 +246,7 @@ export default function BancosConectarScreen() {
     setExtraItemIds(cfg.itemIds.slice(3));
     setLinks(savedLinks);
     setLocalAccounts(accs);
+    setLocalSavings(savings);
     setLocalCards(cards);
     setCategories(cats);
     setLastSync(last);
@@ -256,6 +271,15 @@ export default function BancosConectarScreen() {
     const next = { ...links, [pluggyAccountId]: { kind, localId, label } };
     setLinks(next);
     await services.pluggy.saveAccountLinks(next);
+  };
+
+  /** v168 — vincular o investimento a uma poupança guarda junto o último
+   *  saldo buscado na Pluggy (para a poupança mostrar esse saldo). */
+  const setInvestmentLink = async (inv: PluggyInvestment, localId: string) => {
+    const account = localSavings.find((a) => a.id === localId);
+    if (!account) return;
+    await services.pluggy.linkInvestment(inv, account.id, account.label);
+    setLinks(await services.pluggy.getAccountLinks());
   };
 
   const typeLabel = (type: string) => {
@@ -412,14 +436,16 @@ export default function BancosConectarScreen() {
                     </Text>
                   </View>
                   <Select
-                    label="Conta no MyFinance"
-                    items={localAccounts}
+                    label="Poupança no MyFinance"
+                    items={localSavings}
                     selectedId={link?.kind === 'investment' ? link.localId : null}
                     onSelect={(id) => {
-                      const account = localAccounts.find((a) => a.id === id);
-                      if (account) void setLink(inv.id, 'investment', account.id, account.label);
+                      if (id) void setInvestmentLink(inv, id);
                     }}
                   />
+                  {localSavings.length === 0 ? (
+                    <Text className="text-xs text-slate-500">Cadastre uma poupança em Contas para vincular este investimento — investimento só liga em poupança.</Text>
+                  ) : null}
                 </Card>
               );
             })
