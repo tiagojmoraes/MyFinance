@@ -12,6 +12,9 @@
  *  · v157: carrossel de meses no topo (troca de fatura sem voltar) e itens
  *    agrupados por data ("24 de junho"), com o nome do cartão em destaque
  *    no cartão de resumo — no estilo do print que o usuário mandou.
+ *  · v164: mês SEM fatura não trava mais no "Carregando..." — mostra o estado
+ *    vazio ("Sem fatura neste mês"), sem criar a fatura só por olhar o mês;
+ *    o carrossel continua funcionando para voltar a um mês com fatura.
  *  · Pagamentos registrados aparecem com pictograma de confirmação ✓, DATA e
  *    VALOR. Exclusão do pagamento: SEGURAR o toque por 3 SEGUNDOS → alerta de
  *    "Exclusão" → confirmado, o pagamento é apagado do banco e todo o
@@ -27,7 +30,8 @@ import { useLocalSearchParams, router } from 'expo-router';
 import { Screen, Card, Badge, SectionTitle, Button, KeyValue, FixedDot, InstallmentPill } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { MonthScroller } from '../../../../../src/components/MonthScroller';
-import { useDataEffect } from '../../../../../src/components/useDataEffect';
+import { useDataEffect, type IsCurrent } from '../../../../../src/components/useDataEffect';
+import type { Services } from '../../../../../src/services';
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
 import { loadAccounts } from '../../../../../src/lib/formOptions';
@@ -78,6 +82,17 @@ export default function FaturaScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
   const [detail, setDetail] = React.useState<Detail | null>(null);
+  /** v164: a carga terminou (com fatura ou sem) — sem isso, mês sem fatura
+   *  ficava preso no "Carregando..." para sempre. */
+  const [loaded, setLoaded] = React.useState(false);
+
+  // v164: ao trocar de mês, limpa o detalhe do mês anterior — sem mostrar a
+  // fatura velha enquanto a nova carrega (e sem o flash de "Carregando..." a
+  // cada bump: só o mês zera o estado, não a atualização de dados).
+  React.useEffect(() => {
+    setDetail(null);
+    setLoaded(false);
+  }, [mes]);
 
   // v21 (bug 4): CONFIRMAÇÃO antes de excluir (lançamento, parcela, pagamento)
   type ConfirmState =
@@ -98,13 +113,17 @@ export default function FaturaScreen() {
   } | null;
   const [refund, setRefund] = React.useState<RefundState>(null);
 
-  const load = React.useCallback(async () => {
-    const d = await services.invoices.getInvoiceDetailByCardMonth(id, mes);
-    if (!d) return;
+  const load = React.useCallback(async (svc: Services, isCurrent: IsCurrent) => {
+    const d = await svc.invoices.getInvoiceDetailByCardMonth(id, mes);
+    if (!isCurrent()) return;
+    // v164: mês sem fatura (ainda não existe) — NÃO cria a fatura só por olhar
+    // o mês; marca a carga como pronta para sair do "Carregando...".
+    if (!d) { setLoaded(true); return; }
     const accNames = new Map<string, string>(
-      (await loadAccounts(services.db, { includeArchived: true })).map((a) => [a.id, a.label])
+      (await loadAccounts(svc.db, { includeArchived: true })).map((a) => [a.id, a.label])
     );
-    const refundedKeys = await services.invoices.listRefundedItemKeys(id);
+    const refundedKeys = await svc.invoices.listRefundedItemKeys(id);
+    if (!isCurrent()) return;
     setDetail({
       liveStatus: d.liveStatus,
       dueCents: d.dueCents,
@@ -128,12 +147,31 @@ export default function FaturaScreen() {
         account_name: p.from_account_id ? accNames.get(p.from_account_id) ?? null : null,
       })),
     });
-  }, [services, id, mes]);
+    setLoaded(true);
+  }, [id, mes]);
 
   useDataEffect(load, [id, mes]);
 
-  if (!detail) {
+  if (!loaded) {
     return <Screen title="Fatura"><Card><Text className="text-slate-500">Carregando...</Text></Card></Screen>;
+  }
+
+  // v164: mês sem fatura — estado vazio (sem "Pagar fatura", sem itens), com o
+  // carrossel no topo para voltar a um mês com fatura.
+  if (!detail) {
+    return (
+      <Screen
+        title={`Fatura ${monthLabel(mes)}`}
+        headerArea={
+          <MonthScroller
+            value={mes}
+            onChange={(m) => router.replace({ pathname: '/cartoes/[id]/fatura/[mes]', params: { id, mes: m } })}
+          />
+        }
+      >
+        <Card><Text className="text-slate-500 text-sm">Sem fatura neste mês — nenhum lançamento neste mês.</Text></Card>
+      </Screen>
+    );
   }
 
   /** Exclusão FÍSICA de um lançamento simples da fatura — v21 (bug 4): só após confirmação. */

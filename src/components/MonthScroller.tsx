@@ -14,10 +14,15 @@
  *  - v160: chips menores de novo (96px, vão de 8px, texto menor) — os de 120px
  *    ficaram grandes demais e o nome do mês vizinho saía cortado no meio da
  *    palavra; setas maiores e redondas, com toque de 44px.
+ *  - v164: a barra já nasce centralizada — o deslocamento inicial vai no
+ *    contentOffset (primeira pintura), em vez do scrollTo 60 ms depois de
+ *    montar, que sobrepunha a animação de navegação e duplicava os chips
+ *    ("dez dez atual atual") ao voltar para a Fatura. O efeito da v11
+ *    continua cuidando das MUDANÇAS de mês (rolagem animada até o centro).
  */
 
 import React from 'react';
-import { View, Text, Pressable, ScrollView, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, ScrollView, Dimensions, type ScrollViewInstance } from 'react-native';
 import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
 import { theme } from '../theme';
 import { ICONS } from '../theme/icons';
@@ -64,6 +69,20 @@ export function MonthScroller({ value, onChange }: {
   const [viewW, setViewW] = React.useState(0);
 
   /**
+   * v164: deslocamento central da PRIMEIRA pintura — a barra já nasce no mês
+   * selecionado, sem o salto do scrollTo depois de montar. A largura da barra
+   * é exata: janela − px-4 do headerArea (32) − 2 setas de 44px (88) − 2 vãos
+   * de 6px (12) = janela − 132. Vale para o Fluxo e para a Fatura — os dois
+   * usam o carrossel dentro do headerArea do Screen.
+   */
+  const initialOffset = React.useMemo(() => {
+    if (selectedIndex < 0) return 0;
+    const estViewW = Dimensions.get('window').width - 132;
+    return Math.max(0, Math.round(PAD_X + selectedIndex * PITCH + CHIP_W / 2 - estViewW / 2));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
    * v11: deslocamento que deixa o chip do índice informado EXATAMENTE NO CENTRO:
    * centro do chip (PAD_X + idx*PITCH + CHIP_W/2) menos metade da largura visível.
    */
@@ -73,11 +92,9 @@ export function MonthScroller({ value, onChange }: {
   React.useEffect(() => {
     if (selectedIndex < 0 || viewW === 0) return;
     if (!didInitialScroll.current) {
-      // Primeira montagem: centraliza sem animação
+      // v164: a primeira montagem já nasce centralizada (contentOffset) — sem salto.
       didInitialScroll.current = true;
-      const target = centerOffset(selectedIndex);
-      const t = setTimeout(() => scrollerRef.current?.scrollTo({ x: target, animated: false }), 60);
-      return () => clearTimeout(t);
+      return;
     }
     // v11: mudança de seleção (toque no chip ou setas) — ANIMA até o CENTRO
     const target = centerOffset(selectedIndex);
@@ -105,6 +122,7 @@ export function MonthScroller({ value, onChange }: {
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: PAD_X }}
+        contentOffset={{ x: initialOffset, y: 0 }}
         className="flex-1"
         onLayout={(e) => setViewW(e.nativeEvent.layout.width)}
       >
