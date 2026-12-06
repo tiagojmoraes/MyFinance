@@ -30,7 +30,7 @@ import { TransactionRepo, InstallmentRepo } from '../repos/finance';
 import type { TransactionService } from './TransactionService';
 import { matchOfxLine, matchCardInstallment, type ExistingTx } from '../lib/ofxMatch';
 import { normalizeText } from '../lib/text';
-import { addDays, daysBetween, nowIso, todaySP } from '../lib/dates';
+import { addDays, daysBetween, nowIso, spDateOfIso, todaySP } from '../lib/dates';
 
 let memStore: SecureStoreLike | null = null;
 
@@ -151,9 +151,13 @@ export function pluggyTxToCents(amount: number): number {
   return Math.round(Math.abs(amount) * 100);
 }
 
-/** '2020-10-14T00:00:00.000Z' -> '2020-10-14'. */
+/** '2020-10-14T00:00:00.000Z' -> '2020-10-14' — data no fuso de São
+ *  Paulo. A Pluggy manda a data de lançamento em UTC e a própria doc
+ *  manda converter para GMT-3; cortar o texto direto jogava a transação
+ *  depois das 21h no dia seguinte (ex.: Pix de 05/12 às 23:17 aparecia
+ *  dia 06/12). v152. */
 export function pluggyDateToYmd(iso: string): string {
-  return iso.slice(0, 10);
+  return spDateOfIso(iso);
 }
 
 /** Tipo da conta da Pluggy -> destino no MyFinance (null = sem destino). */
