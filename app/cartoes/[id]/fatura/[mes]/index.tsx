@@ -132,12 +132,29 @@ export default function FaturaScreen() {
       action={<Badge status={detail.liveStatus} />}
     >
       <Card>
+        {/* v148: Devido em destaque — valor grande em vermelho + vencimento junto.
+            Crédito anterior e Pago só aparecem quando têm valor. */}
+        <View className="items-center pb-1">
+          <Text className="text-xs font-medium text-slate-500">
+            {detail.dueCents > 0 ? 'Devido' : 'Quitado'}
+          </Text>
+          <Text className={`text-2xl font-bold ${detail.dueCents > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+            {formatBRL(detail.dueCents)}
+          </Text>
+          {detail.invoice.due_date ? (
+            <Text className="text-xs text-slate-500">Vence {ymdToBr(detail.invoice.due_date)}</Text>
+          ) : null}
+        </View>
         <KeyValue k="Período" v={`${detail.invoice.period_start ? ymdToBr(detail.invoice.period_start) : '—'} → ${detail.invoice.period_end ? ymdToBr(detail.invoice.period_end) : '—'}`} />
         <KeyValue k="Vencimento" v={detail.invoice.due_date ? ymdToBr(detail.invoice.due_date) : '—'} />
         <KeyValue k="Total da fatura" v={formatBRL(detail.invoice.total_cents)} />
-        <KeyValue k="Crédito anterior" v={`− ${formatBRL(detail.invoice.credit_from_prev_cents)}`} />
-        <KeyValue k="Pago" v={`− ${formatBRL(detail.invoice.paid_cents)}`} />
-        <KeyValue k="Devido" v={formatBRL(detail.dueCents)} bold />
+        {detail.invoice.credit_from_prev_cents !== 0 ? (
+          <KeyValue k="Crédito anterior" v={`− ${formatBRL(detail.invoice.credit_from_prev_cents)}`} />
+        ) : null}
+        {detail.invoice.paid_cents !== 0 ? (
+          <KeyValue k="Pago" v={`− ${formatBRL(detail.invoice.paid_cents)}`} />
+        ) : null}
+        <KeyValue k="Itens" v={`${detail.items.length} ${detail.items.length === 1 ? 'item' : 'itens'}`} />
       </Card>
 
       <SectionTitle>Itens</SectionTitle>
