@@ -246,7 +246,7 @@ export default function ProdutosScreen() {
                 product={p}
                 categoryLabel={categoryLabelOf(p)}
                 stockLabel={stockLabelOf(p)}
-                onToggleStatus={() => void toggleProductStatus(p)}
+                onToggleStatus={toggleProductStatus}
               />
             ))}
             {ignoredFiltered.length > 0 ? (
@@ -293,7 +293,7 @@ export default function ProdutosScreen() {
                   product={p}
                   categoryLabel={categoryLabelOf(p)}
                   stockLabel={stockLabelOf(p)}
-                  onToggleStatus={() => void toggleProductStatus(p)}
+                  onToggleStatus={toggleProductStatus}
                 />
               ))
             )
@@ -310,7 +310,7 @@ export default function ProdutosScreen() {
                 product={p}
                 categoryLabel={categoryLabelOf(p)}
                 stockLabel={stockLabelOf(p)}
-                onToggleStatus={() => void toggleProductStatus(p)}
+                onToggleStatus={toggleProductStatus}
               />
             ))
           )}
@@ -324,8 +324,11 @@ const ProductCard = React.memo(function ProductCard({ product, categoryLabel, st
   product: ProductRow;
   categoryLabel: string;
   stockLabel: string;
-  /** v123 — swipe para a esquerda: inativa (ou reativa) o produto. */
-  onToggleStatus: () => void;
+  /** v123 — swipe para a esquerda: inativa (ou reativa) o produto.
+   *  v155: recebe o produto e usa o callback estável da tela — antes cada
+   *  render criava uma função nova e o `React.memo` nunca valia, então
+   *  cada tecla da busca redesenhava todos os cartões com o gesto. */
+  onToggleStatus: (p: ProductRow) => void;
 }) {
   const inactive = (product.status ?? 'ATIVO') === 'INATIVO';
   const hasStock = (product.stock_control ?? 0) === 1;
@@ -334,7 +337,7 @@ const ProductCard = React.memo(function ProductCard({ product, categoryLabel, st
       actions={[{
         label: inactive ? 'Reativar' : 'Inativar',
         bgClass: inactive ? 'bg-emerald-600' : 'bg-rose-600',
-        onPress: onToggleStatus,
+        onPress: () => void onToggleStatus(product),
       }]}
     >
       <Pressable
