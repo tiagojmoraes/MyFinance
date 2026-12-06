@@ -6,7 +6,7 @@
  *    usuário → vai para a Despensa Estoque);
  *  · "Classificado › Sem Estoque": stock_control=0 + ativo (decisão do
  *    usuário → vai para a Lista de Compra);
- *  · "Inativo | Excluído": status=INATIVO ou removidos do catálogo.
+ *  · "Inativos e excluídos": status=INATIVO ou removidos do catálogo.
  * AUTO-NFCE só aparece em "Pendentes" — a regra é "só após a definição
  * do Catálogo", então enquanto o usuário não classificar, o produto não
  * entra em Despensa nem em Lista de Compra.
@@ -49,7 +49,7 @@ interface ProductRow {
 }
 interface CategoryRow { id: string; name: string; parent_id: string | null; archived_at: string | null; }
 interface PantryRow { product_id: string; quantity_base: number; base_unit?: string | null; low_threshold_base?: number | null; }
-/** v102 — regra persistida em `nfce_item_ignores` (catálogo Inativo|Excluído). */
+/** v102 — regra persistida em `nfce_item_ignores` (catálogo Inativos e excluídos). */
 interface IgnoredRule {
   id: string;
   cnpj: string | null;
@@ -61,13 +61,6 @@ interface IgnoredRule {
 }
 
 type Tab = 'PENDENTES' | 'CLASSIFICADOS' | 'INATIVO';
-
-/** Rótulo curto da unidade para o cartão do produto. */
-function unitLabelOf(u: 'G' | 'ML' | 'UN' | null | undefined): string {
-  if (u === 'G') return 'Kilos';
-  if (u === 'ML') return 'Mililitros (legado)';
-  return 'Unidade';
-}
 
 export default function ProdutosScreen() {
   const services = useDataEffect();
@@ -194,7 +187,7 @@ export default function ProdutosScreen() {
   const tabOptions: Array<{ value: Tab; label: string }> = [
     { value: 'PENDENTES', label: `Pendentes (${pending.length})` },
     { value: 'CLASSIFICADOS', label: `Classificados (${classifiedProdutos.comEstoque.length + classifiedProdutos.semEstoque.length})` },
-    { value: 'INATIVO', label: `Inativo|Excluído (${filteredByTab.INATIVO.length + ignoredFiltered.length})` },
+    { value: 'INATIVO', label: `Inativos e excluídos (${filteredByTab.INATIVO.length + ignoredFiltered.length})` },
   ];
   // v103: aba inicial — pula para CLASSIFICADOS se NÃO houver pendência
   // (ao abrir com catálogo já todo classificado, sem precisar de 1 toque).
@@ -204,7 +197,13 @@ export default function ProdutosScreen() {
     }
   }, [pendingLoaded, pending.length, tab]);
   return (
-    <Screen title="Catálogo de Produto">
+    <Screen
+      title="Catálogo de Produto"
+      footerArea={
+        // v134 (item 35) — "＋ Novo produto" fixo no rodapé, sempre visível.
+        <Button label="＋ Novo produto" variant="primary" onPress={() => router.push('/produtos/novo')} />
+      }
+    >
       {/* v103 — CARROSSEL: 3 abas Segmented. */}
       <Segmented<Tab> options={tabOptions} value={tab} onChange={setTab} />
 
@@ -247,7 +246,6 @@ export default function ProdutosScreen() {
                 product={p}
                 categoryLabel={categoryLabelOf(p)}
                 stockLabel={stockLabelOf(p)}
-                unitLabel={unitLabelOf(p.base_unit)}
                 onToggleStatus={() => void toggleProductStatus(p)}
               />
             ))}
@@ -295,7 +293,6 @@ export default function ProdutosScreen() {
                   product={p}
                   categoryLabel={categoryLabelOf(p)}
                   stockLabel={stockLabelOf(p)}
-                  unitLabel={unitLabelOf(p.base_unit)}
                   onToggleStatus={() => void toggleProductStatus(p)}
                 />
               ))
@@ -313,24 +310,20 @@ export default function ProdutosScreen() {
                 product={p}
                 categoryLabel={categoryLabelOf(p)}
                 stockLabel={stockLabelOf(p)}
-                unitLabel={unitLabelOf(p.base_unit)}
                 onToggleStatus={() => void toggleProductStatus(p)}
               />
             ))
           )}
         </>
       ) : null}
-
-      <Button label="＋ Novo produto" variant="primary" onPress={() => router.push('/produtos/novo')} />
     </Screen>
   );
 }
 
-const ProductCard = React.memo(function ProductCard({ product, categoryLabel, stockLabel, unitLabel, onToggleStatus }: {
+const ProductCard = React.memo(function ProductCard({ product, categoryLabel, stockLabel, onToggleStatus }: {
   product: ProductRow;
   categoryLabel: string;
   stockLabel: string;
-  unitLabel: string;
   /** v123 — swipe para a esquerda: inativa (ou reativa) o produto. */
   onToggleStatus: () => void;
 }) {
@@ -353,9 +346,9 @@ const ProductCard = React.memo(function ProductCard({ product, categoryLabel, st
           <View className="flex-1">
             <Text className="font-semibold text-slate-900">{displayProductName(product.name)}</Text>
             <Text className="text-xs text-slate-500 mt-0.5">{categoryLabel}</Text>
-            <Text className="text-xs text-slate-500 mt-0.5">
-              {unitLabel}{inactive ? ' · Inativo' : ''}
-            </Text>
+            {inactive ? (
+              <Text className="text-xs text-slate-500 mt-0.5">Inativo</Text>
+            ) : null}
             {hasStock ? (
               <Text className={`text-sm font-bold mt-0.5 ${theme.primaryText}`}>{stockLabel}</Text>
             ) : null}
@@ -387,7 +380,7 @@ const PendingRow = React.memo(function PendingRow({ group, onCreateNew, onIgnore
   );
 });
 
-/** v102 — cartão por regra ignorada (catálogo Inativo|Excluído). */
+/** v102 — cartão por regra ignorada (catálogo Inativos e excluídos). */
 const IgnoredRuleRow = React.memo(function IgnoredRuleRow({ rule, onRestore }: {
   rule: IgnoredRule;
   onRestore: () => void;

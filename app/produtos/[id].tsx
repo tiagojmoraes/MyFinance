@@ -351,11 +351,21 @@ export default function ProdutoEditScreen() {
   const subs = categoryId ? categories.filter((c) => c.parent_id === categoryId) : [];
 
   return (
-    <Screen title={isNew ? (pending ? 'Classificar Produto' : 'Novo produto') : 'Editar produto'}>
+    <Screen
+      title={isNew ? (pending ? 'Classificar Produto' : 'Novo produto') : 'Editar produto'}
+      footerArea={
+        loaded ? (
+          // v134 (item 38) — Salvar fixo no rodapé, sempre visível.
+          <Button label={isNew ? 'Cadastrar produto' : 'Salvar alterações'} onPress={save} loading={saving} />
+        ) : undefined
+      }
+    >
       {!loaded ? (
         <Card><Text className="text-slate-500">Carregando...</Text></Card>
       ) : (
+        <>
         <Card className="gap-3">
+          <Text className={`font-bold ${theme.primaryText}`}>Nome</Text>
           {pending && (
             <View className="bg-amber-50 p-3 rounded-lg">
               <Text className="text-xs text-amber-800 font-bold">Veio da NF — classificar 1 vez</Text>
@@ -366,9 +376,9 @@ export default function ProdutoEditScreen() {
           {name.trim() ? (
             <Text className="text-xs text-slate-500">Vai ficar assim: {displayProductName(name)}</Text>
           ) : null}
-          {isNew && suggestions.length > 0 ? (
+          {isNew && (suggestions.length > 0 || similar.length > 0) ? (
             <View className="gap-1">
-              <Text className="text-xs text-slate-500">Já existe no catálogo — toque para usar:</Text>
+              <Text className="text-xs text-slate-500">Sugestões — toque para usar o produto ou preencher o formulário:</Text>
               {suggestions.map((s) => (
                 <Pressable key={s.id} onPress={() => applySuggestion(s.id)} accessibilityRole="button"
                   accessibilityLabel={`Usar ${s.name}`} className="bg-emerald-50 px-3 py-2 rounded-lg">
@@ -377,11 +387,6 @@ export default function ProdutoEditScreen() {
                   </Text>
                 </Pressable>
               ))}
-            </View>
-          ) : null}
-          {isNew && similar.length > 0 ? (
-            <View className="gap-1">
-              <Text className="text-xs text-slate-500">Parecidos — toque para preencher o formulário:</Text>
               {similar.map((s) => (
                 <Pressable key={s.id} onPress={() => applySimilar(s.id)} accessibilityRole="button"
                   accessibilityLabel={`Preencher com ${s.name}`} className="bg-slate-100 px-3 py-2 rounded-lg">
@@ -399,7 +404,10 @@ export default function ProdutoEditScreen() {
               <Text className="font-medium text-slate-900">{pendingEan}</Text>
             </View>
           ) : null}
+        </Card>
 
+        <Card className="gap-3">
+          <Text className={`font-bold ${theme.primaryText}`}>Categoria</Text>
           <Select
             label="Categoria"
             items={parents.map((c) => ({ id: c.id, label: c.name }))}
@@ -416,7 +424,10 @@ export default function ProdutoEditScreen() {
             allowEmpty
             emptyLabel="Sem subcategoria"
           />
+        </Card>
 
+        <Card className="gap-3">
+          <Text className={`font-bold ${theme.primaryText}`}>Unidade e estoque</Text>
           <Text className={`text-sm font-medium ${theme.textMuted}`}>Unidade Medida</Text>
           <Segmented<BaseUnit> options={(() => {
             const opts: Array<{ value: BaseUnit; label: string }> = [
@@ -449,29 +460,28 @@ export default function ProdutoEditScreen() {
             />
           ) : null}
 
-          {!isNew ? (
-            <>
-              <Text className={`text-sm font-medium ${theme.textMuted}`}>Status</Text>
-              <Segmented<Status> options={[
-                { value: 'ATIVO' as Status, label: 'Ativo' },
-                { value: 'INATIVO' as Status, label: 'Inativo' },
-              ]} value={status} onChange={(v) => {
-                if (v === 'INATIVO') {
-                  tryInactivate();
-                } else {
-                  setStatus('ATIVO');
-                }
-              }} />
-              <Text className="text-xs text-slate-400">Para inativar com saldo &gt; 0, zere o estoque na Despensa antes (a tela bloqueia).</Text>
-            </>
-          ) : null}
-
-          <Button label={isNew ? (suggestions.length > 0 ? 'Criar mesmo assim' : 'Cadastrar produto') : 'Salvar alterações'} onPress={save} loading={saving} />
-
-          {!isNew ? (
-            <Button label={`${ICONS.excluir} Excluir do catálogo`} variant="outline" onPress={() => setDeleteConfirm(true)} />
-          ) : null}
         </Card>
+
+        {!isNew ? (
+          <Card className="gap-3">
+            <Text className={`font-bold ${theme.primaryText}`}>Status</Text>
+            <Segmented<Status> options={[
+              { value: 'ATIVO' as Status, label: 'Ativo' },
+              { value: 'INATIVO' as Status, label: 'Inativo' },
+            ]} value={status} onChange={(v) => {
+              if (v === 'INATIVO') {
+                tryInactivate();
+              } else {
+                setStatus('ATIVO');
+              }
+            }} />
+            <Text className="text-xs text-slate-400">Para inativar com saldo &gt; 0, zere o estoque na Despensa antes (a tela bloqueia).</Text>
+            <Button label={`${ICONS.excluir} Excluir do catálogo`} variant="outline" onPress={() => setDeleteConfirm(true)} />
+          </Card>
+        ) : null}
+
+        <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
+        </>
       )}
 
       <ConfirmDialog
