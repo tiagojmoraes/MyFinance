@@ -31,8 +31,9 @@ export function ConfirmDialog(props: {
     <Modal transparent visible={props.visible} animationType="fade" onRequestClose={props.onClose}>
       {/* Backdrop: tocar fora fecha sem excluir */}
       <Pressable className="flex-1 bg-black/40 justify-end" onPress={props.onClose}>
+        {/* v147: termina acima do menu de baixo (Footer ~64-72px + folga) */}
         <Pressable
-          className="bg-white rounded-2xl mx-3 mb-4 p-4"
+          className="bg-white rounded-2xl mx-3 mb-[88px] p-4"
           style={{ gap: 10 }}
           onPress={() => {}}
           accessibilityLabel={props.title}

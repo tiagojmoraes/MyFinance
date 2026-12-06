@@ -231,7 +231,8 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
       {error ? <Text className="text-xs text-rose-600 font-medium">{error}</Text> : null}
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable className="flex-1 bg-black/40 justify-end" onPress={() => setOpen(false)}>
-          <View className={`${theme.surface} rounded-t-3xl max-h-[70%] pb-8`}>
+          {/* v147: termina acima do menu de baixo (Footer ~64-72px + folga) */}
+          <View className={`${theme.surface} rounded-3xl max-h-[70%] pb-8 mb-[88px]`}>
             <Text className={`text-lg font-bold px-4 pt-3 ${theme.text}`}>{label}</Text>
             <View className="px-4 py-2">
               <TextInput

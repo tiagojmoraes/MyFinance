@@ -375,7 +375,8 @@ export default function ListaDesejosScreen() {
       {/* Cadastro / alteração (modal — a MESMA tela serve pela Ações rápidas) */}
       <Modal visible={formOpen} transparent animationType="fade" onRequestClose={resetForm}>
         <Pressable className="flex-1 bg-black/40 justify-end" onPress={resetForm}>
-          <Pressable className="bg-white rounded-t-3xl max-h-[85%] p-4 gap-2" onPress={() => {}}>
+          {/* v147: termina acima do menu de baixo (Footer ~64-72px + folga) */}
+          <Pressable className="bg-white rounded-3xl max-h-[85%] p-4 gap-2 mb-[88px]" onPress={() => {}}>
             <Text className="text-lg font-bold text-slate-900">
               {editId ? 'Alterar item' : 'Novo item da Programação de Compra'}
             </Text>
@@ -422,7 +423,8 @@ export default function ListaDesejosScreen() {
       {/* Reserva — destino BOX (fora do saldo) ou POUPANÇA (fatia separada) */}
       <Modal visible={reserving != null} transparent animationType="fade" onRequestClose={() => setReserving(null)}>
         <Pressable className="flex-1 bg-black/40 justify-end" onPress={() => setReserving(null)}>
-          <Pressable className="bg-white rounded-t-3xl max-h-[85%] p-4 gap-2" onPress={() => {}}>
+          {/* v147: termina acima do menu de baixo (Footer ~64-72px + folga) */}
+          <Pressable className="bg-white rounded-3xl max-h-[85%] p-4 gap-2 mb-[88px]" onPress={() => {}}>
             <Text className="text-lg font-bold text-slate-900">Reservar</Text>
             {reserving ? (
               <Text className="text-sm text-slate-600">
