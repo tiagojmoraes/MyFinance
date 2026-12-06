@@ -1220,32 +1220,26 @@ export default function LancamentoScreen() {
                     )
                   ) : null}
                   {/* v69: "Repetir" da LINHA (Fixo/Parcelado) — BOTÕES com o
-                      esquema de cores da direção (débito rose / crédito emerald) */}
-                  {l.modality !== 'AVISTA' ? (
+                      esquema de cores da direção (débito rose / crédito emerald).
+                      v165: linha já salva não mostra mais o texto só de leitura;
+                      os botões continuam só para linhas novas. */}
+                  {l.modality !== 'AVISTA' && !l.persistedKind ? (
                     <>
                       <Text className={`text-sm font-medium ${theme.textMuted}`}>Repetir</Text>
-                      {l.persistedKind ? (
-                        <Text className="text-sm text-slate-600">
-                          {REPEAT_BUTTONS.find((option) => option.value === l.repeat)?.label ?? 'Mensal'}
-                        </Text>
-                      ) : (
-                        <RepeatButtons
-                          value={l.repeat}
-                          onChange={(v) => updateLine(l.key, { repeat: v })}
-                          tone={l.dir === 'CREDIT' ? 'emerald' : 'rose'}
-                        />
-                      )}
+                      <RepeatButtons
+                        value={l.repeat}
+                        onChange={(v) => updateLine(l.key, { repeat: v })}
+                        tone={l.dir === 'CREDIT' ? 'emerald' : 'rose'}
+                      />
                     </>
                   ) : null}
                   {/* v13 (bug 1.C): DESTINO da linha Fixo/Parcelado — conta do grupo
-                      ou CARTÃO DE CRÉDITO (as parcelas/ocorrências vão para a fatura) */}
+                      ou CARTÃO DE CRÉDITO (as parcelas/ocorrências vão para a fatura).
+                      v165: destino travado não mostra mais o texto só de leitura;
+                      o seletor continua só para linhas com destino destravado. */}
                   {l.modality !== 'AVISTA' ? (
                     <>
-                      {destinationLocked ? (
-                        <Text className="text-sm font-medium text-slate-600">
-                          Destino: {l.target === 'CARD' ? 'Cartão de crédito' : 'Conta do grupo'}
-                        </Text>
-                      ) : (
+                      {destinationLocked ? null : (
                         <Segmented<'ACCOUNT' | 'CARD'>
                           value={l.target}
                           onChange={(v) => updateLine(l.key, { target: v, invoiceMonth: null })}
@@ -1256,11 +1250,7 @@ export default function LancamentoScreen() {
                           activeBg="bg-violet-600"
                         />
                       )}
-                      {l.target === 'CARD' && destinationLocked ? (
-                        <Text className="text-sm text-slate-600">
-                          Cartão: {cards.find((card) => card.id === l.cardId)?.label ?? 'cartão vinculado'}
-                        </Text>
-                      ) : l.target === 'CARD' ? (
+                      {l.target === 'CARD' && !destinationLocked ? (
                         <Select
                           label="Cartão de crédito (destino da linha)"
                           items={cards}
