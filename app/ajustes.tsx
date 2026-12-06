@@ -119,6 +119,9 @@ export default function AjustesScreen() {
   /** v69: atalhos Mensagens bancárias / Programação de Compra na tela inicial. */
   const [mensagensOn, setMensagensOn] = React.useState(false);
   const [wishlistOn, setWishlistOn] = React.useState(false);
+  /** v158: atalho "Sincronizar banco" na tela inicial — LIGADO por padrão
+   *  (exceção ao v88, pedido do usuário). */
+  const [sincronizarBancoOn, setSincronizarBancoOn] = React.useState(true);
   /** v86: confirmação do "Começar do zero agora". */
   const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
   /** v139 (item 56): diálogo "Backup criado" — Guardar ou Compartilhar
@@ -142,6 +145,8 @@ export default function AjustesScreen() {
     // v69: novos atalhos (padrão = desligado, o usuário liga em Ajustes)
     setMensagensOn(await services.settings.getBool(SETTING_KEYS.mensagensNaHome, false));
     setWishlistOn(await services.settings.getBool(SETTING_KEYS.wishlistNaHome, false));
+    // v158: atalho "Sincronizar banco" (padrão = ligado, pedido do usuário)
+    setSincronizarBancoOn(await services.settings.getBool(SETTING_KEYS.sincronizarBancoNaHome, true));
     // v88: a preferência "Começar do zero a cada abertura" foi REMOVIDA — os
     // dados nunca são apagados sozinhos ao abrir o app.
   }, [services]);
@@ -316,6 +321,12 @@ export default function AjustesScreen() {
     await services.settings.setBool(SETTING_KEYS.wishlistNaHome, value);
     bump();
   };
+  /** v158: grava o atalho "Sincronizar banco" da tela inicial. */
+  const setSincronizarBancoOnPref = async (value: boolean) => {
+    setSincronizarBancoOn(value);
+    await services.settings.setBool(SETTING_KEYS.sincronizarBancoNaHome, value);
+    bump();
+  };
 
   /** v86: "Começar do zero AGORA" — apaga os dados do usuário (sem esperar o
    *  próximo boot). v88: NÃO recria as categorias padrão (o app não cria mais
@@ -355,14 +366,15 @@ export default function AjustesScreen() {
     }
   };
 
-  const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, mensagensOn, wishlistOn].filter(Boolean).length;
+  const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, mensagensOn, wishlistOn, sincronizarBancoOn].filter(Boolean).length;
 
   return (
     <Screen title="Ajustes" subtitle="Preferências salvas no aparelho">
       {/* v90 — PREFERENCIAS reorganizadas em DUAS sub-seções dentro do grupo
           Preferencias:
           · "Atalhos na tela inicial" — o que aparece em AÇÕES RÁPIDAS
-            (OFX, Despensa, Notificações do banco). Só esses três, como no Fluxo.
+            (OFX, Despensa, Notificações do banco, Sincronizar banco).
+            Só esses quatro, como na tela inicial.
           · "Tela de Fluxo" — o que aparece como CARD no Fluxo
             (Saldo do dia, Orçamento, Poupança, Programação de Compra).
           A mensagem "As preferências ficam salvas..." saiu (a explicação longa
@@ -370,7 +382,7 @@ export default function AjustesScreen() {
       <Group
         icon={ICONS.ajustes}
         title="Preferências"
-        summary={`${totalToggles} de 7 opções ativadas`}
+        summary={`${totalToggles} de 8 opções ativadas`}
         defaultOpen
       >
         {/* 1) ATALHOS NA TELA INICIAL — seção AÇÕES RÁPIDAS da tela inicial. */}
@@ -381,8 +393,9 @@ export default function AjustesScreen() {
           Escolha o que aparece na seção AÇÕES RÁPIDAS da tela inicial:
         </Text>
         {/* v72: o toggle NFC-e SAIU — ler nota é só pelo Novo Lançamento (botão QR).
-            v88: o padrão de TODOS os atalhos é DESLIGADO. v90: nesta seção ficam
-            só os três atalhos que a tela inicial expõe REALMENTE. */}
+            v88: o padrão dos atalhos é DESLIGADO (exceto o Sincronizar banco,
+            v158, ligado por padrão a pedido do usuário). v90: nesta seção ficam
+            só os atalhos que a tela inicial expõe REALMENTE. */}
         <ToggleRow
           label="Importar extrato (OFX)"
           description="Importar o extrato do banco e conciliar por data + valor."
@@ -400,6 +413,12 @@ export default function AjustesScreen() {
           description="Captura as notificações do banco: você decide Lançar ou Excluir."
           value={mensagensOn}
           onChange={setMensagensOnPref}
+        />
+        <ToggleRow
+          label="Sincronizar banco"
+          description="Abre a Revisão para classificar os lançamentos novos do banco."
+          value={sincronizarBancoOn}
+          onChange={setSincronizarBancoOnPref}
         />
 
         <View className="border-t border-dashed border-slate-100" />

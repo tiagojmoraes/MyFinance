@@ -16,16 +16,16 @@
  *
  * v111: configuração e contas conectadas em cards recolhíveis (Group); ao
  * entrar na tela com a configuração já salva, as contas carregam sozinhas;
- * Salvar faz tudo (salva + testa + sincroniza); Revisar vem antes de
- * Sincronizar, na ordem lógica de leitura.
+ * Salvar faz tudo (salva + testa + sincroniza); Revisar é o único ponto de
+ * atualização (v158: o botão "Sincronizar agora" saiu — a Revisão já busca
+ * os últimos 30 dias na hora de abrir).
  *
  * v135: Salvar mostra o passo atual; senha mascarada com olhinho; saldos e
  * lucros sem Math.abs (negativo aparece com sinal, prejuízo não vira
  * "lucro"); título "Bancos", passo a passo recolhível sem jargão e com os
  * endereços em botões; um campo de código por banco (Inter, Itaú, Nubank),
  * com busca por banco — um código errado não quebra os outros e a tela diz
- * qual banco falhou; Revisar/Sincronizar depois de "Contas conectadas", com
- * Sincronizar só habilitado quando há conta vinculada.
+ * qual banco falhou; Revisar depois de "Contas conectadas".
  *
  * v141: fim do texto grande do topo e da seção "Passo a passo" (com os
  * botões de abrir os sites da Pluggy); olho de mostrar/esconder em todos
@@ -429,7 +429,6 @@ export default function BancosConectarScreen() {
 
       <Card className="gap-3 mt-3">
         <Button label="Revisar e importar lançamentos" onPress={() => router.push('/pluggy-revisao')} />
-        <Button label="Sincronizar agora" variant="outline" onPress={syncNow} loading={syncing} disabled={linkedCount === 0} />
         <Text className="text-xs text-slate-500">{lastSyncText}</Text>
       </Card>
     </Screen>

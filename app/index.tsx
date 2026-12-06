@@ -55,10 +55,12 @@ export default function HomeScreen() {
   // v72: atalho NFC-e REMOVIDO (entrada única para ler nota = Novo Lançamento)
   // v88: o padrão é DESLIGADO (na 1ª abertura nada vem ligado) e a tela
   // inicial mostra SÓ OFX, Despensa e Notificações do banco.
+  // v158: atalho "Sincronizar banco" — LIGADO por padrão (exceção ao v88, pedido do usuário).
   const [showOfx, setShowOfx] = React.useState(false);
   const [showDespensa, setShowDespensa] = React.useState(false);
   // v69: atalho Mensagens bancárias + reservas por conta
   const [showMensagens, setShowMensagens] = React.useState(false);
+  const [showSincronizarBanco, setShowSincronizarBanco] = React.useState(false);
   const [reservas, setReservas] = React.useState<Record<string, ReservaAccountInfo>>({});
   const [accountOpen, setAccountOpen] = React.useState<Record<string, boolean>>({});
   const [loading, setLoading] = React.useState(true);
@@ -67,12 +69,13 @@ export default function HomeScreen() {
   const totalCardsDue = React.useMemo(() => cardsSummary.reduce((s, c) => s + (c.dueCents || 0), 0), [cardsSummary]);
 
   useDataEffect(async (svc) => {
-    const [list, cards, oFlag, dFlag, mFlag, reservasMap] = await Promise.all([
+    const [list, cards, oFlag, dFlag, mFlag, sbFlag, reservasMap] = await Promise.all([
       svc.balance.listAccountBalances(),
       svc.invoices.listCardsWithCurrentInvoice(),
       svc.settings.getBool(SETTING_KEYS.ofxNaHome, false),
       svc.settings.getBool(SETTING_KEYS.despensaNaHome, false),
       svc.settings.getBool(SETTING_KEYS.mensagensNaHome, false),
+      svc.settings.getBool(SETTING_KEYS.sincronizarBancoNaHome, true),
       svc.wishlist.reservesByAccount(),
     ]);
     const g = list.reduce(
@@ -85,6 +88,7 @@ export default function HomeScreen() {
     setShowOfx(oFlag);
     setShowDespensa(dFlag);
     setShowMensagens(mFlag);
+    setShowSincronizarBanco(sbFlag);
     setReservas(reservasMap as Record<string, ReservaAccountInfo>);
     setLoading(false);
   });
@@ -95,7 +99,7 @@ export default function HomeScreen() {
   // Notificações do banco. Orçamento, Poupança e Programação de Compra
   // continuam nos cards do FLUXO (ligados nos toggles de Ajustes), mas saem
   // da tela inicial.
-  const anyQuickAction = showOfx || showDespensa || showMensagens;
+  const anyQuickAction = showOfx || showDespensa || showMensagens || showSincronizarBanco;
   const quickActions = React.useMemo(() => (
     <View className="flex-row flex-wrap gap-2">
       {showOfx ? <QuickAction icon={ICONS.ofx} label="Importar extrato (OFX)" onPress={() => router.push('/ofx')} /> : null}
@@ -104,8 +108,12 @@ export default function HomeScreen() {
       {showMensagens ? (
         <QuickAction icon={ICONS.mensagens} label="Notificações do banco" onPress={() => router.push('/mensagens')} />
       ) : null}
+      {/* v158: Sincronizar banco — abre a Revisão para classificar o que tem de novo */}
+      {showSincronizarBanco ? (
+        <QuickAction icon={ICONS.contas} label="Sincronizar banco" onPress={() => router.push('/pluggy-revisao')} />
+      ) : null}
     </View>
-  ), [showOfx, showDespensa, showMensagens]);
+  ), [showOfx, showDespensa, showMensagens, showSincronizarBanco]);
 
   return (
     <Screen title="MyFinance" subtitle="Saldo atual">
