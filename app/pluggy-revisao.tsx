@@ -11,10 +11,17 @@
  * v111: swipe igual ao Fluxo em cada item novo — para a direita importa,
  * para a esquerda ignora (não volta mais na revisão nem no sincronizar);
  * ignorados ficam na seção "Ignorados", de onde podem ser restaurados.
+ *
+ * v136: card compacto sem o botão "Importar este" (categoria vira um
+ * textinho "tocar para trocar"); dica de swipe fixa no topo + demonstração
+ * no 1º item; loading só no item tocado; "Buscando…" com spinner; seções
+ * zeradas escondidas ("Tudo em dia" quando não há nada para revisar);
+ * "Já existe" recolhido e ambíguo mostra o parecido; "Faturas do cartão"
+ * recolhível.
  */
 
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { Screen, Card, Button, SectionTitle, EmptyState } from '../src/components/ui';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
@@ -45,7 +52,16 @@ export default function PluggyRevisaoScreen() {
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
   const [chosen, setChosen] = React.useState<Record<string, string | null>>({});
   const [loading, setLoading] = React.useState(true);
-  const [busy, setBusy] = React.useState(false);
+  /** v136 — loading só no item tocado ('ALL' = o botão "Importar todos"). */
+  const [busyKey, setBusyKey] = React.useState<string | null>(null);
+  /** v136 — categoria sendo trocada (só um item por vez mostra o seletor). */
+  const [editingCategoryKey, setEditingCategoryKey] = React.useState<string | null>(null);
+  /** v136 — "Faturas do cartão" começa recolhida para não empurrar os novos. */
+  const [billsOpen, setBillsOpen] = React.useState(false);
+  /** v136 — "Já existe" começa recolhido. */
+  const [existentesOpen, setExistentesOpen] = React.useState(false);
+  /** v136 — 1º item importável, que desliza sozinho 1× ao abrir a tela. */
+  const [demoKey, setDemoKey] = React.useState<string | null>(null);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -57,6 +73,8 @@ export default function PluggyRevisaoScreen() {
       const review = await services.pluggy.fetchReview(dateFrom, dateTo, cats);
       setItems(review.items);
       setBills(review.bills);
+      // v136 — a demonstração do swipe é no 1º item importável da 1ª carga.
+      setDemoKey((prev) => prev ?? review.items.find((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS')?.key ?? null);
       const next: Record<string, string | null> = {};
       for (const item of review.items) next[item.key] = item.suggestedCategoryId;
       setChosen(next);
@@ -74,7 +92,8 @@ export default function PluggyRevisaoScreen() {
 
   const importItems = async (selected: PluggyReviewItem[]) => {
     if (!selected.length) return;
-    setBusy(true);
+    // v136 — loading só no item tocado (ou no botão, quando importa todos).
+    setBusyKey(selected.length > 1 ? 'ALL' : selected[0].key);
     try {
       const res = await services.pluggy.importReviewed(
         selected.map((item) => ({ item, categoryId: chosen[item.key] ?? null }))
@@ -96,11 +115,21 @@ export default function PluggyRevisaoScreen() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
-      setBusy(false);
+      setBusyKey(null);
     }
   };
 
+  /** v136 — nome da categoria para o textinho ("Categoria: Mercado"). */
+  const categoryLabel = (id: string | null): string | null => {
+    if (!id) return null;
+    const cat = categories.find((c) => c.id === id);
+    if (!cat) return null;
+    const parent = cat.parent_id ? categories.find((c) => c.id === cat.parent_id) : null;
+    return parent ? `${parent.name} › ${cat.name}` : cat.name;
+  };
+
   const renderItem = (item: PluggyReviewItem, withActions: boolean) => {
+    const isBusy = busyKey === item.key;
     const card = (
       <Card key={item.key} className="!py-3 mb-1">
         <View className="flex-row justify-between items-center gap-2">
@@ -111,23 +140,38 @@ export default function PluggyRevisaoScreen() {
               {item.installmentLabel ? ` · ${item.installmentLabel}` : ''}
               {item.reason ? ` · ${item.reason}` : ''}
             </Text>
+            {item.status === 'AMBIGUOUS' && item.similarTx ? (
+              <Text className="text-xs text-amber-700">
+                Parece com: {item.similarTx.description} · {ymdToBr(item.similarTx.date).slice(0, 5)} · {formatBRL(item.similarTx.amountCents)}
+              </Text>
+            ) : null}
           </View>
-          <Text className={`font-bold ${item.pluggyTx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
-            {formatBRL(item.amountCents)}
-          </Text>
+          <View className="flex-row items-center gap-2">
+            {isBusy ? <ActivityIndicator /> : null}
+            <Text className={`font-bold ${item.pluggyTx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
+              {formatBRL(item.amountCents)}
+            </Text>
+          </View>
         </View>
         {withActions ? (
-          <View className="mt-2 gap-2">
-            <CategorySelect
-              label="Categoria (opcional)"
-              categories={categories}
-              value={chosen[item.key] ?? null}
-              onChange={(id) => setChosen((prev) => ({ ...prev, [item.key]: id }))}
-              filter={item.pluggyTx.type === 'CREDIT' ? 'CREDIT' : 'DEBIT'}
-              allowEmpty
-            />
-            <Button label="Importar este" variant="outline" onPress={() => importItems([item])} loading={busy} />
-          </View>
+          editingCategoryKey === item.key ? (
+            <View className="mt-2">
+              <CategorySelect
+                label="Categoria (opcional)"
+                categories={categories}
+                value={chosen[item.key] ?? null}
+                onChange={(id) => { setChosen((prev) => ({ ...prev, [item.key]: id })); setEditingCategoryKey(null); }}
+                filter={item.pluggyTx.type === 'CREDIT' ? 'CREDIT' : 'DEBIT'}
+                allowEmpty
+              />
+            </View>
+          ) : (
+            <Pressable onPress={() => setEditingCategoryKey(item.key)} className="mt-1">
+              <Text className="text-xs text-slate-500">
+                Categoria: {categoryLabel(chosen[item.key] ?? null) ?? 'sem categoria'} — tocar para trocar
+              </Text>
+            </Pressable>
+          )
         ) : null}
       </Card>
     );
@@ -136,6 +180,7 @@ export default function PluggyRevisaoScreen() {
     return (
       <FlowSwipeRow
         key={item.key}
+        demo={demoKey === item.key}
         primary={{ label: 'Importar', bgClass: 'bg-emerald-600', onPress: () => void importItems([item]) }}
         actions={[{ label: 'Ignorar', bgClass: 'bg-slate-500', onPress: () => void dismissItem(item) }]}
       >
@@ -146,7 +191,7 @@ export default function PluggyRevisaoScreen() {
 
   /** v111 — ignora o lançamento: não volta mais na revisão nem no sincronizar. */
   const dismissItem = async (item: PluggyReviewItem) => {
-    setBusy(true);
+    setBusyKey(item.key);
     try {
       await services.pluggy.dismissPluggyTx(item.key);
       // v113 — some da lista na hora, sem buscar tudo de novo nos bancos.
@@ -155,12 +200,12 @@ export default function PluggyRevisaoScreen() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
-      setBusy(false);
+      setBusyKey(null);
     }
   };
 
   const restoreItem = async (item: PluggyReviewItem) => {
-    setBusy(true);
+    setBusyKey(item.key);
     try {
       await services.pluggy.restorePluggyTx(item.key);
       // v113 — volta para os novos na hora, sem buscar tudo de novo.
@@ -169,7 +214,7 @@ export default function PluggyRevisaoScreen() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
-      setBusy(false);
+      setBusyKey(null);
     }
   };
 
@@ -190,62 +235,84 @@ export default function PluggyRevisaoScreen() {
     </>
   );
 
+  /** v136 — nada para revisar = sem novos e sem ambíguos. */
+  const nothingToReview = novos.length === 0 && ambiguos.length === 0;
+
   return (
-    <Screen title="Revisão da sincronização" subtitle="Últimos 30 dias nas contas vinculadas">
+    <Screen
+      title="Revisão da sincronização"
+      subtitle="Últimos 30 dias nas contas vinculadas"
+      headerArea={
+        <Text className="text-xs text-slate-500">Arraste para a direita: importa · para a esquerda: ignora</Text>
+      }
+    >
       {loading ? (
-        <Card><Text className="text-slate-500 text-sm">Buscando transações nos bancos…</Text></Card>
+        <Card>
+          <View className="flex-row items-center gap-2">
+            <ActivityIndicator />
+            <Text className="text-slate-500 text-sm">Buscando…</Text>
+          </View>
+        </Card>
       ) : (
         <>
           {bills.length > 0 ? (
             <>
-              <SectionTitle>Faturas do cartão</SectionTitle>
-              {bills.map((b) => (
-                <Card key={b.accountId} className="!py-3 mb-1">
-                  <Text className="font-semibold text-slate-900">{b.localLabel}</Text>
-                  {b.bills.length === 0 ? (
-                    <Text className="text-xs text-slate-500">Nenhuma fatura retornada.</Text>
-                  ) : (
-                    b.bills.slice(0, 3).map((bill) => (
-                      <Text key={bill.id} className="text-xs text-slate-500">
-                        Vence {bill.dueDate ? ymdToBr(bill.dueDate.slice(0, 10)) : '—'}
-                        {bill.totalAmount != null ? ` · total ${formatBRL(Math.round(Math.abs(bill.totalAmount) * 100))}` : ''}
-                      </Text>
-                    ))
-                  )}
-                </Card>
-              ))}
+              <Pressable onPress={() => setBillsOpen((v) => !v)} className="flex-row items-center justify-between">
+                <SectionTitle>Faturas do cartão ({bills.length})</SectionTitle>
+                <Text className="text-slate-500 mt-2">{billsOpen ? '▾' : '▸'}</Text>
+              </Pressable>
+              {billsOpen ? (
+                bills.map((b) => (
+                  <Card key={b.accountId} className="!py-3 mb-1">
+                    <Text className="font-semibold text-slate-900">{b.localLabel}</Text>
+                    {b.bills.length === 0 ? (
+                      <Text className="text-xs text-slate-500">Nenhuma fatura retornada.</Text>
+                    ) : (
+                      b.bills.slice(0, 3).map((bill) => (
+                        <Text key={bill.id} className="text-xs text-slate-500">
+                          Vence {bill.dueDate ? ymdToBr(bill.dueDate.slice(0, 10)) : '—'}
+                          {bill.totalAmount != null ? ` · total ${formatBRL(Math.round(Math.abs(bill.totalAmount) * 100))}` : ''}
+                        </Text>
+                      ))
+                    )}
+                  </Card>
+                ))
+              ) : null}
             </>
           ) : null}
 
-          <SectionTitle>Novos lançamentos ({novos.length})</SectionTitle>
-          {novos.length === 0 ? (
-            <Card><Text className="text-slate-500 text-sm">Nenhum.</Text></Card>
-          ) : (
+          {nothingToReview ? (
+            <Card><Text className="text-slate-500 text-sm">Tudo em dia — nada para revisar</Text></Card>
+          ) : null}
+
+          {novos.length > 0 ? (
             <>
+              <SectionTitle>Novos lançamentos ({novos.length})</SectionTitle>
               <View className="mb-2">
-                <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busy} />
+                <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} />
               </View>
-              <Text className="text-xs text-slate-500 mb-2">Arraste até o fim para a direita para importar, até o fim para a esquerda para ignorar.</Text>
               {renderGrouped(novos, true)}
             </>
-          )}
+          ) : null}
 
-          <SectionTitle>Ambíguos ({ambiguos.length})</SectionTitle>
-          {ambiguos.length === 0 ? (
-            <Card><Text className="text-slate-500 text-sm">Nada a revisar.</Text></Card>
-          ) : (
+          {ambiguos.length > 0 ? (
             <>
+              <SectionTitle>Ambíguos ({ambiguos.length})</SectionTitle>
               <Card><Text className="text-xs text-slate-500">Mesmo valor e data de um lançamento que já existe — confira antes de importar para não duplicar.</Text></Card>
+              <Text className="text-xs text-slate-500">Arraste para a direita: importa · para a esquerda: ignora</Text>
               {renderGrouped(ambiguos, true)}
             </>
-          )}
+          ) : null}
 
-          <SectionTitle>Já existe ({existentes.length})</SectionTitle>
-          {existentes.length === 0 ? (
-            <Card><Text className="text-slate-500 text-sm">Nenhum.</Text></Card>
-          ) : (
-            renderGrouped(existentes, false)
-          )}
+          {existentes.length > 0 ? (
+            <>
+              <Pressable onPress={() => setExistentesOpen((v) => !v)} className="flex-row items-center justify-between">
+                <SectionTitle>{existentesOpen ? `Já existe (${existentes.length})` : `${existentes.length} já no app — tocar para ver`}</SectionTitle>
+                <Text className="text-slate-500 mt-2">{existentesOpen ? '▾' : '▸'}</Text>
+              </Pressable>
+              {existentesOpen ? renderGrouped(existentes, false) : null}
+            </>
+          ) : null}
 
           {ignorados.length > 0 ? (
             <>
@@ -265,7 +332,7 @@ export default function PluggyRevisaoScreen() {
                     </Text>
                   </View>
                   <View className="mt-2">
-                    <Button label="Restaurar" variant="outline" onPress={() => restoreItem(item)} loading={busy} />
+                    <Button label="Restaurar" variant="outline" onPress={() => restoreItem(item)} loading={busyKey === item.key} />
                   </View>
                 </Card>
               ))}

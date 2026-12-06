@@ -30,7 +30,7 @@ import { TransactionRepo, InstallmentRepo } from '../repos/finance';
 import type { TransactionService } from './TransactionService';
 import { matchOfxLine, matchCardInstallment, type ExistingTx } from '../lib/ofxMatch';
 import { normalizeText } from '../lib/text';
-import { addDays, nowIso, todaySP } from '../lib/dates';
+import { addDays, daysBetween, nowIso, todaySP } from '../lib/dates';
 
 let memStore: SecureStoreLike | null = null;
 
@@ -574,7 +574,18 @@ export class PluggyService {
           continue;
         }
         if (result.status === 'AMBIGUOUS') {
-          items.push({ ...base, status: 'AMBIGUOUS', reason: result.reason });
+          // v136 — guarda o candidato mais perto da data, para a tela
+          // mostrar o lançamento parecido ("Parece com: ...").
+          const closest = result.candidates.reduce<ExistingTx | null>((best, c) => {
+            if (!best) return c;
+            return Math.abs(daysBetween(date, c.occurredOn)) < Math.abs(daysBetween(date, best.occurredOn)) ? c : best;
+          }, null);
+          items.push({
+            ...base,
+            status: 'AMBIGUOUS',
+            reason: result.reason,
+            similarTx: closest ? { description: closest.description ?? '', date: closest.occurredOn, amountCents: closest.amountCents } : null,
+          });
           continue;
         }
 
@@ -709,6 +720,8 @@ export interface PluggyReviewItem {
   installmentId: string | null;
   installmentLabel: string | null;
   suggestedCategoryId: string | null;
+  /** v136 — o lançamento parecido (só no AMBIGUOUS), para o "Parece com:". */
+  similarTx?: { description: string; date: string; amountCents: number } | null;
   reason: string;
   referenceMonth?: string;
 }
