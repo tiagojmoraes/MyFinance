@@ -485,7 +485,7 @@ export default function AjustesScreen() {
         message="TUDO será apagado de vez: transações, faturas, pagamentos, parcelas, recorrências, OFX e as NFC-e salvas. Cartões, Contas e Categorias permanecem. Recomendado: crie um backup antes."
         buttons={[
           { label: 'Limpar tudo', color: 'red', onPress: clearMovements },
-          { label: 'Cancelar', color: 'green', onPress: () => setClearConfirmOpen(false) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setClearConfirmOpen(false) },
         ]}
         onClose={() => setClearConfirmOpen(false)}
       />
@@ -497,7 +497,7 @@ export default function AjustesScreen() {
         message="TUDO será apagado de vez: lançamentos, contas, cartões, NFC-e, despensa e produtos. As categorias que você cadastrou continuam — o app não cria categoria nenhuma sozinho. Recomendado: crie um backup antes."
         buttons={[
           { label: 'Apagar tudo', color: 'red', onPress: resetAllNow },
-          { label: 'Cancelar', color: 'green', onPress: () => setResetConfirmOpen(false) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setResetConfirmOpen(false) },
         ]}
         onClose={() => setResetConfirmOpen(false)}
       />

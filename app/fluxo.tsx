@@ -1932,7 +1932,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
               if (dup) router.push({ pathname: '/lancamento', params: { dup } });
             },
           },
-          { label: 'Cancelar', color: 'green', onPress: () => setRowMenu(null) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setRowMenu(null) },
         ]}
         onClose={() => setRowMenu(null)}
       />
@@ -1975,7 +1975,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
               setConfirm(null);
             },
           },
-          { label: 'Cancelar', color: 'green', onPress: () => setConfirm(null) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setConfirm(null) },
         ]}
         onClose={() => setConfirm(null)}
       />
@@ -1996,7 +1996,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
               setConfirm(null);
             },
           },
-          { label: 'Cancelar', color: 'green', onPress: () => setConfirm(null) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setConfirm(null) },
         ]}
         onClose={() => setConfirm(null)}
       />
@@ -2027,7 +2027,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                     setConfirm(null);
                   },
                 },
-                { label: 'Cancelar', color: 'green', onPress: () => setConfirm(null) },
+                { label: 'Cancelar', color: 'gray', onPress: () => setConfirm(null) },
               ]
             : []
         }

@@ -490,7 +490,7 @@ export default function ProdutoEditScreen() {
         message={`"${productName}" sai do catálogo e o estoque dele é zerado. As NOTAS e os LANÇAMENTOS não são apagados — os itens das notas só perdem o vínculo. A próxima nota pode reaprender o produto.`}
         buttons={[
           { label: 'Excluir do catálogo', color: 'red', onPress: doDelete },
-          { label: 'Cancelar', color: 'green', onPress: () => setDeleteConfirm(false) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setDeleteConfirm(false) },
         ]}
         onClose={() => setDeleteConfirm(false)}
       />

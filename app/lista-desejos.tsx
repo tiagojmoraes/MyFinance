@@ -462,7 +462,7 @@ export default function ListaDesejosScreen() {
         message={deleting ? `"${deleting.description}" sai da lista. Reservas já feitas permanecem no Fluxo como transferências (dinheiro real que saiu).` : undefined}
         buttons={[
           { label: 'Excluir', color: 'red', onPress: excluir },
-          { label: 'Cancelar', color: 'green', onPress: () => setDeleting(null) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setDeleting(null) },
         ]}
         onClose={() => setDeleting(null)}
       />

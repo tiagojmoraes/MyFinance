@@ -251,7 +251,7 @@ export default function CartaoDetalheScreen() {
             : [{ label: 'Excluir cartão', color: 'red' as const, onPress: doDelete }]),
           {
             label: 'Fechar',
-            color: 'green' as const,
+            color: 'gray' as const,
             onPress: () => {
               setDeleteBlockReason(null);
               setDeleteConfirmOpen(false);

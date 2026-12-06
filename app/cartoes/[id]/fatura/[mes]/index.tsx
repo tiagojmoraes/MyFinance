@@ -284,7 +284,7 @@ export default function FaturaScreen() {
         message={confirm?.kind === 'tx' ? `"${confirm.label}" sai definitivamente do app e da fatura.` : undefined}
         buttons={[
           { label: 'Excluir', color: 'red', onPress: () => { if (confirm?.kind === 'tx') doExcluirTx(confirm.txId); setConfirm(null); } },
-          { label: 'Cancelar', color: 'green', onPress: () => setConfirm(null) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setConfirm(null) },
         ]}
         onClose={() => setConfirm(null)}
       />
@@ -297,7 +297,7 @@ export default function FaturaScreen() {
             ? [
                 { label: `Excluir apenas a ${confirm.sequence}º parcela`, color: 'red', onPress: () => { doExcluirParcela(confirm.planId, confirm.sequence, true); setConfirm(null); } },
                 { label: `Excluir da ${confirm.sequence}º em diante`, color: 'red', onPress: () => { doExcluirParcela(confirm.planId, confirm.sequence, false); setConfirm(null); } },
-                { label: 'Cancelar', color: 'green', onPress: () => setConfirm(null) },
+                { label: 'Cancelar', color: 'gray', onPress: () => setConfirm(null) },
               ]
             : []
         }
@@ -309,7 +309,7 @@ export default function FaturaScreen() {
         message={confirm?.kind === 'pagamento' ? `O pagamento de ${confirm.label} será apagado e o movimento ESTORNADO (a fatura volta a dever; a conta recebe o valor de volta).` : undefined}
         buttons={[
           { label: 'Excluir pagamento (estorna)', color: 'red', onPress: () => { if (confirm?.kind === 'pagamento') doExcluirPagamento(confirm.paymentId); setConfirm(null); } },
-          { label: 'Cancelar', color: 'green', onPress: () => setConfirm(null) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setConfirm(null) },
         ]}
         onClose={() => setConfirm(null)}
       />

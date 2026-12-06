@@ -376,7 +376,7 @@ export default function MensagensScreen() {
         message={deleting ? 'A notificação sai da lista de lançamento (ela continua no histórico do banco).' : undefined}
         buttons={[
           { label: 'Excluir', color: 'red', onPress: removerDaLista },
-          { label: 'Cancelar', color: 'green', onPress: () => setDeleting(null) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setDeleting(null) },
         ]}
         onClose={() => setDeleting(null)}
       />

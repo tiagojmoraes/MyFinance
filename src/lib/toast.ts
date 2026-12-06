@@ -25,7 +25,7 @@ export function setToastListener(l: Listener | null): void {
   listener = l;
 }
 
-/** Mostra um aviso discreto e não-bloqueante (some sozinho em ~3,5 s). */
+/** Mostra um aviso discreto e não-bloqueante (some sozinho: erro em 6 s, aviso em ~3,5 s; v138: avisos enfileirados). */
 export function showToast(message: string | Error, kind: ToastKind = 'ok'): void {
   const text = message instanceof Error ? message.message : String(message ?? '');
   if (!text) return;

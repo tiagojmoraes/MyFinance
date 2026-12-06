@@ -1,6 +1,9 @@
 /**
  * ConfirmDialog — caixa de diálogo de exclusão com botões coloridos (v7.0.6).
- *  - Vermelho = débito (despesa) · Verde = crédito (receita).
+ * Regra (v138, item 67): VERMELHO só na ação destrutiva (Excluir/Apagar);
+ * "Cancelar" (e "Fechar") é sempre CINZA — antes o Cancelar era verde
+ * (e em dois lugares vermelho) e o confirmar verde, o contrário do perigo.
+ * Verde fica só para confirmação NÃO destrutiva (ex.: Antecipar, Salvar).
  *  - Exatamente os botões que o chamador passar (ex.: "Excluir apenas este" /
  *    "Excluir este e as próximas"); tocar fora (backdrop) fecha sem executar nada.
  */
@@ -10,7 +13,7 @@ import { Modal, View, Text, Pressable } from 'react-native';
 
 export interface DialogButton {
   label: string;
-  /** red = débito/despesa · green = crédito/receita · gray = ação neutra (Alterar/Duplicar) */
+  /** red = SÓ ação destrutiva (Excluir/Apagar) · green = confirmação não destrutiva · gray = neutro (Cancelar/Fechar) */
   color: 'red' | 'green' | 'gray';
   onPress: () => void | Promise<void>;
 }
@@ -62,7 +65,7 @@ export function ConfirmDialog(props: {
             </Pressable>
           ))}
           {props.hint === null ? null : (
-            <Text className="text-xs text-slate-400 text-center">
+            <Text className="text-xs text-slate-600 text-center">
               {props.hint ?? 'Toque fora da caixa para fechar sem excluir.'}
             </Text>
           )}

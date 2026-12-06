@@ -6,7 +6,9 @@ export const theme = {
   surfaceAlt: 'bg-slate-50',
   border: 'border-slate-200',
   text: 'text-slate-900',
-  textMuted: 'text-slate-500',
+  /** v138 (item 63): texto secundário legível — slate-600 (antes slate-500),
+   *  mínimo 12 px nos textos de leitura; no sol o cinza claro sumia. */
+  textMuted: 'text-slate-600',
   primary: 'bg-emerald-600',
   primarySoft: 'bg-emerald-50',
   primaryText: 'text-emerald-700',
@@ -18,11 +20,15 @@ export const theme = {
 };
 
 /**
- * Semântica de cores por tipo de lançamento (v7.0.3):
+ * Semântica de cores por tipo de lançamento (v7.0.3, revisada na v138 — item 71):
  *   Despesa        → VERMELHO (rose)
  *   Receita        → VERDE (emerald)
- *   Transferência  → PRETO (slate-900/black)
+ *   Transferência  → CIANO ESCURO (cyan-700) — antes PRETO, igual a conta fixa e parcela
  *   Consolidado    → VIOLETA (violet) — v7.1: grupo com créditos + débitos
+ * Regra (v138): PRETO não é mais significado — cada uso tem a sua cor:
+ *   transferência = cyan-700 · conta fixa = orange-600 (fixedStyle) ·
+ *   parcela = slate-700 (installmentStyle). Azul (sky) só em chip de status
+ *   "novo/aberto" e violeta só em "revisão"/consolidado (ver statusStyles).
  * Usado no Novo Lançamento (segmentado + botão + barra de acento da tela)
  * e em toda lista que exibe valores por tipo.
  */
@@ -61,11 +67,11 @@ export const kindTheme: Record<TxKind, KindStyle> = {
   },
   TRANSFER: {
     label: 'Transferência',
-    solid: 'bg-black',
+    solid: 'bg-cyan-700',
     onSolid: 'text-white',
-    soft: 'bg-slate-100',
-    softText: 'text-slate-900',
-    hex: '#0f172a',
+    soft: 'bg-cyan-50',
+    softText: 'text-cyan-700',
+    hex: '#0e7490',
   },
   CONSOLIDATED: {
     label: 'Consolidado',
@@ -77,6 +83,30 @@ export const kindTheme: Record<TxKind, KindStyle> = {
   },
 };
 
+/**
+ * v138 (item 71) — cores próprias para os usos que antes eram todos PRETO:
+ *   conta fixa → LARANJA (FixedDot) · parcela → CINZA-ESCURO (InstallmentPill).
+ * Transferência usa kindTheme.TRANSFER (ciano escuro). Preto não significa
+ * mais nada sozinho: cada cor aparece num só significado.
+ */
+export const fixedStyle: KindStyle = {
+  label: 'Conta fixa',
+  solid: 'bg-orange-600',
+  onSolid: 'text-white',
+  soft: 'bg-orange-50',
+  softText: 'text-orange-700',
+  hex: '#ea580c',
+};
+
+export const installmentStyle: KindStyle = {
+  label: 'Parcela',
+  solid: 'bg-slate-700',
+  onSolid: 'text-white',
+  soft: 'bg-slate-100',
+  softText: 'text-slate-700',
+  hex: '#334155',
+};
+
 export const statusStyles: Record<string, string> = {
   OPEN: 'bg-sky-50 text-sky-700',
   CLOSED: 'bg-slate-100 text-slate-600',
@@ -84,7 +114,7 @@ export const statusStyles: Record<string, string> = {
   PAID: 'bg-emerald-50 text-emerald-700',
   OVERDUE: 'bg-rose-50 text-rose-700',
   PENDING: 'bg-amber-50 text-amber-700',
-  VOIDED: 'bg-slate-100 text-slate-400 line-through',
+  VOIDED: 'bg-slate-100 text-slate-600 line-through',
   MATCHED_AUTO: 'bg-emerald-50 text-emerald-700',
   AMBIGUOUS: 'bg-amber-50 text-amber-700',
   NEW_TX: 'bg-sky-50 text-sky-700',

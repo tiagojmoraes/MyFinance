@@ -59,6 +59,8 @@ export function MoneyInput({ label, cents, onChangeCents, autoFocus, accentTextC
 }) {
   /** Estado interno: SOMENTE os dígitos digitados (direita -> esquerda). */
   const [digits, setDigits] = React.useState<string>(() => (cents > 0 ? String(cents) : ''));
+  /** v138 (item 69): true quando um dígito foi ignorado por passar do teto. */
+  const [cappedWarn, setCappedWarn] = React.useState(false);
   const display = formatCentsInput(digitsToCents(digits));
   // v16 (melhoria 5): cursor PINADO no fim — derivado do display a cada render,
   // sem estado de seleção e sem feedback do teclado (fonte do pulo).
@@ -70,12 +72,17 @@ export function MoneyInput({ label, cents, onChangeCents, autoFocus, accentTextC
     if (cents !== lastReported.current) {
       lastReported.current = cents;
       setDigits(cents > 0 ? String(cents) : '');
+      setCappedWarn(false);
     }
   }, [cents]);
 
   const commit = (nextDigits: string) => {
     // Teto: 11 dígitos (999.999.999,00) — excedentes são descartados
-    const capped = nextDigits.replace(/^0+(?=\d)/, '').slice(0, MAX_DIGITS);
+    const cleaned = nextDigits.replace(/^0+(?=\d)/, '');
+    // v138 (item 69): AVISA quando o dígito passa do teto, em vez de sumir
+    // em silêncio — o usuário vê que o valor máximo foi atingido.
+    setCappedWarn(cleaned.length > MAX_DIGITS);
+    const capped = cleaned.slice(0, MAX_DIGITS);
     const nextCents = digitsToCents(capped);
     setDigits(capped);
     lastReported.current = nextCents;
@@ -116,10 +123,15 @@ export function MoneyInput({ label, cents, onChangeCents, autoFocus, accentTextC
           placeholderTextColor="#94a3b8"
           keyboardType="number-pad"
           autoFocus={autoFocus}
-          contextMenuHidden
+          // v138 (item 69): sem contextMenuHidden — ele escondia o menu de
+          // colar do Android; colar um valor copiado do banco agora funciona
+          // (os dígitos colados entram pela regra da direita para a esquerda).
           accessibilityLabel={label}
         />
       </View>
+      {cappedWarn ? (
+        <Text className="text-xs text-amber-700 font-medium">Valor máximo é R$ 999.999.999,00 — o dígito a mais foi ignorado.</Text>
+      ) : null}
       {error ? <Text className="text-xs text-rose-600 font-medium">{error}</Text> : null}
     </View>
   );

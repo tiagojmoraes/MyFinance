@@ -150,10 +150,13 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
     <Pressable
       onPress={onPress}
       disabled={disabled || loading}
-      className={`rounded-xl px-4 py-3 items-center justify-center ${styles[variant]} ${disabled ? 'opacity-50' : ''}`}
+      // v138 (item 64): altura mínima de 48 px e feedback de toque.
+      className={`rounded-xl px-4 py-3 min-h-[48px] items-center justify-center active:opacity-70 ${styles[variant]} ${disabled ? 'opacity-50' : ''}`}
     >
       {loading ? (
-        <ActivityIndicator color="#ffffff" />
+        // v138 (item 64): spinner visível — branco só sobre fundo escuro
+        // (primary/danger); no outline/ghost, que é fundo claro, é escuro.
+        <ActivityIndicator color={variant === 'outline' || variant === 'ghost' ? '#334155' : '#ffffff'} />
       ) : (
         <Text className={`text-base font-semibold ${textStyles[variant]}`}>{label}</Text>
       )}
@@ -204,12 +207,20 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
   error?: string | null;
 }) {
   const [open, setOpen] = React.useState(false);
+  // v138 (item 68): busca dentro da lista + botão Fechar (lista longa
+  // não tinha busca e só fechava tocando fora).
+  const [query, setQuery] = React.useState('');
   const selected = items.find((i) => i.id === selectedId);
+  const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const filtered = query.trim()
+    ? items.filter((i) => norm(i.label).includes(norm(query.trim())))
+    : items;
+  const openList = () => { setQuery(''); setOpen(true); };
   return (
     <View className="gap-1">
       <Text className={`text-sm font-medium ${theme.textMuted}`}>{label}</Text>
       <Pressable
-        onPress={() => setOpen(true)}
+        onPress={openList}
         className={`${theme.surface} border rounded-xl px-3 py-2.5 flex-row items-center justify-between ${error ? 'border-rose-500' : theme.border}`}
       >
         <Text className={`${selected ? theme.text : theme.textMuted} text-base`}>
@@ -221,16 +232,28 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable className="flex-1 bg-black/40 justify-end" onPress={() => setOpen(false)}>
           <View className={`${theme.surface} rounded-t-3xl max-h-[70%] pb-8`}>
-            <Text className={`text-lg font-bold px-4 py-3 ${theme.text}`}>{label}</Text>
+            <Text className={`text-lg font-bold px-4 pt-3 ${theme.text}`}>{label}</Text>
+            <View className="px-4 py-2">
+              <TextInput
+                className={`${theme.surfaceAlt} ${theme.border} border rounded-xl px-3 py-2.5 ${theme.text} text-base`}
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Buscar..."
+                placeholderTextColor="#94a3b8"
+                autoCapitalize="none"
+                autoCorrect={false}
+                accessibilityLabel={`Buscar em ${label}`}
+              />
+            </View>
             <ScrollView className="px-2">
-              {allowEmpty ? (
+              {allowEmpty && !query.trim() ? (
                 <OptionRow
                   label={emptyLabel ?? '— nenhum —'}
                   active={selectedId == null}
                   onPress={() => { onSelect(null); setOpen(false); }}
                 />
               ) : null}
-              {items.map((item) => (
+              {filtered.map((item) => (
                 <OptionRow
                   key={item.id}
                   label={item.label}
@@ -238,7 +261,20 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
                   onPress={() => { onSelect(item.id); setOpen(false); }}
                 />
               ))}
+              {filtered.length === 0 ? (
+                <Text className={`text-sm text-center py-4 ${theme.textMuted}`}>Nada encontrado para "{query.trim()}".</Text>
+              ) : null}
             </ScrollView>
+            <View className="px-4 pt-2">
+              <Pressable
+                onPress={() => setOpen(false)}
+                className="rounded-xl px-4 py-3 min-h-[48px] items-center justify-center bg-slate-100 active:opacity-70"
+                accessibilityRole="button"
+                accessibilityLabel="Fechar lista"
+              >
+                <Text className="text-base font-semibold text-slate-700">Fechar</Text>
+              </Pressable>
+            </View>
           </View>
         </Pressable>
       </Modal>
@@ -261,22 +297,30 @@ function OptionRow({ label, active, onPress }: { label: string; active: boolean;
 export function Badge({ status, className = '' }: { status: string; className?: string }) {
   const style = (require('../theme') as typeof import('../theme')).statusStyles[status] ?? theme.surfaceAlt;
   const label = STATUS_LABELS[status] ?? status;
+  // v138 (item 70): a cor de texto vinha no View e não chegava ao Text
+  // ("Vencida" e "Paga" ficavam da mesma cor) — separa fundo (View)
+  // de texto (Text), incluindo o riscado do "Cancelada".
+  const classes = style.split(' ');
+  const textClasses = classes.filter((c) => c.startsWith('text-') || c === 'line-through').join(' ');
+  const viewClasses = classes.filter((c) => !c.startsWith('text-') && c !== 'line-through').join(' ');
   return (
-    <View className={`px-2 py-0.5 rounded-full self-start ${style} ${className}`}>
-      <Text className="text-xs font-semibold">{label}</Text>
+    <View className={`px-2 py-0.5 rounded-full self-start ${viewClasses} ${className}`}>
+      <Text className={`text-xs font-semibold ${textClasses}`}>{label}</Text>
     </View>
   );
 }
 
 /**
- * Bolinha preta com "✓" branco no centro — marca visual de CONTA FIXA.
+ * Bolinha laranja com "✓" branco no centro — marca visual de CONTA FIXA.
  * Aparece em toda transação gerada por regra de recorrência (receita ou despesa)
  * e nas próprias regras, para o usuário reconhecer de imediato o lançamento fixo.
+ * v138 (item 71): era preta, igual a transferência e parcela — agora laranja,
+ * cor só dela (ver fixedStyle no tema).
  */
 export function FixedDot({ size = 18 }: { size?: number }) {
   return (
     <View
-      className="rounded-full bg-black items-center justify-center"
+      className="rounded-full bg-orange-600 items-center justify-center"
       style={{ width: size, height: size }}
     >
       <Text className="text-white font-bold leading-none" style={{ fontSize: Math.round(size * 0.58) }}>
@@ -287,8 +331,10 @@ export function FixedDot({ size = 18 }: { size?: number }) {
 }
 
 /**
- * Etiqueta preta com letras brancas — "parcela atual / total" (ex.: 3/12).
+ * Etiqueta cinza-escura com letras brancas — "parcela atual / total" (ex.: 3/12).
  * Exibida em TUDO que for parcelado: itens da fatura, fluxo, planos e visão dual.
+ * v138 (item 71): era preta, igual a transferência e conta fixa — agora
+ * cinza-escuro, cor só dela (ver installmentStyle no tema).
  */
 export function InstallmentPill({ current, total, className = '' }: {
   current: number;
@@ -297,7 +343,7 @@ export function InstallmentPill({ current, total, className = '' }: {
 }) {
   const seq = Math.min(Math.max(1, current), Math.max(1, total));
   return (
-    <View className={`bg-black rounded-md px-1.5 py-0.5 self-start ${className}`}>
+    <View className={`bg-slate-700 rounded-md px-1.5 py-0.5 self-start ${className}`}>
       <Text className="text-white text-xs font-bold leading-tight tracking-wide">
         {seq}/{total}
       </Text>
@@ -379,7 +425,9 @@ export function KeyValue({ k, v, bold }: { k: string; v: string; bold?: boolean 
  * CALENDÁRIO (v8) — seletor de data em pt-BR, semana iniciando no domingo.
  * Abre obrigatoriamente ao tocar em qualquer campo de data; traz hoje como padrão.
  */
-const WEEK_DAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+// v138 (item 66): 2 letras por dia — "T" era terça e quinta, "S" era sábado
+// e domingo. Sexta é "Sx" para não repetir o "Se" da segunda.
+const WEEK_DAYS = ['Do', 'Se', 'Te', 'Qa', 'Qi', 'Sx', 'Sa'];
 
 export function CalendarModal({ visible, onClose, value, onSelect }: {
   visible: boolean;
@@ -418,7 +466,7 @@ export function CalendarModal({ visible, onClose, value, onSelect }: {
           </View>
           <View className="flex-row mb-1">
             {WEEK_DAYS.map((d, i) => (
-              <Text key={`wd-${i}`} className="flex-1 text-center text-xs font-semibold text-slate-400">{d}</Text>
+              <Text key={`wd-${i}`} className="flex-1 text-center text-xs font-semibold text-slate-600">{d}</Text>
             ))}
           </View>
           {Array.from({ length: cells.length / 7 }, (_, w) => (

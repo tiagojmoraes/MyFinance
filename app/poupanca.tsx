@@ -221,7 +221,7 @@ export default function PoupancaScreen() {
         }
         buttons={[
           { label: 'Excluir', color: 'red', onPress: remove },
-          { label: 'Cancelar', color: 'green', onPress: () => setDeleting(null) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setDeleting(null) },
         ]}
         onClose={() => setDeleting(null)}
       />

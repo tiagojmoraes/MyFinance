@@ -319,7 +319,7 @@ export default function CategoriasScreen() {
         message={deleteConfirm ? `"${deleteConfirm.name}" sai definitivamente do app (só é possível sem movimentações).` : undefined}
         buttons={[
           { label: 'Excluir categoria', color: 'red', onPress: () => { if (deleteConfirm) doDelete(deleteConfirm); } },
-          { label: 'Cancelar', color: 'green', onPress: () => setDeleteConfirm(null) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setDeleteConfirm(null) },
         ]}
         onClose={() => setDeleteConfirm(null)}
       />

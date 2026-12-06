@@ -27,11 +27,11 @@ export function ScopeConfirmDialog({ visible, title, message, oneLabel, fromHere
     ? [
         { label: oneLabel, color: 'green' as const, onPress: () => onChoose('ONE') },
         { label: fromHereLabel, color: 'green' as const, onPress: () => onChoose('FROM_HERE') },
-        { label: 'Cancelar', color: 'red' as const, onPress: onClose },
+        { label: 'Cancelar', color: 'gray' as const, onPress: onClose },
       ]
     : [
         { label: confirmLabel ?? 'Salvar', color: 'green' as const, onPress: onConfirm ?? onClose },
-        { label: 'Cancelar', color: 'red' as const, onPress: onClose },
+        { label: 'Cancelar', color: 'gray' as const, onPress: onClose },
       ];
   return <ConfirmDialog visible={visible} title={title} message={message} buttons={buttons} onClose={onClose} />;
 }

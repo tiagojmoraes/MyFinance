@@ -323,7 +323,7 @@ export default function ParcelamentosScreen() {
                   color: 'red',
                   onPress: () => doDelete(false),
                 },
-                { label: 'Cancelar', color: 'green', onPress: () => setDelOpen(false) },
+                { label: 'Cancelar', color: 'gray', onPress: () => setDelOpen(false) },
               ]
             : []
         }
@@ -341,7 +341,7 @@ export default function ParcelamentosScreen() {
         }
         buttons={[
           { label: 'Antecipar', color: 'green', onPress: doAntecipar },
-          { label: 'Cancelar', color: 'red', onPress: () => setAntConfirmOpen(false) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setAntConfirmOpen(false) },
         ]}
         onClose={() => setAntConfirmOpen(false)}
       />

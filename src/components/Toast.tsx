@@ -25,24 +25,35 @@ interface Item {
 let nextId = 1;
 
 export function ToastHost() {
-  const [item, setItem] = React.useState<Item | null>(null);
+  // v138 (item 65): FILA de avisos — um não apaga o anterior; cada um some
+  // no seu tempo (erro fica 6 s, antes 3,5 s) e o próximo aparece em seguida.
+  const [items, setItems] = React.useState<Item[]>([]);
   const opacity = React.useRef(new Animated.Value(0)).current;
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   React.useEffect(() => {
     setToastListener((message, kind) => {
-      const id = nextId++;
-      setItem({ id, message, kind });
-      if (timer.current) clearTimeout(timer.current);
-      Animated.timing(opacity, { toValue: 1, duration: 160, useNativeDriver: true }).start();
-      timer.current = setTimeout(() => {
-        Animated.timing(opacity, { toValue: 0, duration: 240, useNativeDriver: true }).start(() => {
-          setItem((cur) => (cur && cur.id === id ? null : cur));
-        });
-      }, 3500);
+      setItems((cur) => [...cur, { id: nextId++, message, kind }]);
     });
     return () => setToastListener(null);
-  }, [opacity]);
+  }, []);
+
+  const item = items[0] ?? null;
+
+  React.useEffect(() => {
+    if (!item) return;
+    Animated.timing(opacity, { toValue: 1, duration: 160, useNativeDriver: true }).start();
+    // Erro fica 6 s na tela (antes sumia em 3,5 s, sem dar tempo de ler).
+    const ms = item.kind === 'err' ? 6000 : 3500;
+    timer.current = setTimeout(() => {
+      Animated.timing(opacity, { toValue: 0, duration: 240, useNativeDriver: true }).start(() => {
+        setItems((cur) => cur.filter((it) => it.id !== item.id));
+      });
+    }, ms);
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [item, opacity]);
 
   if (!item) return null;
   const isErr = item.kind === 'err';
@@ -52,7 +63,7 @@ export function ToastHost() {
         style={{ opacity }}
         className={`max-w-[85%] rounded-full px-4 py-2.5 shadow-lg ${isErr ? 'bg-rose-600' : 'bg-slate-900'}`}
       >
-        <Text className={`text-xs font-semibold text-center ${isErr ? 'text-white' : 'text-white'}`} numberOfLines={3}>
+        <Text className={`text-sm font-semibold text-center ${isErr ? 'text-white' : 'text-white'}`} numberOfLines={3}>
           {isErr ? `⚠ ${item.message}` : `✓ ${item.message}`}
         </Text>
       </Animated.View>

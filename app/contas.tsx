@@ -245,7 +245,7 @@ export default function ContasScreen() {
         message={deleteConfirm ? `"${deleteConfirm.name}" sai definitivamente do app (só é possível com conta sem movimentações e saldo zerado).` : undefined}
         buttons={[
           { label: 'Excluir conta', color: 'red', onPress: () => { if (deleteConfirm) doDelete(deleteConfirm); } },
-          { label: 'Cancelar', color: 'green', onPress: () => setDeleteConfirm(null) },
+          { label: 'Cancelar', color: 'gray', onPress: () => setDeleteConfirm(null) },
         ]}
         onClose={() => setDeleteConfirm(null)}
       />
