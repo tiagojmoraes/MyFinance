@@ -507,7 +507,7 @@ export class PluggyService {
       // cartão / ±10 conta): o valor exato já é um sinal forte, e o dia
       // mais perto vence; empate fica ambíguo, sem adivinhar.
       const windowDays = 30;
-      const openInstallments =
+      const installments =
         link.kind === 'card'
           ? await this.installmentsRepo.listOpenByCard(link.localId)
           : await this.installmentsRepo.listOpenByAccount(link.localId);
@@ -591,15 +591,17 @@ export class PluggyService {
 
         // v112 — a linha pode ser a parcela de um plano que já existe
         // (cartão ou conta: o parcelamento em conta não casava e a linha
-        // entrava de novo como lançamento novo).
-        if (openInstallments.length > 0) {
+        // entrava de novo como lançamento novo). v151: a lista inclui as
+        // parcelas já pagas, então a linha do banco casa com a parcela
+        // já baixada no Fluxo e cai em "Já existe" em vez de novo.
+        if (installments.length > 0) {
           const inst = matchCardInstallment(
             { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
-            openInstallments,
+            installments,
             windowDays
           );
           if (inst.status === 'MATCHED_AUTO' && inst.installmentId) {
-            const row = openInstallments.find((i) => i.id === inst.installmentId);
+            const row = installments.find((i) => i.id === inst.installmentId);
             items.push({
               ...base,
               status: 'INSTALLMENT_MATCHED',

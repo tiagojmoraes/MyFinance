@@ -503,8 +503,10 @@ export class InstallmentRepo {
     ).then((r) => r?.n ?? 0);
   }
 
-  /** v106: parcelas EM ABERTO de um cartão, com os campos do match de
-   *  cartão (src/lib/ofxMatch.ts) — descrição vem da transação-âncora. */
+  /** v106: parcelas de um cartão, em aberto e já pagas, com os campos do
+   *  match de cartão (src/lib/ofxMatch.ts) — descrição vem da
+   *  transação-âncora. v151: inclui as pagas, para a linha do banco
+   *  casar com a parcela já baixada no Fluxo e aparecer como "Já existe". */
   listOpenByCard(cardId: string): Promise<Array<{
     id: string; sequenceNumber: number; totalInstallments: number;
     amountCents: number; dueDate: string; cardId: string; description: string;
@@ -517,16 +519,17 @@ export class InstallmentRepo {
          FROM installments i
          JOIN installment_plans p ON p.id = i.plan_id
          LEFT JOIN transactions t ON t.id = p.original_transaction_id
-        WHERE p.card_id = ? AND i.status = 'PENDING'
+        WHERE p.card_id = ? AND i.status IN ('PENDING', 'PAID')
         ORDER BY i.due_date`,
       [cardId]
     );
   }
 
-  /** v112: parcelas EM ABERTO de uma conta — espelho do listOpenByCard.
-   *  A revisão da Pluggy só procurava parcelas no cartão; o débito em
-   *  conta de um parcelamento não casava e entrava de novo como
-   *  lançamento novo. `cardId` vazio: o match só usa valor e data. */
+  /** v112: parcelas de uma conta, em aberto e já pagas — espelho do
+   *  listOpenByCard. A revisão da Pluggy só procurava parcelas no cartão;
+   *  o débito em conta de um parcelamento não casava e entrava de novo
+   *  como lançamento novo. v151: inclui as pagas, igual ao do cartão.
+   *  `cardId` vazio: o match só usa valor e data. */
   listOpenByAccount(accountId: string): Promise<Array<{
     id: string; sequenceNumber: number; totalInstallments: number;
     amountCents: number; dueDate: string; cardId: string; description: string;
@@ -539,7 +542,7 @@ export class InstallmentRepo {
          FROM installments i
          JOIN installment_plans p ON p.id = i.plan_id
          LEFT JOIN transactions t ON t.id = p.original_transaction_id
-        WHERE p.account_id = ? AND i.status = 'PENDING'
+        WHERE p.account_id = ? AND i.status IN ('PENDING', 'PAID')
         ORDER BY i.due_date`,
       [accountId]
     );
