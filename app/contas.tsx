@@ -185,7 +185,7 @@ export default function ContasScreen() {
         active.map((acc) => (
           <Card key={acc.id} className="!py-3 gap-2">
             <View className="flex-row justify-between items-center">
-              <Pressable onPress={() => openEdit(acc)} accessibilityLabel={`Editar ${acc.name}`}>
+              <Pressable onPress={() => openEdit(acc)} accessibilityLabel={`Editar ${acc.name}`} className="flex-1 min-w-0">
                 <View className="flex-row items-center gap-1.5">
                   <Text className="font-semibold text-slate-900">{acc.name}</Text>
                   <Text className="text-slate-300">{ICONS.editar}</Text>
@@ -196,7 +196,7 @@ export default function ContasScreen() {
                 </Text>
                 {acc.investmentLinked ? (
                   <>
-                    <Text className="text-xs text-emerald-700">Saldo da Pluggy — vem do investimento vinculado.</Text>
+                    <Text className="text-sm font-semibold text-emerald-700">Saldo da sincronização — vem do investimento vinculado.</Text>
                     {/* v169: setinha ▸/▾ (recolhida por padrão) com Depósito
                         (investido) e Juros/Prejuízo (lucro); só aparece se
                         a Pluggy devolveu ao menos um dos dois valores. O
@@ -210,7 +210,7 @@ export default function ContasScreen() {
                           accessibilityLabel={`${invOpen[acc.id] ? 'Recolher' : 'Expandir'} depósito e juros do investimento`}
                           hitSlop={6}
                         >
-                          <Text className="text-xs font-semibold text-emerald-700">
+                          <Text className="text-sm font-semibold text-emerald-700">
                             {invOpen[acc.id] ? '▾' : '▸'} Depósito e juros
                           </Text>
                         </Pressable>
@@ -231,7 +231,7 @@ export default function ContasScreen() {
                   </>
                 ) : null}
               </Pressable>
-              <Text className={`font-bold ${acc.balance < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+              <Text className={`font-bold shrink-0 ${acc.balance < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
                 {formatBRL(acc.balance)}
               </Text>
             </View>

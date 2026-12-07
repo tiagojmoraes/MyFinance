@@ -142,11 +142,11 @@ export default function HomeScreen() {
         accounts.map((acc) => (
           <Card key={acc.accountId} className="!py-3">
             <View className="flex-row justify-between items-center">
-              <View>
+              <View className="flex-1 min-w-0">
                 <Text className="font-semibold text-slate-900">{acc.name}</Text>
                 {acc.includeInGeneral ? null : <Text className="text-xs text-slate-500">fora do saldo geral</Text>}
               </View>
-              <Text className={`font-bold ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+              <Text className={`font-bold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
                 {formatBRL(acc.balanceCents)}
               </Text>
             </View>

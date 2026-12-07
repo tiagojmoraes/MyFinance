@@ -371,7 +371,7 @@ export default function BancosConectarScreen() {
           {!tested ? (
             <EmptyState icon="🏦" title="Contas ainda não carregadas" hint="Elas carregam sozinhas ao entrar na tela; se falhar, confira a configuração e toque em Testar conexão." />
           ) : accounts.length === 0 ? (
-            <EmptyState icon="🏦" title="Nenhuma conta" hint="Confira os códigos dos bancos e se os bancos estão conectados no Meu Pluggy." />
+            <EmptyState icon="🏦" title="Nenhuma conta" hint="Confira os códigos dos bancos e se os bancos estão conectados na sincronização." />
           ) : (
             accounts.map((acc) => {
               const mapped = mapPluggyAccountType(acc.type);
