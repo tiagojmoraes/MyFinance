@@ -279,6 +279,23 @@ export class PluggyService {
     await this.saveAccountLinks(links);
   }
 
+  /** v178 (TEMPORÁRIO — retirar na v180): desfaz TODOS os vínculos que
+   *  apontam para uma conta local (investimento, conta ou cartão) — usado
+   *  pela exclusão forçada, para não deixar vínculo apontando para uma
+   *  conta que não existe mais. Depois de recriar a conta, os investimentos
+   *  são vinculados de novo em Bancos. */
+  async removeLinksForLocalId(localId: string): Promise<void> {
+    const links = await this.getAccountLinks();
+    let changed = false;
+    for (const [key, link] of Object.entries(links)) {
+      if (link.localId === localId) {
+        delete links[key];
+        changed = true;
+      }
+    }
+    if (changed) await this.saveAccountLinks(links);
+  }
+
   /** v168 — ao carregar os investimentos, atualiza o saldo guardado dos
    *  que já estão vinculados, para a poupança mostrar o saldo da Pluggy. */
   async updateInvestmentBalances(investments: PluggyInvestment[]): Promise<void> {

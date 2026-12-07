@@ -895,6 +895,110 @@ export class TransactionService {
     });
   }
 
+  /**
+   * v178 (TEMPORÁRIO — retirar na v179): exclusão FORÇADA de uma conta com
+   * TUDO que pertence a ela (lançamentos, regras fixas) — só para as duas
+   * poupanças que o usuário vai recriar do zero ("Nubank • Reserva
+   * Emergência" e "Nubank • Caução"). Tudo numa transação só: qualquer
+   * trava aborta e NADA é apagado. Reaproveita deleteTransactionInner (as
+   * baixas de cada lançamento) em vez de duplicar a lógica.
+   * Travas (abortam com erro claro): cartão vinculado, parcelamento,
+   * pagamento de fatura feito da conta, plano de poupança, importação OFX,
+   * ou qualquer movimento restante que não pertença a um lançamento da conta.
+   */
+  async forceDeleteAccount(accountId: string): Promise<{ deletedTx: number }> {
+    return this.db.transactionAsync(async () => {
+      // Travas — antes de qualquer mutação.
+      const linkedCard = await this.db.getFirstAsync<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM cards WHERE linked_account_id = ?',
+        [accountId]
+      );
+      if ((linkedCard?.n ?? 0) > 0) {
+        throw new Error('Tem cartão vinculado a esta conta — desvincule o cartão antes de excluir.');
+      }
+      const plans = await this.db.getFirstAsync<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM installment_plans
+          WHERE account_id = ?
+             OR original_transaction_id IN (
+               SELECT id FROM transactions WHERE account_id = ? OR transfer_account_id = ?
+             )`,
+        [accountId, accountId, accountId]
+      );
+      if ((plans?.n ?? 0) > 0) {
+        throw new Error('Tem parcelamento ligado a esta conta — a exclusão forçada não apaga parcelamento.');
+      }
+      const invoicePay = await this.db.getFirstAsync<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM invoice_payments WHERE from_account_id = ?',
+        [accountId]
+      );
+      if ((invoicePay?.n ?? 0) > 0) {
+        throw new Error('Tem pagamento de fatura feito desta conta — a exclusão forçada não apaga pagamento de fatura.');
+      }
+      const savingsPlan = await this.db.getFirstAsync<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM savings_plans WHERE source_account_id = ? OR target_account_id = ?',
+        [accountId, accountId]
+      );
+      if ((savingsPlan?.n ?? 0) > 0) {
+        throw new Error('Tem plano de poupança ligado a esta conta — altere o plano antes de excluir.');
+      }
+      const ofx = await this.db.getFirstAsync<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM ofx_imports WHERE account_id = ?',
+        [accountId]
+      );
+      if ((ofx?.n ?? 0) > 0) {
+        throw new Error('Tem importação OFX nesta conta — a exclusão forçada não apaga importação.');
+      }
+
+      // 1. Lançamentos da conta (origem OU destino de transferência) — cada
+      // um sai pelo caminho normal (detach, itens de fatura, movimentos).
+      const txs = await this.db.getAllAsync<{ id: string }>(
+        'SELECT id FROM transactions WHERE account_id = ? OR transfer_account_id = ?',
+        [accountId, accountId]
+      );
+      for (const tx of txs) {
+        // v178: mensagem bancária lançada também referencia o lançamento;
+        // o detach padrão não a cobre — solta antes de apagar.
+        await this.db.runAsync('UPDATE bank_messages SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
+        await this.deleteTransactionInner(tx.id);
+      }
+
+      // 2. Regras fixas que jogam lançamento nesta conta (exclusões antes,
+      // pois referenciam a regra) — sem a regra, nada é recriado.
+      await this.db.runAsync(
+        'DELETE FROM recurrence_exclusions WHERE rule_id IN (SELECT id FROM recurrence_rules WHERE account_id = ?)',
+        [accountId]
+      );
+      await this.db.runAsync('DELETE FROM recurrence_rules WHERE account_id = ?', [accountId]);
+
+      // 3. Rede de segurança: se sobrou algum movimento na conta (ex.:
+      // parcela paga por ela), aborta em vez de corromper.
+      const leftover = await this.db.getFirstAsync<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM financial_moves WHERE account_id = ?',
+        [accountId]
+      );
+      if ((leftover?.n ?? 0) > 0) {
+        throw new Error('Ainda há movimentos nesta conta que não pertencem a um lançamento dela.');
+      }
+
+      // 4. A conta em si.
+      await this.db.runAsync('DELETE FROM accounts WHERE id = ?', [accountId]);
+      return { deletedTx: txs.length };
+    });
+  }
+
+  /** v178 (TEMPORÁRIO — retirar na v179): contagem real para a confirmação
+   *  da exclusão forçada (quantos lançamentos vão junto, quantos são
+   *  transferências — o outro lado some da outra conta também). */
+  async countForceDeleteTransactions(accountId: string): Promise<{ tx: number; transfers: number }> {
+    const row = await this.db.getFirstAsync<{ tx: number; transfers: number }>(
+      `SELECT COUNT(*) AS tx,
+              COALESCE(SUM(CASE WHEN type = 'TRANSFER' THEN 1 ELSE 0 END), 0) AS transfers
+         FROM transactions WHERE account_id = ? OR transfer_account_id = ?`,
+      [accountId, accountId]
+    );
+    return { tx: row?.tx ?? 0, transfers: row?.transfers ?? 0 };
+  }
+
   /** v10: nulifica referências que apontam para a transação (OFX, despensa, NFC-e). */
   private async detachTransactionRefs(transactionId: string): Promise<void> {
     await this.db.runAsync('UPDATE ofx_statement_lines SET matched_transaction_id = NULL WHERE matched_transaction_id = ?', [transactionId]);

@@ -59,6 +59,11 @@ const TYPE_LABELS: Record<string, string> = {
   CASH: 'Dinheiro',
 };
 
+/** v178 (TEMPORÁRIO — retirar na v180): exclusão forçada e cirúrgica só
+ *  destas duas poupanças — o usuário vai excluí-las e recriá-las do zero
+ *  com saldo inicial 0, para ficarem 100% vinculadas à sincronização. */
+const FORCE_DELETE_NAMES = ['Nubank • Reserva Emergência', 'Nubank • Caução'];
+
 export default function ContasScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
@@ -123,6 +128,10 @@ export default function ContasScreen() {
   const canDelete = (a: AccountItem) =>
     a.moves === 0 && a.initial === 0 && a.balance === 0 && a.linkedCard === 0;
 
+  /** v178 (TEMPORÁRIO — retirar na v180): só as duas poupanças da lista
+   *  acima ganham o botão de exclusão forçada (com as movimentações). */
+  const isForceDelete = (a: AccountItem) => FORCE_DELETE_NAMES.includes(a.name);
+
   const openEdit = (a: AccountItem) => {
     // v70 (MELHORIA 2.3): edição na TELA PRÓPRIA (mesma tela do cadastro)
     router.push({ pathname: '/conta-nova', params: { edit: a.id } });
@@ -141,11 +150,47 @@ export default function ContasScreen() {
   /** v21 (bug 4): exclusão de conta com CONFIRMAÇÃO (modal) — o botão só
    *  existe para conta sem movimentações nem saldo; o banco reabre se precisar. */
   const [deleteConfirm, setDeleteConfirm] = React.useState<AccountItem | null>(null);
+  /** v178 (TEMPORÁRIO — retirar na v180): contagem real da exclusão
+   *  forçada (lançamentos e transferências que vão junto). */
+  const [forceInfo, setForceInfo] = React.useState<{ tx: number; transfers: number } | null>(null);
+
+  /** v178 (TEMPORÁRIO — retirar na v180): abrir a confirmação da exclusão
+   *  forçada carrega a contagem real de lançamentos (e transferências). */
+  const openDeleteConfirm = async (acc: AccountItem) => {
+    if (isForceDelete(acc)) {
+      try {
+        const info = await services.transactions.countForceDeleteTransactions(acc.id);
+        setForceInfo(info);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), 'err');
+        return;
+      }
+    } else {
+      setForceInfo(null);
+    }
+    setDeleteConfirm(acc);
+  };
+
   const doDelete = async (acc: AccountItem) => {
     try {
-      await new AccountRepo(services.db).deleteById(acc.id);
-      setDeleteConfirm(null);
-      bump();
+      if (isForceDelete(acc)) {
+        // v178 (TEMPORÁRIO): a exclusão forçada é atômica — se alguma trava
+        // abortar, nada foi apagado; só depois dela os vínculos são desfeitos.
+        const res = await services.transactions.forceDeleteAccount(acc.id);
+        try {
+          await services.pluggy.removeLinksForLocalId(acc.id);
+        } catch {
+          showToast('Conta excluída, mas os vínculos não foram desfeitos — vincule os investimentos de novo em Bancos.', 'err');
+        }
+        setDeleteConfirm(null);
+        setForceInfo(null);
+        bump();
+        showToast(`"${acc.name}" excluída (${res.deletedTx} lançamento${res.deletedTx === 1 ? '' : 's'} apagado${res.deletedTx === 1 ? '' : 's'}).`);
+      } else {
+        await new AccountRepo(services.db).deleteById(acc.id);
+        setDeleteConfirm(null);
+        bump();
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -247,9 +292,9 @@ export default function ContasScreen() {
             />
 
             <View className="flex-row gap-2 items-center">
-              {canDelete(acc) ? (
+              {canDelete(acc) || isForceDelete(acc) ? (
                 <Pressable
-                  onPress={() => setDeleteConfirm(acc)}
+                  onPress={() => { void openDeleteConfirm(acc); }}
                   className="flex-1 bg-rose-50 rounded-xl px-3 py-2 items-center"
                   accessibilityRole="button"
                   accessibilityLabel={`Excluir ${acc.name}`}
@@ -308,7 +353,15 @@ export default function ContasScreen() {
       <ConfirmDialog
         visible={!!deleteConfirm}
         title="Excluir conta?"
-        message={deleteConfirm ? `"${deleteConfirm.name}" sai definitivamente do app (só é possível com conta sem movimentações e saldo zerado).` : undefined}
+        message={
+          deleteConfirm
+            ? forceInfo
+              // v178 (TEMPORÁRIO — retirar na v180): a exclusão forçada apaga
+              // a conta JUNTO com os lançamentos dela — sem volta.
+              ? `"${deleteConfirm.name}" sai definitivamente do app junto com ${forceInfo.tx === 0 ? 'nenhum lançamento' : forceInfo.tx === 1 ? '1 lançamento' : `${forceInfo.tx} lançamentos`}. Não tem volta — faça backup antes.${forceInfo.transfers > 0 ? ` Atenção: ${forceInfo.transfers === 1 ? '1 é transferência' : `${forceInfo.transfers} são transferências`} — o outro lado some da outra conta também.` : ''} Os vínculos de investimento desta conta são desfeitos (depois de recriar a conta, vincule os CDBs de novo).`
+              : `"${deleteConfirm.name}" sai definitivamente do app (só é possível com conta sem movimentações e saldo zerado).`
+            : undefined
+        }
         buttons={[
           { label: 'Excluir conta', color: 'red', onPress: () => { if (deleteConfirm) doDelete(deleteConfirm); } },
           { label: 'Cancelar', color: 'gray', onPress: () => setDeleteConfirm(null) },
