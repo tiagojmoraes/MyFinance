@@ -36,6 +36,8 @@ export interface AccountBalance {
   type: string;
   includeInGeneral: boolean;
   balanceCents: number;
+  /** v179: meta da poupança em centavos (NULL = sem meta, sem barrinha). */
+  targetCents: number | null;
 }
 
 /** v70 — resultado DUPLO com a ABERTURA do mês (saldo acumulado antes do dia 1).
@@ -127,8 +129,10 @@ export class BalanceService {
       type: string;
       include: number;
       balance: number;
+      target: number | null;
     }>(
       `SELECT a.id, a.name, a.type, a.include_in_general_balance AS include,
+              a.target_cents AS target,
               CASE
                 WHEN a.initial_balance_date IS NOT NULL AND ? < a.initial_balance_date THEN 0
                 ELSE a.initial_balance_cents + COALESCE(SUM(
@@ -152,6 +156,7 @@ export class BalanceService {
       type: row.type,
       includeInGeneral: row.include === 1,
       balanceCents: row.balance,
+      targetCents: row.target ?? null,
     }));
   }
 

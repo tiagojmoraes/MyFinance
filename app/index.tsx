@@ -227,6 +227,18 @@ export default function HomeScreen() {
                 onToggle={() => setAccountOpen((cur) => ({ ...cur, [acc.accountId]: !cur[acc.accountId] }))}
               />
             ) : null}
+            {/* v179: META da poupança — setinha que abre a barrinha de
+                progresso (saldo atual de meta, porcentagem). Só aparece
+                quando a poupança tem meta; sem meta, a linha fica como está. */}
+            {acc.type === 'SAVINGS' && acc.targetCents != null && acc.targetCents > 0 ? (
+              <MetaChevron
+                accName={acc.name}
+                accBalance={acc.balanceCents}
+                targetCents={acc.targetCents}
+                open={!!accountOpen[`meta:${acc.accountId}`]}
+                onToggle={() => setAccountOpen((cur) => ({ ...cur, [`meta:${acc.accountId}`]: !cur[`meta:${acc.accountId}`] }))}
+              />
+            ) : null}
           </Card>
         ))
       )}
@@ -355,6 +367,41 @@ function ReservaChevron({ accName, accBalance, info, open, onToggle }: {
               </View>
             );
           })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** v179 — META da poupança: setinha que abre a barrinha de progresso
+ *  (saldo atual de meta, porcentagem) — mesmo padrão da fechinha da
+ *  Programação de Compra (v69). O saldo é o da conta (da sincronização
+ *  quando vinculada, v168); acima da meta, a barrinha fica vermelha
+ *  (o ProgressBar já faz isso). */
+function MetaChevron({ accName, accBalance, targetCents, open, onToggle }: {
+  accName: string;
+  accBalance: number;
+  targetCents: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const pct = targetCents > 0 ? Math.round((accBalance / targetCents) * 100) : 0;
+  return (
+    <View className="mt-2 border-t border-dashed border-slate-200 pt-2 gap-1">
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} meta da poupança ${accName}`}
+        className="flex-row items-center gap-2 self-start"
+      >
+        <Text className="text-xs font-bold text-emerald-700">{open ? ICONS.recolher : ICONS.expandir}</Text>
+        <Text className="text-xs font-semibold text-emerald-700">
+          Meta: {formatBRL(accBalance)} de {formatBRL(targetCents)} ({pct}%)
+        </Text>
+      </Pressable>
+      {open ? (
+        <View className="gap-1.5">
+          <ProgressBar pct={pct} />
         </View>
       ) : null}
     </View>

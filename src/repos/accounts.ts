@@ -10,6 +10,8 @@ export interface AccountRow {
   /** v20: data âncora do saldo inicial (NULL = vale "desde sempre"). */
   initial_balance_date: string | null;
   include_in_general_balance: number;
+  /** v179: meta da poupança em centavos (NULL = sem meta, sem barrinha). */
+  target_cents: number | null;
 }
 
 export interface CardRow {
@@ -115,8 +117,8 @@ export class AccountRepo {
 
   insert(row: AccountRow): Promise<unknown> {
     return this.db.runAsync(
-      'INSERT INTO accounts (id, name, type, initial_balance_cents, initial_balance_date, include_in_general_balance) VALUES (?,?,?,?,?,?)',
-      [row.id, row.name, row.type, row.initial_balance_cents, row.initial_balance_date, row.include_in_general_balance]
+      'INSERT INTO accounts (id, name, type, initial_balance_cents, initial_balance_date, include_in_general_balance, target_cents) VALUES (?,?,?,?,?,?,?)',
+      [row.id, row.name, row.type, row.initial_balance_cents, row.initial_balance_date, row.include_in_general_balance, row.target_cents]
     );
   }
 
@@ -128,6 +130,7 @@ export class AccountRepo {
     if (patch.initial_balance_cents !== undefined) { sets.push('initial_balance_cents = ?'); params.push(patch.initial_balance_cents); }
     if (patch.initial_balance_date !== undefined) { sets.push('initial_balance_date = ?'); params.push(patch.initial_balance_date); }
     if (patch.include_in_general_balance !== undefined) { sets.push('include_in_general_balance = ?'); params.push(patch.include_in_general_balance); }
+    if (patch.target_cents !== undefined) { sets.push('target_cents = ?'); params.push(patch.target_cents); }
     if (!sets.length) return Promise.resolve({ changes: 0 });
     params.push(id);
     return this.db.runAsync(`UPDATE accounts SET ${sets.join(', ')} WHERE id = ?`, params as never);

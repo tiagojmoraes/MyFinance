@@ -1276,6 +1276,13 @@ CREATE TABLE IF NOT EXISTS pluggy_dismissed (
 );
 `,
     },
+    // v179 — Meta da poupança: a conta poupança pode ter um objetivo
+    // (target_cents, opcional). NULL = sem meta, sem barrinha na Início.
+    {
+      version: 72,
+      name: 'v179_meta_poupanca',
+      sql: 'ALTER TABLE accounts ADD COLUMN target_cents INTEGER;',
+    },
 ];
 
 /**

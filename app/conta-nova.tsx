@@ -8,6 +8,7 @@
  *
  * Campos: Nome*, Tipo (corrente/poupança/dinheiro), Saldo inicial (MoneyInput
  * pt-BR) e Data âncora (v20 — o valor vale NO INÍCIO do dia escolhido).
+ * v179: Meta (R$) opcional, só quando o tipo é Poupança.
  */
 
 import React from 'react';
@@ -44,6 +45,8 @@ export default function ContaNovaScreen() {
   };
   const [type, setType] = React.useState<string | null>('CHECKING');
   const [initialCents, setInitialCents] = React.useState(0);
+  // v179: meta da poupança (opcional) — só aparece quando o tipo é Poupança.
+  const [targetCents, setTargetCents] = React.useState(0);
   // v20: data âncora do saldo inicial — nova conta nasce com HOJE
   const [initialDate, setInitialDate] = React.useState<string>(todaySP());
   const [saving, setSaving] = React.useState(false);
@@ -60,6 +63,8 @@ export default function ContaNovaScreen() {
         setType(acc.type);
         setInitialCents(acc.initial_balance_cents);
         setInitialDate(acc.initial_balance_date ?? '');
+        // v179: a meta carrega na edição (o saldo inicial, não — é âncora).
+        setTargetCents(acc.target_cents ?? 0);
       } else {
         showToast('Conta não encontrada', 'err');
         router.back();
@@ -81,6 +86,8 @@ export default function ContaNovaScreen() {
     // transferência, não parte do escopo). Forçamos include=0 em criar/editar
     // para alinhar com a regra (a migração 58 já normaliza bancos antigos).
     const includeFlag = type === 'SAVINGS' ? 0 : 1;
+    // v179: a meta só vale para poupança; em branco/zero = sem meta.
+    const target = type === 'SAVINGS' && targetCents > 0 ? targetCents : null;
     setSaving(true);
     try {
       const repo = new AccountRepo(services.db);
@@ -91,6 +98,7 @@ export default function ContaNovaScreen() {
           initial_balance_cents: initialCents,
           initial_balance_date: initialDate || null,
           include_in_general_balance: includeFlag,
+          target_cents: target,
         });
       } else {
         await repo.insert({
@@ -100,6 +108,7 @@ export default function ContaNovaScreen() {
           initial_balance_cents: initialCents,
           initial_balance_date: initialDate || null,
           include_in_general_balance: includeFlag,
+          target_cents: target,
         });
       }
       bump();
@@ -133,6 +142,14 @@ export default function ContaNovaScreen() {
           selectedId={type}
           onSelect={(v) => setType(v)}
         />
+        {type === 'SAVINGS' ? (
+          <>
+            <MoneyInput label="Meta (R$)" cents={targetCents} onChangeCents={setTargetCents} />
+            <Text className="text-xs text-slate-400 leading-4 -mt-1">
+              Opcional: com meta, a tela Início mostra a barrinha de progresso da poupança. Em branco = sem meta.
+            </Text>
+          </>
+        ) : null}
         {editId ? (
           <>
             <Text className="text-sm font-medium text-slate-500">Saldo inicial</Text>
