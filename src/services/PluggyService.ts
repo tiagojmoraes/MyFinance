@@ -30,7 +30,7 @@ import { TransactionRepo, InstallmentRepo } from '../repos/finance';
 import type { TransactionService } from './TransactionService';
 import type { InstallmentService } from './InstallmentService';
 import { matchOfxLine, matchCardInstallment, type ExistingTx } from '../lib/ofxMatch';
-import { buildGroupMonths, paidGroupMonthTotals, type FlowTx, type PaidGroupMonthTotal } from '../lib/flowModel';
+import { buildGroupMonths, groupStatusItems, openGroupMonthTotals, paidGroupMonthTotals, type FlowTx, type PaidGroupMonthTotal } from '../lib/flowModel';
 import { normalizeText } from '../lib/text';
 import { addDays, daysBetween, nowIso, spDateOfIso, todaySP } from '../lib/dates';
 
@@ -651,14 +651,15 @@ export class PluggyService {
 
     // v174 — totais do mês dos grupos quitados, por mês da linha do banco
     // (o mês da linha decide: grupo fixo repete o mesmo total todo mês).
+    // v182 — junto, os totais dos grupos em ABERTO (viram "A efetivar").
     // Carrega sob demanda, uma vez por mês — a revisão cobre no máximo 2.
-    const groupTotalsByMonth = new Map<string, PaidGroupMonthTotal[]>();
-    const groupTotalsForMonth = async (month: string): Promise<PaidGroupMonthTotal[]> => {
+    const groupTotalsByMonth = new Map<string, { paid: PaidGroupMonthTotal[]; open: PaidGroupMonthTotal[] }>();
+    const groupTotalsForMonth = async (month: string): Promise<{ paid: PaidGroupMonthTotal[]; open: PaidGroupMonthTotal[] }> => {
       const cached = groupTotalsByMonth.get(month);
       if (cached) return cached;
       const rows = await this.transactions.listFlow(month);
       const built = await buildGroupMonths(this.db, month, rows as unknown as FlowTx[]);
-      const totals = paidGroupMonthTotals(built);
+      const totals = { paid: paidGroupMonthTotals(built), open: openGroupMonthTotals(built) };
       groupTotalsByMonth.set(month, totals);
       return totals;
     };
@@ -848,12 +849,15 @@ export class PluggyService {
         // da linha do banco, e nenhuma linha sozinha tem esse valor). Só
         // grupos da mesma conta/cartão, com o total exato do mês da linha
         // e tudo pago no Fluxo; dois grupos empatados ficam ambíguos.
+        // v182 — grupo em ABERTO com o total exato vira "A efetivar"
+        // (mesma regra de valor exato e mesma conta/cartão; efetivar dá
+        // baixa em todos os itens pendentes do mês do grupo).
         const month = date.slice(0, 7);
-        const totals = (await groupTotalsForMonth(month)).filter(
-          (g) =>
-            g.signedCents === signed &&
-            (link.kind === 'account' ? g.accountId === link.localId : g.cardId === link.localId)
-        );
+        const groupTotals = await groupTotalsForMonth(month);
+        const sameLink = (g: PaidGroupMonthTotal) =>
+          g.signedCents === signed &&
+          (link.kind === 'account' ? g.accountId === link.localId : g.cardId === link.localId);
+        const totals = groupTotals.paid.filter(sameLink);
         if (totals.length === 1) {
           const g = totals[0];
           items.push({
@@ -872,6 +876,27 @@ export class PluggyService {
           });
           continue;
         }
+        const openTotals = groupTotals.open.filter(sameLink);
+        if (openTotals.length === 1) {
+          const g = openTotals[0];
+          items.push({
+            ...base,
+            status: 'TO_CONFIRM',
+            matchedTxId: g.groupId,
+            groupId: g.groupId,
+            groupMonth: month,
+            reason: `Grupo ${g.description} · ${monthShortSlash(month)} — total do mês`,
+          });
+          continue;
+        }
+        if (openTotals.length > 1) {
+          items.push({
+            ...base,
+            status: 'AMBIGUOUS',
+            reason: `Dois grupos em aberto com o mesmo total em ${monthShortSlash(month)} — confira antes de importar`,
+          });
+          continue;
+        }
 
         items.push({ ...base, status: 'NEW_TX', reason: 'Sem lançamento com esse valor e data' });
       }
@@ -887,12 +912,37 @@ export class PluggyService {
    *  Lançamento de conta fixa: vale só aquela ocorrência/mês (a baixa é
    *  na transação da ocorrência, sem mexer na regra nem nos próximos). */
   async confirmPending(item: PluggyReviewItem): Promise<void> {
+    if (item.groupId && item.groupMonth) {
+      await this.confirmGroupMonth(item.groupId, item.groupMonth);
+      return;
+    }
     if (item.installmentId) {
       await this.installments.setPaymentStatus(item.installmentId, true);
       return;
     }
     if (!item.matchedTxId) throw new Error('Nada previsto para efetivar neste item');
     await this.transactions.setPaymentStatus(item.matchedTxId, true);
+  }
+
+  /** v182 — efetiva o grupo em aberto: dá baixa em TODOS os itens
+   *  pendentes do mês do grupo (linhas à vista + ocorrências de fixas em
+   *  conta + parcelas em conta), tudo ou nada numa transação só — a MESMA
+   *  mecânica do "efetivar grupo" do Fluxo (toggleGroupPayment). Itens de
+   *  CARTÃO não entram (são pagos pela fatura, ciclo próprio). */
+  async confirmGroupMonth(groupId: string, month: string): Promise<void> {
+    const rows = await this.transactions.listFlow(month);
+    const built = await buildGroupMonths(this.db, month, rows as unknown as FlowTx[]);
+    const grp = built.gm[groupId];
+    if (!grp) throw new Error('Grupo não encontrado neste mês');
+    const children = built.childrenByGroup[groupId] ?? [];
+    const { txs, insts } = groupStatusItems(grp, children);
+    const pendingTxs = txs.filter((t) => t.status !== 'CONFIRMED');
+    const pendingInsts = insts.filter((i) => i.status !== 'PAID');
+    if (pendingTxs.length === 0 && pendingInsts.length === 0) throw new Error('Grupo já está efetivado');
+    await this.db.transactionAsync(async () => {
+      for (const t of pendingTxs) await this.transactions.setPaymentStatus(t.id, true);
+      for (const i of pendingInsts) await this.installments.setPaymentStatus(i.installmentId, true);
+    });
   }
 
   /** Importa os itens revisados que o usuário confirmou. Idempotente por
@@ -1009,6 +1059,9 @@ export interface PluggyReviewItem {
   matchedTxId: string | null;
   installmentId: string | null;
   installmentLabel: string | null;
+  /** v182 — grupo em aberto a efetivar: id do cabeçalho e mês do total. */
+  groupId?: string | null;
+  groupMonth?: string | null;
   suggestedCategoryId: string | null;
   /** v136 — o lançamento parecido (só no AMBIGUOUS), para o "Parece com:". */
   similarTx?: { description: string; date: string; amountCents: number } | null;

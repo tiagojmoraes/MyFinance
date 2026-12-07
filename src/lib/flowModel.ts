@@ -411,11 +411,22 @@ export interface PaidGroupMonthTotal {
  * parcelas em conta); grupo que mistura contas não casa com nenhuma.
  */
 export function paidGroupMonthTotals(built: GroupMonthsResult): PaidGroupMonthTotal[] {
+  return groupMonthTotalsByDone(built, true);
+}
+
+/** v182 — totais do mês dos grupos consolidados em ABERTO (nem tudo pago
+ *  no mês): a MESMA conta do Fluxo que a v174, só muda o filtro — o grupo
+ *  em aberto vira "A efetivar" na Revisão em vez de "Já existe". */
+export function openGroupMonthTotals(built: GroupMonthsResult): PaidGroupMonthTotal[] {
+  return groupMonthTotalsByDone(built, false);
+}
+
+function groupMonthTotalsByDone(built: GroupMonthsResult, allDone: boolean): PaidGroupMonthTotal[] {
   const out: PaidGroupMonthTotal[] = [];
   for (const [gid, grp] of Object.entries(built.gm)) {
     const children = built.childrenByGroup[gid] ?? [];
     const info = groupStatusInfo(grp, children);
-    if (!info || !info.allDone) continue;
+    if (!info || info.allDone !== allDone) continue;
     const { debits, credits } = groupMonthTotals(grp);
     const signedCents = credits - debits;
     if (signedCents === 0) continue;

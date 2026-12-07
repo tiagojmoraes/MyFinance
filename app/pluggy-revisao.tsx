@@ -258,11 +258,13 @@ export default function PluggyRevisaoScreen() {
             ) : null}
             {item.status === 'TO_CONFIRM' ? (
               <Text className="text-xs text-amber-700">
-                {item.similarTx
-                  ? `Previsto: ${item.similarTx.description} · ${ymdToBr(item.similarTx.date).slice(0, 5)} · ${formatBRL(item.similarTx.amountCents)} — deseja efetivar?`
-                  : item.installmentLabel
-                    ? `Previsto: ${item.installmentLabel} — deseja efetivar?`
-                    : 'Lançamento previsto — deseja efetivar?'}
+                {item.groupId
+                  ? 'Grupo em aberto — deseja efetivar o total do mês?'
+                  : item.similarTx
+                    ? `Previsto: ${item.similarTx.description} · ${ymdToBr(item.similarTx.date).slice(0, 5)} · ${formatBRL(item.similarTx.amountCents)} — deseja efetivar?`
+                    : item.installmentLabel
+                      ? `Previsto: ${item.installmentLabel} — deseja efetivar?`
+                      : 'Lançamento previsto — deseja efetivar?'}
               </Text>
             ) : null}
           </View>
