@@ -292,7 +292,13 @@ export default function HomeScreen() {
               </Pressable>
               {accountOpen.savings ? (
                 <View className="gap-3 mt-3">
-                  {savingsAccounts.map((acc) => (
+                  {savingsAccounts.map((acc) => {
+                    // v183: Depósito e Rendimento numa linha só; lucro guardado
+                    // quando existe, senão saldo − depósito.
+                    const det = invDetails[acc.accountId];
+                    const investedCents = det?.investedCents ?? null;
+                    const profitCents = det?.profitCents ?? (investedCents != null ? acc.balanceCents - investedCents : null);
+                    return (
                     <View key={acc.accountId} className="border-t border-dashed border-slate-200 pt-3 gap-1">
                       <View className="flex-row justify-between items-center">
                         <Text className="font-semibold text-slate-900 flex-1 min-w-0" numberOfLines={1}>{acc.name}</Text>
@@ -300,19 +306,18 @@ export default function HomeScreen() {
                           {formatBRL(acc.balanceCents)}
                         </Text>
                       </View>
-                      {/* v181: Depósito (investido) e Juros (lucro) da sincronização,
-                          mesmo padrão da tela de Contas (v169); só quando vinculada. */}
-                      {invDetails[acc.accountId]?.investedCents != null || invDetails[acc.accountId]?.profitCents != null ? (
-                        <View className="gap-0.5">
-                          {invDetails[acc.accountId]?.investedCents != null ? (
-                            <Text className="text-xs text-slate-500">Depósito {formatBRL(invDetails[acc.accountId]!.investedCents!)}</Text>
-                          ) : null}
-                          {invDetails[acc.accountId]?.profitCents != null ? (
-                            <Text className={`text-xs ${invDetails[acc.accountId]!.profitCents! < 0 ? 'text-rose-600' : 'text-slate-500'}`}>
-                              {invDetails[acc.accountId]!.profitCents! < 0 ? 'Prejuízo' : 'Juros'} {formatBRL(invDetails[acc.accountId]!.profitCents!)}
+                      {/* v183: uma linha só — "Depósito: R$ X • Rendimento: R$ Y";
+                          só quando vinculada (lucro guardado ou saldo − depósito). */}
+                      {investedCents != null || profitCents != null ? (
+                        <Text className="text-xs text-slate-500">
+                          {investedCents != null ? `Depósito: ${formatBRL(investedCents)}` : null}
+                          {investedCents != null && profitCents != null ? ' • ' : null}
+                          {profitCents != null ? (
+                            <Text className={profitCents < 0 ? 'text-rose-600' : 'text-slate-500'}>
+                              {profitCents < 0 ? 'Prejuízo' : 'Rendimento'}: {formatBRL(profitCents)}
                             </Text>
                           ) : null}
-                        </View>
+                        </Text>
                       ) : null}
                       {reservas[acc.accountId] ? (
                         <ReservaChevron
@@ -333,7 +338,8 @@ export default function HomeScreen() {
                         />
                       ) : null}
                     </View>
-                  ))}
+                    );
+                  })}
                 </View>
               ) : null}
             </Card>
