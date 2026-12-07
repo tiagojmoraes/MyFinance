@@ -63,9 +63,6 @@ export default function ContasScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
   const [accounts, setAccounts] = React.useState<AccountItem[]>([]);
-  /** v169 — setinha ▸/▾ do investimento por conta (chave: id da conta);
-   *  recolhida por padrão; só existe para poupança vinculada. */
-  const [invOpen, setInvOpen] = React.useState<Record<string, boolean>>({});
 
   const load = React.useCallback(async (svc: typeof services) => {
     // v91: as consultas moram no AccountRepo (lista + estatísticas em lote).
@@ -199,42 +196,11 @@ export default function ContasScreen() {
                   {TYPE_LABELS[acc.type] ?? acc.type} · inicial {formatBRL(acc.initial)}{' '}
                   {acc.initialDate ? `em ${ymdToBr(acc.initialDate)}` : '(desde sempre)'}
                 </Text>
-                {acc.investmentLinked ? (
-                  <>
-                    <Text className="text-sm font-semibold text-emerald-700">Saldo da sincronização — vem do investimento vinculado.</Text>
-                    {/* v169: setinha ▸/▾ (recolhida por padrão) com Depósito
-                        (investido) e Juros/Prejuízo (lucro); só aparece se
-                        a Pluggy devolveu ao menos um dos dois valores. O
-                        Pressable filho consome o toque sem disparar a
-                        edição (mesmo padrão das categorias, v144). */}
-                    {acc.investedCents != null || acc.profitCents != null ? (
-                      <>
-                        <Pressable
-                          onPress={() => setInvOpen((cur) => ({ ...cur, [acc.id]: !cur[acc.id] }))}
-                          accessibilityRole="button"
-                          accessibilityLabel={`${invOpen[acc.id] ? 'Recolher' : 'Expandir'} depósito e juros do investimento`}
-                          hitSlop={6}
-                        >
-                          <Text className="text-sm font-semibold text-emerald-700">
-                            {invOpen[acc.id] ? '▾' : '▸'} Depósito e juros
-                          </Text>
-                        </Pressable>
-                        {invOpen[acc.id] ? (
-                          <View className="gap-0.5">
-                            {acc.investedCents != null ? (
-                              <Text className="text-xs text-slate-500">Depósito {formatBRL(acc.investedCents)}</Text>
-                            ) : null}
-                            {acc.profitCents != null ? (
-                              <Text className={`text-xs ${acc.profitCents < 0 ? 'text-rose-600' : 'text-slate-500'}`}>
-                                {acc.profitCents < 0 ? 'Prejuízo' : 'Juros'} {formatBRL(acc.profitCents)}
-                              </Text>
-                            ) : null}
-                          </View>
-                        ) : null}
-                      </>
-                    ) : null}
-                  </>
-                ) : null}
+                {/* v184: sem os textos verdes da poupança — o aviso
+                    "Saldo da sincronização" e a setinha "Depósito e
+                    juros" saíram; o saldo continua vindo da
+                    sincronização quando vinculada, e o detalhe de
+                    Depósito/Rendimento fica na Início (v183). */}
               </Pressable>
               <Text className={`font-bold shrink-0 ${acc.balance < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
                 {formatBRL(acc.balance)}
