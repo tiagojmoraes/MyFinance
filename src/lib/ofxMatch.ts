@@ -27,7 +27,7 @@ export function matchOfxLine(line: OfxLineInput, existing: ExistingTx[], windowD
   if (!cands.length) return { status: 'NEW_TX', txId: null, score: 0, candidates: [], reason: `Sem lançamento com valor ${Math.abs(line.amountCents)} e data ±${windowDays}d` };
   const scored = cands.map(tx => ({ tx, score: 1 - absDays(line.postedOn, tx.occurredOn) * 0.1 })).sort((a,b) => b.score - a.score);
   const best = scored[0]; const second = scored[1];
-  if (!second || best.score - second.score >= 0.1) return { status: 'MATCHED_AUTO', txId: best.tx.id, score: best.score, candidates: cands, reason: `Data ${best.tx.occurredOn} a ${absDays(line.postedOn, best.tx.occurredOn)}d, valor igual` };
+  if (!second || best.score - second.score >= 0.1) return { status: 'MATCHED_AUTO', txId: best.tx.id, score: best.score, candidates: cands, reason: '' };
   return { status: 'AMBIGUOUS', txId: null, score: best.score, candidates: cands, reason: `2+ candidatos com mesmo score ${best.score.toFixed(2)}` };
 }
 
@@ -46,7 +46,7 @@ export function matchCardInstallment(line: OfxLineInput, installments: Installme
   if (!cands.length) return { status: 'NEW_TX', installmentId: null, reason: 'Nenhuma parcela com esse valor e data' };
   const scored = cands.map(i => ({ i, d: absDays(line.postedOn, i.dueDate) })).sort((a,b) => a.d - b.d);
   if (scored.length > 1 && scored[0].d === scored[1].d) return { status: 'AMBIGUOUS', installmentId: null, reason: `2 parcelas com mesma distância ${scored[0].d}d` };
-  return { status: 'MATCHED_AUTO', installmentId: scored[0].i.id, reason: `Parcela ${scored[0].i.sequenceNumber}/${scored[0].i.totalInstallments} a ${scored[0].d}d` };
+  return { status: 'MATCHED_AUTO', installmentId: scored[0].i.id, reason: '' };
 }
 
 /** v8 — o memo NÃO desempata mais (texto do extrato é sujo). Data+valor
