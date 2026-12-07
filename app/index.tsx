@@ -14,6 +14,9 @@
  *  Programação de Compra: expande e separa "Poupança normal" / "Reserva Lista de
  *  Desejos" (caixinha fora do saldo geral) com a barrinha de cada item
  *  (valor total do item, quanto já reservou e quanto falta).
+ *  v173 — ao abrir o app a Início sincroniza sozinha em segundo plano
+ *  (syncAll, uma vez por abertura) e o botão "Sincronizar banco" ganha a
+ *  bolinha vermelha com os pendentes da revisão (novos + ambíguos).
  */
 
 import React from 'react'; // v48 #2 — useMemo para totais da Home
@@ -22,11 +25,23 @@ import { router } from 'expo-router';
 import { Screen, Card, SectionTitle, EmptyState, Badge, ProgressBar } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
-import { ymdToBr } from '../src/lib/dates';
+import { ymdToBr, todaySP, addDays } from '../src/lib/dates';
+import { loadCategories } from '../src/lib/formOptions';
 import { ICONS } from '../src/theme/icons';
 import { SETTING_KEYS } from '../src/services/SettingsService';
+import type { Services } from '../src/services';
 import type { AccountBalance } from '../src/services/BalanceService';
+import type { PluggyReviewItem } from '../src/services/PluggyService';
 import { RESERVA_ACCOUNT_NAME } from '../src/services/WishlistService';
+
+// v173 — marca de sessão (módulo): a sincronização automática roda uma vez
+// por abertura do app; fechar e reabrir recarrega o módulo e zera a marca.
+let autoSyncDoneThisSession = false;
+
+/** v173 — itens esperando decisão na revisão: novos + ambíguos. */
+function countPending(items: PluggyReviewItem[]): number {
+  return items.filter((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS').length;
+}
 
 interface CardInvoiceSummary {
   cardId: string;
@@ -64,6 +79,44 @@ export default function HomeScreen() {
   const [reservas, setReservas] = React.useState<Record<string, ReservaAccountInfo>>({});
   const [accountOpen, setAccountOpen] = React.useState<Record<string, boolean>>({});
   const [loading, setLoading] = React.useState(true);
+  // v173 — pendentes da revisão (novos + ambíguos) para a bolinha do botão
+  // "Sincronizar banco"; zero = sem bolinha.
+  const [pendingCount, setPendingCount] = React.useState(0);
+
+  // v173 — sincronização automática (syncAll unificado da v170), em segundo
+  // plano: atualiza o saldo guardado dos investimentos e conta os pendentes.
+  // Sem internet ou com erro, fica com os últimos valores, sem aviso.
+  const runAutoSync = React.useCallback(async (svc: Services) => {
+    try {
+      const cats = await loadCategories(svc.db);
+      const dateTo = todaySP();
+      const synced = await svc.pluggy.syncAll(addDays(dateTo, -30), dateTo, cats);
+      const invBalances = await svc.pluggy.getInvestmentBalancesByAccount();
+      setAccounts((prev) =>
+        prev.map((account) => {
+          const inv = account.type === 'SAVINGS' ? invBalances[account.accountId] : undefined;
+          return inv?.balanceCents != null ? { ...account, balanceCents: inv.balanceCents } : account;
+        })
+      );
+      setPendingCount(countPending(synced.review.items));
+    } catch {
+      // v173 — sem internet ou com erro: abre normal com os últimos valores.
+    }
+  }, []);
+
+  // v173 — atualiza só a contagem da bolinha, sem refazer a sincronização
+  // completa (a Revisão já sincronizou ao abrir); sem internet ou com erro,
+  // a bolinha fica com o último valor.
+  const refreshPendingCount = React.useCallback(async (svc: Services) => {
+    try {
+      const cats = await loadCategories(svc.db);
+      const dateTo = todaySP();
+      const review = await svc.pluggy.fetchReview(addDays(dateTo, -30), dateTo, cats);
+      setPendingCount(countPending(review.items));
+    } catch {
+      // v173 — sem internet ou com erro: mantém a última contagem.
+    }
+  }, []);
   // v48 #2 — totais memoizados: recalcula só quando accounts/cards mudam, não a cada setState
   const totalAccounts = React.useMemo(() => accounts.reduce((s, a) => s + a.balanceCents, 0), [accounts]);
   const totalCardsDue = React.useMemo(() => cardsSummary.reduce((s, c) => s + (c.dueCents || 0), 0), [cardsSummary]);
@@ -100,6 +153,16 @@ export default function HomeScreen() {
     setShowSincronizarBanco(sbFlag);
     setReservas(reservasMap as Record<string, ReservaAccountInfo>);
     setLoading(false);
+    // v173 — sincronização automática, uma vez por abertura: roda em
+    // segundo plano, sem travar a abertura (a tela já abriu com os valores
+    // guardados e atualiza quando a busca termina). Nas voltas seguintes
+    // para a Início, só atualiza a contagem da bolinha quando há pendência.
+    if (!autoSyncDoneThisSession) {
+      autoSyncDoneThisSession = true;
+      void runAutoSync(svc);
+    } else if (pendingCount > 0) {
+      void refreshPendingCount(svc);
+    }
   });
 
   // v68: "AÇÕES RÁPIDAS" só é formada se estiver alguma opção ativada —
@@ -118,11 +181,12 @@ export default function HomeScreen() {
         <QuickAction icon={ICONS.mensagens} label="Notificações do banco" onPress={() => router.push('/mensagens')} />
       ) : null}
       {/* v158: Sincronizar banco — abre a Revisão para classificar o que tem de novo */}
+      {/* v173: bolinha vermelha com os pendentes da revisão (só quando há algum) */}
       {showSincronizarBanco ? (
-        <QuickAction icon={ICONS.contas} label="Sincronizar banco" onPress={() => router.push('/pluggy-revisao')} />
+        <QuickAction icon={ICONS.contas} label="Sincronizar banco" badge={pendingCount} onPress={() => router.push('/pluggy-revisao')} />
       ) : null}
     </View>
-  ), [showOfx, showDespensa, showMensagens, showSincronizarBanco]);
+  ), [showOfx, showDespensa, showMensagens, showSincronizarBanco, pendingCount]);
 
   return (
     <Screen title="MyFinance" subtitle="Saldo atual">
@@ -224,14 +288,20 @@ export default function HomeScreen() {
   );
 }
 
-function QuickAction({ icon, label, onPress }: { icon: string; label: string; onPress: () => void }) {
+function QuickAction({ icon, label, onPress, badge }: { icon: string; label: string; onPress: () => void; badge?: number }) {
   return (
     <Pressable
       onPress={onPress}
-      className="bg-white border border-slate-200 rounded-xl px-3 py-2.5 flex-row items-center gap-1.5"
+      className="relative bg-white border border-slate-200 rounded-xl px-3 py-2.5 flex-row items-center gap-1.5"
     >
       <Text className="text-emerald-700 font-bold">{icon}</Text>
       <Text className="text-slate-800 font-medium text-sm">{label}</Text>
+      {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}
+      {badge != null && badge > 0 ? (
+        <View className="absolute -top-2 -right-2 bg-rose-600 rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
+          <Text className="text-white text-xs font-bold">{badge > 99 ? '99+' : String(badge)}</Text>
+        </View>
+      ) : null}
     </Pressable>
   );
 }
