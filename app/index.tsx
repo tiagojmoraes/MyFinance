@@ -78,6 +78,10 @@ export default function HomeScreen() {
   const [showSincronizarBanco, setShowSincronizarBanco] = React.useState(false);
   const [reservas, setReservas] = React.useState<Record<string, ReservaAccountInfo>>({});
   const [accountOpen, setAccountOpen] = React.useState<Record<string, boolean>>({});
+  /** v181 — Depósito (investido) e Juros (lucro) por poupança vinculada,
+   *  vindos do saldo guardado da sincronização (v168/v171); sem vínculo,
+   *  a poupança não tem esses valores e a linha não aparece. */
+  const [invDetails, setInvDetails] = React.useState<Record<string, { investedCents: number | null; profitCents: number | null }>>({});
   const [loading, setLoading] = React.useState(true);
   // v173 — pendentes da revisão (novos + ambíguos) para a bolinha do botão
   // "Sincronizar banco"; zero = sem bolinha.
@@ -98,6 +102,14 @@ export default function HomeScreen() {
           return inv?.balanceCents != null ? { ...account, balanceCents: inv.balanceCents } : account;
         })
       );
+      // v181 — Depósito/Juros acompanham a sincronização (mesmo mapa).
+      setInvDetails((prev) => {
+        const next = { ...prev };
+        for (const [id, inv] of Object.entries(invBalances)) {
+          next[id] = { investedCents: inv.investedCents ?? null, profitCents: inv.profitCents ?? null };
+        }
+        return next;
+      });
       setPendingCount(countPending(synced.review.items));
     } catch {
       // v173 — sem internet ou com erro: abre normal com os últimos valores.
@@ -120,6 +132,11 @@ export default function HomeScreen() {
   // v48 #2 — totais memoizados: recalcula só quando accounts/cards mudam, não a cada setState
   const totalAccounts = React.useMemo(() => accounts.reduce((s, a) => s + a.balanceCents, 0), [accounts]);
   const totalCardsDue = React.useMemo(() => cardsSummary.reduce((s, c) => s + (c.dueCents || 0), 0), [cardsSummary]);
+  // v181 — poupanças aglutinadas numa linha só na Início: as demais contas
+  // continuam uma linha por conta; o total da poupança é a soma das poupanças.
+  const savingsAccounts = React.useMemo(() => accounts.filter((a) => a.type === 'SAVINGS'), [accounts]);
+  const otherAccounts = React.useMemo(() => accounts.filter((a) => a.type !== 'SAVINGS'), [accounts]);
+  const savingsTotal = React.useMemo(() => savingsAccounts.reduce((s, a) => s + a.balanceCents, 0), [savingsAccounts]);
 
   useDataEffect(async (svc) => {
     const [list, cards, oFlag, dFlag, mFlag, sbFlag, reservasMap, invBalances] = await Promise.all([
@@ -146,6 +163,12 @@ export default function HomeScreen() {
       const inv = account.type === 'SAVINGS' ? invBalances[account.accountId] : undefined;
       return inv?.balanceCents != null ? { ...account, balanceCents: inv.balanceCents } : account;
     }));
+    // v181 — Depósito/Juros por poupança vinculada (só exibição).
+    const details: Record<string, { investedCents: number | null; profitCents: number | null }> = {};
+    for (const [id, inv] of Object.entries(invBalances)) {
+      details[id] = { investedCents: inv.investedCents ?? null, profitCents: inv.profitCents ?? null };
+    }
+    setInvDetails(details);
     setCardsSummary(cards as unknown as CardInvoiceSummary[]);
     setShowOfx(oFlag);
     setShowDespensa(dFlag);
@@ -203,7 +226,8 @@ export default function HomeScreen() {
       {accounts.length === 0 ? (
         <EmptyState icon={ICONS.contas} title="Nenhuma conta" hint="Toque em Cadastro (rodapé) › Contas para criar a primeira." />
       ) : (
-        accounts.map((acc) => (
+        <>
+          {otherAccounts.map((acc) => (
           <Card key={acc.accountId} className="!py-3">
             <View className="flex-row justify-between items-center">
               <View className="flex-1 min-w-0">
@@ -240,7 +264,81 @@ export default function HomeScreen() {
               />
             ) : null}
           </Card>
-        ))
+          ))}
+          {/* v181: POUPANÇA aglutinada — uma linha com o total das poupanças;
+              a setinha abre uma linha por poupança, com Meta + barrinha
+              (se tiver meta) e Depósito/Juros (se vinculada). Com 1 poupança,
+              o total é o dela. Sem poupança, a linha não aparece. */}
+          {savingsAccounts.length > 0 ? (
+            <Card className="!py-3">
+              <Pressable
+                onPress={() => setAccountOpen((cur) => ({ ...cur, savings: !cur.savings }))}
+                accessibilityRole="button"
+                accessibilityLabel={`${accountOpen.savings ? 'Recolher' : 'Expandir'} poupanças`}
+              >
+                <View className="flex-row justify-between items-center">
+                  <View className="flex-1 min-w-0">
+                    <Text className="font-semibold text-slate-900">
+                      {accountOpen.savings ? ICONS.recolher : ICONS.expandir} Poupança
+                    </Text>
+                    <Text className="text-xs text-slate-500">
+                      fora do saldo geral · {savingsAccounts.length === 1 ? '1 poupança' : `${savingsAccounts.length} poupanças`}
+                    </Text>
+                  </View>
+                  <Text className={`font-bold shrink-0 ${savingsTotal < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+                    {formatBRL(savingsTotal)}
+                  </Text>
+                </View>
+              </Pressable>
+              {accountOpen.savings ? (
+                <View className="gap-3 mt-3">
+                  {savingsAccounts.map((acc) => (
+                    <View key={acc.accountId} className="border-t border-dashed border-slate-200 pt-3 gap-1">
+                      <View className="flex-row justify-between items-center">
+                        <Text className="font-semibold text-slate-900 flex-1 min-w-0" numberOfLines={1}>{acc.name}</Text>
+                        <Text className={`font-bold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+                          {formatBRL(acc.balanceCents)}
+                        </Text>
+                      </View>
+                      {/* v181: Depósito (investido) e Juros (lucro) da sincronização,
+                          mesmo padrão da tela de Contas (v169); só quando vinculada. */}
+                      {invDetails[acc.accountId]?.investedCents != null || invDetails[acc.accountId]?.profitCents != null ? (
+                        <View className="gap-0.5">
+                          {invDetails[acc.accountId]?.investedCents != null ? (
+                            <Text className="text-xs text-slate-500">Depósito {formatBRL(invDetails[acc.accountId]!.investedCents!)}</Text>
+                          ) : null}
+                          {invDetails[acc.accountId]?.profitCents != null ? (
+                            <Text className={`text-xs ${invDetails[acc.accountId]!.profitCents! < 0 ? 'text-rose-600' : 'text-slate-500'}`}>
+                              {invDetails[acc.accountId]!.profitCents! < 0 ? 'Prejuízo' : 'Juros'} {formatBRL(invDetails[acc.accountId]!.profitCents!)}
+                            </Text>
+                          ) : null}
+                        </View>
+                      ) : null}
+                      {reservas[acc.accountId] ? (
+                        <ReservaChevron
+                          accName={acc.name}
+                          accBalance={acc.balanceCents}
+                          info={reservas[acc.accountId]}
+                          open={!!accountOpen[acc.accountId]}
+                          onToggle={() => setAccountOpen((cur) => ({ ...cur, [acc.accountId]: !cur[acc.accountId] }))}
+                        />
+                      ) : null}
+                      {acc.targetCents != null && acc.targetCents > 0 ? (
+                        <MetaChevron
+                          accName={acc.name}
+                          accBalance={acc.balanceCents}
+                          targetCents={acc.targetCents}
+                          open={!!accountOpen[`meta:${acc.accountId}`]}
+                          onToggle={() => setAccountOpen((cur) => ({ ...cur, [`meta:${acc.accountId}`]: !cur[`meta:${acc.accountId}`] }))}
+                        />
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </Card>
+          ) : null}
+        </>
       )}
 
       {/* v9: seção CARTÕES — fatura do mês vigente de cada cartão */}
