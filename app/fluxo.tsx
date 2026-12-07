@@ -322,6 +322,7 @@ export default function FluxoScreen() {
   type ConfirmState =
     | { kind: 'tx'; tx: FlowTx }
     | { kind: 'group'; tx: FlowTx }
+    | { kind: 'fixa'; tx: FlowTx }
     | { kind: 'parcela'; planId: string; sequence: number; description: string }
     | null;
   const [confirm, setConfirm] = React.useState<ConfirmState>(null);
@@ -966,6 +967,27 @@ export default function FluxoScreen() {
     }
   };
 
+  /** v177: exclusão de CONTA FIXA com escopo — igual à caixa da parcela.
+   *  onlyOne = "só este": apaga APENAS esta ocorrência (o mês entra nas
+   *  exclusões da regra e não é recriado; a fixa continua nos próximos
+   *  meses — a recuperação é ajustar a ocorrência do mês seguinte).
+   *  fromHere = "este e os próximos": apaga só as ocorrências PENDING a
+   *  partir desta data e encerra a regra (end_date = véspera) — meses já
+   *  efetivados ficam, como as parcelas pagas. Sem ruleId não há "próximos":
+   *  cai no comportamento de só este. */
+  const doExcluirFixa = async (tx: FlowTx, onlyOne: boolean) => {
+    try {
+      if (onlyOne || !tx.recurrence_rule_id) {
+        await services.transactions.deleteTransaction(tx.id);
+      } else {
+        await services.recurrences.excludePendingFrom(tx.recurrence_rule_id, tx.occurred_on);
+      }
+      bump();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
   /** v13: expandir/recolher o grupo consolidado — as LINHAS À VISTA já vêm
    *  carregadas junto com o mês (childrenByGroup); expandir é só estado visual.
    *  BUG 1.B resolvido: a expansão NÃO refaz busca nem acumula linhas — o que
@@ -1093,7 +1115,11 @@ export default function FluxoScreen() {
         onPress: () =>
           tx.kind === 'CONSOLIDATED' && tx.source_system !== 'INSTALLMENT'
             ? setConfirm({ kind: 'group', tx })
-            : setConfirm({ kind: 'tx', tx }),
+            : // v177: ocorrência de conta fixa pergunta o escopo (só este ou
+              // este e os próximos) — mesmo critério do FixedDot (:1193).
+              tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id
+              ? setConfirm({ kind: 'fixa', tx })
+              : setConfirm({ kind: 'tx', tx }),
       });
     }
     return out;
@@ -1969,6 +1995,43 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           },
           { label: 'Cancelar', color: 'gray', onPress: () => setConfirm(null) },
         ]}
+        onClose={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        visible={confirm?.kind === 'fixa'}
+        title={
+          confirm?.kind === 'fixa'
+            ? `Excluir ${confirm.tx.type === 'INCOME' ? 'receita' : 'despesa'} fixa?`
+            : 'Excluir conta fixa?'
+        }
+        message={
+          confirm?.kind === 'fixa'
+            ? `"${confirm.tx.description}": só este lançamento some, ou a conta fixa acaba a partir daqui. Os meses já pagos não são apagados.`
+            : undefined
+        }
+        buttons={
+          confirm?.kind === 'fixa'
+            ? [
+                {
+                  label: 'Excluir apenas este lançamento',
+                  color: 'red',
+                  onPress: () => {
+                    doExcluirFixa(confirm.tx, true);
+                    setConfirm(null);
+                  },
+                },
+                {
+                  label: 'Excluir este e os próximos',
+                  color: 'red',
+                  onPress: () => {
+                    doExcluirFixa(confirm.tx, false);
+                    setConfirm(null);
+                  },
+                },
+                { label: 'Cancelar', color: 'gray', onPress: () => setConfirm(null) },
+              ]
+            : []
+        }
         onClose={() => setConfirm(null)}
       />
       <ConfirmDialog

@@ -537,6 +537,46 @@ export class RecurrenceService {
   }
 
   /**
+   * v177 — exclusão "este e os próximos" da conta fixa no Fluxo: igual ao
+   * excludeFrom, mas apaga SÓ as ocorrências PENDING com occurred_on >=
+   * fromYmd (a ocorrência tocada, se ainda não foi paga, e as previsões
+   * dos próximos meses). Meses já efetivados (CONFIRMED) ficam — mesmo
+   * princípio do parcelado (parcelas pagas nunca são excluídas). A regra
+   * recebe end_date = véspera de fromYmd: os próximos meses deixam de
+   * nascer. O desprendimento de referências é o mesmo do excludeFrom
+   * (OFX, despensa, NFC-e, item de fatura em cartão + recálculo do total).
+   */
+  async excludePendingFrom(ruleId: string, fromYmd: string): Promise<{ voided: number }> {
+    const rule = await this.rules.getById(ruleId);
+    if (!rule) throw new Error('Regra não encontrada');
+    return this.db.transactionAsync(async () => {
+      const rows = await this.db.getAllAsync<{ id: string; card_id: string | null }>(
+        "SELECT id, card_id FROM transactions WHERE recurrence_rule_id = ? AND occurred_on >= ? AND status = 'PENDING'",
+        [ruleId, fromYmd]
+      );
+      for (const tx of rows) {
+        // Libera referências cruzadas antes de apagar (OFX, despensa, NFC-e)
+        await this.db.runAsync('UPDATE ofx_statement_lines SET matched_transaction_id = NULL WHERE matched_transaction_id = ?', [tx.id]);
+        await this.db.runAsync('UPDATE pantry_ledger SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
+        await this.db.runAsync('UPDATE nfce_documents SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
+        // v18 (bug 4): item de fatura da ocorrência em cartão sai ANTES da transação
+        if (tx.card_id) {
+          const item = await this.db.getFirstAsync<{ invoice_id: string }>(
+            'SELECT invoice_id FROM invoice_items WHERE transaction_id = ?',
+            [tx.id]
+          );
+          await this.db.runAsync('DELETE FROM invoice_items WHERE transaction_id = ?', [tx.id]);
+          if (item) await this.invoices?.rebuildTotals(item.invoice_id);
+        }
+        await this.moves.deleteByTransaction(tx.id);
+        await this.transactions.delete(tx.id);
+      }
+      await this.rules.setEndDate(ruleId, addDays(fromYmd, -1));
+      return { voided: rows.length };
+    });
+  }
+
+  /**
    * Edita a regra de conta fixa (v7.0.5) — "da competência atual em diante":
    *  - Lançamentos de meses ANTERIORES nunca são tocados (histórico imutável, ARQ-005).
    *  - A competência do mês corrente, se já existir com o valor antigo e estiver
