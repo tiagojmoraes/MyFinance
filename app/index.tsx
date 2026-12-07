@@ -25,7 +25,7 @@ import { router } from 'expo-router';
 import { Screen, Card, SectionTitle, EmptyState, Badge, ProgressBar } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
-import { ymdToBr, todaySP, addDays } from '../src/lib/dates';
+import { ymdToBr, todaySP, addDays, spDateOfIso, nowIso } from '../src/lib/dates';
 import { loadCategories } from '../src/lib/formOptions';
 import { ICONS } from '../src/theme/icons';
 import { SETTING_KEYS } from '../src/services/SettingsService';
@@ -41,6 +41,14 @@ let autoSyncDoneThisSession = false;
 /** v173 — itens esperando decisão na revisão: novos + ambíguos. */
 function countPending(items: PluggyReviewItem[]): number {
   return items.filter((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS').length;
+}
+
+/** v186: "HH:mm" do instante ISO no fuso de São Paulo (UTC-3 fixo, mesmo
+ *  padrão de ymdInSP em dates.ts). */
+function spTimeOfIso(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Date(d.getTime() - 3 * 3600 * 1000).toISOString().slice(11, 16);
 }
 
 interface CardInvoiceSummary {
@@ -86,6 +94,9 @@ export default function HomeScreen() {
   // v173 — pendentes da revisão (novos + ambíguos) para a bolinha do botão
   // "Sincronizar banco"; zero = sem bolinha.
   const [pendingCount, setPendingCount] = React.useState(0);
+  // v186 — hora da última sincronização (guardada do syncNow em Bancos ou
+  // da automática ao abrir o app); null = nunca sincronizou, nada aparece.
+  const [lastSyncAt, setLastSyncAt] = React.useState<string | null>(null);
 
   // v173 — sincronização automática (syncAll unificado da v170), em segundo
   // plano: atualiza o saldo guardado dos investimentos e conta os pendentes.
@@ -111,6 +122,10 @@ export default function HomeScreen() {
         return next;
       });
       setPendingCount(countPending(synced.review.items));
+      // v186 — a automática acabou de rodar: a hora exibida é agora. (A
+      // guardada no cofre só anda no syncNow de Bancos — sem isto, a hora
+      // ficaria velha mesmo com a sincronização automática em dia.)
+      setLastSyncAt(nowIso());
     } catch {
       // v173 — sem internet ou com erro: abre normal com os últimos valores.
     }
@@ -139,7 +154,7 @@ export default function HomeScreen() {
   const savingsTotal = React.useMemo(() => savingsAccounts.reduce((s, a) => s + a.balanceCents, 0), [savingsAccounts]);
 
   useDataEffect(async (svc) => {
-    const [list, cards, oFlag, dFlag, mFlag, sbFlag, reservasMap, invBalances] = await Promise.all([
+    const [list, cards, oFlag, dFlag, mFlag, sbFlag, reservasMap, invBalances, lastSync] = await Promise.all([
       svc.balance.listAccountBalances(),
       svc.invoices.listCardsWithCurrentInvoice(),
       svc.settings.getBool(SETTING_KEYS.ofxNaHome, false),
@@ -151,6 +166,8 @@ export default function HomeScreen() {
       // conta, v171 no serviço); poupança vinculada mostra o saldo da
       // Pluggy em vez do saldo local, igual à tela de Contas (v168).
       svc.pluggy.getInvestmentBalancesByAccount(),
+      // v186 — hora da última sincronização guardada.
+      svc.pluggy.getLastSyncAt(),
     ]);
     const g = list.reduce(
       (total, account) => total + (account.includeInGeneral ? account.balanceCents : 0),
@@ -169,6 +186,8 @@ export default function HomeScreen() {
       details[id] = { investedCents: inv.investedCents ?? null, profitCents: inv.profitCents ?? null };
     }
     setInvDetails(details);
+    // v186 — hora guardada (a automática atualiza ao terminar, acima).
+    setLastSyncAt(lastSync);
     setCardsSummary(cards as unknown as CardInvoiceSummary[]);
     setShowOfx(oFlag);
     setShowDespensa(dFlag);
@@ -195,6 +214,15 @@ export default function HomeScreen() {
   // continuam nos cards do FLUXO (ligados nos toggles de Ajustes), mas saem
   // da tela inicial.
   const anyQuickAction = showOfx || showDespensa || showMensagens || showSincronizarBanco;
+  // v186 — texto da última sincronização ("hoje às HH:mm" ou "em dd/mm às
+  // HH:mm"); sem sincronização ainda, nada aparece.
+  const lastSyncLabel = React.useMemo(() => {
+    if (lastSyncAt == null) return null;
+    const day = spDateOfIso(lastSyncAt);
+    const time = spTimeOfIso(lastSyncAt);
+    if (!time) return null;
+    return day === todaySP() ? `Última sincronização: hoje às ${time}` : `Última sincronização: em ${ymdToBr(day)} às ${time}`;
+  }, [lastSyncAt]);
   const quickActions = React.useMemo(() => (
     <View className="flex-row flex-wrap gap-2">
       {showOfx ? <QuickAction icon={ICONS.ofx} label="Importar extrato (OFX)" onPress={() => router.push('/ofx')} /> : null}
@@ -205,11 +233,17 @@ export default function HomeScreen() {
       ) : null}
       {/* v158: Sincronizar banco — abre a Revisão para classificar o que tem de novo */}
       {/* v173: bolinha vermelha com os pendentes da revisão (só quando há algum) */}
+      {/* v186: hora da última sincronização embaixo do atalho. */}
       {showSincronizarBanco ? (
-        <QuickAction icon={ICONS.contas} label="Sincronizar banco" badge={pendingCount} onPress={() => router.push('/pluggy-revisao')} />
+        <View className="gap-1">
+          <QuickAction icon={ICONS.contas} label="Sincronizar banco" badge={pendingCount} onPress={() => router.push('/pluggy-revisao')} />
+          {lastSyncLabel != null ? (
+            <Text className="text-xs text-slate-500">{lastSyncLabel}</Text>
+          ) : null}
+        </View>
       ) : null}
     </View>
-  ), [showOfx, showDespensa, showMensagens, showSincronizarBanco, pendingCount]);
+  ), [showOfx, showDespensa, showMensagens, showSincronizarBanco, pendingCount, lastSyncLabel]);
 
   return (
     <Screen title="MyFinance" subtitle="Saldo atual">
