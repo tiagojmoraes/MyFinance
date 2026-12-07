@@ -119,17 +119,22 @@ export default function FaturaScreen() {
   const [refund, setRefund] = React.useState<RefundState>(null);
 
   const load = React.useCallback(async (svc: Services, isCurrent: IsCurrent) => {
-    const d = await svc.invoices.getInvoiceDetailByCardMonth(id, mes);
+    // v189 (DESEMPENHO): as 4 leituras independentes da troca de mês
+    // arrancam juntas (em vez de uma esperar a outra) — mesmos dados.
+    const [d, accounts, refundedKeys, refundBlockedInstallmentIds] = await Promise.all([
+      svc.invoices.getInvoiceDetailByCardMonth(id, mes),
+      loadAccounts(svc.db, { includeArchived: true }),
+      svc.invoices.listRefundedItemKeys(id),
+      // v166: parcelas de planos com alguma parcela já paga (sem botão Estornar).
+      svc.invoices.listRefundBlockedInstallmentIds(id),
+    ]);
     if (!isCurrent()) return;
     // v164: mês sem fatura (ainda não existe) — NÃO cria a fatura só por olhar
     // o mês; marca a carga como pronta para sair do "Carregando...".
     if (!d) { setLoaded(true); return; }
     const accNames = new Map<string, string>(
-      (await loadAccounts(svc.db, { includeArchived: true })).map((a) => [a.id, a.label])
+      accounts.map((a) => [a.id, a.label])
     );
-    const refundedKeys = await svc.invoices.listRefundedItemKeys(id);
-    // v166: parcelas de planos com alguma parcela já paga (sem botão Estornar).
-    const refundBlockedInstallmentIds = await svc.invoices.listRefundBlockedInstallmentIds(id);
     if (!isCurrent()) return;
     setDetail({
       liveStatus: d.liveStatus,

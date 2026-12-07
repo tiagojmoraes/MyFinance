@@ -431,136 +431,119 @@ export default function FluxoScreen() {
       // v26: o SALDO DO DIA é calculado e pintado PRIMEIRO, isolado do resto da
       // carga - uma falha na lista/grupos/faturas não deixa mais o saldo parado
       // com o valor antigo (as etapas seguintes escreviam o saldo por último).
-      let dailyDual: DailyDual | null = null;
-      try {
-        if (showDailyFlag || wishlistFlag) {
-          // v34 — EXTRATO ESCOPADO AO MÊS: abertura do livro-razão + 1 consulta
-          // de deltas (≤ 31 dias), no lugar das 5 agregações sobre o histórico
-          // inteiro. Contrato de saída idêntico (dia → centavos + abertura).
-          dailyDual = (await svc.statement.getDailyBalancesDual(month, dataVersion)) ?? null; // v49: mesma versão=cache, versão nova=recalcula
-          if (__DEV__ && dailyDual) {
-            // v34 — PARIDADE (temporário): compara com o caminho antigo e, em
-            // qualquer divergência, MANTÉM o número antigo na tela. Zero
-            // diferença no log = pode remover este bloco.
-            try {
-              const legacy = await svc.balance.getDailyBalancesDual(month, dataVersion);
-              const diffs = diffExtrato(dailyDual, legacy);
-              if (diffs.length > 0) {
-                console.warn(`[paridade] ${month}: extrato != balance`, diffs);
-                dailyDual = legacy;
+      // v189 (DESEMPENHO): as etapas independentes da troca de mês arrancam
+      // TODAS JUNTAS aqui (em vez de uma esperar a outra terminar) e os
+      // commits continuam sendo aplicados no final, na mesma ordem. Cada
+      // etapa isola o próprio erro como antes; só os ajustes dependem do
+      // escopo, que também entra no lote.
+      const stageCommits = await Promise.all([
+        // v26/v34: SALDO DO DIA — extrato escopado ao mês (abertura +
+        // 1 consulta de deltas ≤ 31 dias). v49: mesma versão=cache.
+        (async (): Promise<Array<() => void>> => {
+          if (!(showDailyFlag || wishlistFlag)) {
+            return [() => setDailyBal({ efetivado: {}, previsto: {} })];
+          }
+          try {
+            let dd: DailyDual | null = (await svc.statement.getDailyBalancesDual(month, dataVersion)) ?? null;
+            if (__DEV__ && dd) {
+              // v34 — PARIDADE (temporário): compara com o caminho antigo e, em
+              // qualquer divergência, MANTÉM o número antigo na tela. Zero
+              // diferença no log = pode remover este bloco.
+              try {
+                const legacy = await svc.balance.getDailyBalancesDual(month, dataVersion);
+                const diffs = diffExtrato(dd, legacy);
+                if (diffs.length > 0) {
+                  console.warn(`[paridade] ${month}: extrato != balance`, diffs);
+                  dd = legacy;
+                }
+              } catch {
+                // diagnóstico best-effort: nunca derruba a carga da tela
               }
-            } catch {
-              // diagnóstico best-effort: nunca derruba a carga da tela
             }
+            const out = dd;
+            return [() => setDailyBal(out)];
+          } catch (err) {
+            console.warn('[Fluxo] saldo do dia falhou:', err);
+            return [];
           }
-          if (!isCurrent()) return;
-          { const dd = dailyDual; commits.push(() => setDailyBal(dd)); }
-        } else {
-          // Sem exibição e sem dependência: não recalcula nada.
-          commits.push(() => setDailyBal({ efetivado: {}, previsto: {} }));
-        }
-      } catch (err) {
-        console.warn('[Fluxo] saldo do dia falhou:', err);
-      }
-      perf.lap('saldo do dia');
-
-      // v16 — LIVRO-RAZÃO: a linha do mês (Persistida em SQLite, encadeada
-      // com o mês anterior) entra no state para uso no `dailyShown` e no
-      // saldo passado à Programação de Compra.
-      let monthRow: import('../src/services/MonthLedgerService').MonthLedgerRow | null = null;
-      try {
-        if (showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag) {
-          monthRow = await svc.monthLedger.getMonthLedgerSummary(month);
-          if (!isCurrent()) return;
-          commits.push(() => setMonthLedgerRow(monthRow));
-        } else {
-          commits.push(() => setMonthLedgerRow(null));
-        }
-      } catch (err) {
-        console.warn('[Fluxo] livro-razão falhou:', err);
-      }
-      perf.lap('livro-razão');
-
-      // v42 - cards de ORÇAMENTO e POUPANÇA (só quando a flag está ligada em Ajustes)
-      try {
-        const [bSum, sSum] = await Promise.all([
-          budgetsFlag ? svc.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
-          savingsFlag ? svc.savings.getMonthOverview(month, dataVersion) : Promise.resolve(null),
-        ]);
-        if (!isCurrent()) return;
-        commits.push(() => setBudgetSum(bSum));
-        commits.push(() => setSavingsSum(sSum));
-        perf.lap('cards:orçamento/poupança');
-
-        // v70 (BUG 1.1) - Programação de Compra: quando ativa, é um BLOCO PRÓPRIO do
-        // Fluxo (ordem: Orçamentos → Programação de Compra → Poupança). A metodologia
-        // (hierarquia Orçamento → Poupança Mensal → Prioridade/Necessário/Desejo
-        // → Poupança Fechamento) vai no bloco dela, não no Orçamento.
-        let wishItems: WishlistClassView[] = [];
-        if (wishlistFlag) {
+        })(),
+        // v16: LIVRO-RAZÃO — a linha do mês entra no state para uso no
+        // `dailyShown` e no saldo passado à Programação de Compra.
+        (async (): Promise<Array<() => void>> => {
+          if (!(showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag)) {
+            return [() => setMonthLedgerRow(null)];
+          }
           try {
-            wishItems = await svc.wishlist.listOpen(dataVersion);
-            if (!isCurrent()) return;
-            commits.push(() => setWishClasses(wishItems));
-          } catch {
-            if (isCurrent()) {
-              commits.push(() => setWishMethod(null));
-              commits.push(() => setWishClasses([]));
-            }
+            const row = await svc.monthLedger.getMonthLedgerSummary(month);
+            return [() => setMonthLedgerRow(row)];
+          } catch (err) {
+            console.warn('[Fluxo] livro-razão falhou:', err);
+            return [];
           }
-        } else {
-          commits.push(() => setWishMethod(null));
-          commits.push(() => setWishClasses([]));
-        }
-
-        // v68 - ajustes do SALDO DO DIA: os módulos ativos entram no número
-        // (Previsto = base + previsto Orçamento + previsto Poupança; Efetivado
-        // idem). No último lançamento do mês, as reservas seguem a hierarquia abaixo.
-        let ba: DayAdjust | null = null;
-        let sa: DayAdjust | null = null;
-        if (budgetsFlag || savingsFlag) {
-          // v98: o escopo do saldo mora no AccountRepo.
-          const scopeIds = await new AccountRepo(svc.db).listScopeIds();
-          [ba, sa] = await Promise.all([
-            budgetsFlag ? svc.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
-            savingsFlag ? svc.savings.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
-          ]);
-          if (!isCurrent()) return;
-          commits.push(() => setBudAdj(ba));
-          commits.push(() => setSavAdj(sa));
-          perf.lap('cards:ajustes');
-        } else {
-          commits.push(() => setBudAdj(null));
-          commits.push(() => setSavAdj(null));
-        }
-
-        if (wishlistFlag) {
+        })(),
+        // v42: cards de ORÇAMENTO e POUPANÇA (só quando a flag está ligada).
+        (async (): Promise<Array<() => void>> => {
           try {
-            // v17: a Programação de Compra LE DIRETAMENTE do
-            // `MonthLedgerService` (cascade persistida em
-            // `month_ledger_wishlist`). Não há mais cálculo em memória nem
-            // override de saldo — o livro é a fonte única.
-            void monthRow;
-            const wm = await svc.wishlist.getMethodology(month, {
-              dataVersion,
-            });
-            if (!isCurrent()) return;
-            commits.push(() => setWishMethod(wm));
-            // v17 — projeção mês a mês lê entries de `month_ledger_wishlist`
-            // para cada mês (do corrente até o visto).
-            const wp = await svc.wishlist.getProjection(month, {
-              dataVersion,
-            });
-            if (!isCurrent()) return;
-            commits.push(() => setWishProjection(wp));
-            perf.lap('cards:programação');
-          } catch {
-            if (isCurrent()) commits.push(() => setWishMethod(null));
+            const [bSum, sSum] = await Promise.all([
+              budgetsFlag ? svc.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
+              savingsFlag ? svc.savings.getMonthOverview(month, dataVersion) : Promise.resolve(null),
+            ]);
+            return [() => setBudgetSum(bSum), () => setSavingsSum(sSum)];
+          } catch (err) {
+            console.warn('[Fluxo] orçamentos/poupança falharam:', err);
+            return [];
           }
-        }
-      } catch (err) {
-        console.warn('[Fluxo] orçamentos/poupança falharam:', err);
-      }
+        })(),
+        // v70: Programação de Compra — itens abertos.
+        (async (): Promise<Array<() => void>> => {
+          if (!wishlistFlag) return [() => setWishMethod(null), () => setWishClasses([])];
+          try {
+            const items = await svc.wishlist.listOpen(dataVersion);
+            return [() => setWishClasses(items)];
+          } catch {
+            return [() => setWishMethod(null), () => setWishClasses([])];
+          }
+        })(),
+        // v68: ajustes do SALDO DO DIA — dependem do escopo (v98: o escopo
+        // do saldo mora no AccountRepo).
+        (async (): Promise<Array<() => void>> => {
+          if (!(budgetsFlag || savingsFlag)) return [() => setBudAdj(null), () => setSavAdj(null)];
+          try {
+            const scopeIds = await new AccountRepo(svc.db).listScopeIds();
+            const [ba, sa] = await Promise.all([
+              budgetsFlag ? svc.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
+              savingsFlag ? svc.savings.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
+            ]);
+            return [() => setBudAdj(ba), () => setSavAdj(sa)];
+          } catch (err) {
+            console.warn('[Fluxo] orçamentos/poupança falharam:', err);
+            return [];
+          }
+        })(),
+        // v17: metodologia da Programação de Compra — lê direto do
+        // `MonthLedgerService` (o livro é a fonte única).
+        (async (): Promise<Array<() => void>> => {
+          if (!wishlistFlag) return [];
+          try {
+            const wm = await svc.wishlist.getMethodology(month, { dataVersion });
+            return [() => setWishMethod(wm)];
+          } catch {
+            return [() => setWishMethod(null)];
+          }
+        })(),
+        // v17: projeção mês a mês — lê entries de `month_ledger_wishlist`.
+        (async (): Promise<Array<() => void>> => {
+          if (!wishlistFlag) return [];
+          try {
+            const wp = await svc.wishlist.getProjection(month, { dataVersion });
+            return [() => setWishProjection(wp)];
+          } catch {
+            return [];
+          }
+        })(),
+      ]);
+      if (!isCurrent()) return;
+      for (const fns of stageCommits) for (const fn of fns) commits.push(fn);
       perf.lap('cards');
 
       const { allRows, invRows, instRows, built } = await listPromise;
