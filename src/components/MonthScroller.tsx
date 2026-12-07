@@ -22,12 +22,16 @@
  *  - v185: ARRASTAR a barra também troca o mês — ao soltar, o mês cujo chip
  *    ficou mais perto do CENTRO vira o selecionado (mesmo gesto do vídeo
  *    de referência). Toque no chip e setas continuam iguais.
+ *  - v188: seletor FIXO no centro — pílula clara atrás dos meses, como no
+ *    vídeo de referência; os chips viram só texto, sem caixa. Ao arrastar,
+ *    o mês que passa por baixo da pílula já vira o selecionado NA HORA
+ *    (seleção ao vivo); ao soltar, encaixa o mês no centro. Setas em
+ *    bolinha branca. Toque no chip e setas continuam iguais.
  */
 
 import React from 'react';
 import { View, Text, Pressable, ScrollView, Dimensions, type ScrollViewInstance } from 'react-native';
 import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
-import { theme } from '../theme';
 import { ICONS } from '../theme/icons';
 
 const PAST_MONTHS = 18;
@@ -70,6 +74,10 @@ export function MonthScroller({ value, onChange }: {
   const didInitialScroll = React.useRef(false);
   // v185: posição atual da barra (para achar o mês do centro ao soltar).
   const scrollX = React.useRef(0);
+  // v188: arrasto em andamento — enquanto arrasta, a seleção é AO VIVO
+  // (o mês do centro vira o selecionado) e o efeito da v11 não re-centra
+  // por cima do gesto do usuário.
+  const draggingRef = React.useRef(false);
   // v10: largura visível da barra — necessária para CENTRAR o chip selecionado
   const [viewW, setViewW] = React.useState(0);
 
@@ -101,6 +109,9 @@ export function MonthScroller({ value, onChange }: {
       didInitialScroll.current = true;
       return;
     }
+    // v188: durante o arrasto, NÃO re-centra — o dedo manda; o encaixe
+    // acontece ao soltar (endDrag).
+    if (draggingRef.current) return;
     // v11: mudança de seleção (toque no chip ou setas) — ANIMA até o CENTRO
     const target = centerOffset(selectedIndex);
     const t = setTimeout(() => scrollerRef.current?.scrollTo({ x: target, animated: true }), 0);
@@ -118,14 +129,32 @@ export function MonthScroller({ value, onChange }: {
    * está mais perto do CENTRO da área visível. Se já for o selecionado,
    * não faz nada (o efeito da v11 re-centra sozinho, animado).
    */
-  const selectNearestToCenter = () => {
-    if (viewW === 0) return;
+  /** v188: índice do mês mais perto do CENTRO da área visível. */
+  const nearestIndex = () => {
+    if (viewW === 0) return -1;
     const centerX = scrollX.current + viewW / 2;
-    const idx = Math.min(
+    return Math.min(
       Math.max(0, Math.round((centerX - PAD_X - CHIP_W / 2) / PITCH)),
       months.length - 1
     );
+  };
+
+  const selectNearestToCenter = () => {
+    const idx = nearestIndex();
+    if (idx < 0) return;
     if (months[idx] !== value) onChange(months[idx]);
+  };
+
+  /**
+   * v188: ao SOLTAR a barra, seleciona o mês do centro e ENCAIXA ele no
+   * centro da pílula (se já for o selecionado, só centraliza).
+   */
+  const endDrag = () => {
+    draggingRef.current = false;
+    const idx = nearestIndex();
+    if (idx < 0) return;
+    if (months[idx] !== value) onChange(months[idx]);
+    else scrollerRef.current?.scrollTo({ x: centerOffset(idx), animated: true });
   };
 
   return (
@@ -133,23 +162,44 @@ export function MonthScroller({ value, onChange }: {
       <Pressable
         onPress={() => nudge(-1)}
         accessibilityLabel="Mês anterior"
-        className="w-11 h-11 rounded-full bg-slate-100 items-center justify-center"
+        className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
+        style={{ elevation: 2 }}
       >
         <Text className="text-xl font-bold text-slate-600">{ICONS.voltar}</Text>
       </Pressable>
-      <ScrollView
-        ref={scrollerRef}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: PAD_X }}
-        contentOffset={{ x: initialOffset, y: 0 }}
-        className="flex-1"
-        onLayout={(e) => setViewW(e.nativeEvent.layout.width)}
-        scrollEventThrottle={16}
-        onScroll={(e) => { scrollX.current = e.nativeEvent.contentOffset.x; }}
-        onScrollEndDrag={selectNearestToCenter}
-        onMomentumScrollEnd={selectNearestToCenter}
-      >
+      {/* v188: a pílula fica FIXA no centro, ATRÁS dos meses — pointerEvents
+          none para não roubar o toque; os meses deslizam por trás dela. */}
+      <View className="flex-1 relative">
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: '50%',
+            width: CHIP_W,
+            transform: [{ translateX: -CHIP_W / 2 }],
+            backgroundColor: '#ECEFF1',
+            borderRadius: 14,
+          }}
+        />
+        <ScrollView
+          ref={scrollerRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: PAD_X }}
+          contentOffset={{ x: initialOffset, y: 0 }}
+          className="flex-1"
+          onLayout={(e) => setViewW(e.nativeEvent.layout.width)}
+          scrollEventThrottle={16}
+          onScroll={(e) => {
+            scrollX.current = e.nativeEvent.contentOffset.x;
+            if (draggingRef.current) selectNearestToCenter();
+          }}
+          onScrollBeginDrag={() => { draggingRef.current = true; }}
+          onScrollEndDrag={endDrag}
+          onMomentumScrollEnd={endDrag}
+        >
         {months.map((ym) => {
           const active = ym === value;
           const isCurrent = ym === current;
@@ -160,33 +210,31 @@ export function MonthScroller({ value, onChange }: {
               accessibilityRole="button"
               accessibilityLabel={`Mês ${shortMonthLabel(ym)}`}
               style={{ width: CHIP_W, marginRight: CHIP_GAP }}
-              className={`items-center justify-center rounded-xl border py-2 ${
-                active
-                  ? 'bg-emerald-600 border-transparent'
-                  : isCurrent
-                    ? `bg-emerald-50 border-emerald-200`
-                    : `${theme.surface} ${theme.border} border`
-              }`}
+              className="items-center justify-center py-2"
             >
               {/* v48: mês numa linha e, embaixo, "atual" ou o ANO (outro ano) —
                   "jan/2027" numa linha só não cabia no chip e o Android quebrava
                   depois da barra, deixando só "jan/" visível. */}
-              <Text numberOfLines={1} className={`text-sm font-bold ${active ? 'text-white' : isCurrent ? 'text-emerald-700' : theme.text}`}>
+              {/* v188: chip sem caixa — só o texto; o destaque é a pílula
+                  fixa atrás do mês do centro. */}
+              <Text numberOfLines={1} className={`text-sm font-bold ${active ? 'text-slate-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
                 {shortMonthName(ym)}
               </Text>
               {isCurrent || ym.slice(0, 4) !== currentYear ? (
-                <Text numberOfLines={1} className={`text-xs font-semibold ${active ? 'text-emerald-50' : isCurrent ? 'text-emerald-600' : 'text-slate-400'}`}>
+                <Text numberOfLines={1} className={`text-xs font-semibold ${active ? 'text-slate-500' : isCurrent ? 'text-emerald-600' : 'text-slate-400'}`}>
                   {isCurrent ? 'atual' : ym.slice(0, 4)}
                 </Text>
               ) : null}
             </Pressable>
           );
         })}
-      </ScrollView>
+        </ScrollView>
+      </View>
       <Pressable
         onPress={() => nudge(1)}
         accessibilityLabel="Próximo mês"
-        className="w-11 h-11 rounded-full bg-slate-100 items-center justify-center"
+        className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
+        style={{ elevation: 2 }}
       >
         <Text className="text-xl font-bold text-slate-600">{ICONS.avancar}</Text>
       </Pressable>
