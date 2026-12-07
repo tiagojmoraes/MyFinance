@@ -19,6 +19,9 @@
  *    montar, que sobrepunha a animação de navegação e duplicava os chips
  *    ("dez dez atual atual") ao voltar para a Fatura. O efeito da v11
  *    continua cuidando das MUDANÇAS de mês (rolagem animada até o centro).
+ *  - v185: ARRASTAR a barra também troca o mês — ao soltar, o mês cujo chip
+ *    ficou mais perto do CENTRO vira o selecionado (mesmo gesto do vídeo
+ *    de referência). Toque no chip e setas continuam iguais.
  */
 
 import React from 'react';
@@ -65,6 +68,8 @@ export function MonthScroller({ value, onChange }: {
 
   const scrollerRef = React.useRef<ScrollViewInstance | null>(null);
   const didInitialScroll = React.useRef(false);
+  // v185: posição atual da barra (para achar o mês do centro ao soltar).
+  const scrollX = React.useRef(0);
   // v10: largura visível da barra — necessária para CENTRAR o chip selecionado
   const [viewW, setViewW] = React.useState(0);
 
@@ -108,6 +113,21 @@ export function MonthScroller({ value, onChange }: {
     onChange(months[nextIndex]); // o efeito acima re-centra sozinho (animado)
   };
 
+  /**
+   * v185: ao SOLTAR a barra depois de arrastar, seleciona o mês cujo chip
+   * está mais perto do CENTRO da área visível. Se já for o selecionado,
+   * não faz nada (o efeito da v11 re-centra sozinho, animado).
+   */
+  const selectNearestToCenter = () => {
+    if (viewW === 0) return;
+    const centerX = scrollX.current + viewW / 2;
+    const idx = Math.min(
+      Math.max(0, Math.round((centerX - PAD_X - CHIP_W / 2) / PITCH)),
+      months.length - 1
+    );
+    if (months[idx] !== value) onChange(months[idx]);
+  };
+
   return (
     <View className="flex-row items-center gap-1.5">
       <Pressable
@@ -125,6 +145,10 @@ export function MonthScroller({ value, onChange }: {
         contentOffset={{ x: initialOffset, y: 0 }}
         className="flex-1"
         onLayout={(e) => setViewW(e.nativeEvent.layout.width)}
+        scrollEventThrottle={16}
+        onScroll={(e) => { scrollX.current = e.nativeEvent.contentOffset.x; }}
+        onScrollEndDrag={selectNearestToCenter}
+        onMomentumScrollEnd={selectNearestToCenter}
       >
         {months.map((ym) => {
           const active = ym === value;
