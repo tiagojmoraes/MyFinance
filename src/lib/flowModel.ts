@@ -60,6 +60,9 @@ export interface InstAgg {
   type: string;
   /** v14 (bug 4): nome da conta — o card unificado mostra a conta como os demais. */
   accountName: string | null;
+  /** v174 — id da conta do plano (para o casamento da Revisão saber de
+   *  qual conta é o total do mês do grupo). */
+  accountId?: string | null;
 }
 
 /** v12/v13: o consolidado em um dado MÊS — cabeçalho + conteúdo REAL daquele mês. */
@@ -246,7 +249,8 @@ export async function buildGroupMonths(
               ins.due_date AS dueDate,
               ins.status AS status,
               COALESCE(t.type, 'EXPENSE') AS type,
-              a.name AS accountName
+              a.name AS accountName,
+              p.account_id AS accountId
          FROM installments ins
          JOIN installment_plans p ON p.id = ins.plan_id
          LEFT JOIN transactions t ON t.id = p.original_transaction_id
@@ -384,6 +388,60 @@ export async function getGroupMonthTotals(
   });
 }
 
+/** v174 — total do mês de um grupo consolidado QUITADO, para o casamento
+ *  da Revisão com o total do grupo (não com uma linha só). */
+export interface PaidGroupMonthTotal {
+  groupId: string;
+  description: string;
+  /** Conta dos itens do grupo no mês (null quando o grupo mistura contas). */
+  accountId: string | null;
+  /** Cartão dos itens do grupo no mês (null quando mistura ou não tem). */
+  cardId: string | null;
+  /** Total do mês com sinal: + receita, − despesa (mesmo sinal da linha do banco). */
+  signedCents: number;
+}
+
+/**
+ * v174 — totais do mês dos grupos consolidados QUITADOS (o Fluxo mostra
+ * "Pago"): a MESMA conta do Fluxo (buildGroupMonths + groupMonthTotals +
+ * groupStatusInfo), sem duplicar a lógica. Só entram grupos com tudo pago
+ * no mês — grupo previsto ou com item em aberto nunca casa, para não
+ * esconder um lançamento que ainda falta importar. A conta/cartão do
+ * grupo é a dos itens do mês (cabeçalho, ocorrências, filhos à vista e
+ * parcelas em conta); grupo que mistura contas não casa com nenhuma.
+ */
+export function paidGroupMonthTotals(built: GroupMonthsResult): PaidGroupMonthTotal[] {
+  const out: PaidGroupMonthTotal[] = [];
+  for (const [gid, grp] of Object.entries(built.gm)) {
+    const children = built.childrenByGroup[gid] ?? [];
+    const info = groupStatusInfo(grp, children);
+    if (!info || !info.allDone) continue;
+    const { debits, credits } = groupMonthTotals(grp);
+    const signedCents = credits - debits;
+    if (signedCents === 0) continue;
+    const accountIds = new Set<string>();
+    const cardIds = new Set<string>();
+    const collect = (t: FlowTx) => {
+      if (t.account_id) accountIds.add(t.account_id);
+      if (t.card_id) cardIds.add(t.card_id);
+    };
+    collect(grp.header);
+    grp.occurrences.forEach(collect);
+    children.forEach(collect);
+    for (const inst of grp.installments) {
+      if (inst.accountId) accountIds.add(inst.accountId);
+    }
+    out.push({
+      groupId: gid,
+      description: grp.header.description,
+      accountId: accountIds.size === 1 ? [...accountIds][0] : null,
+      cardId: cardIds.size === 1 ? [...cardIds][0] : null,
+      signedCents,
+    });
+  }
+  return out;
+}
+
 /**
  * v167 — VALOR DO MÊS POR LINHA, para a tela de Alterar o grupo: a MESMA
  * conta do Fluxo (ocorrências + parcelas do mês, mesma janela e filtros de
@@ -500,7 +558,8 @@ async function loadGroupMonthContent(
               ins.due_date AS dueDate,
               ins.status AS status,
               COALESCE(t.type, 'EXPENSE') AS type,
-              a.name AS accountName
+              a.name AS accountName,
+              p.account_id AS accountId
          FROM installments ins
          JOIN installment_plans p ON p.id = ins.plan_id
          LEFT JOIN transactions t ON t.id = p.original_transaction_id

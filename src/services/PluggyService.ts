@@ -29,6 +29,7 @@ import type { DbDriver } from '../db/types';
 import { TransactionRepo, InstallmentRepo } from '../repos/finance';
 import type { TransactionService } from './TransactionService';
 import { matchOfxLine, matchCardInstallment, type ExistingTx } from '../lib/ofxMatch';
+import { buildGroupMonths, paidGroupMonthTotals, type FlowTx, type PaidGroupMonthTotal } from '../lib/flowModel';
 import { normalizeText } from '../lib/text';
 import { addDays, daysBetween, nowIso, spDateOfIso, todaySP } from '../lib/dates';
 
@@ -188,6 +189,16 @@ export function pluggyTxToCents(amount: number): number {
  *  dia 06/12). v152. */
 export function pluggyDateToYmd(iso: string): string {
   return spDateOfIso(iso);
+}
+
+/** v174 — 'YYYY-MM' -> 'dez/2026' (rótulo curto do mês no motivo do
+ *  casamento com o total do grupo). */
+export function monthShortSlash(ym: string): string {
+  const [y, m] = ym.split('-').map((x) => parseInt(x, 10));
+  const mon = new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(y, m - 1, 1)))
+    .replace('.', '');
+  return `${mon}/${y}`;
 }
 
 /** Tipo da conta da Pluggy -> destino no MyFinance (null = sem destino). */
@@ -619,6 +630,20 @@ export class PluggyService {
     const bills: Array<{ accountId: string; localLabel: string; bills: PluggyBill[] }> = [];
     const dismissed = new Set(await this.listDismissedTxIds());
 
+    // v174 — totais do mês dos grupos quitados, por mês da linha do banco
+    // (o mês da linha decide: grupo fixo repete o mesmo total todo mês).
+    // Carrega sob demanda, uma vez por mês — a revisão cobre no máximo 2.
+    const groupTotalsByMonth = new Map<string, PaidGroupMonthTotal[]>();
+    const groupTotalsForMonth = async (month: string): Promise<PaidGroupMonthTotal[]> => {
+      const cached = groupTotalsByMonth.get(month);
+      if (cached) return cached;
+      const rows = await this.transactions.listFlow(month);
+      const built = await buildGroupMonths(this.db, month, rows as unknown as FlowTx[]);
+      const totals = paidGroupMonthTotals(built);
+      groupTotalsByMonth.set(month, totals);
+      return totals;
+    };
+
     for (const pluggyAccountId of linkedIds) {
       const link = links[pluggyAccountId];
       if (!link) continue;
@@ -736,6 +761,36 @@ export class PluggyService {
             });
             continue;
           }
+        }
+
+        // v174 — a linha pode ser o TOTAL DO MÊS de um grupo consolidado
+        // quitado (ex.: financiamento/aluguel: várias linhas somam o valor
+        // da linha do banco, e nenhuma linha sozinha tem esse valor). Só
+        // grupos da mesma conta/cartão, com o total exato do mês da linha
+        // e tudo pago no Fluxo; dois grupos empatados ficam ambíguos.
+        const month = date.slice(0, 7);
+        const totals = (await groupTotalsForMonth(month)).filter(
+          (g) =>
+            g.signedCents === signed &&
+            (link.kind === 'account' ? g.accountId === link.localId : g.cardId === link.localId)
+        );
+        if (totals.length === 1) {
+          const g = totals[0];
+          items.push({
+            ...base,
+            status: 'MATCHED_AUTO',
+            matchedTxId: g.groupId,
+            reason: `Grupo ${g.description} · ${monthShortSlash(month)} — total do mês`,
+          });
+          continue;
+        }
+        if (totals.length > 1) {
+          items.push({
+            ...base,
+            status: 'AMBIGUOUS',
+            reason: `Dois grupos com o mesmo total em ${monthShortSlash(month)} — confira antes de importar`,
+          });
+          continue;
         }
 
         items.push({ ...base, status: 'NEW_TX', reason: 'Sem lançamento com esse valor e data' });
