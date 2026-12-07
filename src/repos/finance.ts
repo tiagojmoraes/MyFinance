@@ -84,12 +84,15 @@ export class TransactionRepo {
   }
 
   /** v106: candidatos à amarração de uma linha externa (Pluggy/OFX) — mesmo
-   *  valor, mesma direção implícita no tipo, janela de datas, só CONFIRMED. */
+   *  valor, mesma direção implícita no tipo, janela de datas. v176: `status`
+   *  permite enxergar também os PREVISTOS (PENDING) — só depois de tentar
+   *  casar com um efetivado (CONFIRMED, padrão). */
   listMatchCandidates(
     local: { kind: 'account' | 'card'; localId: string },
     amountCents: number,
     fromDate: string,
-    toDate: string
+    toDate: string,
+    status: 'CONFIRMED' | 'PENDING' = 'CONFIRMED'
   ): Promise<Array<{ id: string; amountCents: number; occurredOn: string; type: string; description: string | null; cardId: string | null; accountId: string | null }>> {
     const scope = local.kind === 'account' ? 't.account_id = ?' : 't.card_id = ?';
     return this.db.getAllAsync(
@@ -99,9 +102,9 @@ export class TransactionRepo {
          FROM transactions t
         WHERE ${scope}
           AND t.amount_cents = ?
-          AND t.status = 'CONFIRMED'
+          AND t.status = ?
           AND julianday(t.occurred_on) BETWEEN julianday(?) AND julianday(?)`,
-      [local.localId, amountCents, fromDate, toDate]
+      [local.localId, amountCents, status, fromDate, toDate]
     );
   }
 
@@ -506,15 +509,19 @@ export class InstallmentRepo {
   /** v106: parcelas de um cartão, em aberto e já pagas, com os campos do
    *  match de cartão (src/lib/ofxMatch.ts) — descrição vem da
    *  transação-âncora. v151: inclui as pagas, para a linha do banco
-   *  casar com a parcela já baixada no Fluxo e aparecer como "Já existe". */
+   *  casar com a parcela já baixada no Fluxo e aparecer como "Já existe".
+   *  v176: traz o `status`, para a parcela em aberto cair em "a efetivar"
+   *  e só a paga cair em "Já existe". */
   listOpenByCard(cardId: string): Promise<Array<{
     id: string; sequenceNumber: number; totalInstallments: number;
     amountCents: number; dueDate: string; cardId: string; description: string;
+    status: 'PENDING' | 'PAID';
   }>> {
     return this.db.getAllAsync(
       `SELECT i.id AS "id", i.sequence_number AS "sequenceNumber",
               p.total_installments AS "totalInstallments",
               i.amount_cents AS "amountCents", i.due_date AS "dueDate",
+              i.status AS "status",
               p.card_id AS "cardId", COALESCE(t.description, '') AS "description"
          FROM installments i
          JOIN installment_plans p ON p.id = i.plan_id
@@ -529,15 +536,18 @@ export class InstallmentRepo {
    *  listOpenByCard. A revisão da Pluggy só procurava parcelas no cartão;
    *  o débito em conta de um parcelamento não casava e entrava de novo
    *  como lançamento novo. v151: inclui as pagas, igual ao do cartão.
-   *  `cardId` vazio: o match só usa valor e data. */
+   *  `cardId` vazio: o match só usa valor e data. v176: traz o `status`
+   *  (idem cartão). */
   listOpenByAccount(accountId: string): Promise<Array<{
     id: string; sequenceNumber: number; totalInstallments: number;
     amountCents: number; dueDate: string; cardId: string; description: string;
+    status: 'PENDING' | 'PAID';
   }>> {
     return this.db.getAllAsync(
       `SELECT i.id AS "id", i.sequence_number AS "sequenceNumber",
               p.total_installments AS "totalInstallments",
               i.amount_cents AS "amountCents", i.due_date AS "dueDate",
+              i.status AS "status",
               '' AS "cardId", COALESCE(t.description, '') AS "description"
          FROM installments i
          JOIN installment_plans p ON p.id = i.plan_id

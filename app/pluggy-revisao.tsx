@@ -35,6 +35,11 @@
  * v170: a busca passa pela rotina unificada (syncAll) — abrir a Revisão
  * atualiza também o saldo guardado dos investimentos vinculados; a
  * classificação e a importação não mudam.
+ *
+ * v176: linha que casa com um lançamento PREVISTO (ou parcela em aberto)
+ * aparece em "A efetivar" mostrando qual é — swipe à direita dá baixa
+ * no previsto/parcela em vez de criar um lançamento novo; à esquerda
+ * não efetiva nada e a linha volta a ser "Novo" para importar por fora.
  */
 
 import React from 'react';
@@ -154,7 +159,8 @@ export default function PluggyRevisaoScreen() {
       const review = synced.review;
       setItems(review.items);
       // v136 — a demonstração do swipe é no 1º item importável da 1ª carga.
-      setDemoKey((prev) => prev ?? review.items.find((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS')?.key ?? null);
+      // v176 — "a efetivar" também tem swipe (efetivar / deixar como novo).
+      setDemoKey((prev) => prev ?? review.items.find((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS' || i.status === 'TO_CONFIRM')?.key ?? null);
       const next: Record<string, string | null> = {};
       for (const item of review.items) next[item.key] = item.suggestedCategoryId;
       setChosen(next);
@@ -199,6 +205,31 @@ export default function PluggyRevisaoScreen() {
     }
   };
 
+  /** v176 — efetiva o previsto/parcela: dá baixa em vez de criar um
+   *  lançamento novo. Na tela, o efetivado vira "já existe" na hora. */
+  const confirmItem = async (item: PluggyReviewItem) => {
+    setBusyKey(item.key);
+    try {
+      await services.pluggy.confirmPending(item);
+      showToast('Efetivado');
+      bump();
+      setItems((prev) => prev.map((i) => (i.key === item.key
+        ? { ...i, status: item.installmentId ? 'INSTALLMENT_MATCHED' : 'MATCHED_AUTO', reason: 'Efetivado agora' }
+        : i)));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  /** v176 — não efetiva nada: a linha volta a ser "Novo" para importar
+   *  por fora (a linha do banco tem que ser integrada de um jeito ou de outro). */
+  const declineConfirm = (item: PluggyReviewItem) => {
+    setItems((prev) => prev.map((i) => (i.key === item.key ? { ...i, status: 'NEW_TX', reason: 'Sem lançamento com esse valor e data' } : i)));
+    showToast('Não efetivado — ficou como novo para importar');
+  };
+
   /** v136 — nome da categoria para o textinho ("Categoria: Mercado"). */
   const categoryLabel = (id: string | null): string | null => {
     if (!id) return null;
@@ -223,6 +254,15 @@ export default function PluggyRevisaoScreen() {
             {item.status === 'AMBIGUOUS' && item.similarTx ? (
               <Text className="text-xs text-amber-700">
                 Parece com: {item.similarTx.description} · {ymdToBr(item.similarTx.date).slice(0, 5)} · {formatBRL(item.similarTx.amountCents)}
+              </Text>
+            ) : null}
+            {item.status === 'TO_CONFIRM' ? (
+              <Text className="text-xs text-amber-700">
+                {item.similarTx
+                  ? `Previsto: ${item.similarTx.description} · ${ymdToBr(item.similarTx.date).slice(0, 5)} · ${formatBRL(item.similarTx.amountCents)} — deseja efetivar?`
+                  : item.installmentLabel
+                    ? `Previsto: ${item.installmentLabel} — deseja efetivar?`
+                    : 'Lançamento previsto — deseja efetivar?'}
               </Text>
             ) : null}
           </View>
@@ -255,6 +295,20 @@ export default function PluggyRevisaoScreen() {
         ) : null}
       </Card>
     );
+    // v176 — "a efetivar": direita dá baixa no previsto/parcela, esquerda
+    // deixa como novo para importar por fora (não some sem decisão dele).
+    if (item.status === 'TO_CONFIRM') {
+      return (
+        <FlowSwipeRow
+          key={item.key}
+          demo={demoKey === item.key}
+          primary={{ label: 'Efetivar', bgClass: 'bg-emerald-600', onPress: () => void confirmItem(item) }}
+          actions={[{ label: 'Não efetivar', bgClass: 'bg-slate-500', onPress: () => void declineConfirm(item) }]}
+        >
+          {card}
+        </FlowSwipeRow>
+      );
+    }
     // v111 — swipe igual ao Fluxo: direita importa, esquerda ignora.
     if (!importable(item)) return card;
     return (
@@ -300,6 +354,7 @@ export default function PluggyRevisaoScreen() {
 
   const novos = group('NEW_TX');
   const ambiguos = group('AMBIGUOUS');
+  const aEfetivar = group('TO_CONFIRM');
   const existentes = items.filter((i) => ['MATCHED_AUTO', 'ALREADY_IMPORTED', 'INSTALLMENT_MATCHED'].includes(i.status));
   const ignorados = group('DISMISSED');
 
@@ -375,8 +430,9 @@ export default function PluggyRevisaoScreen() {
       ) : (
         <>
           {/* v163 — "Nada pendente" quando não há Novos nem Ambíguos (sem
-              voltar o cartão grande "Tudo em dia" que saiu na v140). */}
-          {novos.length === 0 && ambiguos.length === 0 ? (
+              voltar o cartão grande "Tudo em dia" que saiu na v140).
+              v176 — "a efetivar" também é pendência. */}
+          {novos.length === 0 && ambiguos.length === 0 && aEfetivar.length === 0 ? (
             <Text className="text-xs text-slate-500">Nada pendente</Text>
           ) : null}
 
@@ -385,6 +441,17 @@ export default function PluggyRevisaoScreen() {
               <SectionHead tone="emerald" title="Novos lançamentos" count={novos.length} />
               <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} />
               {renderGrouped(novos, true)}
+            </View>
+          ) : null}
+
+          {aEfetivar.length > 0 ? (
+            <View className="gap-1">
+              <SectionHead tone="amber" title="A efetivar" count={aEfetivar.length} />
+              <Card><Text className="text-xs text-slate-500">O banco mostra um movimento igual a um lançamento previsto — confira qual é e dê baixa, sem criar um lançamento novo.</Text></Card>
+              <View className="self-start rounded-full bg-amber-50 border border-amber-200 px-3 py-1.5">
+                <Text className="text-xs font-semibold text-amber-700">Arraste para a direita: efetiva · para a esquerda: deixa como novo</Text>
+              </View>
+              {renderGrouped(aEfetivar, false)}
             </View>
           ) : null}
 

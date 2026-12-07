@@ -28,6 +28,7 @@ type SecureStoreLike = {
 import type { DbDriver } from '../db/types';
 import { TransactionRepo, InstallmentRepo } from '../repos/finance';
 import type { TransactionService } from './TransactionService';
+import type { InstallmentService } from './InstallmentService';
 import { matchOfxLine, matchCardInstallment, type ExistingTx } from '../lib/ofxMatch';
 import { buildGroupMonths, paidGroupMonthTotals, type FlowTx, type PaidGroupMonthTotal } from '../lib/flowModel';
 import { normalizeText } from '../lib/text';
@@ -218,7 +219,8 @@ export class PluggyService {
 
   constructor(
     private db: DbDriver,
-    private transactions: TransactionService
+    private transactions: TransactionService,
+    private installments: InstallmentService
   ) {
     this.transactionsRepo = new TransactionRepo(db);
     this.installmentsRepo = new InstallmentRepo(db);
@@ -739,11 +741,62 @@ export class PluggyService {
           continue;
         }
 
+        // v176 — a linha pode ser um lançamento PREVISTO que já existe no
+        // app (ainda não efetivado): SÓ depois de tentar o efetivado —
+        // se casou com um efetivado, vale o efetivado (acima) e nada muda.
+        // Dois previstos empatados ficam ambíguos, mesmo princípio da v113.
+        const pendingCandidates = await this.transactionsRepo.listMatchCandidates(
+          { kind: link.kind, localId: link.localId },
+          amountCents,
+          addDays(date, -windowDays),
+          addDays(date, windowDays),
+          'PENDING'
+        );
+        const pendingResult = matchOfxLine(
+          { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
+          pendingCandidates.map((c) => ({
+            id: c.id,
+            amountCents: c.amountCents,
+            occurredOn: c.occurredOn,
+            type: c.type as ExistingTx['type'],
+            description: c.description,
+            cardId: c.cardId,
+            accountId: c.accountId,
+          })),
+          windowDays
+        );
+        if (pendingResult.status === 'MATCHED_AUTO' && pendingResult.txId) {
+          const matched = pendingCandidates.find((c) => c.id === pendingResult.txId);
+          items.push({
+            ...base,
+            status: 'TO_CONFIRM',
+            matchedTxId: pendingResult.txId,
+            reason: '',
+            similarTx: matched ? { description: matched.description ?? '', date: matched.occurredOn, amountCents: matched.amountCents } : null,
+          });
+          continue;
+        }
+        if (pendingResult.status === 'AMBIGUOUS') {
+          const closest = pendingResult.candidates.reduce<ExistingTx | null>((best, c) => {
+            if (!best) return c;
+            return Math.abs(daysBetween(date, c.occurredOn)) < Math.abs(daysBetween(date, best.occurredOn)) ? c : best;
+          }, null);
+          items.push({
+            ...base,
+            status: 'AMBIGUOUS',
+            reason: 'Dois ou mais lançamentos previstos com o mesmo valor e data — confira antes de importar',
+            similarTx: closest ? { description: closest.description ?? '', date: closest.occurredOn, amountCents: closest.amountCents } : null,
+          });
+          continue;
+        }
+
         // v112 — a linha pode ser a parcela de um plano que já existe
         // (cartão ou conta: o parcelamento em conta não casava e a linha
         // entrava de novo como lançamento novo). v151: a lista inclui as
         // parcelas já pagas, então a linha do banco casa com a parcela
         // já baixada no Fluxo e cai em "Já existe" em vez de novo.
+        // v176: a parcela em ABERTO cai em "a efetivar"; só a paga
+        // continua em "Já existe" como hoje.
         if (installments.length > 0) {
           const inst = matchCardInstallment(
             { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
@@ -752,6 +805,16 @@ export class PluggyService {
           );
           if (inst.status === 'MATCHED_AUTO' && inst.installmentId) {
             const row = installments.find((i) => i.id === inst.installmentId);
+            if (row?.status === 'PENDING') {
+              items.push({
+                ...base,
+                status: 'TO_CONFIRM',
+                installmentId: inst.installmentId,
+                installmentLabel: row ? `Parcela ${row.sequenceNumber}/${row.totalInstallments} — ${row.description}` : inst.reason,
+                reason: '',
+              });
+              continue;
+            }
             items.push({
               ...base,
               status: 'INSTALLMENT_MATCHED',
@@ -799,6 +862,20 @@ export class PluggyService {
 
     items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     return { items, bills };
+  }
+
+  /** v176 — efetiva o lançamento previsto (ou a parcela em aberto) que a
+   *  linha do banco confirmou: dá baixa no lançamento/parcela em vez de
+   *  criar um lançamento novo — o mesmo gesto do Fluxo (swipe à direita).
+   *  Lançamento de conta fixa: vale só aquela ocorrência/mês (a baixa é
+   *  na transação da ocorrência, sem mexer na regra nem nos próximos). */
+  async confirmPending(item: PluggyReviewItem): Promise<void> {
+    if (item.installmentId) {
+      await this.installments.setPaymentStatus(item.installmentId, true);
+      return;
+    }
+    if (!item.matchedTxId) throw new Error('Nada previsto para efetivar neste item');
+    await this.transactions.setPaymentStatus(item.matchedTxId, true);
   }
 
   /** Importa os itens revisados que o usuário confirmou. Idempotente por
@@ -911,7 +988,7 @@ export interface PluggyReviewItem {
   amountCents: number;
   date: string;
   description: string;
-  status: 'ALREADY_IMPORTED' | 'MATCHED_AUTO' | 'AMBIGUOUS' | 'NEW_TX' | 'INSTALLMENT_MATCHED' | 'DISMISSED';
+  status: 'ALREADY_IMPORTED' | 'MATCHED_AUTO' | 'AMBIGUOUS' | 'NEW_TX' | 'INSTALLMENT_MATCHED' | 'DISMISSED' | 'TO_CONFIRM';
   matchedTxId: string | null;
   installmentId: string | null;
   installmentLabel: string | null;
