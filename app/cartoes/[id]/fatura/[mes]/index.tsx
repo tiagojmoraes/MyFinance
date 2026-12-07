@@ -91,13 +91,10 @@ export default function FaturaScreen() {
    *  ficava preso no "Carregando..." para sempre. */
   const [loaded, setLoaded] = React.useState(false);
 
-  // v164: ao trocar de mês, limpa o detalhe do mês anterior — sem mostrar a
-  // fatura velha enquanto a nova carrega (e sem o flash de "Carregando..." a
-  // cada bump: só o mês zera o estado, não a atualização de dados).
-  React.useEffect(() => {
-    setDetail(null);
-    setLoaded(false);
-  }, [mes]);
+  // v190: ao trocar de mês, NÃO apaga mais a fatura anterior — ela fica
+  // visível até a nova chegar (sem a piscada do "Carregando..."); quando
+  // não há fatura no mês novo, é a carga que limpa o detalhe (ver `load`).
+  // Antes (v164), um efeito zerava o detalhe e o `loaded` a cada mês.
 
   // v21 (bug 4): CONFIRMAÇÃO antes de excluir (lançamento, parcela, pagamento)
   type ConfirmState =
@@ -131,7 +128,9 @@ export default function FaturaScreen() {
     if (!isCurrent()) return;
     // v164: mês sem fatura (ainda não existe) — NÃO cria a fatura só por olhar
     // o mês; marca a carga como pronta para sair do "Carregando...".
-    if (!d) { setLoaded(true); return; }
+    // v190: sem fatura no mês novo — só agora limpa o detalhe (para mostrar
+    // "Sem fatura neste mês"); até aqui, a fatura do mês anterior seguia visível.
+    if (!d) { setDetail(null); setLoaded(true); return; }
     const accNames = new Map<string, string>(
       accounts.map((a) => [a.id, a.label])
     );
@@ -178,7 +177,7 @@ export default function FaturaScreen() {
         headerArea={
           <MonthScroller
             value={mes}
-            onChange={(m) => router.replace({ pathname: '/cartoes/[id]/fatura/[mes]', params: { id, mes: m } })}
+            onChange={(m) => router.setParams({ mes: m })}
           />
         }
       >
@@ -270,7 +269,7 @@ export default function FaturaScreen() {
       headerArea={
         <MonthScroller
           value={mes}
-          onChange={(m) => router.replace({ pathname: '/cartoes/[id]/fatura/[mes]', params: { id, mes: m } })}
+          onChange={(m) => router.setParams({ mes: m })}
         />
       }
     >
