@@ -1,6 +1,6 @@
 {
   "name": "myfinance",
-  "version": "192.0.0",
+  "version": "193.0.0",
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
@@ -55,6 +55,7 @@
     "@types/jest": "^29.5.14",
     "@types/node": "^22.15.0",
     "@types/react": "~19.3.0",
+    "babel-plugin-react-compiler": "^1.0.0",
     "better-sqlite3": "11.10.0",
     "concurrently": "^9.1.2",
     "jest": "^29.7.0",
