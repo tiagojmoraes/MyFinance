@@ -38,7 +38,7 @@ export default function RootLayout() {
   // v70 (MELHORIA 2.2): a abertura NUNCA fica em branco — tela de carga com a
   // marca (o splash nativo já cobre o 1º instante via app.json › splash.image).
   const carga = (
-    <View className="flex-1 items-center justify-center gap-5 bg-emerald-800">
+    <View className="flex-1 items-center justify-center gap-5 bg-hero">
       <View className="items-center gap-3">
         <Text className="text-6xl">🪙</Text>
         <Text className="text-3xl font-bold text-white">MyFinance</Text>
@@ -66,7 +66,7 @@ export default function RootLayout() {
             <Stack
               screenOptions={{
                 headerShown: false,
-                contentStyle: { backgroundColor: '#f1f5f9' },
+                contentStyle: { backgroundColor: '#f3f5f8' },
                 // v24 (DESEMPENHO): o Stack mantém as telas anteriores montadas;
                 // congelar as que estão fora de foco evita re-render por baixo.
                 freezeOnBlur: true,

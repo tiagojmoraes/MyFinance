@@ -3,11 +3,13 @@
 import React from 'react';
 import {
   View, Text, TextInput, Pressable, ActivityIndicator, ScrollView, Modal, Switch,
-  type ScrollViewInstance,
+  type ScrollViewInstance, type ViewStyle,
 } from 'react-native';
 import { router, usePathname } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme, STATUS_LABELS } from '../theme';
+import { formatBRL } from '../lib/money';
 import {
   ymdToBr, todaySP, monthOf, monthAdd, monthLabel, partsOf, makeYmd,
   firstDayOf, lastDayOfMonth, type Ym,
@@ -18,8 +20,9 @@ import { Footer } from './Footer';
 /** Telas "raiz" (rodapé + início): não mostram o botão Voltar. */
 const MAIN_SCREENS = ['/', '/lancamento', '/fluxo', '/cadastro', '/ajustes'];
 
-export function Screen({ title, titleNode, subtitle, children, action, accent, accentTextClass, footerArea, headerArea, body, overlay, scrollRef }: {
-  title: string;
+export function Screen({ title, titleNode, subtitle, children, action, accent, accentTextClass, footerArea, headerArea, body, overlay, scrollRef, hero }: {
+  /** v195: opcional quando `hero` está presente (o hero substitui o cabeçalho). */
+  title?: string;
   /** Substitui o texto do título (ex.: campo de busca inline no Fluxo). */
   titleNode?: React.ReactNode;
   subtitle?: string;
@@ -43,17 +46,34 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
   /** v137: ref da ScrollView interna — a tela rola até o topo (ex.: ao tocar
    *  em "Alterar" num orçamento lá embaixo, o formulário fica visível). */
   scrollRef?: React.RefObject<ScrollViewInstance | null>;
+  /** v195: hero no lugar do cabeçalho branco (ex.: "Saldo geral" da Início,
+   *  sobre o verde-escuro da marca). A barra de status fica clara sobre ele. */
+  hero?: React.ReactNode;
 }) {
   const pathname = usePathname() ?? '/';
   const insets = useSafeAreaInsets();
   const isMain = MAIN_SCREENS.includes(pathname);
   return (
     <View className={`flex-1 ${theme.bg}`}>
-      <View
-        className={`px-4 pb-3 ${theme.surface} ${theme.border} border-b`}
-        // v8: respeita a safe area SUPERIOR (notch/status bar) em qualquer aparelho
-        style={{ paddingTop: Math.max(insets.top, 12) + 8 }}
-      >
+      {hero ? (
+        <>
+          {/* v195: ícones da barra de status claros sobre o hero escuro. */}
+          <StatusBar style="light" />
+          <View
+            className="bg-hero px-4 pb-5"
+            style={{ paddingTop: Math.max(insets.top, 12) + 8 }}
+          >
+            {hero}
+          </View>
+        </>
+      ) : (
+        <>
+          <StatusBar style="dark" />
+          <View
+            className={`px-4 pb-3 ${theme.surface} ${theme.border} border-b`}
+            // v8: respeita a safe area SUPERIOR (notch/status bar) em qualquer aparelho
+            style={{ paddingTop: Math.max(insets.top, 12) + 8 }}
+          >
         <View className="flex-row items-center justify-between gap-2">
           <View className="flex-row items-center flex-1 gap-2">
             {/* v8: botão VOLTAR padrão (mesmo pictograma em todas as telas internas) */}
@@ -81,9 +101,11 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
             </View>
           </View>
           {action}
+          </View>
         </View>
-      </View>
-      {accent ? <View className={`h-1.5 ${accent}`} /> : null}
+        {accent ? <View className={`h-1.5 ${accent}`} /> : null}
+        </>
+      )}
       {/* v10: área fixa abaixo do cabeçalho (não rola) — saldo consolidado + seletor de mês */}
       {headerArea ? <View className="px-4 pt-3 gap-2">{headerArea}</View> : null}
       {body ? <View className="flex-1">{body}</View> : (
@@ -595,5 +617,133 @@ export function Segmented<T extends string>({ options, value, onChange, activeBg
         </Pressable>
       ))}
     </View>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* v195 — fundação do redesign: listas, avatar, valor e esqueleto.    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Lista em UM cartão branco só, com as linhas separadas por filete —
+ * no lugar da pilha de cartões bordados de antes. Cada linha é um ListRow.
+ */
+export function ListGroup({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return (
+    <View className={`bg-surface rounded-row overflow-hidden ${className}`}>
+      {children}
+    </View>
+  );
+}
+
+/**
+ * Linha de lista: avatar à esquerda, título + subtítulo, valor à direita
+ * e setinha quando abre alguma coisa. `last` tira o filete da última linha.
+ * `children` (ex.: conteúdo expandido) fica abaixo da linha, no mesmo cartão.
+ */
+export function ListRow({ avatar, title, subtitle, value, chevron = false, onPress, children, last = false, accessibilityLabel }: {
+  avatar?: React.ReactNode;
+  title: string;
+  subtitle?: string;
+  value?: React.ReactNode;
+  chevron?: boolean;
+  onPress?: () => void;
+  children?: React.ReactNode;
+  last?: boolean;
+  accessibilityLabel?: string;
+}) {
+  const content = (
+    <>
+      <View className="flex-row items-center gap-3 px-4 py-3 min-h-[56px]">
+        {avatar}
+        <View className="flex-1 min-w-0">
+          <Text className="font-semibold text-ink text-base" numberOfLines={1}>{title}</Text>
+          {subtitle ? <Text className="text-xs text-muted mt-0.5" numberOfLines={1}>{subtitle}</Text> : null}
+        </View>
+        {value}
+        {chevron ? <Text className="text-xl leading-none text-slate-300">›</Text> : null}
+      </View>
+      {children}
+    </>
+  );
+  const wrapClass = `${last ? '' : 'border-b border-line'}`;
+  if (onPress) {
+    return (
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? title}
+        className={`${wrapClass} active:opacity-70`}
+      >
+        {content}
+      </Pressable>
+    );
+  }
+  return <View className={wrapClass}>{content}</View>;
+}
+
+/** Avatar circular (40 px) com emoji ou inicial dentro — listas e atalhos. */
+export function Avatar({ children, size = 40, className = '' }: {
+  children: React.ReactNode;
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <View
+      className={`rounded-full bg-brand-100 items-center justify-center shrink-0 ${className}`}
+      style={{ width: size, height: size }}
+    >
+      {children}
+    </View>
+  );
+}
+
+/** Botão redondo de ação do cabeçalho/hero (alvo mínimo de 44 px). */
+export function HeaderAction({ children, onPress, accessibilityLabel }: {
+  children: React.ReactNode;
+  onPress: () => void;
+  accessibilityLabel: string;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={8}
+      className="min-w-[44px] min-h-[44px] rounded-full bg-white/15 items-center justify-center px-2 active:opacity-70"
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+/** Valor em dinheiro: tabular-nums, peso 700, cor por sinal.
+ *  `onDark` (hero/cartão escuro): positivo branco, negativo rosa-claro. */
+export function Amount({ cents, className = '', onDark = false }: {
+  cents: number;
+  className?: string;
+  onDark?: boolean;
+}) {
+  const color = onDark
+    ? cents < 0 ? 'text-rose-300' : 'text-white'
+    : cents < 0 ? 'text-expense' : 'text-ink';
+  return (
+    <Text className={`tabular-nums font-bold ${color} ${className}`}>{formatBRL(cents)}</Text>
+  );
+}
+
+/** Bloco cinza no lugar do conteúdo enquanto carrega (sem texto de "carregando"). */
+export function Skeleton({ className = '', tone = 'light', style }: {
+  className?: string;
+  /** `dark`: sobre fundo escuro (hero) — branco translúcido no lugar de cinza. */
+  tone?: 'light' | 'dark';
+  style?: ViewStyle;
+}) {
+  return (
+    <View
+      className={`${tone === 'dark' ? 'bg-white/20' : 'bg-slate-200'} rounded-lg ${className}`}
+      style={style}
+      accessibilityLabel="Carregando"
+    />
   );
 }

@@ -22,7 +22,7 @@
 import React from 'react'; // v48 #2 — useMemo para totais da Home
 import { View, Text, Pressable } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, SectionTitle, EmptyState, Badge, ProgressBar } from '../src/components/ui';
+import { Screen, SectionTitle, EmptyState, Badge, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr, todaySP, addDays, spDateOfIso, nowIso } from '../src/lib/dates';
@@ -223,55 +223,71 @@ export default function HomeScreen() {
     if (!time) return null;
     return day === todaySP() ? `Última sincronização: hoje às ${time}` : `Última sincronização: em ${ymdToBr(day)} às ${time}`;
   }, [lastSyncAt]);
+  // v195: atalhos REDONDOS (círculo + rótulo embaixo), na mesma ordem de antes.
   const quickActions = React.useMemo(() => (
-    <View className="flex-row flex-wrap gap-2">
-      {showOfx ? <QuickAction icon={ICONS.ofx} label="Importar extrato (OFX)" onPress={() => router.push('/ofx')} /> : null}
-      {showDespensa ? <QuickAction icon={ICONS.despensa} label="Despensa" onPress={() => router.push('/despensa')} /> : null}
+    <View className="flex-row flex-wrap gap-x-2 gap-y-3 items-start">
+      {showOfx ? <RoundShortcut icon={ICONS.ofx} label="Importar extrato (OFX)" onPress={() => router.push('/ofx')} /> : null}
+      {showDespensa ? <RoundShortcut icon={ICONS.despensa} label="Despensa" onPress={() => router.push('/despensa')} /> : null}
       {/* v69→v70: Notificações do banco (toggle em Ajustes) */}
       {showMensagens ? (
-        <QuickAction icon={ICONS.mensagens} label="Notificações do banco" onPress={() => router.push('/mensagens')} />
+        <RoundShortcut icon={ICONS.mensagens} label="Notificações do banco" onPress={() => router.push('/mensagens')} />
       ) : null}
       {/* v158: Sincronizar banco — abre a Revisão para classificar o que tem de novo */}
       {/* v173: bolinha vermelha com os pendentes da revisão (só quando há algum) */}
       {/* v186: hora da última sincronização embaixo do atalho. */}
       {showSincronizarBanco ? (
-        <View className="gap-1">
-          <QuickAction icon={ICONS.contas} label="Sincronizar banco" badge={pendingCount} onPress={() => router.push('/pluggy-revisao')} />
-          {lastSyncLabel != null ? (
-            <Text className="text-xs text-slate-500">{lastSyncLabel}</Text>
-          ) : null}
-        </View>
+        <RoundShortcut
+          icon={ICONS.contas}
+          label="Sincronizar banco"
+          badge={pendingCount}
+          caption={lastSyncLabel}
+          wide
+          onPress={() => router.push('/pluggy-revisao')}
+        />
       ) : null}
     </View>
   ), [showOfx, showDespensa, showMensagens, showSincronizarBanco, pendingCount, lastSyncLabel]);
 
-  return (
-    <Screen title="MyFinance" subtitle="Saldo atual">
+  // v195 — hero verde-escuro com o "Saldo geral" (sem olho e sem "Previsto
+  // para 31/12": nenhum dos dois existe no app hoje — varredura).
+  const hero = (
+    <View className="gap-1">
+      <Text className="text-sm font-semibold text-brand-200">Saldo geral</Text>
       {loading || general == null ? (
-        <Card><Text className="text-slate-500">Calculando saldos...</Text></Card>
+        <Skeleton tone="dark" className="h-10 w-48" />
       ) : (
-        <Card className="items-center py-6">
-          <Text className="text-slate-500 text-sm">Saldo geral</Text>
-          <Text className={`text-4xl font-bold mt-1 ${general < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{formatBRL(general)}</Text>
-        </Card>
+        <Amount cents={general} onDark className="text-4xl" />
       )}
+    </View>
+  );
+
+  return (
+    <Screen hero={hero}>
+      {loading || general == null ? (
+        <View className="gap-3">
+          <Skeleton className="h-5 w-20" />
+          <Skeleton className="h-[60px] rounded-row" />
+          <Skeleton className="h-[60px] rounded-row" />
+          <Skeleton className="h-5 w-32" />
+          <Skeleton className="h-[120px] rounded-row" />
+        </View>
+      ) : (
+        <>
 
       <SectionTitle>Contas</SectionTitle>
       {accounts.length === 0 ? (
         <EmptyState icon={ICONS.contas} title="Nenhuma conta" hint="Toque em Cadastro (rodapé) › Contas para criar a primeira." />
       ) : (
-        <>
-          {otherAccounts.map((acc) => (
-          <Card key={acc.accountId} className="!py-3">
-            <View className="flex-row justify-between items-center">
-              <View className="flex-1 min-w-0">
-                <Text className="font-semibold text-slate-900">{acc.name}</Text>
-                {acc.includeInGeneral ? null : <Text className="text-xs text-slate-500">fora do saldo geral</Text>}
-              </View>
-              <Text className={`font-bold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
-                {formatBRL(acc.balanceCents)}
-              </Text>
-            </View>
+        <ListGroup>
+          {otherAccounts.map((acc, i) => (
+            <ListRow
+              key={acc.accountId}
+              last={savingsAccounts.length === 0 && i === otherAccounts.length - 1}
+              avatar={<Avatar><Text className="text-xl">{ICONS.contas}</Text></Avatar>}
+              title={acc.name}
+              subtitle={acc.includeInGeneral ? undefined : 'fora do saldo geral'}
+              value={<Amount cents={acc.balanceCents} className="text-base shrink-0" />}
+            >
             {/* v69 (5.5): FECHINHA da conta que guarda reserva da Programação de Compra —
                 separa "Poupança normal" / "Reserva Programação de Compra" (a caixinha
                 "Reserva · Programação de Compra" fica fora do saldo geral) e mostra a
@@ -297,35 +313,24 @@ export default function HomeScreen() {
                 onToggle={() => setAccountOpen((cur) => ({ ...cur, [`meta:${acc.accountId}`]: !cur[`meta:${acc.accountId}`] }))}
               />
             ) : null}
-          </Card>
+            </ListRow>
           ))}
           {/* v181: POUPANÇA aglutinada — uma linha com o total das poupanças;
               a setinha abre uma linha por poupança, com Meta + barrinha
               (se tiver meta) e Depósito/Juros (se vinculada). Com 1 poupança,
               o total é o dela. Sem poupança, a linha não aparece. */}
           {savingsAccounts.length > 0 ? (
-            <Card className="!py-3">
-              <Pressable
-                onPress={() => setAccountOpen((cur) => ({ ...cur, savings: !cur.savings }))}
-                accessibilityRole="button"
-                accessibilityLabel={`${accountOpen.savings ? 'Recolher' : 'Expandir'} poupanças`}
-              >
-                <View className="flex-row justify-between items-center">
-                  <View className="flex-1 min-w-0">
-                    <Text className="font-semibold text-slate-900">
-                      {accountOpen.savings ? ICONS.recolher : ICONS.expandir} Poupança
-                    </Text>
-                    <Text className="text-xs text-slate-500">
-                      fora do saldo geral · {savingsAccounts.length === 1 ? '1 poupança' : `${savingsAccounts.length} poupanças`}
-                    </Text>
-                  </View>
-                  <Text className={`font-bold shrink-0 ${savingsTotal < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
-                    {formatBRL(savingsTotal)}
-                  </Text>
-                </View>
-              </Pressable>
+            <ListRow
+              last
+              avatar={<Avatar><Text className="text-xl">{ICONS.poupanca}</Text></Avatar>}
+              title={`${accountOpen.savings ? ICONS.recolher : ICONS.expandir} Poupança`}
+              subtitle={`fora do saldo geral · ${savingsAccounts.length === 1 ? '1 poupança' : `${savingsAccounts.length} poupanças`}`}
+              value={<Amount cents={savingsTotal} className="text-base shrink-0" />}
+              onPress={() => setAccountOpen((cur) => ({ ...cur, savings: !cur.savings }))}
+              accessibilityLabel={`${accountOpen.savings ? 'Recolher' : 'Expandir'} poupanças`}
+            >
               {accountOpen.savings ? (
-                <View className="gap-3 mt-3">
+                <View className="gap-3 px-4 pb-3">
                   {savingsAccounts.map((acc) => {
                     // v183: Depósito e Rendimento numa linha só; lucro guardado
                     // quando existe, senão saldo − depósito.
@@ -333,7 +338,7 @@ export default function HomeScreen() {
                     const investedCents = det?.investedCents ?? null;
                     const profitCents = det?.profitCents ?? (investedCents != null ? acc.balanceCents - investedCents : null);
                     return (
-                    <View key={acc.accountId} className="border-t border-dashed border-slate-200 pt-3 gap-1">
+                    <View key={acc.accountId} className="border-t border-dashed border-line pt-3 gap-1">
                       <View className="flex-row justify-between items-center">
                         <Text className="font-semibold text-slate-900 flex-1 min-w-0" numberOfLines={1}>{acc.name}</Text>
                         <Text className={`font-bold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
@@ -376,9 +381,9 @@ export default function HomeScreen() {
                   })}
                 </View>
               ) : null}
-            </Card>
+            </ListRow>
           ) : null}
-        </>
+        </ListGroup>
       )}
 
       {/* v9: seção CARTÕES — fatura do mês vigente de cada cartão */}
@@ -386,19 +391,25 @@ export default function HomeScreen() {
       {cardsSummary.length === 0 ? (
         <EmptyState icon={ICONS.cartoes} title="Nenhum cartão de crédito" hint="Toque em Cadastro (rodapé) › Cartões de Crédito para cadastrar o primeiro." />
       ) : (
-        cardsSummary.map((c) => (
-          <Card key={c.cardId} className="!py-3">
-            <Pressable onPress={() => router.push(`/cartoes/${c.cardId}`)}>
+        <View className="gap-3">
+          {cardsSummary.map((c) => (
+            <Pressable
+              key={c.cardId}
+              onPress={() => router.push(`/cartoes/${c.cardId}`)}
+              accessibilityRole="button"
+              accessibilityLabel={`Abrir fatura do cartão ${c.cardName}`}
+              className="bg-ink rounded-card px-4 py-3.5 active:opacity-80"
+            >
               <View className="flex-row justify-between items-center gap-2">
                 <View className="flex-1">
                   <View className="flex-row items-center gap-1.5">
                     <Text className="text-base">{ICONS.cartoes}</Text>
-                    <Text className="font-semibold text-slate-900" numberOfLines={1}>
+                    <Text className="font-semibold text-white" numberOfLines={1}>
                       {c.cardName}
                       {c.lastFour ? ` ••${c.lastFour}` : ''}
                     </Text>
                   </View>
-                  <Text className="text-xs text-slate-500 mt-0.5">
+                  <Text className="text-xs text-slate-400 mt-0.5">
                     {c.hasInvoice ? `vence ${c.dueDate ? ymdToBr(c.dueDate).slice(0, 5) : '—'}` : 'sem fatura no mês'}
                   </Text>
                   <View className="flex-row gap-1 mt-1 items-center flex-wrap">
@@ -410,8 +421,8 @@ export default function HomeScreen() {
                 <View className="items-end gap-0.5">
                   <Text className="text-xs font-semibold uppercase text-slate-400">A pagar</Text>
                   <Text
-                    className={`font-bold ${
-                      !c.hasInvoice ? 'text-slate-400' : c.dueCents > 0 ? 'text-rose-600' : 'text-emerald-600'
+                    className={`font-bold tabular-nums ${
+                      !c.hasInvoice ? 'text-slate-400' : c.dueCents > 0 ? 'text-rose-300' : 'text-emerald-300'
                     }`}
                   >
                     {c.hasInvoice ? formatBRL(c.dueCents) : '—'}
@@ -419,11 +430,11 @@ export default function HomeScreen() {
                 </View>
                 {/* v139 (item 12): só o CARTÃO tem setinha "›" — ele abre ao
                     tocar; as linhas de conta não abrem nada e ficam sem seta. */}
-                <Text className="text-xl leading-none text-slate-300">›</Text>
+                <Text className="text-xl leading-none text-slate-500">›</Text>
               </View>
             </Pressable>
-          </Card>
-        ))
+          ))}
+        </View>
       )}
 
       {/* v68: a seção só existe quando há pelo menos UMA opção ativada em
@@ -434,25 +445,44 @@ export default function HomeScreen() {
           {quickActions}
         </>
       ) : null}
+        </>
+      )}
     </Screen>
   );
 }
 
-function QuickAction({ icon, label, onPress, badge }: { icon: string; label: string; onPress: () => void; badge?: number }) {
+/** v195 — atalho REDONDO da Início: círculo com o pictograma, rótulo embaixo
+ *  e, no "Sincronizar banco", a hora da última sincronização (v186) e a
+ *  bolinha vermelha com os pendentes da revisão (v173). */
+function RoundShortcut({ icon, label, onPress, badge, caption, wide }: {
+  icon: string;
+  label: string;
+  onPress: () => void;
+  badge?: number;
+  /** Texto pequeno embaixo do rótulo (ex.: hora da última sincronização). */
+  caption?: string | null;
+  /** Coluna mais larga (o atalho com legenda precisa de mais espaço). */
+  wide?: boolean;
+}) {
   return (
-    <Pressable
-      onPress={onPress}
-      className="relative bg-white border border-slate-200 rounded-xl px-3 py-2.5 flex-row items-center gap-1.5"
-    >
-      <Text className="text-emerald-700 font-bold">{icon}</Text>
-      <Text className="text-slate-800 font-medium text-sm">{label}</Text>
-      {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}
-      {badge != null && badge > 0 ? (
-        <View className="absolute -top-2 -right-2 bg-rose-600 rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
-          <Text className="text-white text-xs font-bold">{badge > 99 ? '99+' : String(badge)}</Text>
-        </View>
-      ) : null}
-    </Pressable>
+    <View className={`items-center gap-1.5 ${wide ? 'w-[112px]' : 'w-[76px]'}`}>
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        className="relative w-14 h-14 rounded-full bg-surface border border-line items-center justify-center active:opacity-70"
+      >
+        <Text className="text-2xl">{icon}</Text>
+        {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}
+        {badge != null && badge > 0 ? (
+          <View className="absolute -top-1 -right-1 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
+            <Text className="text-white text-xs font-bold">{badge > 99 ? '99+' : String(badge)}</Text>
+          </View>
+        ) : null}
+      </Pressable>
+      <Text className="text-xs font-medium text-ink text-center leading-tight" numberOfLines={2}>{label}</Text>
+      {caption != null ? <Text className="text-xs text-muted text-center leading-tight">{caption}</Text> : null}
+    </View>
   );
 }
 
@@ -469,7 +499,7 @@ function ReservaChevron({ accName, accBalance, info, open, onToggle }: {
   const ehCaixinha = accName === RESERVA_ACCOUNT_NAME;
   const normal = Math.max(0, accBalance - info.totalCents);
   return (
-    <View className="mt-2 border-t border-dashed border-slate-200 pt-2 gap-1">
+    <View className="mt-2 border-t border-dashed border-line pt-2 gap-1">
       <Pressable
         onPress={onToggle}
         accessibilityRole="button"
@@ -525,7 +555,7 @@ function MetaChevron({ accName, accBalance, targetCents, open, onToggle }: {
 }) {
   const pct = targetCents > 0 ? Math.round((accBalance / targetCents) * 100) : 0;
   return (
-    <View className="mt-2 border-t border-dashed border-slate-200 pt-2 gap-1">
+    <View className="mt-2 border-t border-dashed border-line pt-2 gap-1">
       <Pressable
         onPress={onToggle}
         accessibilityRole="button"

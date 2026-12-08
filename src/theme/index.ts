@@ -19,6 +19,34 @@ export const theme = {
   warnText: 'text-amber-700',
 };
 
+/** v195 — tokens do redesign como hex (para componentes que não usam
+ *  Tailwind: ActivityIndicator, QR, StatusBar). Mesmos valores do
+ *  tailwind.config.js — se mudar lá, mudar aqui. */
+export const colors = {
+  hero: '#064E3B',
+  brand900: '#064E3B',
+  brand800: '#065F46',
+  brand700: '#047857',
+  brand600: '#059669',
+  brand500: '#10B981',
+  brand200: '#A7F3D0',
+  brand100: '#D1FAE5',
+  brand50: '#ECFDF5',
+  canvas: '#F3F5F8',
+  surface: '#FFFFFF',
+  surfaceAlt: '#F8FAFC',
+  line: '#E6EAF0',
+  ink: '#0F172A',
+  muted: '#475569',
+  subtle: '#64748B',
+  placeholder: '#94A3B8',
+  income: '#059669',
+  incomeSoft: '#ECFDF5',
+  expense: '#E11D48',
+  expenseSoft: '#FFF1F2',
+  onHeroNegative: '#FDA4AF',
+} as const;
+
 /**
  * Semântica de cores por tipo de lançamento (v7.0.3, revisada na v138 — item 71):
  *   Despesa        → VERMELHO (rose)
