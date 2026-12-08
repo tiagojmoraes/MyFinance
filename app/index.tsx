@@ -20,9 +20,11 @@
  */
 
 import React from 'react'; // v48 #2 — useMemo para totais da Home
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { router } from 'expo-router';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
+import { colors } from '../src/theme';
 import { Screen, SectionTitle, EmptyState, Badge, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
@@ -404,11 +406,17 @@ export default function HomeScreen() {
               onPress={() => router.push(`/cartoes/${c.cardId}`)}
               accessibilityRole="button"
               accessibilityLabel={`Abrir fatura do cartão ${c.cardName}`}
-              className="bg-ink rounded-card px-4 py-3.5 active:opacity-80 overflow-hidden"
+              className="rounded-card px-4 py-3.5 active:opacity-80 overflow-hidden"
             >
-              {/* v196: brilho sutil no topo (o gradiente do esboço; sem
-                  expo-linear-gradient, que não foi adicionado). */}
-              <View className="absolute inset-x-0 top-0 h-12 bg-white/5" pointerEvents="none" />
+              {/* v197: gradiente de verdade no cartão escuro (esboço);
+                  o brilho da v196 saiu. */}
+              <LinearGradient
+                colors={['#1E293B', colors.ink]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+                pointerEvents="none"
+              />
               <View className="flex-row items-center gap-1.5">
                 <MaterialCommunityIcons name="credit-card-outline" size={20} color="#ffffff" />
                 <Text className="font-semibold text-white" numberOfLines={1}>
@@ -432,10 +440,10 @@ export default function HomeScreen() {
                 <Text className="text-xl leading-none text-slate-500">›</Text>
                 <View className="items-end gap-0.5">
                   <Text className="text-xs font-semibold text-slate-400">A pagar</Text>
+                  {/* v197: valor "A pagar" em BRANCO como no esboço (antes
+                      rosa/verde pela cor do sinal). */}
                   <Text
-                    className={`text-lg font-bold tabular-nums ${
-                      !c.hasInvoice ? 'text-slate-400' : c.dueCents > 0 ? 'text-rose-300' : 'text-emerald-300'
-                    }`}
+                    className={`text-lg font-bold tabular-nums ${!c.hasInvoice ? 'text-slate-400' : 'text-white'}`}
                   >
                     {c.hasInvoice ? formatBRL(c.dueCents) : '—'}
                   </Text>

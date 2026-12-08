@@ -8,7 +8,8 @@ import {
 import { router, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { theme, STATUS_LABELS } from '../theme';
+import { LinearGradient } from 'expo-linear-gradient';
+import { theme, colors, STATUS_LABELS } from '../theme';
 import { formatBRL } from '../lib/money';
 import {
   ymdToBr, todaySP, monthOf, monthAdd, monthLabel, partsOf, makeYmd,
@@ -59,16 +60,24 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
         <>
           {/* v195: ícones da barra de status claros sobre o hero escuro. */}
           <StatusBar style="light" />
-          <View
-            // v196: cantos de baixo arredondados, como no esboço; sem
-            // expo-linear-gradient, o gradiente é sugerido por um círculo
-            // escuro translúcido no canto superior direito.
-            className="bg-hero px-4 pb-5 rounded-b-sheet overflow-hidden"
-            style={{ paddingTop: Math.max(insets.top, 12) + 8 }}
+          <LinearGradient
+            // v197: gradiente de verdade (#064E3B → #04382B, esboço); o
+            // círculo escuro da v196 virou uma mancha no aparelho e saiu.
+            // paddingBottom 28 dá respiro ao valor grande do hero (v197).
+            colors={[colors.hero, colors.heroDeep]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={{
+              paddingTop: Math.max(insets.top, 12) + 8,
+              paddingHorizontal: 16,
+              paddingBottom: 28,
+              borderBottomLeftRadius: 28,
+              borderBottomRightRadius: 28,
+              overflow: 'hidden',
+            }}
           >
-            <View className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-heroDeep/70" pointerEvents="none" />
             {hero}
-          </View>
+          </LinearGradient>
         </>
       ) : (
         <>
@@ -735,7 +744,9 @@ export function HeaderAction({ children, onPress, accessibilityLabel }: {
  *  `onDark` (hero/cartão escuro): positivo branco, negativo rosa-claro.
  *  `display` (v196 — formato do esboço): "R$" pequeno, parte inteira
  *  enorme em negrito e centavos menores, no lugar do valor todo do
- *  mesmo tamanho. */
+ *  mesmo tamanho.
+ *  v197: linha horizontal com 3 Texts separados — o Text de 52px
+ *  aninhado num Text pai de linha pequena era cortado pelo RN. */
 export function Amount({ cents, className = '', onDark = false, display = false }: {
   cents: number;
   className?: string;
@@ -751,11 +762,11 @@ export function Amount({ cents, className = '', onDark = false, display = false 
     const integer = Math.floor(abs / 100).toLocaleString('pt-BR');
     const frac = String(abs % 100).padStart(2, '0');
     return (
-      <Text className={`tabular-nums font-bold ${color} ${className}`}>
-        <Text className="text-xl font-bold">{sign}R$ </Text>
-        <Text className="text-[52px] leading-[56px] font-bold">{integer}</Text>
-        <Text className="text-xl font-bold">,{frac}</Text>
-      </Text>
+      <View className={`flex-row items-end ${className}`}>
+        <Text className={`tabular-nums font-bold text-xl ${color}`}>{sign}R$ </Text>
+        <Text className={`tabular-nums font-bold text-[52px] leading-[56px] ${color}`}>{integer}</Text>
+        <Text className={`tabular-nums font-bold text-xl ${color}`}>,{frac}</Text>
+      </View>
     );
   }
   return (
