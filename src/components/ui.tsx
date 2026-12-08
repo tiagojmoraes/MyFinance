@@ -60,9 +60,13 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
           {/* v195: ícones da barra de status claros sobre o hero escuro. */}
           <StatusBar style="light" />
           <View
-            className="bg-hero px-4 pb-5"
+            // v196: cantos de baixo arredondados, como no esboço; sem
+            // expo-linear-gradient, o gradiente é sugerido por um círculo
+            // escuro translúcido no canto superior direito.
+            className="bg-hero px-4 pb-5 rounded-b-sheet overflow-hidden"
             style={{ paddingTop: Math.max(insets.top, 12) + 8 }}
           >
+            <View className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-heroDeep/70" pointerEvents="none" />
             {hero}
           </View>
         </>
@@ -138,8 +142,15 @@ export function Card({ children, className = '', muted = false }: { children: Re
   );
 }
 
-export function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <Text className={`text-sm font-semibold uppercase tracking-wide ${theme.textMuted} mt-2`}>{children}</Text>;
+export function SectionTitle({ children, large = false }: { children: React.ReactNode; large?: boolean }) {
+  // v196: `large` é o título de seção do esboço — escuro e grande
+  // ("Contas", "Cartões de Crédito", "Ações rápidas" da Início).
+  // O padrão (pequeno, caixa alta, cinza) continua nas outras telas.
+  return large ? (
+    <Text className="text-lg font-bold text-ink mt-2">{children}</Text>
+  ) : (
+    <Text className={`text-sm font-semibold uppercase tracking-wide ${theme.textMuted} mt-2`}>{children}</Text>
+  );
 }
 
 export function Button({ label, onPress, variant = 'primary', disabled, loading, bg, outlineClass, outlineTextClass }: {
@@ -682,15 +693,18 @@ export function ListRow({ avatar, title, subtitle, value, chevron = false, onPre
   return <View className={wrapClass}>{content}</View>;
 }
 
-/** Avatar circular (40 px) com emoji ou inicial dentro — listas e atalhos. */
-export function Avatar({ children, size = 40, className = '' }: {
+/** Avatar circular (40 px) com emoji ou inicial dentro — listas e atalhos.
+ *  `tile` (v196 — esboço): quadrado de cantos arredondados sobre fundo
+ *  verde-claro, para os ícones de linha (contas da Início). */
+export function Avatar({ children, size = 40, className = '', tile = false }: {
   children: React.ReactNode;
   size?: number;
   className?: string;
+  tile?: boolean;
 }) {
   return (
     <View
-      className={`rounded-full bg-brand-100 items-center justify-center shrink-0 ${className}`}
+      className={`${tile ? 'rounded-2xl bg-brand-50' : 'rounded-full bg-brand-100'} items-center justify-center shrink-0 ${className}`}
       style={{ width: size, height: size }}
     >
       {children}
@@ -718,15 +732,32 @@ export function HeaderAction({ children, onPress, accessibilityLabel }: {
 }
 
 /** Valor em dinheiro: tabular-nums, peso 700, cor por sinal.
- *  `onDark` (hero/cartão escuro): positivo branco, negativo rosa-claro. */
-export function Amount({ cents, className = '', onDark = false }: {
+ *  `onDark` (hero/cartão escuro): positivo branco, negativo rosa-claro.
+ *  `display` (v196 — formato do esboço): "R$" pequeno, parte inteira
+ *  enorme em negrito e centavos menores, no lugar do valor todo do
+ *  mesmo tamanho. */
+export function Amount({ cents, className = '', onDark = false, display = false }: {
   cents: number;
   className?: string;
   onDark?: boolean;
+  display?: boolean;
 }) {
   const color = onDark
     ? cents < 0 ? 'text-rose-300' : 'text-white'
     : cents < 0 ? 'text-expense' : 'text-ink';
+  if (display) {
+    const sign = cents < 0 ? '-' : '';
+    const abs = Math.abs(cents);
+    const integer = Math.floor(abs / 100).toLocaleString('pt-BR');
+    const frac = String(abs % 100).padStart(2, '0');
+    return (
+      <Text className={`tabular-nums font-bold ${color} ${className}`}>
+        <Text className="text-xl font-bold">{sign}R$ </Text>
+        <Text className="text-[52px] leading-[56px] font-bold">{integer}</Text>
+        <Text className="text-xl font-bold">,{frac}</Text>
+      </Text>
+    );
+  }
   return (
     <Text className={`tabular-nums font-bold ${color} ${className}`}>{formatBRL(cents)}</Text>
   );

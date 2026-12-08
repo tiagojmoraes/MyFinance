@@ -17,6 +17,8 @@ module.exports = {
         },
         /** v195 — tokens do redesign (paleta do app, tons mais próximos da referência). */
         hero: '#064e3b',
+        /** v196 — segunda parada do gradiente do hero (#064E3B → #04382b, esboço). */
+        heroDeep: '#04382b',
         canvas: '#f3f5f8',
         surface: '#ffffff',
         surfaceAlt: '#f8fafc',

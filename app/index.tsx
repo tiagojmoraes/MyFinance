@@ -22,6 +22,7 @@
 import React from 'react'; // v48 #2 — useMemo para totais da Home
 import { View, Text, Pressable } from 'react-native';
 import { router } from 'expo-router';
+import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { Screen, SectionTitle, EmptyState, Badge, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
@@ -214,34 +215,36 @@ export default function HomeScreen() {
   // continuam nos cards do FLUXO (ligados nos toggles de Ajustes), mas saem
   // da tela inicial.
   const anyQuickAction = showOfx || showDespensa || showMensagens || showSincronizarBanco;
-  // v186 — texto da última sincronização ("hoje às HH:mm" ou "em dd/mm às
+  // v186 — hora da última sincronização ("hoje às HH:mm" ou "em dd/mm às
   // HH:mm"); sem sincronização ainda, nada aparece.
+  // v196: sem o prefixo "Última sincronização: " — no esboço a hora é o
+  // subtexto do atalho "Sincronizar banco" ("hoje às 10:41").
   const lastSyncLabel = React.useMemo(() => {
     if (lastSyncAt == null) return null;
     const day = spDateOfIso(lastSyncAt);
     const time = spTimeOfIso(lastSyncAt);
     if (!time) return null;
-    return day === todaySP() ? `Última sincronização: hoje às ${time}` : `Última sincronização: em ${ymdToBr(day)} às ${time}`;
+    return day === todaySP() ? `hoje às ${time}` : `em ${ymdToBr(day).slice(0, 5)} às ${time}`;
   }, [lastSyncAt]);
-  // v195: atalhos REDONDOS (círculo + rótulo embaixo), na mesma ordem de antes.
+  // v196: atalhos em QUADRADOS (esboço) — 4 numa linha só, dentro de um
+  // cartão branco, com ícones de linha; na mesma ordem de antes.
   const quickActions = React.useMemo(() => (
-    <View className="flex-row flex-wrap gap-x-2 gap-y-3 items-start">
-      {showOfx ? <RoundShortcut icon={ICONS.ofx} label="Importar extrato (OFX)" onPress={() => router.push('/ofx')} /> : null}
-      {showDespensa ? <RoundShortcut icon={ICONS.despensa} label="Despensa" onPress={() => router.push('/despensa')} /> : null}
+    <View className="bg-surface rounded-row px-2 py-3 flex-row gap-1">
+      {showOfx ? <TileShortcut icon={<Feather name="download" size={24} color="#047857" />} label="Importar extrato (OFX)" onPress={() => router.push('/ofx')} /> : null}
+      {showDespensa ? <TileShortcut icon={<MaterialCommunityIcons name="basket-outline" size={26} color="#047857" />} label="Despensa" onPress={() => router.push('/despensa')} /> : null}
       {/* v69→v70: Notificações do banco (toggle em Ajustes) */}
       {showMensagens ? (
-        <RoundShortcut icon={ICONS.mensagens} label="Notificações do banco" onPress={() => router.push('/mensagens')} />
+        <TileShortcut icon={<Ionicons name="chatbubble-ellipses-outline" size={24} color="#047857" />} label="Notificações do banco" onPress={() => router.push('/mensagens')} />
       ) : null}
       {/* v158: Sincronizar banco — abre a Revisão para classificar o que tem de novo */}
       {/* v173: bolinha vermelha com os pendentes da revisão (só quando há algum) */}
-      {/* v186: hora da última sincronização embaixo do atalho. */}
+      {/* v186: hora da última sincronização como subtexto do atalho. */}
       {showSincronizarBanco ? (
-        <RoundShortcut
-          icon={ICONS.contas}
+        <TileShortcut
+          icon={<Ionicons name="refresh" size={24} color="#047857" />}
           label="Sincronizar banco"
           badge={pendingCount}
           caption={lastSyncLabel}
-          wide
           onPress={() => router.push('/pluggy-revisao')}
         />
       ) : null}
@@ -250,13 +253,16 @@ export default function HomeScreen() {
 
   // v195 — hero verde-escuro com o "Saldo geral" (sem olho e sem "Previsto
   // para 31/12": nenhum dos dois existe no app hoje — varredura).
+  // v196: título "Início" em branco no topo do hero e valor no formato do
+  // esboço ("R$" pequeno, inteiro enorme, centavos menores).
   const hero = (
     <View className="gap-1">
-      <Text className="text-sm font-semibold text-brand-200">Saldo geral</Text>
+      <Text className="text-2xl font-bold text-white">Início</Text>
+      <Text className="text-sm font-semibold text-brand-200 mt-2">Saldo geral</Text>
       {loading || general == null ? (
-        <Skeleton tone="dark" className="h-10 w-48" />
+        <Skeleton tone="dark" className="h-14 w-56" />
       ) : (
-        <Amount cents={general} onDark className="text-4xl" />
+        <Amount cents={general} onDark display />
       )}
     </View>
   );
@@ -274,7 +280,7 @@ export default function HomeScreen() {
       ) : (
         <>
 
-      <SectionTitle>Contas</SectionTitle>
+      <SectionTitle large>Contas</SectionTitle>
       {accounts.length === 0 ? (
         <EmptyState icon={ICONS.contas} title="Nenhuma conta" hint="Toque em Cadastro (rodapé) › Contas para criar a primeira." />
       ) : (
@@ -283,7 +289,7 @@ export default function HomeScreen() {
             <ListRow
               key={acc.accountId}
               last={savingsAccounts.length === 0 && i === otherAccounts.length - 1}
-              avatar={<Avatar><Text className="text-xl">{ICONS.contas}</Text></Avatar>}
+              avatar={<Avatar tile size={48}><MaterialCommunityIcons name="bank" size={24} color="#047857" /></Avatar>}
               title={acc.name}
               subtitle={acc.includeInGeneral ? undefined : 'fora do saldo geral'}
               value={<Amount cents={acc.balanceCents} className="text-base shrink-0" />}
@@ -322,7 +328,7 @@ export default function HomeScreen() {
           {savingsAccounts.length > 0 ? (
             <ListRow
               last
-              avatar={<Avatar><Text className="text-xl">{ICONS.poupanca}</Text></Avatar>}
+              avatar={<Avatar tile size={48}><MaterialCommunityIcons name="piggy-bank-outline" size={26} color="#047857" /></Avatar>}
               title={`${accountOpen.savings ? ICONS.recolher : ICONS.expandir} Poupança`}
               subtitle={`fora do saldo geral · ${savingsAccounts.length === 1 ? '1 poupança' : `${savingsAccounts.length} poupanças`}`}
               value={<Amount cents={savingsTotal} className="text-base shrink-0" />}
@@ -387,7 +393,7 @@ export default function HomeScreen() {
       )}
 
       {/* v9: seção CARTÕES — fatura do mês vigente de cada cartão */}
-      <SectionTitle>Cartões de Crédito</SectionTitle>
+      <SectionTitle large>Cartões de Crédito</SectionTitle>
       {cardsSummary.length === 0 ? (
         <EmptyState icon={ICONS.cartoes} title="Nenhum cartão de crédito" hint="Toque em Cadastro (rodapé) › Cartões de Crédito para cadastrar o primeiro." />
       ) : (
@@ -398,39 +404,42 @@ export default function HomeScreen() {
               onPress={() => router.push(`/cartoes/${c.cardId}`)}
               accessibilityRole="button"
               accessibilityLabel={`Abrir fatura do cartão ${c.cardName}`}
-              className="bg-ink rounded-card px-4 py-3.5 active:opacity-80"
+              className="bg-ink rounded-card px-4 py-3.5 active:opacity-80 overflow-hidden"
             >
-              <View className="flex-row justify-between items-center gap-2">
-                <View className="flex-1">
-                  <View className="flex-row items-center gap-1.5">
-                    <Text className="text-base">{ICONS.cartoes}</Text>
-                    <Text className="font-semibold text-white" numberOfLines={1}>
-                      {c.cardName}
-                      {c.lastFour ? ` ••${c.lastFour}` : ''}
-                    </Text>
-                  </View>
-                  <Text className="text-xs text-slate-400 mt-0.5">
-                    {c.hasInvoice ? `vence ${c.dueDate ? ymdToBr(c.dueDate).slice(0, 5) : '—'}` : 'sem fatura no mês'}
-                  </Text>
-                  <View className="flex-row gap-1 mt-1 items-center flex-wrap">
-                    {c.hasInvoice && c.liveStatus && ['PAID', 'OVERDUE', 'PARTIALLY_PAID'].includes(c.liveStatus) ? (
-                      <Badge status={c.liveStatus} />
-                    ) : null}
-                  </View>
-                </View>
+              {/* v196: brilho sutil no topo (o gradiente do esboço; sem
+                  expo-linear-gradient, que não foi adicionado). */}
+              <View className="absolute inset-x-0 top-0 h-12 bg-white/5" pointerEvents="none" />
+              <View className="flex-row items-center gap-1.5">
+                <MaterialCommunityIcons name="credit-card-outline" size={20} color="#ffffff" />
+                <Text className="font-semibold text-white" numberOfLines={1}>
+                  {c.cardName}
+                  {c.lastFour ? ` ••${c.lastFour}` : ''}
+                </Text>
+              </View>
+              <Text className="text-xs text-slate-400 mt-0.5">
+                {c.hasInvoice ? `vence ${c.dueDate ? ymdToBr(c.dueDate).slice(0, 5) : '—'}` : 'sem fatura no mês'}
+              </Text>
+              <View className="flex-row gap-1 mt-1 items-center flex-wrap">
+                {c.hasInvoice && c.liveStatus && ['PAID', 'OVERDUE', 'PARTIALLY_PAID'].includes(c.liveStatus) ? (
+                  <Badge status={c.liveStatus} />
+                ) : null}
+              </View>
+              {/* v196: setinha "›" à ESQUERDA e "A pagar" com o valor à
+                  direita, como no esboço. */}
+              <View className="flex-row justify-between items-end mt-2">
+                {/* v139 (item 12): só o CARTÃO tem setinha "›" — ele abre ao
+                    tocar; as linhas de conta não abrem nada e ficam sem seta. */}
+                <Text className="text-xl leading-none text-slate-500">›</Text>
                 <View className="items-end gap-0.5">
-                  <Text className="text-xs font-semibold uppercase text-slate-400">A pagar</Text>
+                  <Text className="text-xs font-semibold text-slate-400">A pagar</Text>
                   <Text
-                    className={`font-bold tabular-nums ${
+                    className={`text-lg font-bold tabular-nums ${
                       !c.hasInvoice ? 'text-slate-400' : c.dueCents > 0 ? 'text-rose-300' : 'text-emerald-300'
                     }`}
                   >
                     {c.hasInvoice ? formatBRL(c.dueCents) : '—'}
                   </Text>
                 </View>
-                {/* v139 (item 12): só o CARTÃO tem setinha "›" — ele abre ao
-                    tocar; as linhas de conta não abrem nada e ficam sem seta. */}
-                <Text className="text-xl leading-none text-slate-500">›</Text>
               </View>
             </Pressable>
           ))}
@@ -441,7 +450,7 @@ export default function HomeScreen() {
           Ajustes › Preferencias — sem nenhuma, "Ações rápidas" some. */}
       {anyQuickAction ? (
         <>
-          <SectionTitle>Ações rápidas</SectionTitle>
+          <SectionTitle large>Ações rápidas</SectionTitle>
           {quickActions}
         </>
       ) : null}
@@ -451,38 +460,39 @@ export default function HomeScreen() {
   );
 }
 
-/** v195 — atalho REDONDO da Início: círculo com o pictograma, rótulo embaixo
- *  e, no "Sincronizar banco", a hora da última sincronização (v186) e a
- *  bolinha vermelha com os pendentes da revisão (v173). */
-function RoundShortcut({ icon, label, onPress, badge, caption, wide }: {
-  icon: string;
+/** v196 — atalho em QUADRADO da Início (esboço): quadrado de cantos
+ *  arredondados (52px, fundo verde-claro) com o ícone de linha, rótulo
+ *  embaixo e, no "Sincronizar banco", a hora da última sincronização
+ *  (v186) como subtexto e a bolinha vermelha com os pendentes da
+ *  revisão (v173). Os 4 atalhos ficam numa linha só, dentro de um
+ *  cartão branco (ver `quickActions`). */
+function TileShortcut({ icon, label, onPress, badge, caption }: {
+  icon: React.ReactNode;
   label: string;
   onPress: () => void;
   badge?: number;
   /** Texto pequeno embaixo do rótulo (ex.: hora da última sincronização). */
   caption?: string | null;
-  /** Coluna mais larga (o atalho com legenda precisa de mais espaço). */
-  wide?: boolean;
 }) {
   return (
-    <View className={`items-center gap-1.5 ${wide ? 'w-[112px]' : 'w-[76px]'}`}>
-      <Pressable
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        className="relative w-14 h-14 rounded-full bg-surface border border-line items-center justify-center active:opacity-70"
-      >
-        <Text className="text-2xl">{icon}</Text>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      className="flex-1 items-center gap-1.5 py-1 active:opacity-70"
+    >
+      <View className="relative w-[52px] h-[52px] rounded-2xl bg-brand-50 items-center justify-center">
+        {icon}
         {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}
         {badge != null && badge > 0 ? (
-          <View className="absolute -top-1 -right-1 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
+          <View className="absolute -top-1.5 -right-1.5 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
             <Text className="text-white text-xs font-bold">{badge > 99 ? '99+' : String(badge)}</Text>
           </View>
         ) : null}
-      </Pressable>
+      </View>
       <Text className="text-xs font-medium text-ink text-center leading-tight" numberOfLines={2}>{label}</Text>
-      {caption != null ? <Text className="text-xs text-muted text-center leading-tight">{caption}</Text> : null}
-    </View>
+      {caption != null ? <Text className="text-xs text-muted text-center leading-tight" numberOfLines={2}>{caption}</Text> : null}
+    </Pressable>
   );
 }
 

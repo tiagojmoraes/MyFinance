@@ -24,6 +24,8 @@ export const theme = {
  *  tailwind.config.js — se mudar lá, mudar aqui. */
 export const colors = {
   hero: '#064E3B',
+  /** v196 — segunda parada do gradiente do hero (esboço). */
+  heroDeep: '#04382B',
   brand900: '#064E3B',
   brand800: '#065F46',
   brand700: '#047857',
