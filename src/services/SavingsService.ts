@@ -23,7 +23,7 @@ import { BalanceService } from './BalanceService';
 import { TransactionService } from './TransactionService';
 import { BudgetService } from './BudgetService';
 import { WishlistService } from './WishlistService';
-import { SettingsService, SETTING_KEYS } from './SettingsService';
+import { SettingsService, SqliteSettingsStore, SETTING_KEYS } from './SettingsService';
 import { remainderAfterWishlistAtMonthEnd } from '../lib/monthEndBalance';
 import { VersionedCache } from '../lib/versionedCache';
 
@@ -132,7 +132,7 @@ export class SavingsService {
     this.balance = balance ?? new BalanceService(db);
     this.budgets = new BudgetService(db);
     this.wishlist = new WishlistService(db, transactions, this.balance);
-    this.settings = new SettingsService(db);
+    this.settings = new SettingsService(new SqliteSettingsStore(db));
     this.monthLedger = monthLedger;
   }
 
@@ -144,6 +144,14 @@ export class SavingsService {
    */
   hydrateLedger(ml: import('./MonthLedgerService').MonthLedgerService): void {
     this.monthLedger = ml;
+  }
+
+  /**
+   * v191: injeta o serviço de preferências do app (MMKV) DEPOIS da
+   * construção — os testes, que não injetam, seguem no SQLite.
+   */
+  hydrateSettings(svc: SettingsService): void {
+    this.settings = svc;
   }
 
   // ------------------------------------------------------------- planos ----

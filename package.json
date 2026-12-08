@@ -1,6 +1,6 @@
 {
   "name": "myfinance",
-  "version": "190.0.0",
+  "version": "191.0.0",
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
@@ -41,6 +41,7 @@
     "react-native": "0.88.1",
     "react-native-css-interop": "^0.2.7",
     "react-native-gesture-handler": "~3.3.0",
+    "react-native-mmkv": "^4.3.2",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.30.1",

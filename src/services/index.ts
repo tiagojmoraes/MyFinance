@@ -15,7 +15,7 @@ import { NfceService } from './NfceService';
 import { OfxService } from './OfxService';
 import { BackupService } from './BackupService';
 import { CategoryService } from './CategoryService';
-import { SettingsService } from './SettingsService';
+import { SettingsService, SqliteSettingsStore, MmkvSettingsStore, syncSettingsFromSqlite, type SettingsStore } from './SettingsService';
 import { BudgetService } from './BudgetService';
 import { SavingsService } from './SavingsService';
 import { DashboardService } from './DashboardService';
@@ -112,7 +112,7 @@ export interface Services {
 }
 
 /** Monta o grafo de serviços sobre um driver (usado também em testes). */
-export function buildServices(db: DbDriver): Omit<Services, 'ready'> {
+export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsStore }): Omit<Services, 'ready'> {
   const balance = new BalanceService(db);
   const invoices = new CardInvoiceService(db);
   const transactions = new TransactionService(db, async (cardId, txId, amountCents, occurredAtIso, referenceMonth) => {
@@ -133,7 +133,10 @@ export function buildServices(db: DbDriver): Omit<Services, 'ready'> {
     },
   });
   const categories = new CategoryService(db);
-  const settings = new SettingsService(db);
+  // v191: preferências no MMKV quando o app passa o store (leitura
+  // instantânea); testes usam o SQLite (sem store = comportamento original).
+  const settingsStore = opts?.settingsStore ?? new SqliteSettingsStore(db);
+  const settings = new SettingsService(settingsStore, opts?.settingsStore ? db : undefined);
   // v42: poupança usa o TransactionService (transferência atômica) e o BalanceService.
   const savings = new SavingsService(db, transactions, balance);
   const budgets = new BudgetService(db);
@@ -161,6 +164,8 @@ export function buildServices(db: DbDriver): Omit<Services, 'ready'> {
   // v17: o Savings agora LÊ o livro-razão (computeMonthEndRemainderBefore-
   // Closing usa o ledger em vez de recalcular hierarquia).
   savings.hydrateLedger(monthLedger);
+  // v191: a poupança lê as preferências do mesmo serviço do app (MMKV).
+  savings.hydrateSettings(settings);
   return { db, balance, invoices, transactions, installments, recurrences, products, pantry, nfce, ofx, backup, categories, settings, budgets, savings, dashboard, search, bankMessages, wishlist, shoppingList, monthLedger, statement, pluggy };
 }
 
@@ -208,7 +213,10 @@ export function getServices(): Services {
   if (singleton) return singleton;
 
   const deferred = new DeferredDriver();
-  const core = buildServices(deferred);
+  // v191: preferências no MMKV (leitura instantânea) — o SQLite continua
+  // espelhado (backup + gatilhos) e a sincronização inicial roda no bootstrap.
+  const settingsStore = new MmkvSettingsStore();
+  const core = buildServices(deferred, { settingsStore });
 
   let readyResolve: () => void = () => {};
   let readyReject: (reason?: unknown) => void = () => {};
@@ -224,6 +232,12 @@ export function getServices(): Services {
     const { openAppDatabase } = require('../db') as typeof import('../db');
     const driver = await openAppDatabase();
     deferred.setReal(driver);
+    // v191: sincroniza as preferências do SQLite para o MMKV (primeira
+    // abertura após a atualização e após restaurar backup) — uma consulta
+    // por abertura; a troca de mês lê só do MMKV.
+    await syncSettingsFromSqlite(driver, settingsStore).catch((err) => {
+      console.warn('[services] sync de preferências para o MMKV falhou (segue):', err);
+    });
     // v86 (MELHORIA): o app NÃO apaga mais os dados a cada abertura.
     //  A limpeza do arranque (v83) existia para "ir testando do zero", mas
     //  custava caro (apagar e recriar tudo em toda abertura) e impedia o app
