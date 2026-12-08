@@ -17,3 +17,21 @@ workflows:
           cd android && ./gradlew assembleRelease
     artifacts:
       - android/app/build/outputs/apk/release/*.apk
+  android-dev-client:
+    name: Android Dev Client
+    max_build_duration: 60
+    environment:
+      node: 20
+      java: 17
+    scripts:
+      - name: Install dependencies
+        script: |
+          npm install --legacy-peer-deps
+      - name: Prebuild Android
+        script: |
+          npx expo prebuild --platform android --clean
+      - name: Build Dev Client APK
+        script: |
+          cd android && ./gradlew assembleDebug
+    artifacts:
+      - android/app/build/outputs/apk/debug/*.apk
