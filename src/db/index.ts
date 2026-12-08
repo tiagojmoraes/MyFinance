@@ -13,10 +13,14 @@ export async function openAppDatabase(): Promise<DbDriver> {
   if (instance) return instance;
   if (opening) return opening;
   opening = (async () => {
-    // Imports dinâmicos: evita puxar expo-sqlite para dentro dos testes Node
-    const { ExpoSQLiteDriver } = require('./ExpoSQLiteDriver');
+    // Imports dinâmicos: evita puxar os módulos nativos para dentro dos testes Node
+    const { OpSQLiteDriver } = require('./OpSQLiteDriver');
     const { runMigrations } = require('./migrations') as typeof import('./migrations');
-    const driver = await ExpoSQLiteDriver.open('myfinance.db');
+    // v192: o op-sqlite, sem `location`, abriria `databases/myfinance.db`;
+    // o banco do app mora em `files/SQLite/myfinance.db` (expo-sqlite).
+    const { documentDirectory } = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+    if (!documentDirectory) throw new Error('documentDirectory indisponível: não dá para localizar o banco');
+    const driver = OpSQLiteDriver.open('myfinance.db', `${documentDirectory}SQLite`);
     await runMigrations(driver);
     instance = driver;
     return driver;

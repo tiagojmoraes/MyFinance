@@ -1,6 +1,6 @@
 {
   "name": "myfinance",
-  "version": "191.0.0",
+  "version": "192.0.0",
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
@@ -19,6 +19,7 @@
     "dev:separado": "echo Use 2 terminais: 1) npm run dev:servidor  2) npm run dev:expo8082"
   },
   "dependencies": {
+    "@op-engineering/op-sqlite": "^19.0.7",
     "@shopify/flash-list": "2.3.2",
     "expo": "~58.0.26",
     "expo-asset": "~58.0.21",
