@@ -2,7 +2,11 @@
   "expo": {
     "name": "MyFinance",
     "slug": "myfinance",
-    "version": "198.0.0",
+    "version": "199.0.0",
+    "updates": {
+      "url": "https://u.expo.dev/cf1c973e-4e87-432a-ae6f-495d637824d7"
+    },
+    "runtimeVersion": "199.0.0",
     "scheme": "myfinance",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
