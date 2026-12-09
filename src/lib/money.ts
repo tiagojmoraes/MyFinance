@@ -84,11 +84,11 @@ export function formatStockQty(baseUnit: string | null | undefined, qBase: numbe
   const q = Math.round(Number(qBase) || 0);
   if (baseUnit === 'G') {
     const kg = q / 1000;
-    if (Number.isInteger(kg)) return `${kg} kg`;
-    return `${kg.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} kg`;
+    if (Number.isInteger(kg)) return `${kg} KG`;
+    return `${kg.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} KG`;
   }
-  if (baseUnit === 'ML') return `${q} ml`;
-  return `${q} un`;
+  if (baseUnit === 'ML') return `${q} ML`;
+  return `${q} UN`;
 }
 
 /** Aceita texto pt-BR ("0,5", "1.250", "1.250,5") e devolve GRAMAS (inteiro).

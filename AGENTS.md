@@ -10,6 +10,8 @@ Qualquer alteração exige autorização expressa. Antes, entregue o plano assim
 
 + cronograma numerado. Só execute o que foi autorizado, um arquivo por vez.
 
+Correção do que já foi autorizado não precisa de novo "Autoriza?": quando Tiago pede para alterar/corrigir algo que ele já autorizou e já foi implementado (ex.: a tela saiu diferente do esboço aprovado), a correção está coberta pela autorização original — executar direto, sem nova rodada de autorização. "Autoriza?" continua valendo para trabalho novo (tela, função ou escopo novo).
+
 ## 1. Entrega (sem pedir confirmação extra após o plano autorizado)
 1. Bump `X.0.0` em `package.json`, `package-lock.json` (`version` na linha 3 e em `packages[""]`) e `app.json` (`expo.version`). Não mexer em `AutoBackupService.ts` (`version: 46` é o formato do backup).
 2. `npm run typecheck` — falhou, corrija antes. (Testes: o usuário roda à parte.)

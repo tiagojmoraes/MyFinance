@@ -94,21 +94,33 @@ export default function CartoesScreen() {
     </Pressable>
   );
 
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Cartões de Crédito</Text>
+      {/* ＋ no cabeçalho, no mesmo nível do título (a pedido de Tiago, vídeo 2026-12-09): abre a tela de novo cartão sem precisar rolar até o botão do fim da lista. */}
+      <Pressable
+        onPress={() => router.push('/cartao-novo')}
+        accessibilityRole="button"
+        accessibilityLabel="Novo cartão"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">＋</Text>
+      </Pressable>
+    </View>
+  );
   return (
-    <Screen
-      title="Cartões de Crédito"
-      action={
-        // v70 (MELHORIA 2.3): o "＋" abre a TELA DE CADASTRAMENTO (padrão do app)
-        <Pressable
-          onPress={() => router.push('/cartao-novo')}
-          accessibilityRole="button"
-          accessibilityLabel="Adicionar novo cartão de crédito"
-          className="bg-emerald-600 rounded-xl px-4 py-2"
-        >
-          <Text className="text-white font-bold text-lg leading-6">＋</Text>
-        </Pressable>
-      }
-    >
+    <Screen hero={hero}>
       {active.length === 0 ? (
         <EmptyState icon={ICONS.cartoes} title="Nenhum cartão de crédito" hint="Toque no ＋ para cadastrar o primeiro." />
       ) : (
@@ -123,10 +135,6 @@ export default function CartoesScreen() {
           {archived.map(renderCard)}
         </>
       ) : null}
-
-      <Text className="text-xs text-slate-400 text-center px-6">
-        Toque em um cartão para ALTERAR (nome, dias, limite) e ARQUIVAR. Cartões com movimentação não podem ser excluídos. O "＋" abre a tela de cadastramento.
-      </Text>
     </Screen>
   );
 }

@@ -35,7 +35,6 @@ export const ICONS = {
   nfce: '📷',
   ofx: '📥',
   despensa: '🧺',
-  recorrencias: '🔁',
   // v42 — Orçamentos e Poupança
   orcamento: '📊',
   poupanca: '🐷',

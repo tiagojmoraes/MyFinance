@@ -342,13 +342,30 @@ export async function decideImport(ctx: NfceContext,
   }
 
 
+/** Soma (ou subtrai) uma quantidade no estoque de um produto, mantendo o
+ *  mínimo e a data do último movimento. Sem linha de estoque e delta
+ *  negativo, não há nada para tirar — não cria linha zerada. */
+async function adjustPantryStock(ctx: NfceContext, productId: string, delta: number): Promise<void> {
+  if (delta === 0) return;
+  const row = await ctx.db.getFirstAsync<{ quantity_base: number; low_threshold_base: number | null }>(
+    'SELECT quantity_base, low_threshold_base FROM pantry_stock WHERE product_id = ?', [productId]
+  );
+  if (!row && delta < 0) return;
+  const next = Math.max(0, (row?.quantity_base ?? 0) + delta);
+  await ctx.db.runAsync(
+    `INSERT INTO pantry_stock (product_id, quantity_base, low_threshold_base, last_movement_at) VALUES (?,?,?,?)
+     ON CONFLICT(product_id) DO UPDATE SET quantity_base = excluded.quantity_base, low_threshold_base = excluded.low_threshold_base, last_movement_at = excluded.last_movement_at`,
+    [productId, next, row?.low_threshold_base ?? null, nowIso()]
+  );
+}
+
   /**
    * v100 — CLASSIFICAÇÃO EM LOTE (1 toque no Catálogo): pega TODOS os itens
    * pendentes com (cnpj, código) e vincula ao `productId`. Grava o alias
    * (chave da verdade), aplica estoque nos itens Com controle + dimensão ok,
    * e atualiza `needs_review` em cada nota afetada.
    */
-export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: string | null; storeProductCode: string | null; productId: string }): Promise<{ linked: number; applied: number }> {
+export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: string | null; storeProductCode: string | null; productId: string; fromProductId?: string | null }): Promise<{ linked: number; applied: number }> {
     const product = await ctx.productService.getProduct(input.productId);
     if (!product) throw new Error('Produto não encontrado');
     // v101: 1 toque no Catálogo = DECISÃO do usuário. Se o produto alvo era
@@ -363,13 +380,17 @@ export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: stri
     await ctx.db.transactionAsync(async () => {
       // v7: casa EXATAMENTE o grupo tocado (CNPJ + código da loja). Antes o
       // `OR` pegava a loja inteira e 1 toque classificava TODOS os pendentes.
+      // v122: `fromProductId` reaponta o lote que já estava vinculado a outro
+      // produto (o usuário tocou num segundo parecido ou mudou o nome ao
+      // salvar) — sem ele, só itens ainda sem produto entram no lote.
       const matched = await ctx.db.getAllAsync<{ id: string; access_key: string; qty: number | null; unit_original: string | null; ean_extracted: string | null }>(
         `SELECT ni.id, ni.access_key, ni.qty, ni.unit_original, ni.ean_extracted
            FROM nfce_items ni
            JOIN nfce_documents d ON d.access_key = ni.access_key
-          WHERE ni.status = 'PARSED' AND ni.product_id IS NULL
+          WHERE ni.status = 'PARSED'
+            AND (ni.product_id IS NULL OR ni.product_id IS ?)
             AND d.cnpj IS ? AND ni.store_product_code IS ?`,
-        [input.cnpj, input.storeProductCode] as never
+        [input.fromProductId ?? null, input.cnpj, input.storeProductCode] as never
       );
       // Atualiza items
       for (const r of matched) {
@@ -383,6 +404,26 @@ export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: stri
       await ctx.productService.aliases.ensureCnpjCodeAlias(
         input.productId, input.cnpj, input.storeProductCode ?? '', null, null
       );
+      // v122: reapontamento — o estoque dos itens que já estavam no produto
+      // antigo move junto (histórico + quantidade), senão a despensa fica
+      // com o saldo no produto errado. Itens sem estoque aplicado não têm
+      // linha no histórico e caem no laço de aplicação abaixo, no produto novo.
+      if (input.fromProductId && input.fromProductId !== input.productId && matched.length > 0) {
+        const placeholders = matched.map(() => '?').join(',');
+        const moved = await ctx.db.getAllAsync<{ delta_base: number }>(
+          `SELECT delta_base FROM pantry_ledger WHERE product_id = ? AND nfce_item_id IN (${placeholders})`,
+          [input.fromProductId, ...matched.map((r) => r.id)] as never
+        );
+        const total = moved.reduce((s, r) => s + (r.delta_base ?? 0), 0);
+        if (total !== 0) {
+          await ctx.db.runAsync(
+            `UPDATE pantry_ledger SET product_id = ? WHERE product_id = ? AND nfce_item_id IN (${placeholders})`,
+            [input.productId, input.fromProductId, ...matched.map((r) => r.id)] as never
+          );
+          await adjustPantryStock(ctx, input.fromProductId, -total);
+          await adjustPantryStock(ctx, input.productId, total);
+        }
+      }
     });
     // Aplica estoque (idempotente; só Com controle + dimensão ok)
     for (const docKey of affectedDocs) {

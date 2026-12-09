@@ -399,9 +399,9 @@ export function InstallmentPill({ current, total, className = '' }: {
  * pct 0-100+ (o excesso não passa da barra); tom por situação:
  *  ok (verde, até 75%) · warn (âmbar, 75-100%) · over (vermelho, estourou).
  */
-export function ProgressBar({ pct, className = '' }: { pct: number; className?: string }) {
+export function ProgressBar({ pct, className = '', barClass }: { pct: number; className?: string; barClass?: string }) {
   const w = Math.max(0, Math.min(100, pct));
-  const tone = pct > 100 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500';
+  const tone = barClass ?? (pct > 100 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500');
   return (
     <View className={`h-2 bg-slate-100 rounded-full overflow-hidden ${className}`}>
       <View className={`h-full rounded-full ${tone}`} style={{ width: `${w}%` }} />
@@ -631,7 +631,11 @@ export function Segmented<T extends string>({ options, value, onChange, activeBg
           onPress={() => onChange(opt.value)}
           className={`flex-1 py-2 rounded-lg items-center ${value === opt.value ? (activeBg ?? theme.primary) : 'bg-transparent'}`}
         >
-          <Text className={`text-sm font-semibold ${value === opt.value ? 'text-white' : theme.textMuted}`}>
+          <Text
+            className={`text-sm font-semibold ${value === opt.value ? 'text-white' : theme.textMuted}`}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
             {opt.label}
           </Text>
         </Pressable>

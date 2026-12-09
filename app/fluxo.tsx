@@ -823,6 +823,12 @@ export default function FluxoScreen() {
     services.settings.set(SETTING_KEYS.fluxoSwipeDicaVistaEm, monthOf(todaySP())).catch(() => undefined);
   }, [services]);
 
+  // Volta ao mês corrente (ex.: janeiro → dezembro): rola de novo até o
+  // divisor "Hoje". Antes, o "1× por mês" fazia a lista voltar desalinhada.
+  React.useEffect(() => {
+    todayScrolledRef.current = null;
+  }, [month]);
+
   // Abre a tela já rolada no divisor "Hoje" (só no mês corrente e 1× por mês).
   const todayRowIndex = flowRows.findIndex((r) => r.kind === 'today');
   React.useEffect(() => {
@@ -863,7 +869,7 @@ export default function FluxoScreen() {
   const renderRow = ({ item }: { item: FlowRow }) => {
     if (item.kind === 'today') {
       return (
-        <View className="flex-row items-center gap-2 my-2">
+        <View className="flex-row items-center gap-2 my-4">
           <View className="flex-1 h-px bg-slate-300" />
           <Text className="text-xs font-bold text-slate-600">Hoje · {ymdToBr(item.day).slice(0, 5)}</Text>
           <View className="flex-1 h-px bg-slate-300" />
@@ -1818,36 +1824,38 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
     </View>
   );
 
-  return (
-    <Screen
-      title="Fluxo"
-      titleNode={searchOpen ? searchField : undefined}
-      action={
-        <View className="flex-row items-center gap-2">
-          {!searchOpen ? (
-            <Pressable
-              onPress={openSearch}
-              accessibilityRole="button"
-              accessibilityLabel="Buscar lançamentos"
-              hitSlop={8}
-              className="bg-slate-100 rounded-xl min-w-[44px] min-h-[44px] items-center justify-center"
-            >
-              <Text className="text-lg">{ICONS.busca}</Text>
-            </Pressable>
-          ) : null}
+  // Hero verde-escuro do esboço aprovado — SÓ o cabeçalho muda: o título
+  // "Fluxo" e os botões de busca e filtro viram botões translúcidos dentro
+  // do hero. Todo o resto (carrossel, resumo, lista, gestos) continua igual.
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      {searchOpen ? (
+        <View className="flex-1">{searchField}</View>
+      ) : (
+        <>
+          <Text className="flex-1 text-2xl font-bold text-white" numberOfLines={1}>Fluxo</Text>
+          <Pressable
+            onPress={openSearch}
+            accessibilityRole="button"
+            accessibilityLabel="Buscar lançamentos"
+            hitSlop={8}
+            className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+          >
+            <Text className="text-lg">{ICONS.busca}</Text>
+          </Pressable>
           <Pressable
             onPress={() => setFilterOpen(true)}
             accessibilityRole="button"
             accessibilityLabel={`Opções e filtros${filter === 'ALL' ? '' : ` (filtro ativo: ${filter === 'INCOME' ? 'Entradas' : 'Saídas'})`}`}
             hitSlop={8}
-            className={`rounded-xl min-w-[44px] min-h-[44px] items-center justify-center flex-row gap-1.5 px-2 ${filter === 'ALL' ? 'bg-slate-100' : 'bg-emerald-50 border border-emerald-300'}`}
+            className="bg-white/20 rounded-full min-w-[44px] min-h-[44px] items-center justify-center flex-row gap-1.5 px-2"
           >
             {filter === 'ALL' ? (
-              <Text className="text-2xl font-bold text-slate-600 leading-7">⋮</Text>
+              <Text className="text-2xl font-bold text-white leading-7">⋮</Text>
             ) : (
               <>
                 {/* v131 — funil desenhado (não existe glifo de funil no Unicode):
-                    triângulo + haste, na cor do filtro ativo. */}
+                    triângulo + haste — no hero, em branco. */}
                 <View className="items-center">
                   <View
                     style={{
@@ -1858,19 +1866,25 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                       borderTopWidth: 8,
                       borderLeftColor: 'transparent',
                       borderRightColor: 'transparent',
-                      borderTopColor: '#047857',
+                      borderTopColor: '#ffffff',
                     }}
                   />
-                  <View className="w-[2px] h-[5px] bg-emerald-700" />
+                  <View className="w-[2px] h-[5px] bg-white" />
                 </View>
-                <Text className="text-xs font-bold text-emerald-700">
+                <Text className="text-xs font-bold text-white">
                   {filter === 'INCOME' ? 'Entradas' : 'Saídas'}
                 </Text>
               </>
             )}
           </Pressable>
-        </View>
-      }
+        </>
+      )}
+    </View>
+  );
+
+  return (
+    <Screen
+      hero={hero}
       headerArea={headerArea}
       // v86 (DESEMPENHO): LISTA VIRTUALIZADA — antes o mês inteiro (dias +
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
@@ -1892,7 +1906,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 32 }}
           ListHeaderComponent={
-            <View className="gap-3 pb-3">
+            <View className="gap-3 pb-6">
               {loading ? (
                 <Card>
                   <Text className="text-slate-500">Carregando...</Text>

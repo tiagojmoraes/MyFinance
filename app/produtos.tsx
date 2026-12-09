@@ -12,9 +12,10 @@
  * entra em Despensa nem em Lista de Compra.
  */
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, TextField, Button, EmptyState, Segmented } from '../src/components/ui';
+import { Ionicons } from '@expo/vector-icons';
+import { Screen, Card, EmptyState, Segmented, SectionTitle } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { ICONS } from '../src/theme/icons';
@@ -22,7 +23,6 @@ import { theme } from '../src/theme';
 import { displayProductName, productKey } from '../src/lib/productName';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { showToast } from '../src/lib/toast';
-import { formatStockQty } from '../src/lib/money';
 
 interface PendingGroup {
   groupKey: string;
@@ -48,7 +48,6 @@ interface ProductRow {
   origin?: 'USER' | 'NFCE' | null;
 }
 interface CategoryRow { id: string; name: string; parent_id: string | null; archived_at: string | null; }
-interface PantryRow { product_id: string; quantity_base: number; base_unit?: string | null; low_threshold_base?: number | null; }
 /** v102 — regra persistida em `nfce_item_ignores` (catálogo Inativos e excluídos). */
 interface IgnoredRule {
   id: string;
@@ -68,7 +67,6 @@ export default function ProdutosScreen() {
   const [products, setProducts] = React.useState<ProductRow[]>([]);
   const [pending, setPending] = React.useState<PendingGroup[]>([]);
   const [categories, setCategories] = React.useState<CategoryRow[]>([]);
-  const [pantry, setPantry] = React.useState<PantryRow[]>([]);
   const [ignoredRules, setIgnoredRules] = React.useState<IgnoredRule[]>([]);
   const [search, setSearch] = React.useState('');
   // v103: 3 abas — começa nos Pendentes se houver; senão em Classificados.
@@ -76,23 +74,19 @@ export default function ProdutosScreen() {
   // v103: vira true quando a 1ª carga dos pendentes termina — usado para
   // saltarmos direto para "Classificados" se nada estiver pendente.
   const [pendingLoaded, setPendingLoaded] = React.useState(false);
-  // v106: sub-seletor da aba CLASSIFICADOS (Com Estoque / Sem Estoque).
-  const [classTab, setClassTab] = React.useState<'COM' | 'SEM'>('COM');
 
   // useDataEffect provides dataVersion trigger via appStore.bump().
   // We fetch on mount and on data version changes.
   React.useEffect(() => {
     const load = async () => {
-      const [plist, clist, pantryList, pend, rules] = await Promise.all([
+      const [plist, clist, pend, rules] = await Promise.all([
         services.products.listProducts(500),
         services.categories.listActive(),
-        services.pantry.listPantry(),
         services.nfce.listPendingItems(),
         services.nfce.listIgnoredRules(),
       ]);
       setProducts(plist as unknown as ProductRow[]);
       setCategories(clist as unknown as CategoryRow[]);
-      setPantry(pantryList as unknown as PantryRow[]);
       setPending(pend as unknown as PendingGroup[]);
       setIgnoredRules(rules as unknown as IgnoredRule[]);
       setPendingLoaded(true);
@@ -101,16 +95,14 @@ export default function ProdutosScreen() {
   }, [services]);
   // Buscar subscribe to data version
   useDataEffect(async (svc) => {
-    const [plist, clist, pantryList, pend, rules] = await Promise.all([
+    const [plist, clist, pend, rules] = await Promise.all([
       svc.products.listProducts(500),
       svc.categories.listActive(),
-      svc.pantry.listPantry(),
       svc.nfce.listPendingItems(),
       svc.nfce.listIgnoredRules(),
     ]);
     setProducts(plist as unknown as ProductRow[]);
     setCategories(clist as unknown as CategoryRow[]);
-    setPantry(pantryList as unknown as PantryRow[]);
     setPending(pend as unknown as PendingGroup[]);
     setIgnoredRules(rules as unknown as IgnoredRule[]);
     setPendingLoaded(true);
@@ -127,14 +119,6 @@ export default function ProdutosScreen() {
     return row.name;
   }, [categories]);
 
-  const stockLabelOf = React.useCallback((p: ProductRow): string => {
-    if (!p.stock_control) return 'Sem controle';
-    const s = pantry.find((x) => x.product_id === p.id);
-    const q = s?.quantity_base ?? 0;
-    const unit = s?.base_unit ?? p.base_unit;
-    return formatStockQty(unit, q);
-  }, [pantry]);
-
   /** v123 — swipe do card: inativa (ou reativa) o produto. Com saldo > 0
    *  o serviço bloqueia e o erro aparece no aviso. */
   const toggleProductStatus = React.useCallback(async (p: ProductRow) => {
@@ -147,9 +131,9 @@ export default function ProdutosScreen() {
     }
   }, [services, bump]);
 
-  // v103: 3 abas. CLASSIFICADOS reúne COM/SEM estoque — a separação é só visual.
-  // A regra da aba é só pelos campos do próprio produto (decisão do usuário):
-  // origin='USER' + status + stock_control. SEM query em loop: tudo em memória.
+  // Catálogo é só informação do produto — NÃO envolve estoque: Classificados
+  // é uma lista única (sem o Com/Sem Estoque da v106); o estoque mora na
+  // Despensa e na Lista de Compra.
   const classifiedProdutos = React.useMemo(() => {
     // v128 — busca pela chave: ignora ` • `, acento e maiúscula, então
     // digitar "ovos bco gd 12und" acha "OVOS • BCO GD 12UND".
@@ -157,13 +141,9 @@ export default function ProdutosScreen() {
     const match = (p: ProductRow): boolean => (q ? productKey(p.name).includes(q) : true);
     const ativo = (p: ProductRow): boolean => (p.status ?? 'ATIVO') === 'ATIVO';
     const userDecided = (p: ProductRow): boolean => (p.origin ?? 'NFCE') === 'USER';
-    const list = products
+    return products
       .filter((p) => userDecided(p) && ativo(p) && match(p))
       .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-    return {
-      comEstoque: list.filter((p) => (p.stock_control ?? 0) === 1),
-      semEstoque: list.filter((p) => (p.stock_control ?? 0) === 0),
-    };
   }, [products, search]);
 
   const filteredByTab = React.useMemo(() => {
@@ -186,8 +166,8 @@ export default function ProdutosScreen() {
   // Render
   const tabOptions: Array<{ value: Tab; label: string }> = [
     { value: 'PENDENTES', label: `Pendentes (${pending.length})` },
-    { value: 'CLASSIFICADOS', label: `Classificados (${classifiedProdutos.comEstoque.length + classifiedProdutos.semEstoque.length})` },
-    { value: 'INATIVO', label: `Inativos e excluídos (${filteredByTab.INATIVO.length + ignoredFiltered.length})` },
+    { value: 'CLASSIFICADOS', label: `Classificados (${classifiedProdutos.length})` },
+    { value: 'INATIVO', label: `Inativos (${filteredByTab.INATIVO.length + ignoredFiltered.length})` },
   ];
   // v103: aba inicial — pula para CLASSIFICADOS se NÃO houver pendência
   // (ao abrir com catálogo já todo classificado, sem precisar de 1 toque).
@@ -196,18 +176,54 @@ export default function ProdutosScreen() {
       setTab('CLASSIFICADOS');
     }
   }, [pendingLoaded, pending.length, tab]);
+  // Hero verde-escuro do esboço aprovado (mesmo do redesign da Início):
+  // cabeçalho com voltar + título em branco, cantos arredondados embaixo.
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Catálogo de Produto</Text>
+      {/* ＋ no cabeçalho, no mesmo nível do título (a pedido de Tiago, vídeo 2026-12-09): abre a tela de novo produto sem precisar rolar até o botão do fim da lista. */}
+      <Pressable
+        onPress={() => router.push('/produtos/novo')}
+        accessibilityRole="button"
+        accessibilityLabel="Novo produto"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">＋</Text>
+      </Pressable>
+    </View>
+  );
   return (
     <Screen
-      title="Catálogo de Produto"
-      footerArea={
-        // v134 (item 35) — "＋ Novo produto" fixo no rodapé, sempre visível.
-        <Button label="＋ Novo produto" variant="primary" onPress={() => router.push('/produtos/novo')} />
+      hero={hero}
+      headerArea={
+        // Abas + busca FIXAS no topo (não rolam): a lista rola embaixo, a pedido de Tiago (vídeo 2026-12-09).
+        <>
+          {/* v103 — CARROSSEL: 3 abas Segmented. */}
+          <Segmented<Tab> options={tabOptions} value={tab} onChange={setTab} activeBg="bg-[#064E3B]" />
+
+          <View className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-2.5">
+            <Ionicons name="search-outline" size={20} color="#64748B" />
+            <TextInput
+              className="flex-1 text-base text-slate-900"
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Buscar produto — Ex.: Café • Gourmet • 500G"
+              placeholderTextColor="#94a3b8"
+            />
+          </View>
+        </>
       }
     >
-      {/* v103 — CARROSSEL: 3 abas Segmented. */}
-      <Segmented<Tab> options={tabOptions} value={tab} onChange={setTab} />
-
-      <TextField label="Buscar produto" value={search} onChangeText={setSearch} placeholder="Ex.: Café • Gourmet • 500G" />
 
       {/* ABA: PENDENTES DE CLASSIFICAÇÃO — itens da NF que o usuário precisa TOCAR. */}
       {tab === 'PENDENTES' ? (
@@ -245,7 +261,6 @@ export default function ProdutosScreen() {
                 key={p.id}
                 product={p}
                 categoryLabel={categoryLabelOf(p)}
-                stockLabel={stockLabelOf(p)}
                 onToggleStatus={toggleProductStatus}
               />
             ))}
@@ -268,62 +283,33 @@ export default function ProdutosScreen() {
           </>
         )
       ) : tab === 'CLASSIFICADOS' ? (
-        // v106 — sub-seletor Com/Sem estoque: o usuário escolhe QUAL lista
-        // ver; o totalizador da aba principal segue somando as duas.
-        <>
-          <Segmented<'COM' | 'SEM'>
-            options={[
-              { value: 'COM', label: `Com Estoque (${classifiedProdutos.comEstoque.length})` },
-              { value: 'SEM', label: `Sem Estoque (${classifiedProdutos.semEstoque.length})` },
-            ]}
-            value={classTab}
-            onChange={setClassTab}
+        classifiedProdutos.length === 0 ? (
+          <EmptyState
+            icon={ICONS.produtos}
+            title="Nenhum produto classificado"
+            hint="Classifique os pendentes ou cadastre um produto novo."
           />
-          {classTab === 'COM' ? (
-            classifiedProdutos.comEstoque.length === 0 ? (
-              <EmptyState
-                icon={ICONS.produtos}
-                title="Nenhum produto com estoque"
-                hint='Ative "Controlar estoque" na edição de um produto classificado para ele aparecer aqui.'
-              />
-            ) : (
-              classifiedProdutos.comEstoque.map((p) => (
-                <ProductCard
-                  key={p.id}
-                  product={p}
-                  categoryLabel={categoryLabelOf(p)}
-                  stockLabel={stockLabelOf(p)}
-                  onToggleStatus={toggleProductStatus}
-                />
-              ))
-            )
-          ) : classifiedProdutos.semEstoque.length === 0 ? (
-            <EmptyState
-              icon={ICONS.produtos}
-              title="Nenhum produto sem estoque"
-              hint='Deixe "Controlar estoque" desligado na edição de um produto classificado para ele aparecer aqui.'
-            />
-          ) : (
-            classifiedProdutos.semEstoque.map((p) => (
+        ) : (
+          <>
+            <SectionTitle large>Classificados</SectionTitle>
+            {classifiedProdutos.map((p) => (
               <ProductCard
                 key={p.id}
                 product={p}
                 categoryLabel={categoryLabelOf(p)}
-                stockLabel={stockLabelOf(p)}
                 onToggleStatus={toggleProductStatus}
               />
-            ))
-          )}
-        </>
+            ))}
+          </>
+        )
       ) : null}
     </Screen>
   );
 }
 
-const ProductCard = React.memo(function ProductCard({ product, categoryLabel, stockLabel, onToggleStatus }: {
+const ProductCard = React.memo(function ProductCard({ product, categoryLabel, onToggleStatus }: {
   product: ProductRow;
   categoryLabel: string;
-  stockLabel: string;
   /** v123 — swipe para a esquerda: inativa (ou reativa) o produto.
    *  v155: recebe o produto e usa o callback estável da tela — antes cada
    *  render criava uma função nova e o `React.memo` nunca valia, então
@@ -331,7 +317,6 @@ const ProductCard = React.memo(function ProductCard({ product, categoryLabel, st
   onToggleStatus: (p: ProductRow) => void;
 }) {
   const inactive = (product.status ?? 'ATIVO') === 'INATIVO';
-  const hasStock = (product.stock_control ?? 0) === 1;
   return (
     <FlowSwipeRow
       actions={[{
@@ -346,15 +331,18 @@ const ProductCard = React.memo(function ProductCard({ product, categoryLabel, st
         accessibilityLabel={`Editar ${product.name}`}
       >
         <Card className={inactive ? '!py-3 opacity-60' : '!py-3'}>
-          <View className="flex-1">
-            <Text className="font-semibold text-slate-900">{displayProductName(product.name)}</Text>
-            <Text className="text-xs text-slate-500 mt-0.5">{categoryLabel}</Text>
-            {inactive ? (
-              <Text className="text-xs text-slate-500 mt-0.5">Inativo</Text>
-            ) : null}
-            {hasStock ? (
-              <Text className={`text-sm font-bold mt-0.5 ${theme.primaryText}`}>{stockLabel}</Text>
-            ) : null}
+          <View className="flex-row items-center gap-3">
+            <View className="w-12 h-12 rounded-xl bg-emerald-50 items-center justify-center">
+              <Text className="text-2xl">{ICONS.produtos}</Text>
+            </View>
+            <View className="flex-1 min-w-0">
+              <Text className="font-semibold text-slate-900" numberOfLines={1}>{displayProductName(product.name)}</Text>
+              <Text className="text-xs text-slate-500 mt-0.5" numberOfLines={1}>{product.ean ? `EAN ${product.ean}` : 'sem EAN'} • {categoryLabel}</Text>
+              {inactive ? (
+                <Text className="text-xs text-slate-500 mt-0.5">Inativo</Text>
+              ) : null}
+            </View>
+            <Text className="text-2xl text-slate-400">›</Text>
           </View>
         </Card>
       </Pressable>

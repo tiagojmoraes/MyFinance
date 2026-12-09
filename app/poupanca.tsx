@@ -14,6 +14,7 @@
 
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
+import { router } from 'expo-router';
 import {
   Screen, Card, Button, SectionTitle, EmptyState, Segmented, Select, TextField,
 } from '../src/components/ui';
@@ -24,6 +25,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { loadAccounts } from '../src/lib/formOptions';
+import { ICONS } from '../src/theme/icons';
 import type { SavingsPlanRow, SavingsMode } from '../src/services/SavingsService';
 
 interface AccOption { id: string; label: string }
@@ -119,31 +121,36 @@ export default function PoupancaScreen() {
   };
 
   return (
-    <Screen title="Poupança">
+    <Screen hero={(
+      <View className="flex-row items-center gap-3">
+        <Pressable
+          onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+          accessibilityRole="button"
+          accessibilityLabel="Voltar"
+          hitSlop={8}
+          className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+        >
+          <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+        </Pressable>
+        <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Poupança</Text>
+      </View>
+    )}>
       {/* v89: o Card "Fechamento de <mês> — Poupar (transferência no fim do
           mês)" SAIU (mesma remoção do card Poupança do Fluxo, aprovada pelo
           usuário). O fechamento virou ESTIMATIVA ao vivo; o usuário efetiva
           a poupança com uma transferência manual quando quiser. */}
 
       <SectionTitle>Novo plano</SectionTitle>
-      <Card className="gap-2">
+      <Card className="gap-3">
         <Segmented<SavingsMode>
           value={mode}
           onChange={setMode}
+          activeBg="bg-[#064E3B]"
           options={[
             { value: 'MONTHLY', label: 'Mensal' },
             { value: 'CLOSING', label: 'Fechamento de mês' },
           ]}
         />
-        {mode === 'MONTHLY' ? (
-          <Text className="text-xs text-slate-500">
-            Um valor para o mês que SE REPETE todo mês: no dia escolhido nasce a previsão de transferência (como conta fixa) e o app efetiva quando chegar o dia.
-          </Text>
-        ) : (
-          <Text className="text-xs text-slate-500">
-            No fechamento do mês, o saldo do dia previsto do fim do mês — se POSITIVO — vira a estimativa de poupança; você confirma e a transferência é criada no último dia.
-          </Text>
-        )}
         {mode === 'MONTHLY' ? (
           <>
             <MoneyInput label="Valor por mês" cents={amount} onChangeCents={setAmount} />
@@ -174,6 +181,7 @@ export default function PoupancaScreen() {
           label={mode === 'MONTHLY' ? 'Criar poupança mensal' : 'Ativar fechamento de mês'}
           onPress={save}
           loading={busy}
+          bg="bg-[#064E3B]"
         />
       </Card>
 
@@ -205,12 +213,6 @@ export default function PoupancaScreen() {
           </Card>
         ))
       )}
-      {plans.length > 0 ? (
-        <Text className="text-xs text-slate-400 px-1">
-          As transferências previstas e efetivadas aparecem no Fluxo (card Poupança e lançamento normal) — desfazer uma efetivada: exclua o lançamento no Fluxo.
-        </Text>
-      ) : null}
-
       <ConfirmDialog
         visible={deleting != null}
         title="Excluir plano de poupança?"

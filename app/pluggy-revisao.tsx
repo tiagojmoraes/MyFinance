@@ -44,7 +44,9 @@
 
 import React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
+import { router } from 'expo-router';
 import { Screen, Card, Button, EmptyState } from '../src/components/ui';
+import { ICONS } from '../src/theme/icons';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
 import { useDataEffect } from '../src/components/useDataEffect';
@@ -412,10 +414,28 @@ export default function PluggyRevisaoScreen() {
     </Card>
   );
 
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <View className="flex-1">
+        <Text className="text-2xl font-bold text-white">Revisão da sincronização</Text>
+        <Text className="text-sm text-white/70 mt-0.5">Últimos 30 dias nas contas vinculadas</Text>
+      </View>
+    </View>
+  );
+
   return (
     <Screen
-      title="Revisão da sincronização"
-      subtitle="Últimos 30 dias nas contas vinculadas"
+      hero={hero}
       headerArea={
         <View className="self-start rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5">
           <Text className="text-xs font-semibold text-emerald-700">Arraste para a direita: importa · para a esquerda: ignora</Text>
@@ -441,7 +461,7 @@ export default function PluggyRevisaoScreen() {
           {novos.length > 0 ? (
             <View className="gap-1">
               <SectionHead tone="emerald" title="Novos lançamentos" count={novos.length} />
-              <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} />
+              <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} bg="bg-[#064E3B]" />
               {renderGrouped(novos, true)}
             </View>
           ) : null}
@@ -449,7 +469,6 @@ export default function PluggyRevisaoScreen() {
           {aEfetivar.length > 0 ? (
             <View className="gap-1">
               <SectionHead tone="amber" title="A efetivar" count={aEfetivar.length} />
-              <Card><Text className="text-xs text-slate-500">O banco mostra um movimento igual a um lançamento previsto — confira qual é e dê baixa, sem criar um lançamento novo.</Text></Card>
               <View className="self-start rounded-full bg-amber-50 border border-amber-200 px-3 py-1.5">
                 <Text className="text-xs font-semibold text-amber-700">Arraste para a direita: efetiva · para a esquerda: deixa como novo</Text>
               </View>
@@ -460,7 +479,6 @@ export default function PluggyRevisaoScreen() {
           {ambiguos.length > 0 ? (
             <View className="gap-1">
               <SectionHead tone="amber" title="Ambíguos" count={ambiguos.length} />
-              <Card><Text className="text-xs text-slate-500">Mesmo valor e data de um lançamento que já existe — confira antes de importar para não duplicar.</Text></Card>
               <View className="self-start rounded-full bg-amber-50 border border-amber-200 px-3 py-1.5">
                 <Text className="text-xs font-semibold text-amber-700">Arraste para a direita: importa · para a esquerda: ignora</Text>
               </View>

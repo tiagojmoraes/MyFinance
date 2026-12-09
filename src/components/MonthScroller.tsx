@@ -106,7 +106,11 @@ export function MonthScroller({ value, onChange }: {
     if (selectedIndex < 0 || viewW === 0) return;
     if (!didInitialScroll.current) {
       // v164: a primeira montagem já nasce centralizada (contentOffset) — sem salto.
+      // Correção (2026-12-08): o contentOffset usa uma largura ESTIMADA e no
+      // aparelho o mês abria fora do centro; ao medir a largura real, corrige
+      // o deslocamento sem animação (uma única vez, na primeira pintura).
       didInitialScroll.current = true;
+      scrollerRef.current?.scrollTo({ x: centerOffset(selectedIndex), animated: false });
       return;
     }
     // v188: durante o arrasto, NÃO re-centra — o dedo manda; o encaixe

@@ -27,12 +27,15 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
 import { useLocalSearchParams, router } from 'expo-router';
-import { Screen, Card, Badge, SectionTitle, Button, KeyValue, FixedDot, InstallmentPill } from '../../../../../src/components/ui';
+import { Ionicons } from '@expo/vector-icons';
+import { Screen, Card, Badge, SectionTitle, Button, FixedDot, InstallmentPill, HeaderAction } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
-import { MonthScroller } from '../../../../../src/components/MonthScroller';
+import { MonthScroller, shortMonthName } from '../../../../../src/components/MonthScroller';
 import { useDataEffect, type IsCurrent } from '../../../../../src/components/useDataEffect';
 import type { Services } from '../../../../../src/services';
 import { useAppStore } from '../../../../../src/store/appStore';
@@ -82,6 +85,25 @@ function groupItemsByDate(items: Detail['items']): Array<{ key: string; label: s
   return groups;
 }
 
+/** Data curta "13 nov" para o Período (mais limpa que 13/11/2026). */
+const shortDate = (ymd: string) => `${parseInt(ymd.slice(8, 10), 10)} ${shortMonthName(ymd.slice(0, 7))}`;
+
+/** Rótulo de uma "outra fatura" (esboço): estado + data de referência. */
+function otherInvoiceLabel(liveStatus: string, referenceMonth: string, dueDate: string | null, periodEnd: string | null): string {
+  const currentYm = todaySP().slice(0, 7);
+  switch (liveStatus) {
+    case 'PAID': return 'Paga';
+    case 'CLOSED': return 'Fechada';
+    case 'OVERDUE': return 'Vencida';
+    case 'PARTIALLY_PAID': return 'Parcialmente paga';
+    default:
+      if (referenceMonth > currentYm) {
+        return periodEnd ? `Fatura futura · fecha ${ymdToBr(periodEnd).slice(0, 5)}` : 'Fatura futura';
+      }
+      return dueDate ? `Em aberto · vence ${ymdToBr(dueDate).slice(0, 5)}` : 'Em aberto';
+  }
+}
+
 export default function FaturaScreen() {
   const { id, mes } = useLocalSearchParams<{ id: string; mes: string }>();
   const services = useDataEffect();
@@ -90,6 +112,8 @@ export default function FaturaScreen() {
   /** v164: a carga terminou (com fatura ou sem) — sem isso, mês sem fatura
    *  ficava preso no "Carregando..." para sempre. */
   const [loaded, setLoaded] = React.useState(false);
+  /** "Outras faturas deste cartão" (esboço): faturas do cartão com status ao vivo. */
+  const [otherInvoices, setOtherInvoices] = React.useState<Awaited<ReturnType<Services['invoices']['listInvoicesByCard']>>>([]);
 
   // v190: ao trocar de mês, NÃO apaga mais a fatura anterior — ela fica
   // visível até a nova chegar (sem a piscada do "Carregando..."); quando
@@ -116,16 +140,19 @@ export default function FaturaScreen() {
   const [refund, setRefund] = React.useState<RefundState>(null);
 
   const load = React.useCallback(async (svc: Services, isCurrent: IsCurrent) => {
-    // v189 (DESEMPENHO): as 4 leituras independentes da troca de mês
+    // v189 (DESEMPENHO): as 5 leituras independentes da troca de mês
     // arrancam juntas (em vez de uma esperar a outra) — mesmos dados.
-    const [d, accounts, refundedKeys, refundBlockedInstallmentIds] = await Promise.all([
+    const [d, accounts, refundedKeys, refundBlockedInstallmentIds, others] = await Promise.all([
       svc.invoices.getInvoiceDetailByCardMonth(id, mes),
       loadAccounts(svc.db, { includeArchived: true }),
       svc.invoices.listRefundedItemKeys(id),
       // v166: parcelas de planos com alguma parcela já paga (sem botão Estornar).
       svc.invoices.listRefundBlockedInstallmentIds(id),
+      // "Outras faturas deste cartão" (esboço).
+      svc.invoices.listInvoicesByCard(id),
     ]);
     if (!isCurrent()) return;
+    setOtherInvoices(others);
     // v164: mês sem fatura (ainda não existe) — NÃO cria a fatura só por olhar
     // o mês; marca a carga como pronta para sair do "Carregando...".
     // v190: sem fatura no mês novo — só agora limpa o detalhe (para mostrar
@@ -164,6 +191,12 @@ export default function FaturaScreen() {
 
   useDataEffect(load, [id, mes]);
 
+  /** Voltar — o hero não tem o botão padrão do cabeçalho. */
+  const goBack = React.useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
+  }, []);
+
   if (!loaded) {
     return <Screen title="Fatura"><Card><Text className="text-slate-500">Carregando...</Text></Card></Screen>;
   }
@@ -173,7 +206,17 @@ export default function FaturaScreen() {
   if (!detail) {
     return (
       <Screen
-        title={`Fatura ${monthLabel(mes)}`}
+        hero={(
+          <View className="gap-1">
+            <View className="flex-row items-center gap-2">
+              <HeaderAction onPress={goBack} accessibilityLabel="Voltar">
+                <Ionicons name="chevron-back" size={22} color="#ffffff" />
+              </HeaderAction>
+              <Text className="text-2xl font-bold text-white">Fatura</Text>
+            </View>
+            <Text className="text-sm font-semibold text-brand-200 mt-2">{monthLabel(mes)}</Text>
+          </View>
+        )}
         headerArea={
           <MonthScroller
             value={mes}
@@ -261,11 +304,31 @@ export default function FaturaScreen() {
 
 
 
+  // Hero no formato do esboço (mesmo da Início): voltar + "Fatura" + estado,
+  // nome do cartão abaixo; o seletor de mês continua fixo logo abaixo do hero.
+  const hero = (
+    <View className="gap-1">
+      <View className="flex-row items-center justify-between">
+        <View className="flex-row items-center gap-2">
+          <HeaderAction onPress={goBack} accessibilityLabel="Voltar">
+            <Ionicons name="chevron-back" size={22} color="#ffffff" />
+          </HeaderAction>
+          <Text className="text-2xl font-bold text-white">Fatura</Text>
+        </View>
+        <Badge status={detail.liveStatus} />
+      </View>
+      <Text className="text-sm font-semibold text-brand-200 mt-2">{detail.card?.name ?? 'Cartão'}</Text>
+    </View>
+  );
+
+  // "Outras faturas" sem o mês visto, da mais recente.
+  const otherMonths = otherInvoices
+    .filter((o) => o.invoice.reference_month !== mes)
+    .sort((a, b) => (a.invoice.reference_month < b.invoice.reference_month ? 1 : -1));
+
   return (
     <Screen
-      title={`Fatura ${monthLabel(detail.invoice.reference_month)}`}
-      subtitle={`Total ${formatBRL(detail.invoice.total_cents)}`}
-      action={<Badge status={detail.liveStatus} />}
+      hero={hero}
       headerArea={
         <MonthScroller
           value={mes}
@@ -273,41 +336,58 @@ export default function FaturaScreen() {
         />
       }
     >
-      <Card>
-        {/* v157: cartão de resumo — nome do cartão em destaque + Fechou/Vence
-            + totais agrupados (mesmos dados de antes; sem logo de banco no app). */}
-        <Text className="text-lg font-bold text-slate-900">{detail.card?.name ?? 'Cartão'}</Text>
-        <View className="flex-row gap-4 mt-0.5">
-          <Text className="text-xs text-slate-500">
-            Fechou em {detail.invoice.period_end ? ymdToBr(detail.invoice.period_end) : '—'}
-          </Text>
-          <Text className="text-xs text-slate-500">
-            Vence em {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date) : '—'}
-          </Text>
+      {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
+          colunas no cartão escuro (mesmo gradiente do cartão da Início,
+          v197); valor à esquerda, Vence e Período à direita. */}
+      <View className="rounded-card px-4 py-3.5 overflow-hidden">
+        <LinearGradient
+          colors={['#1E293B', colors.ink]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+        <Text className="text-lg font-bold text-white">Fatura de {monthLabel(detail.invoice.reference_month)}</Text>
+        <View className="flex-row mt-3">
+          <View style={{ flex: 1.4 }}>
+            <Text className="text-xs font-medium text-slate-400">
+              {detail.dueCents > 0 ? 'Devido' : 'Quitado'}
+            </Text>
+            <Text className="text-[28px] font-bold text-white" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+              {formatBRL(detail.dueCents)}
+            </Text>
+          </View>
+          <View className="w-px self-stretch mx-3" style={{ backgroundColor: 'rgba(255,255,255,0.14)' }} />
+          <View style={{ flex: 1 }} className="items-end">
+            <Text className="text-xs font-medium text-slate-400">Vence</Text>
+            <Text className="text-[15px] font-bold text-white">
+              {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date).slice(0, 5) : '—'}
+            </Text>
+            <Text className="text-xs font-medium text-slate-400 mt-2.5">Período</Text>
+            <Text className="text-[15px] font-medium text-white">
+              {`${detail.invoice.period_start ? shortDate(detail.invoice.period_start) : '—'} → ${detail.invoice.period_end ? shortDate(detail.invoice.period_end) : '—'}`}
+            </Text>
+          </View>
         </View>
-        {/* v148: Devido em destaque — valor grande em vermelho + vencimento junto.
-            Crédito anterior e Pago só aparecem quando têm valor. */}
-        <View className="items-center pb-1 pt-2">
-          <Text className="text-xs font-medium text-slate-500">
-            {detail.dueCents > 0 ? 'Devido' : 'Quitado'}
-          </Text>
-          <Text className={`text-2xl font-bold ${detail.dueCents > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-            {formatBRL(detail.dueCents)}
-          </Text>
-          {detail.invoice.due_date ? (
-            <Text className="text-xs text-slate-500">Vence {ymdToBr(detail.invoice.due_date)}</Text>
-          ) : null}
-        </View>
-        <KeyValue k="Período" v={`${detail.invoice.period_start ? ymdToBr(detail.invoice.period_start) : '—'} → ${detail.invoice.period_end ? ymdToBr(detail.invoice.period_end) : '—'}`} />
-        <KeyValue k="Total da fatura" v={formatBRL(detail.invoice.total_cents)} />
-        {detail.invoice.credit_from_prev_cents !== 0 ? (
-          <KeyValue k="Crédito anterior" v={`− ${formatBRL(detail.invoice.credit_from_prev_cents)}`} />
+        {/* Crédito anterior e Pago só aparecem quando têm valor. */}
+        {detail.invoice.credit_from_prev_cents !== 0 || detail.invoice.paid_cents !== 0 ? (
+          <>
+            <View className="h-px my-3" style={{ backgroundColor: 'rgba(255,255,255,0.12)' }} />
+            {detail.invoice.credit_from_prev_cents !== 0 ? (
+              <View className="flex-row justify-between py-1">
+                <Text className="text-sm text-slate-400">Crédito anterior</Text>
+                <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.credit_from_prev_cents)}</Text>
+              </View>
+            ) : null}
+            {detail.invoice.paid_cents !== 0 ? (
+              <View className="flex-row justify-between py-1">
+                <Text className="text-sm text-slate-400">Pago</Text>
+                <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.paid_cents)}</Text>
+              </View>
+            ) : null}
+          </>
         ) : null}
-        {detail.invoice.paid_cents !== 0 ? (
-          <KeyValue k="Pago" v={`− ${formatBRL(detail.invoice.paid_cents)}`} />
-        ) : null}
-        <KeyValue k="Itens" v={`${detail.items.length} ${detail.items.length === 1 ? 'item' : 'itens'}`} />
-      </Card>
+      </View>
 
       {/* v157: pagar a fatura — botão em destaque logo abaixo do resumo. */}
       <Button
@@ -473,6 +553,34 @@ export default function FaturaScreen() {
             </Text>
           </View>
       </Card>
+        </>
+      ) : null}
+
+      {/* "Outras faturas deste cartão" (esboço): as demais faturas do cartão,
+          da mais recente — tocar abre a fatura daquele mês. */}
+      {otherMonths.length > 0 ? (
+        <>
+          <SectionTitle>Outras faturas deste cartão</SectionTitle>
+          {otherMonths.map((o) => (
+            <Pressable
+              key={o.invoice.id}
+              onPress={() => router.setParams({ mes: o.invoice.reference_month })}
+              accessibilityRole="button"
+              accessibilityLabel={`Abrir fatura de ${monthLabel(o.invoice.reference_month)}`}
+            >
+              <Card className="!py-2.5">
+                <View className="flex-row justify-between items-center gap-2">
+                  <View className="flex-1">
+                    <Text className="font-medium text-slate-900">{monthLabel(o.invoice.reference_month)}</Text>
+                    <Text className="text-xs text-slate-500">
+                      {otherInvoiceLabel(o.liveStatus, o.invoice.reference_month, o.invoice.due_date, o.invoice.period_end)}
+                    </Text>
+                  </View>
+                  <Text className="font-semibold text-slate-900">{formatBRL(o.invoice.total_cents)}</Text>
+                </View>
+              </Card>
+            </Pressable>
+          ))}
         </>
       ) : null}
 

@@ -154,16 +154,24 @@ export default function MensagensScreen() {
         ? 'Assim que o banco mandar uma notificação, ela aparece aqui para você decidir Lançar ou Excluir.'
         : 'A captura automática é um recurso do Android.';
 
-  return (
-    <Screen title="Notificações do banco">
-      <Text className="text-sm text-slate-600 px-1 mt-1">
-        As notificações do SEU BANCO aparecem aqui automaticamente — as que já
-        estão na barra do aparelho e as que chegarem depois. Você decide:{' '}
-        <Text className="font-semibold">Lançar</Text> (preenche o Novo
-        Lançamento) ou <Text className="font-semibold">Excluir</Text> (tira do
-        grid). Nada é lançado sozinho.
-      </Text>
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Notificações do banco</Text>
+    </View>
+  );
 
+  return (
+    <Screen hero={hero}>
       {/* v71 — AUTORIZAÇÃO/PERMISSÃO (pedida ao usuário, como manda o sistema) */}
       {permissao === 'pendente' ? (
         <Card className="!py-3 gap-2 border border-amber-200 bg-amber-50">
@@ -363,12 +371,6 @@ export default function MensagensScreen() {
           </Card>
         ))
       )}
-
-      {msgs.length > 0 ? (
-        <Text className="text-xs text-slate-400 px-1">
-          Depois que você lançar, a conciliação com o OFX é automática por data + valor — o extrato não duplica o lançamento.
-        </Text>
-      ) : null}
 
       <ConfirmDialog
         visible={deleting != null}

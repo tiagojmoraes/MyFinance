@@ -4,10 +4,13 @@
  * Hierarquia no resolver automático da NF:
  *   1. (CNPJ, código) — chave da verdade. Resolve SEM interação. ZERO interação.
  *   2. Legacy (loja, código) — só se a nota não tem CNPJ.
- *   3. Item PENDENTE — vai para o Catálogo (vai preferir SEMPRE 1 toque lá).
+ *   3. Nome exato (sem EAN): nome normalizado + mesma unidade casando com UM
+ *      produto ATIVO → vincula sozinho (grava o alias).
+ *   4. Item PENDENTE — vai para o Catálogo (vai preferir SEMPRE 1 toque lá).
  *
  * Sem fuzzy na resolução: a sugestão por semelhança existe SÓ na tela
- * "＋ Criar produto" (`suggestTop3`), nunca vira vínculo automático.
+ * "＋ Criar produto" (`suggestTop3`), nunca vira vínculo automático. O passo
+ * 3 não é fuzzy — é igualdade de nome + unidade, sem margem para quase-igual.
  *
  * `classifyPending` / `createFromPending` / `ignoreFromPending` são as 3 ações
  * do 1 toque no Catálogo. A 1ª vez de cada item = 1 toque. Da 2ª em diante =
@@ -20,7 +23,12 @@ import { productSimilarity, FUZZY_ASK_THRESHOLD } from '../lib/text';
 import { normalizeEan } from '../lib/productsCatalog';
 import { displayName, productKey } from '../lib/productName';
 import { ProductRepo, ProductAliasRepo } from '../repos/catalog';
-import type { ProductRow } from '../repos/catalog';
+import type { ProductRow, ProductAliasRow } from '../repos/catalog';
+
+/** Vínculo de um produto (tabela da verdade) com o EAN do item da NF que o criou.
+ *  `nfDescription`/`nfStoreName` são a descrição e a loja do item da NF — caem
+ *  quando o alias não guardou o nome na nota nem a loja. */
+export type LinkedItem = ProductAliasRow & { ean: string | null; nfDescription: string | null; nfStoreName: string | null };
 
 export type MatchType = 'EAN' | 'ALIAS' | 'MANUAL' | 'NEW' | 'PENDING' | 'IGNORE';
 
@@ -37,6 +45,19 @@ interface ItemInput {
   ean?: string | null;
   storeProductCode?: string | null;
   name: string;
+  unitBase?: 'G' | 'ML' | 'UN' | null;
+}
+
+/** Erro de criação duplicada: já existe produto ATIVO com mesmo nome + unidade. */
+export class DuplicateProductError extends Error {
+  readonly productId: string;
+  readonly productName: string;
+  constructor(productId: string, productName: string) {
+    super(`Já existe um produto com esse nome: ${displayName(productName)}`);
+    this.name = 'DuplicateProductError';
+    this.productId = productId;
+    this.productName = productName;
+  }
 }
 
 export class ProductService {
@@ -109,6 +130,10 @@ export class ProductService {
     pantryPolicy?: 'ALWAYS' | 'ASK' | 'NEVER' | null;
     stockControl?: number;
   }): Promise<ProductRow> {
+    // Trava anti-duplicado: nome + unidade já existentes em produto ATIVO
+    // não nascem de novo — quem chama oferece vincular ao existente.
+    const dup = await this.findDuplicate(input.name, input.baseUnit ?? null);
+    if (dup) throw new DuplicateProductError(dup.id, dup.name);
     const row: ProductRow = {
       id: genId(),
       ean: input.ean ?? null,
@@ -124,6 +149,20 @@ export class ProductService {
     await this.products.insert(row);
     return row;
   }
+
+  /** Produto ATIVO com mesmo nome (chave normalizada) + mesma unidade — o
+   *  duplicado que não pode nascer. `excludeId` ignora o próprio produto
+   *  (edição). */
+  async findDuplicate(name: string, baseUnit: 'G' | 'ML' | 'UN' | null, excludeId?: string | null): Promise<ProductRow | null> {
+    const key = productKey(name);
+    if (!key) return null;
+    const catalog = await this.products.getAll(1000);
+    return catalog.find(
+      (p) => p.id !== excludeId && (p.status ?? 'ATIVO') === 'ATIVO'
+        && productKey(p.name) === key && (p.base_unit ?? null) === (baseUnit ?? null)
+    ) ?? null;
+  }
+
   /** v100 — criação a partir do formulário do Catálogo quando o item é novo
    *          (vem da NF, sem produto canônico). Grava o alias (CNPJ, código)
    *          automaticamente. Idempotente via índice único. */
@@ -172,6 +211,103 @@ export class ProductService {
     return { aliases, ledger, itemsUnlinked };
   }
 
+  /**
+   * Mescla dois produtos: a origem some e o destino fica com tudo — vínculos
+   * (tabela da verdade), itens da NF, itens da lista de compra, histórico e
+   * estoque. Usado para juntar duplicados (ex.: o mesmo pão criado em duas
+   * lojas). O destino herda EAN, categoria e controle de estoque que lhe
+   * faltem. A próxima nota de qualquer loja vinculada já resolve sozinha.
+   */
+  async mergeProducts(originId: string, destId: string): Promise<{ aliases: number; nfceItems: number; listItems: number; ledger: number; stockMoved: number }> {
+    if (originId === destId) throw new Error('Escolha outro produto para mesclar');
+    const origin = await this.products.getById(originId);
+    const dest = await this.products.getById(destId);
+    if (!origin || !dest) throw new Error('Produto não encontrado');
+    if ((dest.status ?? 'ATIVO') !== 'ATIVO') throw new Error('O produto de destino está inativo');
+    let aliases = 0, nfceItems = 0, listItems = 0, ledger = 0, stockMoved = 0;
+    await this.db.transactionAsync(async () => {
+      // 1) vínculos: o da origem que já existe no destino (mesmo CNPJ+código)
+      //    é descartado; o resto muda para o destino.
+      const originAliases = await this.db.getAllAsync<{ id: string; cnpj: string | null; store_product_code: string }>(
+        'SELECT id, cnpj, store_product_code FROM product_aliases WHERE product_id = ?', [originId]
+      );
+      const destAliases = await this.db.getAllAsync<{ cnpj: string | null; store_product_code: string }>(
+        'SELECT cnpj, store_product_code FROM product_aliases WHERE product_id = ?', [destId]
+      );
+      for (const oa of originAliases) {
+        const conflict = destAliases.some(
+          (da) => da.store_product_code === oa.store_product_code && (da.cnpj ?? null) === (oa.cnpj ?? null)
+        );
+        if (conflict) await this.db.runAsync('DELETE FROM product_aliases WHERE id = ?', [oa.id]);
+      }
+      const a = await this.db.runAsync('UPDATE product_aliases SET product_id = ? WHERE product_id = ?', [destId, originId]);
+      aliases = a?.changes ?? 0;
+      // 2) itens da NF apontam para o destino.
+      const u = await this.db.runAsync('UPDATE nfce_items SET product_id = ? WHERE product_id = ?', [destId, originId]);
+      nfceItems = u?.changes ?? 0;
+      // 3) lista de compra: soma quantidades quando o destino já está na mesma lista.
+      const originListRows = await this.db.getAllAsync<{ list_id: string; qty_base: number }>(
+        'SELECT list_id, qty_base FROM shopping_list_items WHERE product_id = ?', [originId]
+      );
+      for (const r of originListRows) {
+        const existing = await this.db.getFirstAsync<{ id: string; qty_base: number }>(
+          'SELECT id, qty_base FROM shopping_list_items WHERE list_id = ? AND product_id = ?', [r.list_id, destId]
+        );
+        if (existing) {
+          await this.db.runAsync('UPDATE shopping_list_items SET qty_base = ? WHERE id = ?', [existing.qty_base + r.qty_base, existing.id]);
+          await this.db.runAsync('DELETE FROM shopping_list_items WHERE list_id = ? AND product_id = ?', [r.list_id, originId]);
+        } else {
+          await this.db.runAsync('UPDATE shopping_list_items SET product_id = ? WHERE list_id = ? AND product_id = ?', [destId, r.list_id, originId]);
+        }
+        listItems++;
+      }
+      // 4) histórico do estoque move junto.
+      const l = await this.db.runAsync('UPDATE pantry_ledger SET product_id = ? WHERE product_id = ?', [destId, originId]);
+      ledger = l?.changes ?? 0;
+      // 5) estoque: soma o da origem no destino (mantém o mínimo do destino).
+      const stock = await this.db.getFirstAsync<{ quantity_base: number; low_threshold_base: number | null }>(
+        'SELECT quantity_base, low_threshold_base FROM pantry_stock WHERE product_id = ?', [originId]
+      );
+      if (stock && stock.quantity_base > 0) {
+        stockMoved = stock.quantity_base;
+        const destStock = await this.db.getFirstAsync<{ quantity_base: number; low_threshold_base: number | null }>(
+          'SELECT quantity_base, low_threshold_base FROM pantry_stock WHERE product_id = ?', [destId]
+        );
+        await this.db.runAsync(
+          `INSERT INTO pantry_stock (product_id, quantity_base, low_threshold_base, last_movement_at) VALUES (?,?,?,?)
+           ON CONFLICT(product_id) DO UPDATE SET quantity_base = excluded.quantity_base, low_threshold_base = excluded.low_threshold_base, last_movement_at = excluded.last_movement_at`,
+          [destId, (destStock?.quantity_base ?? 0) + stock.quantity_base, destStock?.low_threshold_base ?? stock.low_threshold_base ?? null, new Date().toISOString()]
+        );
+        await this.db.runAsync('DELETE FROM pantry_stock WHERE product_id = ?', [originId]);
+      } else {
+        await this.db.runAsync('DELETE FROM pantry_stock WHERE product_id = ?', [originId]);
+      }
+      // 6) destino herda EAN, categoria e controle que lhe faltem.
+      const patch: Record<string, unknown> = {};
+      if (!dest.ean && origin.ean) patch.ean = origin.ean;
+      if (!dest.category_id && origin.category_id) patch.category_id = origin.category_id;
+      if ((dest.stock_control ?? 0) === 0 && (origin.stock_control ?? 0) === 1) patch.stock_control = 1;
+      if (Object.keys(patch).length > 0) await this.products.update(destId, patch as never);
+      // 7) apaga a origem.
+      await this.db.runAsync('DELETE FROM products_catalog WHERE id = ?', [originId]);
+    });
+    return { aliases, nfceItems, listItems, ledger, stockMoved };
+  }
+
+  /** Candidatos a mescla: mesmo nome (chave) + mesma unidade, ATIVOS, exceto
+   *  ele mesmo. São os duplicados de verdade — outro nome ou outra unidade
+   *  é outro produto, não entra aqui. */
+  async findMergeCandidates(productId: string): Promise<ProductRow[]> {
+    const row = await this.products.getById(productId);
+    if (!row) return [];
+    const key = productKey(row.name);
+    const catalog = await this.products.getAll(1000);
+    return catalog.filter(
+      (p) => p.id !== productId && (p.status ?? 'ATIVO') === 'ATIVO'
+        && productKey(p.name) === key && (p.base_unit ?? null) === (row.base_unit ?? null)
+    );
+  }
+
   // ---------------------- CATÁLOGO FORM — SUGESTÕES (top-3) ----------------
 
   /**
@@ -209,12 +345,20 @@ export class ProductService {
     if (tokens.length === 0) return [];
     const { limit = 5, excludeIds = [] } = opts;
     const excluded = new Set(excludeIds);
+    const typedKey = productKey(typed);
     const catalog = await this.products.getAll(1000);
     return catalog
       .filter((product) => {
         if (excluded.has(product.id)) return false;
         const key = productKey(product.name);
         return tokens.every((t) => key.includes(t));
+      })
+      // enquanto digita, o que começa com o digitado vem primeiro
+      // ("cenoura" → CENOURA antes de FARINHA DE CENOURA).
+      .sort((a, b) => {
+        const aFirst = productKey(a.name).startsWith(typedKey) ? 0 : 1;
+        const bFirst = productKey(b.name).startsWith(typedKey) ? 0 : 1;
+        return aFirst - bFirst;
       })
       .slice(0, limit);
   }
@@ -223,6 +367,11 @@ export class ProductService {
 
   /** Exposição pública do repo de aliases (legacy). */
   get aliases() { return this.aliasRepo as ProductAliasRepo; }
+
+  /** Vínculos de um produto com o EAN de cada um (tela do produto no Catálogo). */
+  async listLinkedItems(productId: string): Promise<LinkedItem[]> {
+    return this.aliasRepo.listForProductWithEan(productId);
+  }
 
   /** Compat: legacy gravar decisão manualmente (alias + textual). */
   async recordDecision(productId: string, input: {
@@ -305,7 +454,8 @@ export class ProductService {
    *  1. ignore por (CNPJ, código) ou (CNPJ, EAN) → IGNORE.
    *  2. (CNPJ, código) → ALIAS (zero interação).
    *  3. (loja, código) → ALIAS (legado, só nota sem CNPJ).
-   *  4. PENDENTE (sem produto) — usuário classifica 1 vez no Catálogo.
+   *  4. nome exato (sem EAN) + mesma unidade → ALIAS (um único produto ATIVO).
+   *  5. PENDENTE (sem produto) — usuário classifica 1 vez no Catálogo.
    * IMPORTANTE: a tabela `nfce_item_ignores` é EXCLUSIVA de "não é produto"
    * e casa por (CNPJ, código) — descrição nunca é chave.
    */
@@ -358,7 +508,27 @@ export class ProductService {
         }
       }
     }
-    // 4) PENDENTE — vai para o Catálogo (1 toque); sem fuzzy na resolução
+    // 4) NOME EXATO — sem EAN e sem alias: nome normalizado + mesma unidade
+    // casando com UM único produto ATIVO → vincula sozinho (grava o alias).
+    // Nome parecido mas não exato, unidade diferente ou 2+ produtos com o
+    // mesmo nome → continua PENDENTE (o usuário decide 1 vez). Não é fuzzy:
+    // é igualdade de nome + unidade, sem margem para quase-igual.
+    if (!normalizeEan(input.ean) && input.name && input.unitBase) {
+      const key = productKey(input.name);
+      const catalog = await this.products.getAll(1000);
+      const matches = catalog.filter(
+        (p) => (p.status ?? 'ATIVO') === 'ATIVO'
+          && productKey(p.name) === key && (p.base_unit ?? null) === input.unitBase
+      );
+      if (matches.length === 1) {
+        const product = matches[0];
+        if (input.storeProductCode) {
+          await this.aliasRepo.ensureCnpjCodeAlias(product.id, cnpj, input.storeProductCode, storeName ?? null, null);
+        }
+        return { product, matchType: 'ALIAS', needsReview: false, score: 1 };
+      }
+    }
+    // 5) PENDENTE — vai para o Catálogo (1 toque); sem fuzzy na resolução
     return { product: null, matchType: 'PENDING', needsReview: true };
   }
 

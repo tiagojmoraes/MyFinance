@@ -7,10 +7,11 @@
  */
 
 import React from 'react';
-import { View, Text,  } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { showToast } from '../../lib/toast';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, Badge, SectionTitle, EmptyState, Button } from '../../src/components/ui';
+import { ICONS } from '../../src/theme/icons';
 import { useDataEffect } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { formatBRL } from '../../src/lib/money';
@@ -83,8 +84,27 @@ export default function OfxReviewScreen() {
     </Card>
   );
 
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <View className="flex-1">
+        <Text className="text-2xl font-bold text-white">Conciliação</Text>
+        <Text className="text-sm text-white/70 mt-0.5">Revisão de linhas do extrato</Text>
+      </View>
+    </View>
+  );
+
   return (
-    <Screen title="Conciliação" subtitle="Revisão de linhas do extrato">
+    <Screen hero={hero}>
       <SectionTitle>Ambíguas ({group('AMBIGUOUS').length})</SectionTitle>
       {group('AMBIGUOUS').length === 0 ? (
         <Card><Text className="text-slate-500 text-sm">Nada a revisar.</Text></Card>
@@ -110,7 +130,7 @@ export default function OfxReviewScreen() {
             {/* v42: selo de sugestão — esta linha parece uma NFC-e já lançada */}
             <NfceSuggestionBox line={line} onLink={(txId) => linkNfce(line, txId)} />
             <View className="mt-2">
-              <Button label="Criar transação agora" variant="outline" onPress={() => createForLine(line)} />
+              <Button label="Criar transação agora" variant="outline" onPress={() => createForLine(line)} outlineClass="bg-white border border-[#064E3B]" outlineTextClass="text-[#064E3B]" />
             </View>
           </Card>
         ))
@@ -199,6 +219,8 @@ function AmbiguousCard({ line, services, reload }: {
         <Button
           label="Criar novo lançamento desta linha"
           variant="outline"
+          outlineClass="bg-white border border-[#064E3B]"
+          outlineTextClass="text-[#064E3B]"
           onPress={async () => {
             try {
               await services.ofx.createTransactionForLine(line.id);

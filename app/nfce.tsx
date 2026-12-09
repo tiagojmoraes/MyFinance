@@ -21,6 +21,7 @@ import { View, Text, Pressable } from 'react-native';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { Screen, Card, EmptyState, Badge, SectionTitle, QrGlyph } from '../src/components/ui';
+import { ICONS } from '../src/theme/icons';
 import { NfceManualInput } from '../src/components/NfceManualInput';
 import { NfceScannerModal } from '../src/components/NfceScannerModal';
 import { useDataEffect } from '../src/components/useDataEffect';
@@ -177,8 +178,24 @@ export default function NfceScreen() {
     if (!busy) ingest(data);
   };
 
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>NFC-e</Text>
+    </View>
+  );
+
   return (
-    <Screen title="NFC-e">
+    <Screen hero={hero}>
       <Pressable
         onPress={() => {
           setErrorMessage(null);

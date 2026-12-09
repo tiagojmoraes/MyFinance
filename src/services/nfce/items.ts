@@ -222,7 +222,8 @@ export async function storeAndResolveItems(ctx: NfceContext,
           ean: args.ean,
           storeProductCode: args.code,
           name: args.description,
-          // sem unitBase aqui — resolveStrict não cria produto nem usa base_unit
+          // a unidade vai junto: o passo de nome exato só vincula com a mesma unidade
+          unitBase: conversion?.baseUnit ?? null,
         },
         { cnpj: doc.cnpj }
       );

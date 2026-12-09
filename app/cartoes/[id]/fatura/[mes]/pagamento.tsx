@@ -15,9 +15,10 @@
  */
 
 import React from 'react';
-import { Text, Alert } from 'react-native';
+import { View, Text, Alert } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, Button, Select, KeyValue, Badge } from '../../../../../src/components/ui';
+import { Ionicons } from '@expo/vector-icons';
+import { Screen, Card, Button, Select, KeyValue, Badge, HeaderAction } from '../../../../../src/components/ui';
 import { MoneyInput } from '../../../../../src/components/MoneyInput';
 import { useDataEffect } from '../../../../../src/components/useDataEffect';
 import { useAppStore } from '../../../../../src/store/appStore';
@@ -83,11 +84,28 @@ export default function RegistrarPagamentoScreen() {
     }
   };
 
+  /** Voltar — o hero não tem o botão padrão do cabeçalho. */
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
+  };
+
   return (
     <Screen
-      title="Registrar Pagamento"
-      subtitle={`Fatura ${monthLabel(mes)}`}
-      action={liveStatus ? <Badge status={liveStatus} /> : undefined}
+      hero={(
+        <View className="gap-1">
+          <View className="flex-row items-center gap-2">
+            <HeaderAction onPress={goBack} accessibilityLabel="Voltar">
+              <Ionicons name="chevron-back" size={22} color="#ffffff" />
+            </HeaderAction>
+            <Text className="text-xl font-bold text-white flex-1" numberOfLines={1}>Registrar Pagamento</Text>
+          </View>
+          <View className="flex-row items-center justify-between mt-2">
+            <Text className="text-sm font-semibold text-brand-200">Fatura {monthLabel(mes)}</Text>
+            {liveStatus ? <Badge status={liveStatus} /> : null}
+          </View>
+        </View>
+      )}
     >
       {!loaded ? (
         <Card><Text className="text-slate-500">Carregando...</Text></Card>

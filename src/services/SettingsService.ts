@@ -128,6 +128,9 @@ export const SETTING_KEYS = {
   despensaNaHome: 'despensa_na_home',
   /** v69: atalho Mensagens bancárias na tela inicial (Ações rápidas). */
   mensagensNaHome: 'mensagens_na_home',
+  /** Ordem dos atalhos da tela inicial (OFX · Despensa · Mensagens), definida
+   *  pelo usuário arrastando — CSV com os ids, ex.: 'mensagens,ofx,despensa'. */
+  atalhosOrdem: 'atalhos_ordem',
   /** v158: atalho "Sincronizar banco" na tela inicial (Ações rápidas) — ligado por padrão. */
   sincronizarBancoNaHome: 'sincronizar_banco_na_home',
   /** v69: atalho Programação de Compra na tela inicial (Ações rápidas). */

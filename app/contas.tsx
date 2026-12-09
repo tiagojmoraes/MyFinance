@@ -166,21 +166,33 @@ export default function ContasScreen() {
   const active = accounts.filter((a) => !a.archived);
   const archived = accounts.filter((a) => a.archived);
 
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Contas</Text>
+      {/* ＋ no cabeçalho, no mesmo nível do título (a pedido de Tiago, vídeo 2026-12-09): abre a tela de nova conta sem precisar rolar até o botão do fim da lista. */}
+      <Pressable
+        onPress={() => router.push('/conta-nova')}
+        accessibilityRole="button"
+        accessibilityLabel="Nova conta"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">＋</Text>
+      </Pressable>
+    </View>
+  );
   return (
-    <Screen
-      title="Contas"
-      action={
-        // v70 (MELHORIA 2.3): o "＋" abre a TELA DE CADASTRAMENTO (padrão do app)
-        <Pressable
-          onPress={() => router.push('/conta-nova')}
-          accessibilityRole="button"
-          accessibilityLabel="Adicionar nova conta"
-          className="bg-emerald-600 rounded-xl px-4 py-2"
-        >
-          <Text className="text-white font-bold text-lg leading-6">＋</Text>
-        </Pressable>
-      }
-    >
+    <Screen hero={hero}>
       {active.length === 0 ? (
         <EmptyState icon={ICONS.contas} title="Nenhuma conta cadastrada" hint="Toque no ＋ para cadastrar a primeira." />
       ) : (
@@ -270,10 +282,6 @@ export default function ContasScreen() {
           ))}
         </>
       ) : null}
-
-      <Text className="text-xs text-slate-400 text-center px-6">
-        {ICONS.arquivar} Arquivar esconde a conta das escolhas de lançamento e do saldo geral, preservando o histórico. O "＋" abre a tela de cadastramento.
-      </Text>
 
       {/* v21 (bug 4): confirmação da exclusão de conta */}
       <ConfirmDialog

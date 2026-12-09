@@ -93,12 +93,14 @@ export function NfceManualInput({ onSubmit, busy, tone = 'light', recentInputs, 
       <View className="flex-row gap-2">
         <View className="flex-1">
           {/* v68: no modal ESCURO o botão "Colar e consultar" era preto no preto
-              (invisível) — virou BRANCO (contorno e texto), pedido do usuário */}
+              (invisível) — virou BRANCO (contorno e texto), pedido do usuário.
+              Na tela CLARA ele é o botão principal (verde-escuro, esboço aprovado). */}
           <Button
             label="📋 Colar e consultar"
-            variant="outline"
+            variant={dark ? 'outline' : 'primary'}
             onPress={pasteAndGo}
             loading={busy}
+            bg={dark ? undefined : 'bg-[#064E3B]'}
             outlineClass={dark ? 'bg-transparent border border-white' : undefined}
             outlineTextClass={dark ? 'text-white' : undefined}
           />
@@ -106,9 +108,12 @@ export function NfceManualInput({ onSubmit, busy, tone = 'light', recentInputs, 
         <View className="flex-1">
           <Button
             label={busy ? 'Consultando…' : 'Puxar dados da nota'}
+            variant={dark ? 'primary' : 'outline'}
             onPress={submit}
             loading={busy}
             disabled={busy || text.trim() === ''}
+            outlineClass={dark ? undefined : 'bg-white border border-[#064E3B]'}
+            outlineTextClass={dark ? undefined : 'text-[#064E3B]'}
           />
         </View>
       </View>

@@ -19,7 +19,9 @@
 
 import React from 'react';
 import { View, Text, Pressable, type ScrollViewInstance } from 'react-native';
+import { router } from 'expo-router';
 import { Screen, Card, Button, SectionTitle, EmptyState, ProgressBar, Select } from '../src/components/ui';
+import { ICONS } from '../src/theme/icons';
 import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
@@ -167,13 +169,26 @@ export default function OrcamentoScreen() {
     return list.filter((o) => o.is_active === 1 && subCatIds.has(o.category_id)).length;
   };
 
+  // Hero verde-escuro do esboço aprovado (mesmo padrão das outras telas).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Orçamento</Text>
+    </View>
+  );
+
   return (
-    <Screen title="Orçamento" scrollRef={scrollRef}>
+    <Screen hero={hero} scrollRef={scrollRef}>
       <SectionTitle>{editingId ? 'Alterar orçamento' : 'Novo orçamento'}</SectionTitle>
-      <Card className="gap-2">
-        <Text className="text-xs text-slate-500">
-          Escolha a categoria e o valor por mês. O valor se repete todo mês até você desativar.
-        </Text>
+      <Card className="gap-3">
         <CategorySelect
           label="Categoria"
           categories={catRows}
@@ -204,7 +219,7 @@ export default function OrcamentoScreen() {
         />
         <View className="flex-row gap-2">
           <View className="flex-1">
-            <Button label={editingId ? 'Salvar alterações' : 'Salvar orçamento'} onPress={save} loading={busy} />
+            <Button label={editingId ? 'Salvar alterações' : 'Salvar orçamento'} onPress={save} loading={busy} bg="bg-[#064E3B]" />
           </View>
           {editingId ? (
             <View className="flex-1">
@@ -234,7 +249,7 @@ export default function OrcamentoScreen() {
           barrinha + o botão Alterar. Orçamentos inativos não têm barrinha. */}
       <SectionTitle>{monthLabel(month)} — como está</SectionTitle>
       {list.length === 0 ? (
-        <EmptyState icon="📊" title="Nenhum orçamento" hint="Cadastre acima: escolha a categoria e o valor mensal." />
+        <EmptyState icon="📊" title="Nenhum orçamento" />
       ) : (
         <>
           {summary && summary.items.length > 0 ? (

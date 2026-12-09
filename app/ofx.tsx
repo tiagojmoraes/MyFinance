@@ -7,6 +7,7 @@ import { router } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Screen, Card, Select, Button, EmptyState, SectionTitle, Badge } from '../src/components/ui';
+import { ICONS } from '../src/theme/icons';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
@@ -76,18 +77,33 @@ export default function OfxScreen() {
     }
   };
 
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Importar OFX</Text>
+    </View>
+  );
+
   return (
-    <Screen title="Importar OFX">
+    <Screen hero={hero}>
       <Card className="gap-3">
         <Select label="Conta do extrato" items={accounts} selectedId={accountId} onSelect={setAccountId} />
-        <Button label="Selecionar arquivo .ofx/.qfx" onPress={pickAndImport} loading={busy} />
-        <Text className="text-xs text-slate-500">
-          Dedupe por SHA-256: o mesmo arquivo nunca é importado duas vezes. Lançamentos manuais/NFC-e de mesmo valor na janela de datas são conciliados, não duplicados.
-        </Text>
+        <Button label="Selecionar arquivo .ofx/.qfx" onPress={pickAndImport} loading={busy} bg="bg-[#064E3B]" />
       </Card>
 
       {lastSummary ? (
-        <Card><Text className="text-sm font-semibold text-emerald-700">{lastSummary}</Text></Card>
+        <View className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3">
+          <Text className="text-sm font-semibold text-emerald-700">{lastSummary}</Text>
+        </View>
       ) : null}
 
       <SectionTitle>Importações</SectionTitle>

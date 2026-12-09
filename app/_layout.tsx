@@ -4,6 +4,7 @@ import React from 'react';
 import { View, ActivityIndicator, Text } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as Updates from 'expo-updates';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import '../global.css';
@@ -34,6 +35,34 @@ export default function RootLayout() {
       setBootstrapError(err instanceof Error ? err.message : String(err));
     });
   }, [services]);
+
+  // Atualização automática do preview (2026-12-08, a pedido de Tiago):
+  // ao abrir o app, se houver update novo publicado, baixa e recarrega
+  // sozinho — não precisa mais reinstalar o APK nem abrir Updates e tocar
+  // no update. Só roda quando o app está rodando um update publicado
+  // (updateId presente); no Metro (sem updateId) não faz nada. Qualquer
+  // falha (sem rede, sem update) fica na versão atual, sem incomodar.
+  // Não recarrega ao voltar do segundo plano, para não perder o que ele
+  // estiver preenchendo — a próxima abertura a frio pega o update.
+  React.useEffect(() => {
+    let cancelled = false;
+    const applyUpdate = async () => {
+      try {
+        if (!Updates.isEnabled || !Updates.updateId) return;
+        const res = await Updates.checkForUpdateAsync();
+        if (cancelled || !res.isAvailable) return;
+        await Updates.fetchUpdateAsync();
+        if (cancelled) return;
+        await Updates.reloadAsync();
+      } catch {
+        // Fica na versão atual.
+      }
+    };
+    void applyUpdate();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // v70 (MELHORIA 2.2): a abertura NUNCA fica em branco — tela de carga com a
   // marca (o splash nativo já cobre o 1º instante via app.json › splash.image).
@@ -83,10 +112,6 @@ export default function RootLayout() {
           <Stack.Screen name="cartoes" />
           <Stack.Screen name="categorias" />
           <Stack.Screen name="cadastro" />
-          <Stack.Screen name="parcelamentos" />
-          <Stack.Screen name="recorrencias" />
-          {/* v70 (MELHORIA 2.3): edição de conta fixa em TELA PRÓPRIA */}
-          <Stack.Screen name="recorrencia-alterar" />
           {/* v70 (MELHORIA 2.3): cadastro/edição de categoria em TELA PRÓPRIA */}
           <Stack.Screen name="categoria-nova" />
           <Stack.Screen name="despensa" />

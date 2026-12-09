@@ -20,8 +20,9 @@
  */
 
 import React from 'react';
-import { View, Text,  Pressable } from 'react-native';
+import { View, Text,  Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { showToast } from '../lib/toast';
 import { Screen, Card, TextField, Button, Segmented, EmptyState, SectionTitle } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
@@ -262,8 +263,23 @@ export default function CategoriasScreen() {
     );
   };
 
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Categorias</Text>
+    </View>
+  );
   return (
-    <Screen title="Categorias">
+    <Screen hero={hero}>
       <Segmented<DirFilter>
         value={filter}
         onChange={setFilter}
@@ -283,8 +299,19 @@ export default function CategoriasScreen() {
         bg={filter === 'DEBIT' ? kindTheme.EXPENSE.solid : kindTheme.INCOME.solid}
       />
 
-      {/* v144 — busca pelo nome, nas duas abas. */}
-      <TextField label="Buscar categoria" value={search} onChangeText={setSearch} placeholder="Ex.: mercado" autoCapitalize="none" autoCorrect={false} />
+      {/* v144 — busca pelo nome, nas duas abas. Barra arredondada sem rótulo (esboço aprovado). */}
+      <View className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-2.5">
+        <Ionicons name="search-outline" size={20} color="#64748B" />
+        <TextInput
+          className="flex-1 text-base text-slate-900"
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Buscar categoria — Ex.: mercado"
+          placeholderTextColor="#94a3b8"
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+      </View>
 
       <SectionTitle>{filter === 'DEBIT' ? `${ICONS.despesa} Categorias de débito` : `${ICONS.receita} Categorias de crédito`}</SectionTitle>
       {shownMains.length === 0 ? (

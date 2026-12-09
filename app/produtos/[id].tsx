@@ -14,6 +14,7 @@
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { showToast } from '../../src/lib/toast';
 import { Screen, Card, TextField, Select, Segmented, Button } from '../../src/components/ui';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
@@ -22,7 +23,9 @@ import { useAppStore } from '../../src/store/appStore';
 import { ICONS } from '../../src/theme/icons';
 import { theme } from '../../src/theme';
 import { displayProductName, productKey, normalizeForSave } from '../../src/lib/productName';
+import { DuplicateProductError } from '../../src/services/ProductService';
 import { parseKgToGrams, gramsToKgText } from '../../src/lib/money';
+import type { LinkedItem } from '../../src/services/ProductService';
 
 type StockControl = 0 | 1;
 type Status = 'ATIVO' | 'INATIVO';
@@ -81,6 +84,19 @@ export default function ProdutoEditScreen() {
   // v103: unidade ORIGINAL do produto (edição) — base_unit 'ML' (legado) só aparece
   // como opção se o produto carregado já tinha 'ML'. Serve para a lista de opções.
   const [originalBaseUnit, setOriginalBaseUnit] = React.useState<BaseUnit | null>(null);
+  // Vínculos do produto (tabela da verdade): cada loja/código ligado a ele,
+  // com o EAN do item da NF — só na edição (produto novo ainda não tem vínculo).
+  const [linked, setLinked] = React.useState<LinkedItem[]>([]);
+  // v122 — produto ao qual o pendente já foi vinculado por um toque num
+  // parecido (o salvar atualiza ele em vez de criar outro).
+  const [linkedProductId, setLinkedProductId] = React.useState<string | null>(null);
+  const [linkedProductName, setLinkedProductName] = React.useState('');
+  // v122 — duplicado achado pela trava na criação (oferece vincular a ele).
+  const [duplicate, setDuplicate] = React.useState<{ id: string; name: string } | null>(null);
+  // v122 — mescla: candidatos com o mesmo nome + unidade.
+  const [mergeCandidates, setMergeCandidates] = React.useState<Array<{ id: string; name: string }> | null>(null);
+  const [mergeTarget, setMergeTarget] = React.useState<{ id: string; name: string } | null>(null);
+  const [merging, setMerging] = React.useState(false);
 
   // Carrega categorias
   React.useEffect(() => {
@@ -120,6 +136,8 @@ export default function ProdutoEditScreen() {
       } else {
         setThreshold(lowThreshold != null ? String(lowThreshold) : '');
       }
+      // Vínculos: as compras (loja/código/EAN) ligadas a este produto.
+      setLinked(await svc.products.listLinkedItems(row.id));
     }
     setLoaded(true);
   });
@@ -237,11 +255,29 @@ export default function ProdutoEditScreen() {
 
   /** v121 — tocar num parecido: preenche o formulário com os dados dele
    *  (nome, categoria, unidade, controle, mínimo). O usuário ajusta o que
-   *  for diferente e salva como produto novo. O EAN nunca é copiado. */
+   *  for diferente e salva como produto novo. O EAN nunca é copiado.
+   *  v122 — com pendente da NF, o toque TAMBÉM vincula o item a esse produto
+   *  na hora (igual à sugestão verde): o salvar atualiza esse produto em vez
+   *  de criar outro — é no toque sem vínculo que nascia o duplicado. */
   const applySimilar = async (productId: string) => {
     try {
       const row = await services.products.getProduct(productId);
       if (!row) return;
+      let linkedNow = false;
+      // v122: classificar = vincular. O toque vincula o lote pendente a esse
+      // produto (ou reaponta, se já tinha vinculado a outro parecido).
+      if (pending?.itemId && pending?.cnpj && pending?.storeProductCode) {
+        await services.nfce.classifyPendingBatch({
+          cnpj: pending.cnpj,
+          storeProductCode: pending.storeProductCode,
+          productId,
+          fromProductId: linkedProductId,
+        });
+        setLinkedProductId(productId);
+        setLinkedProductName(row.name ?? '');
+        linkedNow = true;
+        bump();
+      }
       setName(displayProductName(row.name ?? ''));
       let cats = categories;
       if (cats.length === 0) {
@@ -266,7 +302,9 @@ export default function ProdutoEditScreen() {
       } else {
         setThreshold(lowThreshold != null ? String(lowThreshold) : '');
       }
-      showToast('Preenchido com o parecido — ajuste o que for diferente e salve');
+      showToast(linkedNow
+        ? 'Vinculado ao produto existente — ajuste o que for diferente e salve'
+        : 'Preenchido com o parecido — ajuste o que for diferente e salve');
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -281,7 +319,38 @@ export default function ProdutoEditScreen() {
       const th = baseUnit === 'G' ? parseKgToGrams(threshold) : parseInt(threshold, 10);
       const thValid = baseUnit === 'G' ? Number.isFinite(th) : Number.isInteger(th);
       let productId: string;
-      if (isNew) {
+      if (isNew && linkedProductId) {
+        // v122: o pendente já foi vinculado por um toque num parecido.
+        if (productKey(name.trim()) === productKey(linkedProductName)) {
+          // mesmo produto: atualiza ele (sem tocar no EAN, que já é dele).
+          await services.products.updateProduct(linkedProductId, {
+            name: normalizeForSave(name.trim()),
+            baseUnit, categoryId: finalCategoryId, stockControl, status,
+          });
+          await services.pantry.setLowThreshold(linkedProductId, thValid ? th : null);
+          productId = linkedProductId;
+        } else {
+          // mudou o nome: é outro produto — cria e reaponta o lote para ele.
+          const created = await services.products.createManualProduct({
+            name: normalizeForSave(name.trim()),
+            // v103: EAN do item pendente (pré-preenchido) OU null; o usuário não digita.
+            ean: pendingEan ?? null,
+            baseUnit, categoryId: finalCategoryId,
+            pantryPolicy: stockControl ? 'ALWAYS' : 'NEVER',
+            stockControl,
+          });
+          productId = created.id;
+          if (pending?.itemId && pending?.cnpj && pending?.storeProductCode) {
+            // Cria a amarração do item pendente (1 toque depois de criar o produto)
+            try {
+              await services.nfce.classifyPendingBatch({
+                cnpj: pending.cnpj, storeProductCode: pending.storeProductCode,
+                productId, fromProductId: linkedProductId,
+              });
+            } catch {}
+          }
+        }
+      } else if (isNew) {
         const created = await services.products.createManualProduct({
           name: normalizeForSave(name.trim()),
           // v103: EAN do item pendente (pré-preenchido) OU null; o usuário não digita.
@@ -316,9 +385,64 @@ export default function ProdutoEditScreen() {
       bump();
       router.back();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
+      // v122: trava anti-duplicado — oferece vincular ao existente em vez de criar outro.
+      if (err instanceof DuplicateProductError) {
+        setDuplicate({ id: err.productId, name: err.productName });
+      } else {
+        showToast(err instanceof Error ? err.message : String(err), 'err');
+      }
     } finally {
       setSaving(false);
+    }
+  };
+
+  /** v122 — "Vincular ao existente" da trava anti-duplicado: o pendente (se
+   *  houver) vai para o produto existente; sem pendente, só abre ele. */
+  const linkToDuplicate = async () => {
+    if (!duplicate) return;
+    try {
+      if (pending?.itemId && pending?.cnpj && pending?.storeProductCode) {
+        await services.nfce.classifyPendingBatch({
+          cnpj: pending.cnpj, storeProductCode: pending.storeProductCode,
+          productId: duplicate.id, fromProductId: linkedProductId,
+        });
+        showToast('Vinculado ao produto existente');
+      }
+      setDuplicate(null);
+      bump();
+      if (pending?.itemId) router.back();
+      else router.replace(`/produtos/${duplicate.id}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  /** v122 — mescla: lista os produtos com o mesmo nome + unidade. */
+  const loadMergeCandidates = async () => {
+    try {
+      const rows = await services.products.findMergeCandidates(params.id!);
+      setMergeCandidates(rows.map((r) => ({ id: r.id, name: r.name })));
+      if (rows.length === 0) showToast('Nenhum outro produto com o mesmo nome e unidade');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  /** v122 — executa a mescla no produto escolhido e abre ele. */
+  const doMerge = async () => {
+    if (!mergeTarget) return;
+    setMerging(true);
+    try {
+      await services.products.mergeProducts(params.id!, mergeTarget.id);
+      showToast(`"${productName}" mesclado em "${displayProductName(mergeTarget.name)}"`);
+      setMergeTarget(null);
+      setMergeCandidates(null);
+      bump();
+      router.replace(`/produtos/${mergeTarget.id}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setMerging(false);
     }
   };
 
@@ -350,13 +474,37 @@ export default function ProdutoEditScreen() {
   const parents = categories.filter((c) => !c.parent_id);
   const subs = categoryId ? categories.filter((c) => c.parent_id === categoryId) : [];
 
+  // Resumo "Informações do produto" (esboço aprovado): nomes da categoria/
+  // subcategoria e rótulo da unidade, a partir do estado atual do formulário.
+  const categoryName = categoryId ? (categories.find((c) => c.id === categoryId)?.name ?? 'Sem categoria') : 'Sem categoria';
+  const subcategoryName = subcategoryId ? (categories.find((c) => c.id === subcategoryId)?.name ?? null) : null;
+  const unitLabel = baseUnit === 'G' ? 'Kilos' : baseUnit === 'ML' ? 'Mililitros' : 'Unidade';
+
+  // Hero verde-escuro do esboço aprovado (mesmo do redesign da Início):
+  // voltar + nome do produto em branco.
+  const heroTitle = isNew ? (pending ? 'Classificar Produto' : 'Novo produto') : (name.trim() ? displayProductName(name) : 'Editar produto');
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>{heroTitle}</Text>
+    </View>
+  );
+
   return (
     <Screen
-      title={isNew ? (pending ? 'Classificar Produto' : 'Novo produto') : 'Editar produto'}
+      hero={hero}
       footerArea={
         loaded ? (
           // v134 (item 38) — Salvar fixo no rodapé, sempre visível.
-          <Button label={isNew ? 'Cadastrar produto' : 'Salvar alterações'} onPress={save} loading={saving} />
+          <Button label={isNew ? 'Cadastrar produto' : 'Salvar alterações'} onPress={save} loading={saving} bg="bg-[#064E3B]" />
         ) : undefined
       }
     >
@@ -364,6 +512,50 @@ export default function ProdutoEditScreen() {
         <Card><Text className="text-slate-500">Carregando...</Text></Card>
       ) : (
         <>
+        {!isNew ? (
+          <>
+            <Text className="text-lg font-bold text-slate-900">Informações do produto</Text>
+            <Card className="gap-2">
+              <View className="gap-1">
+                <Text className="text-sm text-slate-900"><Text className="font-bold">Nome</Text> {displayProductName(name) || '—'}</Text>
+                <Text className="text-sm text-slate-900"><Text className="font-bold">EAN</Text> {ean || 'sem EAN'}</Text>
+                <Text className="text-sm text-slate-900"><Text className="font-bold">Categoria</Text> {categoryName}{subcategoryName ? ` • Subcategoria ${subcategoryName}` : ''}</Text>
+                <Text className="text-sm text-slate-900"><Text className="font-bold">Unidade de medida</Text> {unitLabel}</Text>
+                <Text className="text-sm text-slate-900"><Text className="font-bold">Status</Text> {status === 'ATIVO' ? 'Ativo' : 'Inativo'}</Text>
+              </View>
+            </Card>
+          </>
+        ) : null}
+
+        {!isNew && linked.length > 0 ? (
+          <>
+            <Text className="text-lg font-bold text-slate-900">Vinculados a este produto ({linked.length})</Text>
+            <Card className="gap-3">
+              <View className="gap-3">
+                {linked.map((l) => (
+                  <View key={l.id} className="flex-row items-center gap-3">
+                    <View className="w-11 h-11 rounded-xl bg-slate-100 items-center justify-center">
+                      <Ionicons name="barcode-outline" size={24} color="#475569" />
+                    </View>
+                    <View className="flex-1 min-w-0">
+                      <Text className="font-medium text-slate-900" numberOfLines={2}>
+                        {l.alias_text ?? l.nfDescription ?? l.store_product_code ?? '(sem descrição)'}
+                      </Text>
+                      <Text className="text-xs text-slate-500 mt-0.5">
+                        {l.store_name ?? l.nfStoreName ?? 'Loja'}{l.ean ? ` • EAN ${l.ean}` : ''}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </Card>
+          </>
+        ) : null}
+
+        {!isNew ? (
+          <Text className="text-xs text-slate-500">Os campos para alterar o produto ficam nesta mesma tela, abaixo.</Text>
+        ) : null}
+
         <Card className="gap-3">
           <Text className={`font-bold ${theme.primaryText}`}>Nome</Text>
           {pending && (
@@ -476,6 +668,22 @@ export default function ProdutoEditScreen() {
               }
             }} />
             <Text className="text-xs text-slate-400">Para inativar com saldo &gt; 0, zere o estoque na Despensa antes (a tela bloqueia).</Text>
+            <Button label="Mesclar com outro produto" variant="outline" onPress={loadMergeCandidates} />
+            {mergeCandidates !== null ? (
+              mergeCandidates.length === 0 ? (
+                <Text className="text-xs text-slate-500">Nenhum outro produto com o mesmo nome e unidade — nada para mesclar.</Text>
+              ) : (
+                <View className="gap-1">
+                  <Text className="text-xs text-slate-500">Toque no produto certo para mesclar este nele (vínculos, itens das notas, lista de compra e estoque passam para ele):</Text>
+                  {mergeCandidates.map((c) => (
+                    <Pressable key={c.id} onPress={() => setMergeTarget(c)} accessibilityRole="button"
+                      accessibilityLabel={`Mesclar em ${c.name}`} className="bg-emerald-50 px-3 py-2 rounded-lg">
+                      <Text className="text-emerald-900 font-medium">{displayProductName(c.name)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )
+            ) : null}
             <Button label={`${ICONS.excluir} Excluir do catálogo`} variant="outline" onPress={() => setDeleteConfirm(true)} />
           </Card>
         ) : null}
@@ -493,6 +701,26 @@ export default function ProdutoEditScreen() {
           { label: 'Cancelar', color: 'gray', onPress: () => setDeleteConfirm(false) },
         ]}
         onClose={() => setDeleteConfirm(false)}
+      />
+      <ConfirmDialog
+        visible={duplicate !== null}
+        title="Produto já existe"
+        message={duplicate ? `Já existe "${displayProductName(duplicate.name)}" no catálogo. Vincular a ele em vez de criar outro?` : undefined}
+        buttons={[
+          { label: 'Vincular ao existente', color: 'green', onPress: linkToDuplicate },
+          { label: 'Cancelar', color: 'gray', onPress: () => setDuplicate(null) },
+        ]}
+        onClose={() => setDuplicate(null)}
+      />
+      <ConfirmDialog
+        visible={mergeTarget !== null}
+        title="Mesclar produtos?"
+        message={mergeTarget ? `"${productName}" some e tudo dele (vínculos, itens das notas, lista de compra e estoque) passa para "${displayProductName(mergeTarget.name)}".` : undefined}
+        buttons={[
+          { label: 'Mesclar', color: 'green', onPress: doMerge },
+          { label: 'Cancelar', color: 'gray', onPress: () => setMergeTarget(null) },
+        ]}
+        onClose={() => setMergeTarget(null)}
       />
     </Screen>
   );

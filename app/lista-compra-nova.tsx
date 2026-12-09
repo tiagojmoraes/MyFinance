@@ -8,9 +8,10 @@
  */
 
 import React from 'react';
-import { View, Text, TextInput } from 'react-native';
+import { View, Text, TextInput, Pressable } from 'react-native';
 import { router } from 'expo-router';
 import { Screen, Card, TextField, Button, EmptyState, SectionTitle } from '../src/components/ui';
+import { ICONS } from '../src/theme/icons';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
@@ -131,12 +132,28 @@ export default function ListaCompraNovaScreen() {
     }
   };
 
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Nova Lista de Compra</Text>
+    </View>
+  );
+
   return (
     <Screen
-      title="Nova Lista de Compra"
+      hero={hero}
       footerArea={
         // v133 (item 32) — "Criar Lista (n)" fixo no rodapé, sempre visível.
-        <Button label={`Criar Lista (${validCount})`} onPress={save} loading={saving} disabled={saving} />
+        <Button label={`Criar Lista (${validCount})`} onPress={save} loading={saving} disabled={saving} bg="bg-[#064E3B]" />
       }
     >
       <Card className="gap-2">

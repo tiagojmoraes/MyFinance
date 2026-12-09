@@ -206,4 +206,44 @@ export class ProductAliasRepo {
       [productId]
     );
   }
+
+  /** Lista os vínculos de um produto com o EAN de cada um (para a tela do
+   *  produto no Catálogo). O EAN vem do item da NF que criou o vínculo —
+   *  o alias em si não guarda EAN, só loja, código e nome na nota. E nem
+   *  sempre o alias tem o nome e a loja: alguns caminhos de vínculo gravam
+   *  alias_text e store_name como nulo (ex.: criar produto a partir do item,
+   *  vincular em lote) — por isso a descrição e a loja vêm também do item
+   *  da NF e do documento, que são a fonte da verdade. */
+  async listForProductWithEan(productId: string): Promise<(ProductAliasRow & { ean: string | null; nfDescription: string | null; nfStoreName: string | null })[]> {
+    const aliases = await this.listForProduct(productId);
+    if (aliases.length === 0) return [];
+    // Itens da NF ligados ao produto, numa só consulta (sem filtrar por EAN,
+    // para trazer também a descrição e a loja dos itens sem EAN).
+    const rows = await this.db.getAllAsync<{ store_product_code: string | null; cnpj: string | null; store_name: string | null; ean_extracted: string | null; description: string | null }>(
+      `SELECT ni.store_product_code, nd.cnpj, nd.store_name, ni.ean_extracted, ni.description
+         FROM nfce_items ni
+         JOIN nfce_documents nd ON ni.access_key = nd.access_key
+        WHERE ni.product_id = ?
+        ORDER BY nd.issued_at DESC`,
+      [productId]
+    );
+    const digits = (v: string | null | undefined): string | null => {
+      const d = (v ?? '').replace(/\D/g, '');
+      return d || null;
+    };
+    return aliases.map((a) => {
+      const hit = rows.find((r) => {
+        if (r.store_product_code !== a.store_product_code) return false;
+        if (a.cnpj) return digits(r.cnpj) === digits(a.cnpj);
+        if (a.store_name) return (r.store_name ?? null) === (a.store_name ?? null);
+        return true; // sem cnpj e sem loja: o código basta (a consulta já é só deste produto)
+      });
+      return {
+        ...a,
+        ean: hit?.ean_extracted ?? null,
+        nfDescription: hit?.description ?? null,
+        nfStoreName: hit?.store_name ?? null,
+      };
+    });
+  }
 }

@@ -398,16 +398,13 @@ describe('Bug 4 — exclusões de parcelados/fixos sem nenhum erro', () => {
  * BUG 5 — "ALTERAR" DO PARCELAMENTO abre a edição direta do plano
  * ================================================================ */
 describe('Bug 5 — roteamento do Alterar (parcela → edição do plano)', () => {
-  test('v21: Fluxo e fatura abrem a TELA do plano (/plano/[id]); deep-link do Parcelamentos mantido', async () => {
+  test('v21: Fluxo e fatura abrem a TELA do plano (/plano/[id])', async () => {
     const fs = require('fs');
     const path = require('path');
     const fluxo = fs.readFileSync(path.join(__dirname, '../../../app/fluxo.tsx'), 'utf8');
     expect(fluxo).toContain("pathname: '/plano/[id]', params: { id: tx.plan_id }");
     expect(fluxo).toContain("pathname: '/plano/[id]', params: { id: inst.planId }");
     expect(fs.existsSync(path.join(__dirname, '../../../app/plano/[id].tsx'))).toBe(true);
-    const par = fs.readFileSync(path.join(__dirname, '../../../app/parcelamentos.tsx'), 'utf8');
-    expect(par).toContain("useLocalSearchParams<{ plan?: string }>()");
-    expect(par).toContain('openDual(target.id, target.description)');
     const fatura = fs.readFileSync(
       path.join(__dirname, '../../../app/cartoes/[id]/fatura/[mes]/index.tsx'),
       'utf8'

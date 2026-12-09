@@ -132,18 +132,35 @@ export default function CartaoDetalheScreen() {
   };
 
 
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <View className="flex-1 min-w-0">
+        <Text className="text-2xl font-bold text-white" numberOfLines={1}>{card?.name ?? 'Cartão'}</Text>
+        {card ? (
+          <Text className="text-sm text-white/85 mt-0.5" numberOfLines={1}>
+            Fecha dia {card.closing_day} · vence dia {card.due_day}{card.limit_cents != null ? ` · limite ${formatBRL(card.limit_cents)}` : ''}
+          </Text>
+        ) : null}
+      </View>
+      {card && !card.archived ? (
+        <Pressable onPress={() => router.push({ pathname: '/lancamento', params: { card: id } })} className="bg-emerald-600 rounded-lg px-3 py-1.5">
+          <Text className="text-white font-semibold text-sm">+ Compra</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+
   return (
-    <Screen
-      title={card?.name ?? 'Cartão'}
-      subtitle={card ? `Fecha dia ${card.closing_day} · vence dia ${card.due_day}${card.limit_cents != null ? ` · limite ${formatBRL(card.limit_cents)}` : ''}` : undefined}
-      action={
-        card && !card.archived ? (
-          <Pressable onPress={() => router.push({ pathname: '/lancamento', params: { card: id } })} className="bg-emerald-600 rounded-lg px-3 py-1.5">
-            <Text className="text-white font-semibold text-sm">+ Compra</Text>
-          </Pressable>
-        ) : null
-      }
-    >
+    <Screen hero={hero}>
       {!card ? <Card><Text className="text-slate-500">Carregando...</Text></Card> : null}
 
       {/* v67 (BUG 6): SALDO DO TOPO = próxima fatura em aberto do próprio cartão;
@@ -197,11 +214,7 @@ export default function CartaoDetalheScreen() {
               <Pressable onPress={() => setDeleteConfirmOpen(true)} className="bg-rose-50 rounded-xl px-3 py-2.5 items-center">
                 <Text className="text-rose-600 font-semibold text-sm">{ICONS.excluir} Excluir cartão</Text>
               </Pressable>
-            ) : (
-              <Text className="text-xs text-slate-400 leading-4">
-                Este cartão possui movimentações (compras/pagamentos) — exclusão bloqueada; use ARQUIVAR.
-              </Text>
-            )}
+            ) : null}
           </Card>
         </>
       ) : null}
@@ -231,7 +244,7 @@ export default function CartaoDetalheScreen() {
       )}
 
       <View className="mt-2">
-        <Button label="Abrir fatura do mês atual" variant="outline" onPress={ensureCurrent} />
+        <Button label="Abrir fatura do mês atual" variant="outline" onPress={ensureCurrent} outlineClass="bg-transparent border border-[#064E3B]" outlineTextClass="text-[#064E3B]" />
       </View>
 
       {/* v21 (bug 4): confirmação da exclusão do cartão */}

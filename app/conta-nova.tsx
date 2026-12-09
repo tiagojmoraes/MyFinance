@@ -12,7 +12,7 @@
  */
 
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button, DateField } from '../src/components/ui';
 import { MoneyInput } from '../src/components/MoneyInput';
@@ -121,7 +121,20 @@ export default function ContaNovaScreen() {
   };
 
   return (
-    <Screen title={editId ? 'Alterar conta' : 'Nova conta'} subtitle={editId ? undefined : 'Cadastre corrente, poupança ou dinheiro'}>
+    <Screen hero={(
+      <View className="flex-row items-center gap-3">
+        <Pressable
+          onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+          accessibilityRole="button"
+          accessibilityLabel="Voltar"
+          hitSlop={8}
+          className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+        >
+          <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+        </Pressable>
+        <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>{editId ? 'Alterar conta' : 'Nova conta'}</Text>
+      </View>
+    )}>
       <Card className="gap-3">
         <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Banco Principal" />
         <Select
@@ -143,12 +156,7 @@ export default function ContaNovaScreen() {
           onSelect={(v) => setType(v)}
         />
         {type === 'SAVINGS' ? (
-          <>
-            <MoneyInput label="Meta (R$)" cents={targetCents} onChangeCents={setTargetCents} />
-            <Text className="text-xs text-slate-400 leading-4 -mt-1">
-              Opcional: com meta, a tela Início mostra a barrinha de progresso da poupança. Em branco = sem meta.
-            </Text>
-          </>
+          <MoneyInput label="Meta (R$)" cents={targetCents} onChangeCents={setTargetCents} />
         ) : null}
         {editId ? (
           <>
@@ -156,9 +164,6 @@ export default function ContaNovaScreen() {
             <Text className="text-sm font-semibold text-slate-900">{formatBRL(initialCents)}</Text>
             <Text className="text-sm font-medium text-slate-500">Data do saldo inicial</Text>
             <Text className="text-sm font-semibold text-slate-900">{initialDate ? ymdToBr(initialDate) : 'Desde sempre'}</Text>
-            <Text className="text-xs text-slate-500 -mt-1">
-              O saldo inicial não muda na alteração — ele é a âncora histórica da conta.
-            </Text>
           </>
         ) : (
           <>
@@ -166,21 +171,15 @@ export default function ContaNovaScreen() {
             <DateField label="Data do saldo inicial" value={initialDate} onChange={setInitialDate} />
           </>
         )}
-        <Text className="text-xs text-slate-400 leading-4 -mt-1">
-          O valor acima é o saldo da conta NO INÍCIO do dia escolhido. Lançamentos ANTERIORES a ele já estão dentro do saldo (não somam de novo) e dias anteriores mostram 0,00. Em branco = vale desde sempre.
-        </Text>
         <View className="flex-row gap-2 mt-1">
           <View className="flex-1">
             <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
           </View>
           <View className="flex-1">
-            <Button label={editId ? 'Salvar' : 'Criar conta'} onPress={save} loading={saving} />
+            <Button label={editId ? 'Salvar' : 'Criar conta'} onPress={save} loading={saving} bg="bg-[#064E3B]" />
           </View>
         </View>
       </Card>
-      <Text className="text-xs text-slate-400 text-center px-6">
-        {ICONS.contas} A nova conta entra nas escolhas de lançamento e, por padrão, soma no saldo geral da tela Início — o toggle "Aparece no saldo do Fluxo" fica na tela Contas.
-      </Text>
     </Screen>
   );
 }

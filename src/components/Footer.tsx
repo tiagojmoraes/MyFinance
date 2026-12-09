@@ -65,7 +65,7 @@ export function Footer() {
           accessibilityLabel="Novo lançamento"
           className="flex-1 items-center justify-center py-1"
         >
-          <View className="w-[58px] h-[58px] -mt-8 rounded-full bg-brand-600 items-center justify-center shadow">
+          <View className="w-[66px] h-[66px] -mt-8 rounded-full bg-brand-600 border-4 border-white items-center justify-center shadow">
             <Text className="text-white text-3xl font-bold leading-none pb-0.5">+</Text>
           </View>
         </Pressable>

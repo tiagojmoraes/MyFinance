@@ -47,6 +47,7 @@ import { View, Text, Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
 import { theme } from '../src/theme';
 import { Screen, Card, Button, Select, EmptyState, SectionTitle } from '../src/components/ui';
+import { ICONS } from '../src/theme/icons';
 import { Group } from '../src/components/Group';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
@@ -177,7 +178,7 @@ export default function BancosConectarScreen() {
       showToast(
         failed.length
           ? `${count} conta(s) encontrada(s) — ${failed.join(', ')}: não foi possível buscar, confira o código`
-          : `${count} conta(s) encontrada(s) na Pluggy`
+          : `${count} conta(s) encontrada(s) na sincronização`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
@@ -270,6 +271,16 @@ export default function BancosConectarScreen() {
     await services.pluggy.saveAccountLinks(next);
   };
 
+  /** Desvincula um item do banco (conta, cartão ou investimento): apaga o
+   *  vínculo guardado e o item volta a não ter destino — a sincronização
+   *  passa a ignorá-lo. No investimento, o saldo guardado some junto. */
+  const unlink = async (pluggyAccountId: string) => {
+    const next = { ...links };
+    delete next[pluggyAccountId];
+    setLinks(next);
+    await services.pluggy.saveAccountLinks(next);
+  };
+
   /** v168 — vincular o investimento a uma poupança guarda junto o último
    *  saldo buscado na Pluggy (para a poupança mostrar esse saldo). */
   const setInvestmentLink = async (inv: PluggyInvestment, localId: string) => {
@@ -296,11 +307,27 @@ export default function BancosConectarScreen() {
     (accounts.some((a) => mapPluggyAccountType(a.type) && !links[a.id]) ||
       investments.some((i) => !links[i.id]));
   const lastSyncText = lastSync
-    ? `Última sincronização: ${ymdToBr(spDateOfIso(lastSync))} às ${spTimeOfIso(lastSync)} — só entram os lançamentos novos; o resto aparece na revisão.`
-    : 'Nunca sincronizado — a primeira sincronização busca os últimos 30 dias.';
+    ? `Última sincronização: ${ymdToBr(spDateOfIso(lastSync))} às ${spTimeOfIso(lastSync)}`
+    : 'Nunca sincronizado';
+
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Bancos</Text>
+    </View>
+  );
 
   return (
-    <Screen title="Bancos">
+    <Screen hero={hero}>
       {loaded ? (
         <Group
           icon="🔌"
@@ -348,7 +375,7 @@ export default function BancosConectarScreen() {
           )}
           <Button label="Testar conexão" variant="outline" onPress={testConnection} loading={busy} />
           <Text className="text-xs text-slate-500">
-            A chave secreta da Pluggy fica só no servidor — ela nunca entra no app.
+            A chave secreta fica só no servidor — ela nunca entra no app.
           </Text>
         </Group>
       ) : null}
@@ -390,7 +417,10 @@ export default function BancosConectarScreen() {
                       label="Cartão no MyFinance"
                       items={localCards}
                       selectedId={link?.kind === 'card' ? link.localId : null}
+                      allowEmpty
+                      emptyLabel="Nenhum cartão"
                       onSelect={(id) => {
+                        if (id == null) { void unlink(acc.id); return; }
                         const card = localCards.find((c) => c.id === id);
                         if (card) void setLink(acc.id, 'card', card.id, card.label);
                       }}
@@ -400,7 +430,10 @@ export default function BancosConectarScreen() {
                       label="Conta no MyFinance"
                       items={localAccounts}
                       selectedId={link?.kind === 'account' ? link.localId : null}
+                      allowEmpty
+                      emptyLabel="Nenhuma conta"
                       onSelect={(id) => {
+                        if (id == null) { void unlink(acc.id); return; }
                         const account = localAccounts.find((a) => a.id === id);
                         if (account) void setLink(acc.id, 'account', account.id, account.label);
                       }}
@@ -436,8 +469,11 @@ export default function BancosConectarScreen() {
                     label="Poupança no MyFinance"
                     items={localSavings}
                     selectedId={link?.kind === 'investment' ? link.localId : null}
+                    allowEmpty
+                    emptyLabel="Nenhuma poupança"
                     onSelect={(id) => {
-                      if (id) void setInvestmentLink(inv, id);
+                      if (id == null) { void unlink(inv.id); return; }
+                      void setInvestmentLink(inv, id);
                     }}
                   />
                   {localSavings.length === 0 ? (
@@ -450,10 +486,10 @@ export default function BancosConectarScreen() {
         </Group>
       ) : null}
 
-      <Card className="gap-3 mt-3">
-        <Button label="Revisar e importar lançamentos" onPress={() => router.push('/pluggy-revisao')} />
-        <Text className="text-xs text-slate-500">{lastSyncText}</Text>
-      </Card>
+      <View className="gap-2 mt-3">
+        <Button label="Revisar e importar lançamentos" onPress={() => router.push('/pluggy-revisao')} bg="bg-[#064E3B]" />
+        <Text className="text-xs text-slate-500 text-center">{lastSyncText}</Text>
+      </View>
     </Screen>
   );
 }

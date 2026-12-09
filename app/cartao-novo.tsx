@@ -8,7 +8,7 @@
  */
 
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button } from '../src/components/ui';
 import { MoneyInput } from '../src/components/MoneyInput';
@@ -92,7 +92,20 @@ export default function CartaoNovoScreen() {
   };
 
   return (
-    <Screen title={editId ? 'Alterar cartão' : 'Novo cartão de crédito'} subtitle={editId ? undefined : 'Fechamento, vencimento e conta de pagamento'}>
+    <Screen hero={(
+      <View className="flex-row items-center gap-3">
+        <Pressable
+          onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+          accessibilityRole="button"
+          accessibilityLabel="Voltar"
+          hitSlop={8}
+          className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+        >
+          <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+        </Pressable>
+        <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>{editId ? 'Alterar cartão' : 'Novo cartão de crédito'}</Text>
+      </View>
+    )}>
       <Card className="gap-3">
         <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Nubank" />
         <TextField label="Últimos 4 dígitos (opcional)" value={last4} onChangeText={setLast4} placeholder="1234" keyboardType="numeric" />
@@ -104,9 +117,6 @@ export default function CartaoNovoScreen() {
             <TextField label="Dia do vencimento" value={dueDay} onChangeText={setDueDay} keyboardType="numeric" />
           </View>
         </View>
-        <Text className="text-xs text-slate-400 leading-4 -mt-1">
-          Fechamento = dia em que as compras saem da fatura; vencimento = dia de pagar. Os dois vão de 1 a 31.
-        </Text>
         <Select label="Conta de pagamento (opcional)" items={accounts} selectedId={linkedId} onSelect={setLinkedId} allowEmpty />
         <MoneyInput label={`${ICONS.limite} Limite do cartão (opcional)`} cents={limitCents} onChangeCents={setLimitCents} />
         <View className="flex-row gap-2 mt-1">
@@ -114,13 +124,10 @@ export default function CartaoNovoScreen() {
             <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
           </View>
           <View className="flex-1">
-            <Button label={editId ? 'Salvar' : 'Criar cartão'} onPress={save} loading={saving} />
+            <Button label={editId ? 'Salvar' : 'Criar cartão'} onPress={save} loading={saving} bg="bg-[#064E3B]" />
           </View>
         </View>
       </Card>
-      <Text className="text-xs text-slate-400 text-center px-6">
-        {ICONS.cartoes} {editId ? 'O arquivamento fica no detalhe do cartão.' : 'Depois de criar, o arquivamento fica no detalhe do cartão (toque no cartão na lista).'}
-      </Text>
     </Screen>
   );
 }

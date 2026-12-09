@@ -75,7 +75,20 @@ export default function CategoriaNovaScreen() {
   };
 
   return (
-    <Screen title={editId ? 'Alterar categoria' : 'Nova categoria'} subtitle={editId ? undefined : 'Débito (despesa) ou crédito (receita)'}>
+    <Screen hero={(
+      <View className="flex-row items-center gap-3">
+        <Pressable
+          onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+          accessibilityRole="button"
+          accessibilityLabel="Voltar"
+          hitSlop={8}
+          className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+        >
+          <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+        </Pressable>
+        <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>{editId ? 'Alterar categoria' : 'Nova categoria'}</Text>
+      </View>
+    )}>
       <Card className="gap-3">
         <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Mercado" />
         {editId ? (
@@ -83,9 +96,6 @@ export default function CategoriaNovaScreen() {
             <Text className="text-sm font-medium text-slate-500">Direção</Text>
             <Text className="text-sm font-semibold text-slate-900">
               {direction === 'DEBIT' ? `${ICONS.despesa} Débito` : `${ICONS.receita} Crédito`}
-            </Text>
-            <Text className="text-xs text-slate-500 -mt-1">
-              A direção não muda na alteração — ela define onde a categoria aparece nos filtros.
             </Text>
           </View>
         ) : (
@@ -103,7 +113,7 @@ export default function CategoriaNovaScreen() {
           </View>
         )}
         <View className="gap-1">
-          <Text className="text-sm font-medium text-slate-500">Pictograma (igual em todo o app)</Text>
+          <Text className="text-sm font-medium text-slate-500">Pictograma</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
             {CATEGORY_ICON_OPTIONS.map((opt) => (
               <Pressable
@@ -121,7 +131,7 @@ export default function CategoriaNovaScreen() {
           </ScrollView>
         </View>
         <Select
-          label="Categoria pai (opcional — vira subcategoria)"
+          label="Categoria pai (opcional)"
           items={parents.map((p) => ({ id: p.id, label: `${p.icon ?? '🏷️'} ${p.name}` }))}
           selectedId={parentId}
           onSelect={setParentId}
@@ -133,13 +143,10 @@ export default function CategoriaNovaScreen() {
             <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
           </View>
           <View className="flex-1">
-            <Button label={editId ? 'Salvar' : 'Criar'} onPress={save} loading={saving} />
+            <Button label={editId ? 'Salvar' : 'Criar'} onPress={save} loading={saving} bg="bg-[#064E3B]" />
           </View>
         </View>
       </Card>
-      <Text className="text-xs text-slate-400 text-center px-6">
-        {ICONS.categorias} O mesmo pictograma de uma categoria aparece junto ao nome dela nas telas de lançamento e fluxo.
-      </Text>
     </Screen>
   );
 }

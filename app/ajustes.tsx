@@ -42,14 +42,30 @@ const APP_VERSION = Constants.expoConfig?.version ?? '—';
 
 /** v139 (item 56): nome do arquivo de backup
  *  ("myfinance-backup-2026-12-05T14-06-23.db") vira data legível
- *  ("05/12 às 14:06"); fora do padrão, mostra o nome cru. */
+ *  ("05/12 às 14:06"); fora do padrão, mostra o nome cru.
+ *  Também formata "pre-restore-..." (mesmo carimbo de data). */
 function formatBackupName(name: string): string {
-  const m = name.match(/^myfinance-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-\d{2}\.db$/);
+  const m = name.match(/^(?:myfinance-backup|pre-restore)-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-\d{2}\.db$/);
   return m ? `${m[3]}/${m[2]} às ${m[4]}:${m[5]}` : name;
 }
 
-/** v69 — GRUPO EXPANSÍVEL com a SETA ANTES DO NOME (pedido do usuário:
- *  "> PREFERENCIAS") — cabeçalho próprio com pictograma, resumo e seta. */
+/** Último backup pela DATA do nome do arquivo — não pela posição na lista:
+ *  `listBackups` ordena por nome, e "pre-restore-..." vem antes de
+ *  "myfinance-backup-..." por ordem alfabética. */
+function latestBackupName(backups: string[]): string | null {
+  let best: string | null = null;
+  let bestKey = '';
+  for (const b of backups) {
+    const m = b.match(/(?:myfinance-backup|pre-restore)-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.db$/);
+    if (!m) continue;
+    const key = `${m[1]}${m[2]}${m[3]}${m[4]}${m[5]}${m[6]}`;
+    if (key > bestKey) { bestKey = key; best = b; }
+  }
+  return best;
+}
+
+/** v69 — GRUPO EXPANSÍVEL (esboço aprovado): cartão com quadrado de ícone,
+ *  título, resumo e setinha à direita (› fechado / ⌄ aberto). */
 function Group({ icon, title, summary, children, defaultOpen = false }: {
   icon: string;
   title: string;
@@ -65,31 +81,34 @@ function Group({ icon, title, summary, children, defaultOpen = false }: {
         onPress={() => setOpen((v) => !v)}
         accessibilityRole="button"
         accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} ${title}`}
-        className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-3"
+        className="flex-row items-center gap-3 bg-white border border-slate-200 rounded-2xl px-3 py-3"
       >
-        {/* v69: SETA ANTES das opções (▸/▾) */}
-        <Text className="text-sm font-bold text-emerald-700 w-4">{open ? ICONS.recolher : ICONS.expandir}</Text>
-        <Text className="text-base">{icon}</Text>
+        <View className="w-12 h-12 rounded-xl bg-emerald-50 items-center justify-center">
+          <Text className="text-2xl">{icon}</Text>
+        </View>
         <View className="flex-1">
           <Text className="text-sm font-bold uppercase tracking-wide text-slate-800">{title}</Text>
           {!open && summary ? (
             <Text className="text-xs text-slate-500 mt-0.5" numberOfLines={1}>{summary}</Text>
           ) : null}
         </View>
+        <Text className="text-slate-400 text-lg">{open ? '⌄' : '›'}</Text>
       </Pressable>
       {open ? <Card className="gap-2 mt-1.5">{children}</Card> : null}
     </View>
   );
 }
 
-/** v69 — bloco SOBRE SEMPRE ABERTO, SEM SETA (mesmo padrão visual do Group). */
+/** v69 — bloco SOBRE SEMPRE ABERTO (mesmo padrão visual do Group). */
 function AboutBlock({ children }: { children: React.ReactNode }) {
   return (
     <View className="mt-3">
-      <View className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-3">
-        <Text className="text-sm font-bold text-emerald-700 w-4">✓</Text>
-        <Text className="text-base">ℹ️</Text>
+      <View className="flex-row items-center gap-3 bg-white border border-slate-200 rounded-2xl px-3 py-3">
+        <View className="w-12 h-12 rounded-xl bg-emerald-50 items-center justify-center">
+          <Text className="text-2xl">ℹ️</Text>
+        </View>
         <Text className="text-sm font-bold uppercase tracking-wide text-slate-800 flex-1">Sobre</Text>
+        <Text className="text-slate-400 text-lg">✓</Text>
       </View>
       <Card className="gap-1 mt-1.5">{children}</Card>
     </View>
@@ -367,9 +386,17 @@ export default function AjustesScreen() {
   };
 
   const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, mensagensOn, wishlistOn, sincronizarBancoOn].filter(Boolean).length;
+  const lastBackup = latestBackupName(backups);
 
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo/Cadastro).
+  const hero = (
+    <View>
+      <Text className="text-2xl font-bold text-white">Ajustes</Text>
+      <Text className="text-sm text-white/70 mt-0.5">Preferências salvas no aparelho</Text>
+    </View>
+  );
   return (
-    <Screen title="Ajustes" subtitle="Preferências salvas no aparelho">
+    <Screen hero={hero}>
       {/* v90 — PREFERENCIAS reorganizadas em DUAS sub-seções dentro do grupo
           Preferencias:
           · "Atalhos na tela inicial" — o que aparece em AÇÕES RÁPIDAS
@@ -383,7 +410,6 @@ export default function AjustesScreen() {
         icon={ICONS.ajustes}
         title="Preferências"
         summary={`${totalToggles} de 8 opções ativadas`}
-        defaultOpen
       >
         {/* 1) ATALHOS NA TELA INICIAL — seção AÇÕES RÁPIDAS da tela inicial. */}
         <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400">
@@ -469,14 +495,14 @@ export default function AjustesScreen() {
       >
         <Button label="Conectar bancos" onPress={() => router.push('/bancos-conectar')} />
         <Text className="text-xs text-slate-500">
-          Gratuito para você, pelo Meu Pluggy (até 5 bancos). Os bancos são conectados no site do Meu Pluggy; aqui você cola os códigos e liga cada conta ao MyFinance.
+          Gratuito para você, pela sincronização (até 5 bancos). Os bancos são conectados fora do app; aqui você cola os códigos e liga cada conta ao MyFinance.
         </Text>
       </Group>
 
       {/* v68/v69 — BACKUP: seta antes, resumo com a quantidade de backups.
           v70 (MELHORIA 2.7): lembrete SUCCINTO e claro abaixo do botão. */}
       <Group
-        icon={ICONS.arquivar}
+        icon="💾"
         title="Backup"
         summary={backups.length > 0 ? `${backups.length} backup(s) no dispositivo` : 'Nenhum backup ainda'}
       >
@@ -491,12 +517,13 @@ export default function AjustesScreen() {
         <Text className="text-xs text-slate-500">
           A restauração substitui o banco atual: depois de concluir, feche e reabra o app.
         </Text>
-        {backups.length > 0 ? (
+        {/* Só o ÚLTIMO backup (pedido do usuário): a lista completa era feia
+            e não servia para restaurar — o restaurar usa o seletor de arquivo.
+            Os arquivos continuam todos no aparelho; nada é apagado. */}
+        {lastBackup ? (
           <View className="gap-0.5 border-t border-dashed border-slate-100 pt-1.5">
-            <Text className="text-sm font-semibold text-slate-800">Backups no dispositivo</Text>
-            {backups.map((b) => (
-              <KeyValue key={b} k="•" v={formatBackupName(b)} />
-            ))}
+            <KeyValue k="Último backup" v={formatBackupName(lastBackup)} bold />
+            <Text className="text-xs text-slate-400">{backups.length} backup(s) guardados no dispositivo</Text>
           </View>
         ) : null}
       </Group>
@@ -504,7 +531,7 @@ export default function AjustesScreen() {
       {/* v68/v69 — DADOS: limpeza com confirmação.
           v70 (MELHORIA 2.8): texto em LINGUAGEM DE USUÁRIO, claro e sucinto. */}
       <Group
-        icon="🗃️"
+        icon="🗂️"
         title="Dados"
         summary="Limpar lançamentos · começar do zero"
       >
@@ -568,8 +595,14 @@ export default function AjustesScreen() {
 
       {/* v69 — SOBRE: SEMPRE ABERTO, SEM SETA */}
       <AboutBlock>
-        <KeyValue k="App" v="MyFinance" />
-        <KeyValue k="Versão" v={APP_VERSION} bold />
+        {/* Opção A sem o logo (escolhida pelo usuário): nome centralizado e
+            versão em pílula verde. */}
+        <View className="items-center py-2">
+          <Text className="text-xl font-extrabold text-slate-900">MyFinance</Text>
+          <View className="bg-emerald-100 rounded-full px-3 py-1 mt-2">
+            <Text className="text-sm font-bold text-emerald-800">Versão {APP_VERSION}</Text>
+          </View>
+        </View>
       </AboutBlock>
     </Screen>
   );

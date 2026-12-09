@@ -42,8 +42,13 @@ const ITEMS = [
 ] as const;
 
 export default function CadastroScreen() {
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo): Cadastro é
+  // tela principal, sem botão voltar.
+  const hero = (
+    <Text className="text-2xl font-bold text-white">Cadastro</Text>
+  );
   return (
-    <Screen title="Cadastro">
+    <Screen hero={hero}>
       {ITEMS.map((item) => (
         <Pressable key={item.href} onPress={() => router.push(item.href)} accessibilityRole="button" accessibilityLabel={item.title}>
           <Card className="!py-4 mb-1">
@@ -60,9 +65,6 @@ export default function CadastroScreen() {
           </Card>
         </Pressable>
       ))}
-      <Text className="text-xs text-slate-400 text-center px-6">
-        Dica: o mesmo pictograma de uma categoria aparece junto ao nome dela nas telas de lançamento e fluxo.
-      </Text>
     </Screen>
   );
 }

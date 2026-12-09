@@ -246,7 +246,7 @@ export default function ListaDesejosScreen() {
           <Text className="text-xs text-slate-500 mt-1">
             Valor {formatBRL(it.target_cents)} · reservado {formatBRL(it.reserved_cents)} · falta {formatBRL(it.faltaCents)}
           </Text>
-          <ProgressBar pct={it.pct} className="mt-1" />
+          <ProgressBar pct={it.pct} className="mt-1" barClass={it.pronto ? 'bg-emerald-500' : 'bg-violet-500'} />
         </View>
         <Text className={`font-bold ${it.pronto ? 'text-emerald-700' : 'text-slate-900'}`}>{formatBRL(it.target_cents)}</Text>
       </View>
@@ -330,11 +330,30 @@ export default function ListaDesejosScreen() {
 
   const poupacas = accounts.filter((a) => a.type === 'SAVINGS');
 
+  // Hero verde-escuro do esboço aprovado (mesmo padrão das outras telas).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <View className="flex-1 min-w-0">
+        <Text className="text-2xl font-bold text-white" numberOfLines={1}>Programação de Compra</Text>
+        <Text className="text-sm text-white/85 mt-0.5" numberOfLines={1}>{monthLabel(month)}</Text>
+      </View>
+    </View>
+  );
+
   return (
-    <Screen title="Programação de Compra" subtitle={monthLabel(month)}>
+    <Screen hero={hero}>
       {/* Metodologia (5.2) — hierarquia e meses para comprar */}
       <Card className="gap-1.5 border-violet-200">
-        <Text className="font-semibold text-slate-900">{ICONS.listaDesejos} Como conseguir comprar</Text>
+        <Text className="font-semibold text-slate-900">{ICONS.reserva} Como conseguir comprar</Text>
         {method ? (
           <>
             {/* v89: as frases "Para comprar tudo de Prioridade, você…", "Para
@@ -353,7 +372,7 @@ export default function ListaDesejosScreen() {
         ) : (
           <Text className="text-sm text-slate-500">Calculando a sobra do mês…</Text>
         )}
-        <Button label="＋ Novo item" onPress={novoItem} />
+        <Button label="＋ Novo item" onPress={novoItem} bg="bg-[#064E3B]" />
       </Card>
 
       {classes.every((c) => c.itemCount === 0) ? (
@@ -365,12 +384,6 @@ export default function ListaDesejosScreen() {
       ) : (
         classes.map(renderClassGroup)
       )}
-
-      {boxId ? (
-        <Text className="text-xs text-slate-400 px-1">
-          {ICONS.reserva} As reservas saem do Saldo para a caixinha "{RESERVA_ACCOUNT_NAME}" (fora do saldo geral) — ou para a conta Poupança, em fatia separada na fechinha da tela inicial.
-        </Text>
-      ) : null}
 
       {/* Cadastro / alteração (modal — a MESMA tela serve pela Ações rápidas) */}
       <Modal visible={formOpen} transparent animationType="fade" onRequestClose={resetForm}>
@@ -449,9 +462,6 @@ export default function ListaDesejosScreen() {
               onSelect={setOrigem}
               emptyLabel="Escolha a origem"
             />
-            <Text className="text-xs text-slate-500">
-              A reserva é uma transferência real: o valor SAI do Saldo (o Fluxo para de contar esse dinheiro como disponível) e fica guardado na caixinha ou na fatia "Reserva Programação de Compra" da Poupança.
-            </Text>
             <Button label="Reservar" onPress={confirmarReserva} loading={busy} />
             <Button label="Cancelar" variant="ghost" onPress={() => setReserving(null)} />
           </Pressable>

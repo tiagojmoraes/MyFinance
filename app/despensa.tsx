@@ -12,11 +12,13 @@ import React from 'react';
 import { View, Text, Pressable, TextInput } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import * as Sharing from 'expo-sharing';
 import * as Print from 'expo-print';
 import * as FileSystem from 'expo-file-system/legacy';
 import { showToast } from '../lib/toast';
-import { Screen, Card, Button, EmptyState, SectionTitle, TextField } from '../src/components/ui';
+import { Screen, Card, EmptyState, SectionTitle } from '../src/components/ui';
+import { ICONS } from '../src/theme/icons';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL, formatStockQty, parseKgToGrams, gramsToKgText } from '../src/lib/money';
@@ -183,7 +185,7 @@ export default function DespensaScreen() {
 
   // ---------- v104: formatação dos preços da lista ----------
   const priceLabel = (offer: ListaCompraOffer): string => {
-    if (offer.dim === 'G') return `${formatBRL(Math.round(offer.unitPriceBaseCents * 1000))}/kg`;
+    if (offer.dim === 'G') return `${formatBRL(Math.round(offer.unitPriceBaseCents * 1000))}/KG`;
     if (offer.dim === 'ML') return `${formatBRL(Math.round(offer.unitPriceBaseCents * 1000))}/L`;
     // v32: mostra a embalagem da nota (BDJ, PCT, CX...) quando o preço por
     // unidade base é o mesmo da embalagem; para DZ (12 un) mostra os dois.
@@ -193,9 +195,9 @@ export default function DespensaScreen() {
       if (Math.abs(offer.unitFactor - 1) < 0.001) {
         return `${formatBRL(Math.round(offer.notePriceCents))}/${u}`;
       }
-      return `${formatBRL(Math.round(offer.unitPriceBaseCents * 100) / 100)}/un · ${formatBRL(Math.round(offer.notePriceCents))}/${u}`;
+      return `${formatBRL(Math.round(offer.unitPriceBaseCents * 100) / 100)}/UN · ${formatBRL(Math.round(offer.notePriceCents))}/${u}`;
     }
-    return `${formatBRL(Math.round(offer.unitPriceBaseCents * 100) / 100)}/un`;
+    return `${formatBRL(Math.round(offer.unitPriceBaseCents * 100) / 100)}/UN`;
   };
 
   /** v104 — helper de cálculo: preço do ITEM na loja = qty × unitPriceBase,
@@ -279,7 +281,7 @@ export default function DespensaScreen() {
             lines: g.items.map(({ p, melhor, subtotalCents }) => ({
               productName: displayProductName(p.name),
               qty: formatQtyForPdf(p),
-              // v106 — "R$ 19,90/kg · R$ 9,95" (preço unitário + total do item).
+              // v106 — "R$ 19,90/KG · R$ 9,95" (preço unitário + total do item).
               priceLabel: melhor
                 ? `${priceLabel(melhor)} · ${formatBRL(Math.round(subtotalCents * 100) / 100)}`
                 : undefined,
@@ -366,14 +368,14 @@ export default function DespensaScreen() {
     <View className="flex-row gap-1.5">
       <Pressable
         onPress={() => setListaTab('ESTOQUE')}
-        className={`flex-1 items-center rounded-xl border py-2 ${listaTab === 'ESTOQUE' ? 'bg-emerald-600 border-transparent' : 'bg-white border-slate-200'}`}
+        className={`flex-1 items-center rounded-xl border py-2 ${listaTab === 'ESTOQUE' ? 'bg-[#064E3B] border-transparent' : 'bg-white border-slate-200'}`}
         accessibilityRole="button"
       >
         <Text className={`text-xs font-semibold ${listaTab === 'ESTOQUE' ? 'text-white' : 'text-slate-600'}`}>Estoque</Text>
       </Pressable>
       <Pressable
         onPress={() => setListaTab('COMPRA')}
-        className={`flex-1 items-center rounded-xl border py-2 ${listaTab === 'COMPRA' ? 'bg-emerald-600 border-transparent' : 'bg-white border-slate-200'}`}
+        className={`flex-1 items-center rounded-xl border py-2 ${listaTab === 'COMPRA' ? 'bg-[#064E3B] border-transparent' : 'bg-white border-slate-200'}`}
         accessibilityRole="button"
       >
         <Text className={`text-xs font-semibold ${listaTab === 'COMPRA' ? 'text-white' : 'text-slate-600'}`}>
@@ -383,37 +385,56 @@ export default function DespensaScreen() {
     </View>
   );
 
-  // v104: action do header — o "+" abre TELA PRÓPRIA para cadastrar produto /
-  // criar lista conforme a aba ativa. Padrão do app (app/contas.tsx:171).
-  // v133 (item 29) — o botão agora DIZ o que vai abrir (rótulo fixo por aba),
-  // em vez de um ＋ sem rótulo que mudava de função.
-  const headerAction = (
-    <Pressable
-      onPress={() => router.push(listaTab === 'ESTOQUE' ? '/produtos/novo' : '/lista-compra-nova')}
-      accessibilityRole="button"
-      accessibilityLabel={listaTab === 'ESTOQUE' ? 'Adicionar novo produto' : 'Criar nova lista'}
-      className="bg-emerald-600 rounded-xl px-3 py-2 flex-row items-center gap-1"
-    >
-      <Text className="text-white font-bold text-lg leading-6">＋</Text>
-      <Text className="text-white font-semibold text-sm">
-        {listaTab === 'ESTOQUE' ? 'Novo produto' : 'Nova lista'}
-      </Text>
-    </Pressable>
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  // ＋ no cabeçalho, no mesmo nível do título — padrão do sistema (decidido por Tiago, 2026-12-09): o botão grande do rodapé saiu. O ＋ abre o que a aba ativa mostra: novo produto (Estoque) ou nova lista (Lista de Compra).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Despensa</Text>
+      <Pressable
+        onPress={() => router.push(listaTab === 'ESTOQUE' ? '/produtos/novo' : '/lista-compra-nova')}
+        accessibilityRole="button"
+        accessibilityLabel={listaTab === 'ESTOQUE' ? 'Novo produto' : 'Nova lista'}
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">＋</Text>
+      </Pressable>
+    </View>
   );
 
   return (
     <Screen
-      title="Despensa"
+      hero={hero}
       headerArea={
         // v133 (item 25) — busca só na aba Estoque, fixa abaixo das abas.
+        // Barra arredondada sem rótulo (esboço aprovado).
         listaTab === 'ESTOQUE' ? (
           <View className="gap-2">
             {tabs}
-            <TextField label="Buscar produto" value={search} onChangeText={setSearch} placeholder="Ex.: Café • Gourmet • 500G" />
+            <View className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-2.5">
+              <Ionicons name="search-outline" size={20} color="#64748B" />
+              <TextInput
+                className="flex-1 text-base text-slate-900"
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Ex.: Café • Gourmet • 500G"
+                placeholderTextColor="#94a3b8"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
           </View>
         ) : tabs
       }
-      action={headerAction}
       body={
         listaTab === 'ESTOQUE' ? (
           <FlashList
@@ -509,14 +530,14 @@ export default function DespensaScreen() {
 // COMPONENTES
 // ----------------------------------------------------------------------------
 
-/** v104 — formata quantidade da lista para o PDF (kg, un, ml). */
+/** v104 — formata quantidade da lista para o PDF (KG, UN, ML). */
 function formatQtyForPdf(p: ListaCompraProduct): string {
   if ((p.baseUnit ?? p.dim) === 'G') {
     const kg = p.qtyBase / 1000;
-    return `${kg.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} kg`;
+    return `${kg.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} KG`;
   }
-  if ((p.baseUnit ?? p.dim) === 'ML') return `${p.qtyBase} ml`;
-  return `${p.qtyBase} un`;
+  if ((p.baseUnit ?? p.dim) === 'ML') return `${p.qtyBase} ML`;
+  return `${p.qtyBase} UN`;
 }
 
 /** v68 — linha MEMOIZADA da despensa (props primitivas + callback estável).
@@ -572,7 +593,7 @@ const PantryRow = React.memo(function PantryRow({ item, qtyLabel, onMove, onSetQ
               autoFocus
               onBlur={commit}
               onSubmitEditing={commit}
-              placeholder={isKg ? 'Ex.: 0,5 kg' : 'Ex.: 2'}
+              placeholder={isKg ? 'Ex.: 0,5 KG' : 'Ex.: 2'}
               placeholderTextColor="#94a3b8"
               accessibilityLabel="Quantidade em estoque"
               style={{ fontSize: 14, fontWeight: '700', color: '#065f46', paddingVertical: 2, minWidth: 80 }}
@@ -939,7 +960,7 @@ function PreviewItemCard(props: {
               className="bg-white border border-slate-200 rounded-md px-2 py-1"
             >
               <Text className="text-sm font-semibold text-slate-800">
-                {qtyText}{isKg ? ' kg' : baseUnit === 'ML' ? ' ml' : ' un'}
+                {qtyText}{isKg ? ' KG' : baseUnit === 'ML' ? ' ML' : ' UN'}
               </Text>
             </Pressable>
           )}

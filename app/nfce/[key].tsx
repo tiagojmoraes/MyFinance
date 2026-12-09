@@ -14,10 +14,11 @@
  */
 
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { showToast } from '../../lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, Button, Badge, SectionTitle, EmptyState, KeyValue, TextField, Segmented } from '../../src/components/ui';
+import { ICONS } from '../../src/theme/icons';
 import { convertToBaseUnit } from '../../src/parsers/nfce';
 import { normalizeText } from '../../src/lib/text';
 import { useDataEffect } from '../../src/components/useDataEffect';
@@ -295,8 +296,27 @@ export default function NfceReviewScreen() {
     return list.slice(0, 6);
   };
 
+  // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <View className="flex-1">
+        <Text className="text-2xl font-bold text-white">Revisão NFC-e</Text>
+        <Text className="text-sm text-white/70 mt-0.5" numberOfLines={1}>{doc?.store_name ?? 'Documento'}</Text>
+      </View>
+    </View>
+  );
+
   return (
-    <Screen title="Revisão NFC-e" subtitle={doc?.store_name ?? 'Documento'}>
+    <Screen hero={hero}>
       {doc ? (
         <Card>
           <KeyValue k="Estabelecimento" v={doc.store_name ?? 'Não identificado'} bold />
@@ -349,11 +369,9 @@ export default function NfceReviewScreen() {
             </View>
           ) : (
             <>
-              <Text className="text-xs text-slate-500">
-                Ao continuar, a nota abre no formulário Novo Lançamento com valor total, data, descrição e os itens da nota. Você define categoria, pagamento e o que entra no estoque, depois SALVA.
-              </Text>
               <Button
                 label="Confirmar e abrir Novo Lançamento"
+                bg="bg-[#064E3B]"
                 onPress={() => {
                   nfceLog(`tela: CONFIRMAÇÃO — indo para Novo Lançamento com a nota ${key.slice(0, 8)}…`);
                   router.push(`/lancamento?nfce=${key}`);
@@ -362,7 +380,7 @@ export default function NfceReviewScreen() {
               />
               {doc.needs_review || items.some((it) => it.match_type === 'FUZZY' || it.match_type === 'NEW' || !it.product_id) ? (
                 <Text className="text-xs text-amber-700 bg-amber-50 rounded-lg px-2.5 py-2">
-                  Há itens pendentes de revisão — finalize as decisões em CADA item acima antes de confirmar, ou continue e conclua tudo no formulário de Novo Lançamento depois.
+                  Há itens pendentes de revisão — finalize as decisões em cada item antes de confirmar.
                 </Text>
               ) : null}
             </>
@@ -384,7 +402,7 @@ export default function NfceReviewScreen() {
               {/* v98: linha de DETALHES do item — qtde, valor unitário, total.
                 A soma dos itens lidos continua aparecendo no rodapé da tela. */}
               <Text className="text-xs text-slate-500 mt-0.5">
-                Qtde: {item.qty ?? '—'} {item.unit_original ?? ''}{' · '}Un: {item.unit_original ?? '—'}
+                Qtde: {item.qty ?? '—'} {(item.unit_original ?? '').toUpperCase()}
                 {item.unit_price_cents != null
                   ? `\u00b7 Vl. unit.: ${formatBRL(item.unit_price_cents)}`
                   : ''}

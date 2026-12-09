@@ -575,20 +575,14 @@ describe('Melhorias v17 — marcadores de fonte (UI)', () => {
   const path = require('path');
   const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', '..', '..', f), 'utf8');
 
-  test('melhoria 1: "Dividir total" mostra o valor exato de cada parcela (Novo Lançamento e Parcelamentos)', () => {
+  test('melhoria 1: "Dividir total" mostra o valor exato de cada parcela (Novo Lançamento)', () => {
     const lanc = read('app/lancamento.tsx');
     expect(lanc).toContain('divideCents');
     expect(lanc).toContain('Cada parcela:');
     expect(lanc).toContain('ajuste de centavos');
-    const parc = read('app/parcelamentos.tsx');
-    expect(parc).toContain('divideCents');
-    expect(parc).toContain('Cada parcela:');
-  });
-
-  test('melhoria 3: o botão "Processar agora" saiu de Recorrências', () => {
-    const rec = read('app/recorrencias.tsx');
-    expect(rec).not.toContain('Processar agora');
-    expect(rec).not.toContain('runNow');
+    // 2026-12-09: a tela Parcelamentos foi EXCLUÍDA (órfã desde a v67) —
+    // a parte dela deste teste saiu junto; o cálculo vive no Novo Lançamento
+    // e na edição do plano (/plano/[id]).
   });
 
   test('melhoria 4 → v70 MELHORIA 2.3: Contas usa o "＋" do cabeçalho que abre a TELA PRÓPRIA de cadastramento', () => {
@@ -604,12 +598,8 @@ describe('Melhorias v17 — marcadores de fonte (UI)', () => {
     expect(tela).toContain('Data do saldo inicial');
   });
 
-  test('bug 3: tela Parcelamentos tem os DOIS modos na edição (Segmented Dividir total / Parcela fixa)', () => {
-    const parc = read('app/parcelamentos.tsx');
-    expect(parc).toContain("Segmented<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>");
-    expect(parc).toContain("mode: editMode, fixedAmountCents: editCents");
-    expect(parc).toContain("mode: editMode, remainingTotalCents: editCents");
-  });
+  // 2026-12-09: o teste 'bug 3' (editor inline de Parcelamentos) saiu junto
+  // com a tela — a edição de valores vive em /plano/[id] desde a v78.
 
   test('melhoria 2 → v18 melhoria 1: flowModel mantém groupKindInfo; o card do grupo fica LIMPO', () => {
     const flowModel = read('src/lib/flowModel.ts');

@@ -629,9 +629,8 @@ describe('v67 MELHORIA 3 — Recorrência/Parcelamentos fora da TELA Fluxo (dado
     expect(src).toContain('renderInstallmentRow');
     expect(src).toContain('listInvoicesDueInMonth');
     expect(src).toContain('ensureForecastThrough');
-    // telas seguem existindo (acessíveis pela Home)
-    expect(fs.existsSync(path.join(root, 'app', 'recorrencias.tsx'))).toBe(true);
-    expect(fs.existsSync(path.join(root, 'app', 'parcelamentos.tsx'))).toBe(true);
+    // 2026-12-09: as telas Recorrências e Parcelamentos foram EXCLUÍDAS
+    // (órfãs desde a v67, sem botão para abrir) — não existem mais.
   });
 
   test('REGRESSÃO: conta fixa criada continua nascendo no mês (lógica preservada)', async () => {

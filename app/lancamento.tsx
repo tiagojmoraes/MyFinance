@@ -857,6 +857,35 @@ export default function LancamentoScreen() {
             ? 'Criar parcelamento'
             : 'Salvar lançamento';
 
+  // Hero verde-escuro do esboço aprovado (mesmo padrão das outras telas):
+  // voltar + título + subtítulo (mesma lógica do subtítulo antigo).
+  const heroSubtitle = isEdit
+    ? `Editando: ${editLabel ?? ''}`
+    : dupFrom
+      ? `Duplicando: ${dupFrom}`
+      : isTransfer
+        ? 'Transferência · entre contas'
+        : isConsolidated
+          ? `Grupo: −${formatBRL(debitTotal)} / +${formatBRL(creditTotal)}`
+          : `Valor: ${formatBRL(cents)}`;
+  const hero = (
+    <View className="flex-row items-center gap-3">
+      <Pressable
+        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
+      </Pressable>
+      <View className="flex-1 min-w-0">
+        <Text className="text-2xl font-bold text-white" numberOfLines={1}>{isEdit ? 'Alterar lançamento' : 'Novo lançamento'}</Text>
+        <Text className="text-sm text-white/85 mt-0.5" numberOfLines={1}>{heroSubtitle}</Text>
+      </View>
+    </View>
+  );
+
   // v161: edição ainda carregando — mostra "Carregando…" em vez do
   // formulário vazio de "Novo lançamento R$ 0,00".
   if (loadingEdit && editId == null) {
@@ -872,20 +901,7 @@ export default function LancamentoScreen() {
 
   return (
     <Screen
-      title={isEdit ? 'Alterar lançamento' : 'Novo lançamento'}
-      subtitle={
-        isEdit
-          ? `Editando: ${editLabel ?? ''}`
-          : dupFrom
-            ? `Duplicando: ${dupFrom}`
-            : isTransfer
-              ? 'Transferência · entre contas'
-              : isConsolidated
-                ? `Grupo: −${formatBRL(debitTotal)} / +${formatBRL(creditTotal)}`
-                : `Valor: ${formatBRL(cents)}`
-      }
-      accent={ks.solid}
-      accentTextClass={ks.softText}
+      hero={hero}
       footerArea={
         // v132 (item 17): Salvar fixo no rodapé — sempre visível, sem rolar.
         <Button
@@ -893,7 +909,7 @@ export default function LancamentoScreen() {
           onPress={() => (isEdit ? setConfirmEditOpen(true) : save())}
           loading={saving}
           disabled={saving}
-          bg={ks.solid}
+          bg="bg-[#064E3B]"
         />
       }
     >
@@ -901,13 +917,7 @@ export default function LancamentoScreen() {
         {/* Seletor de tipo por pictogramas (regra geral de design) */}
         <Card className="gap-3">
           <Text className={`text-sm font-medium ${theme.textMuted}`}>Tipo de operação</Text>
-          {isEdit ? (
-            isEditGroup ? (
-              <Text className="text-xs text-slate-500 -mt-1">
-                Edite o grupo e suas linhas no mesmo formulário de criação.
-              </Text>
-            ) : null
-          ) : (
+          {isEdit ? null : (
             <View className="flex-row gap-1.5">
               {(Object.keys(KIND_ICONS) as TxKind[]).filter((k) => advanced || k !== 'CONSOLIDATED').map((k) => {
                 const active = kind === k;
