@@ -20,15 +20,7 @@
  */
 
 import React from 'react'; // v48 #2 — useMemo para totais da Home
-import { View, Text, Pressable, StyleSheet } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, {
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  type SharedValue,
-} from 'react-native-reanimated';
+import { View, Text, Pressable, StyleSheet, Animated, PanResponder } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton, HeaderAction } from '../src/components/ui';
@@ -252,12 +244,10 @@ export default function HomeScreen() {
   // Nova ordem vinda do arrastar: os desligados ficam no fim, na ordem
   // anterior — quando religar, voltam ao fim da fileira.
   const commitShortcutOrder = React.useCallback((nextVisible: ShortcutId[]) => {
-    setShortcutOrder((prev) => {
-      const next = [...nextVisible, ...prev.filter((id) => !nextVisible.includes(id))];
-      void services.settings.set(SETTING_KEYS.atalhosOrdem, next.join(',')).catch(() => undefined);
-      return next;
-    });
-  }, [services]);
+    const next = [...nextVisible, ...shortcutOrder.filter((id) => !nextVisible.includes(id))];
+    setShortcutOrder(next);
+    void services.settings.set(SETTING_KEYS.atalhosOrdem, next.join(',')).catch(() => undefined);
+  }, [services, shortcutOrder]);
 
   // Hero no formato do esboço: título + botão de sincronizar com a bolinha
   // dos pendentes, "Saldo geral" com olho e valor grande.
@@ -462,25 +452,17 @@ export default function HomeScreen() {
   );
 }
 
-/** Mola dos atalhos — a mesma do swipe do Fluxo (FlowSwipeRow). */
-const SHORTCUT_SPRING = { damping: 28, stiffness: 380, mass: 0.5 };
+/** Atalhos refeitos do zero (2026-12-10) — sem reanimated e sem
+ *  gesture-handler, só PanResponder + Animated do próprio React Native.
+ *  Tudo roda na thread do JS, junto com o estado do React, então não há
+ *  duas fontes de posição brigando (era essa briga que piscava e empilhava
+ *  os atalhos). A lista no React fica FIXA na sessão (layoutOrder); só a
+ *  animação move os atalhos. Ao soltar, a ordem lógica é salva; a lista só
+ *  reordena de fato na próxima abertura (quando lê a ordem salva). Os
+ *  deslocamentos NÃO zeram ao soltar — eles SÃO a posição de cada atalho. */
 
-interface DragShared {
-  dragId: SharedValue<string | null>;
-  fromIndex: SharedValue<number>;
-  toIndex: SharedValue<number>;
-  isSettling: SharedValue<boolean>;
-  centers: SharedValue<number[]>;
-  /** Ids por lugar, na ordem atual (para o gesto saber quem é o vizinho). */
-  order: SharedValue<ShortcutId[]>;
-  /** Deslocamento (translateX) de cada atalho — cada um é animado por conta
-   *  própria: o arrastado segue o dedo (cru) e os vizinhos deslizam com
-   *  mola. NUNCA um vizinho é função direta do dedo: isso fazia ele
-   *  tremer junto com cada micro-movimento do dedo. */
-  offsets: Record<ShortcutId, SharedValue<number>>;
-  /** Alvo atual de cada atalho (para só disparar a mola quando muda). */
-  targets: SharedValue<Record<ShortcutId, number>>;
-}
+/** Mola dos atalhos (Animated): vizinho desliza liso para abrir espaço. */
+const SHORTCUT_SPRING = { stiffness: 500, damping: 32, mass: 0.5 };
 
 export interface ShortcutItem {
   id: ShortcutId;
@@ -493,84 +475,326 @@ export interface ShortcutItem {
 }
 
 /** Fileira de atalhos da Início com reordenação por arrastar: segurar o
- *  ícone e arrastar — ao soltar, encaixa na posição mais próxima entre os
- *  visíveis. O toque normal (abrir a tela) continua igual: o arrastar só
- *  começa depois de segurar, então o toque rápido não é afetado.
- *  O arrastado SÓ muda de lugar (sem crescer, sem sombra, sem
- *  transparência) e os vizinhos deslizam com mola para abrir espaço. */
+ *  ícone (250 ms) e arrastar — ao soltar, encaixa na posição mais próxima.
+ *  O toque rápido continua abrindo a tela (o Pressable do atalho cuida do
+ *  toque; o arrastar só rouba o gesto depois do segurar + mover na
+ *  horizontal, e roubar o gesto cancela o toque, então não abre a tela
+ *  depois de arrastar). O arrastado SÓ muda de lugar (sem crescer, sem
+ *  sombra, sem transparência) e os vizinhos deslizam com mola para abrir
+ *  espaço — cedo, quando o arrastado já andou 30% do lugar, para não
+ *  empilhar por cima do vizinho. */
 function ShortcutsRow({ items, onReorder }: {
   items: ShortcutItem[];
   onReorder: (nextVisible: ShortcutId[]) => void;
 }) {
-  const dragId = useSharedValue<string | null>(null);
-  const fromIndex = useSharedValue(-1);
-  const toIndex = useSharedValue(-1);
-  const isSettling = useSharedValue(false);
-  const centers = useSharedValue<number[]>([]);
-  const order = useSharedValue<ShortcutId[]>([]);
-  const offsetOfx = useSharedValue(0);
-  const offsetDespensa = useSharedValue(0);
-  const offsetMensagens = useSharedValue(0);
-  const offsets = React.useMemo<Record<ShortcutId, SharedValue<number>>>(() => ({
-    ofx: offsetOfx,
-    despensa: offsetDespensa,
-    mensagens: offsetMensagens,
-  }), [offsetOfx, offsetDespensa, offsetMensagens]);
-  const targets = useSharedValue<Record<ShortcutId, number>>({ ofx: 0, despensa: 0, mensagens: 0 });
+  // A ordem da LISTA no React fica fixa na sessão (é a ordem salva quando
+  // a tela abriu). Só a animação move os atalhos.
+  const [layoutOrder, setLayoutOrder] = React.useState<ShortcutId[]>(() => items.map((it) => it.id));
   // Largura da fileira (a fileira tem px-2 e gap-1; os atalhos são flex-1):
-  // os centros dos lugares são calculados dela — sem medir cada atalho.
+  // os centros dos lugares são calculados dela.
   const [rowWidth, setRowWidth] = React.useState(0);
+  // Qual atalho está sendo arrastado agora (estado, para o zIndex pintar
+  // o arrastado por cima dos vizinhos no cruzamento).
+  const [draggingId, setDraggingId] = React.useState<ShortcutId | null>(null);
+
+  // Deslocamento (translateX) de cada atalho — um Animated.Value por id,
+  // criado uma vez. É a ÚNICA coisa que posiciona o atalho.
+  const offsets = React.useMemo<Record<ShortcutId, Animated.Value>>(() => ({
+    ofx: new Animated.Value(0),
+    despensa: new Animated.Value(0),
+    mensagens: new Animated.Value(0),
+  }), []);
+  // Estado do arrastar, tudo em refs — os callbacks do PanResponder leem
+  // daqui, então não precisam recriar o responder nem re-renderizar.
+  const centersRef = React.useRef<number[]>([]);
+  const orderRef = React.useRef<ShortcutId[]>(layoutOrder);
+  const homeOfRef = React.useRef<Record<ShortcutId, number>>({ ofx: 0, despensa: 1, mensagens: 2 });
+  const targetsRef = React.useRef<Record<ShortcutId, number>>({ ofx: 0, despensa: 0, mensagens: 0 });
+  const draggingRef = React.useRef<ShortcutId | null>(null);
+  const fromRef = React.useRef(-1);
+  const toRef = React.useRef(-1);
+  const startOffsetRef = React.useRef(0);
+  const grantDxRef = React.useRef(0);
+  const longPressedRef = React.useRef(false);
+  const longPressTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  // O onReorder mais recente (o do pai muda quando a ordem salva muda);
+  // os callbacks do responder leem daqui para não fechar sobre um velho.
+  const onReorderRef = React.useRef(onReorder);
+  React.useEffect(() => { onReorderRef.current = onReorder; });
+
+  // Centros dos lugares, da largura da fileira.
   React.useEffect(() => {
     const n = items.length;
     if (rowWidth <= 0 || n < 2) {
-      centers.value = [];
+      centersRef.current = [];
       return;
     }
     const inner = rowWidth - 16;
     const tileW = (inner - 4 * (n - 1)) / n;
     const next: number[] = [];
     for (let i = 0; i < n; i++) next.push(8 + i * (tileW + 4) + tileW / 2);
-    centers.value = next;
-  }, [rowWidth, items.length, centers]);
-  // Ids por lugar, na ordem atual (o gesto lê daqui, sem closure do React).
+    centersRef.current = next;
+  }, [rowWidth, items.length]);
+
+  // Ordem lógica e lugar de casa seguem a lista (na abertura e quando o
+  // conjunto muda). A ordem lógica NÃO é reescrita aqui quando o usuário
+  // arrasta — quem muda ela é o gesto, ao soltar.
   React.useEffect(() => {
-    order.value = items.map((it) => it.id);
-  }, [items, order]);
+    orderRef.current = layoutOrder;
+    const homes = { ofx: 0, despensa: 0, mensagens: 0 } as Record<ShortcutId, number>;
+    layoutOrder.forEach((id, i) => { homes[id] = i; });
+    homeOfRef.current = homes;
+  }, [layoutOrder]);
 
-  const resetDrag = React.useCallback(() => {
-    dragId.value = null;
-    fromIndex.value = -1;
-    toIndex.value = -1;
-    isSettling.value = false;
-    offsetOfx.value = 0;
-    offsetDespensa.value = 0;
-    offsetMensagens.value = 0;
-    targets.value = { ofx: 0, despensa: 0, mensagens: 0 };
-  }, [dragId, fromIndex, toIndex, isSettling, offsetOfx, offsetDespensa, offsetMensagens, targets]);
+  // Quando o CONJUNTO de atalhos muda (ligar/desligar em Ajustes), a lista
+  // é reconstruída na ordem salva e todo mundo volta ao lugar. A ordem
+  // sozinha não reconstrói nada: a lista fica fixa na sessão.
+  const setKey = items.map((it) => it.id).sort().join(',');
+  React.useEffect(() => {
+    const ids = items.map((it) => it.id);
+    if (ids.length === layoutOrder.length && ids.every((id) => layoutOrder.includes(id))) return;
+    setLayoutOrder(ids);
+    (Object.keys(offsets) as ShortcutId[]).forEach((id) => offsets[id].setValue(0));
+    targetsRef.current = { ofx: 0, despensa: 0, mensagens: 0 };
+  }, [setKey]); // intencional: só o conjunto dispara
 
-  const commitDrag = React.useCallback((from: number, to: number) => {
-    if (from === to) {
-      resetDrag();
-      return;
+  const clearLongPress = React.useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
     }
-    const next = items.map((it) => it.id);
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    onReorder(next);
-    resetDrag();
-  }, [items, onReorder, resetDrag]);
+    longPressedRef.current = false;
+  }, []);
 
-  const shared: DragShared = { dragId, fromIndex, toIndex, isSettling, centers, order, offsets, targets };
+  // Fim do gesto: só limpa o estado do arrastar. Os deslocamentos NÃO
+  // zeram — eles SÃO a posição de cada atalho (a lista não muda de ordem).
+  const resetDragState = React.useCallback(() => {
+    draggingRef.current = null;
+    fromRef.current = -1;
+    toRef.current = -1;
+    setDraggingId(null);
+  }, []);
 
+  // Desliza os vizinhos para os lugares lógicos novos (quando o destino do
+  // arrastado muda). O alvo do vizinho é o lugar lógico novo dele (centro
+  // do lugar novo menos o lugar de casa). Só dispara a mola quando o alvo
+  // muda — nunca a cada quadro, para o vizinho não tremer com o dedo.
+  const slideNeighbors = React.useCallback((draggedId: ShortcutId, best: number) => {
+    const orderIds = orderRef.current;
+    const fromIdx = fromRef.current;
+    const cs = centersRef.current;
+    const homes = homeOfRef.current;
+    const cur = targetsRef.current;
+    const merged: Record<ShortcutId, number> = { ...cur };
+    let changed = false;
+    for (let i = 0; i < orderIds.length; i++) {
+      const oid = orderIds[i];
+      if (oid === draggedId) continue;
+      // Novo lugar lógico do vizinho depois deste arrastar.
+      let slot = i;
+      if (best > fromIdx && i > fromIdx && i <= best) slot = i - 1;
+      else if (best < fromIdx && i >= best && i < fromIdx) slot = i + 1;
+      const h = cs[homes[oid]];
+      const t = Number.isFinite(h) && Number.isFinite(cs[slot]) ? cs[slot] - h : cur[oid];
+      if (cur[oid] !== t) {
+        merged[oid] = t;
+        Animated.spring(offsets[oid], { toValue: t, ...SHORTCUT_SPRING, useNativeDriver: true }).start();
+        changed = true;
+      }
+    }
+    if (changed) targetsRef.current = merged;
+  }, [offsets]);
+
+  // Um PanResponder por atalho (criado uma vez por conjunto; o id e o
+  // lugar de casa são fixos na sessão). O toque rápido continua abrindo a
+  // tela (o Pressable do atalho): o responder só rouba o gesto depois de
+  // segurar 250 ms e mover na horizontal — roubar o gesto cancela o toque
+  // do Pressable, então não abre a tela depois de arrastar. A rolagem
+  // vertical da tela continua livre (só rouba na horizontal).
+  const responders = React.useMemo(() => {
+    const map = {} as Record<ShortcutId, ReturnType<typeof PanResponder.create>>;
+    for (const id of layoutOrder) {
+      const homeIndex = layoutOrder.indexOf(id);
+      map[id] = PanResponder.create({
+        onStartShouldSetPanResponder: () => {
+          // Anota o segurar (250 ms); não rouba o gesto no toque — o toque
+          // rápido e a rolagem passam livres.
+          longPressedRef.current = false;
+          if (longPressTimerRef.current !== null) clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = setTimeout(() => { longPressedRef.current = true; }, 250);
+          return false;
+        },
+        onMoveShouldSetPanResponder: (_evt, gs) => {
+          // Já tem um arrastar em andamento (noutro atalho): não rouba o
+          // gesto. Sem isso, ao passar por cima do vizinho, o vizinho
+          // roubava o toque, o arrastar cancelava (o vizinho voltava ao
+          // lugar e depois atualizava) e o sistema perdia qual atalho
+          // estava sendo arrastado — era a piscada.
+          if (draggingRef.current !== null) return false;
+          // Já andou bastante antes do segurar: é rolagem/toque, não é
+          // arrastar — desarma o segurar para não roubar a rolagem.
+          if (!longPressedRef.current) {
+            if (Math.abs(gs.dx) > 10 || Math.abs(gs.dy) > 10) {
+              if (longPressTimerRef.current !== null) {
+                clearTimeout(longPressTimerRef.current);
+                longPressTimerRef.current = null;
+              }
+            }
+            return false;
+          }
+          // Depois do segurar, só rouba se for na horizontal.
+          return Math.abs(gs.dx) > Math.abs(gs.dy) && Math.abs(gs.dx) > 4;
+        },
+        onPanResponderGrant: (_evt, gs) => {
+          // O lugar de partida é o lugar LÓGICO (onde o atalho está de
+          // fato, pela animação) — não o lugar de casa na lista.
+          const from = orderRef.current.indexOf(id);
+          fromRef.current = from >= 0 ? from : homeIndex;
+          toRef.current = fromRef.current;
+          draggingRef.current = id;
+          // Para qualquer mola que ainda esteja assentando este atalho,
+          // para o dedo não brigar com ela.
+          offsets[id].stopAnimation();
+          // O dedo soma em cima do deslocamento atual (o atalho pode já
+          // estar fora do lugar de casa por um arrastar anterior). O dx no
+          // momento do roubo é a base, para não pular se o dedo já tinha
+          // andado.
+          startOffsetRef.current = targetsRef.current[id];
+          grantDxRef.current = gs.dx;
+          setDraggingId(id);
+        },
+        onPanResponderMove: (_evt, gs) => {
+          if (draggingRef.current !== id) return;
+          const cs = centersRef.current;
+          const n = cs.length;
+          if (n < 2) return;
+          const home = cs[homeIndex];
+          if (!Number.isFinite(home)) return;
+          const first = cs[0];
+          const last = cs[n - 1];
+          if (!Number.isFinite(first) || !Number.isFinite(last)) return;
+          // O arrastado segue o dedo, cru (setValue direto, sem mola),
+          // somado ao deslocamento que ele já tinha. O limite é a fileira.
+          const min = first - home;
+          const max = last - home;
+          const offset = Math.max(min, Math.min(max, startOffsetRef.current + (gs.dx - grantDxRef.current)));
+          offsets[id].setValue(offset);
+          // Lugar de destino: o vizinho sai do caminho CEDO — quando o
+          // arrastado já andou 30% do lugar — e não só no meio do caminho.
+          // Antes, o vizinho só começava a se mexer no meio, e o arrastado
+          // ficava por cima dele: era isso que parecia dois, três
+          // componentes empilhados na tela. O destino é função do quanto o
+          // arrastado andou desde o lugar de origem (30% já troca de
+          // lugar), então não fica trocando se o dedo tremer perto do limite.
+          const c = home + offset;
+          const step = n > 1 && Number.isFinite(cs[1]) && Number.isFinite(cs[0]) ? cs[1] - cs[0] : 0;
+          let best = fromRef.current;
+          if (step > 0 && Number.isFinite(cs[0])) {
+            const pos = (c - cs[0]) / step; // posição em "lugares" (0, 1, 2, com fração)
+            const disp = pos - fromRef.current; // quanto andou desde a origem
+            const shift = disp >= 0 ? Math.floor(disp + 0.7) : Math.ceil(disp - 0.7);
+            best = Math.max(0, Math.min(n - 1, fromRef.current + shift));
+          }
+          if (best !== toRef.current) {
+            toRef.current = best;
+            slideNeighbors(id, best);
+          }
+        },
+        onPanResponderRelease: () => {
+          if (draggingRef.current !== id) {
+            clearLongPress();
+            return;
+          }
+          clearLongPress();
+          const from = fromRef.current;
+          const to = toRef.current;
+          const cs = centersRef.current;
+          const home = cs[homeIndex];
+          // Soltou no mesmo lugar: volta para onde estava (o deslocamento
+          // que tinha quando o gesto começou, não zero — ele pode já estar
+          // fora do lugar de casa por um arrastar anterior).
+          if (from === to || !Number.isFinite(home)) {
+            Animated.spring(offsets[id], { toValue: startOffsetRef.current, ...SHORTCUT_SPRING, useNativeDriver: true }).start(({ finished }) => {
+              if (!finished) return;
+              resetDragState();
+            });
+            return;
+          }
+          // Soltou noutro lugar: desliza até o lugar novo (relativo ao
+          // lugar de casa) e só então a ordem lógica muda e é salva — a
+          // lista não mexe, porque o atalho já está no lugar novo pela
+          // animação, então não pisca.
+          const target = cs[to] - home;
+          if (!Number.isFinite(target)) {
+            Animated.spring(offsets[id], { toValue: startOffsetRef.current, ...SHORTCUT_SPRING, useNativeDriver: true }).start(({ finished }) => {
+              if (!finished) return;
+              resetDragState();
+            });
+            return;
+          }
+          Animated.spring(offsets[id], { toValue: target, ...SHORTCUT_SPRING, useNativeDriver: true }).start(({ finished }) => {
+            if (!finished) return;
+            const orderIds = orderRef.current;
+            const next = [...orderIds];
+            const [moved] = next.splice(from, 1);
+            next.splice(to, 0, moved);
+            orderRef.current = next;
+            targetsRef.current = { ...targetsRef.current, [id]: target };
+            resetDragState();
+            onReorderRef.current(next);
+          });
+        },
+        onPanResponderTerminate: () => {
+          // Gesto interrompido (ex.: a rolagem roubou de volta): tudo volta
+          // ao lugar lógico de antes, sem trocar a ordem.
+          if (draggingRef.current !== id) {
+            clearLongPress();
+            return;
+          }
+          clearLongPress();
+          const orderIds = orderRef.current;
+          const cs = centersRef.current;
+          const homes = homeOfRef.current;
+          const merged: Record<ShortcutId, number> = { ...targetsRef.current };
+          for (let i = 0; i < orderIds.length; i++) {
+            const oid = orderIds[i];
+            if (oid === id) continue;
+            const h = cs[homes[oid]];
+            const base = Number.isFinite(h) && Number.isFinite(cs[i]) ? cs[i] - h : merged[oid];
+            if (merged[oid] !== base) {
+              merged[oid] = base;
+              Animated.spring(offsets[oid], { toValue: base, ...SHORTCUT_SPRING, useNativeDriver: true }).start();
+            }
+          }
+          targetsRef.current = merged;
+          toRef.current = fromRef.current;
+          Animated.spring(offsets[id], { toValue: startOffsetRef.current, ...SHORTCUT_SPRING, useNativeDriver: true }).start(({ finished }) => {
+            if (!finished) return;
+            resetDragState();
+          });
+        },
+      });
+    }
+    return map;
+  }, [layoutOrder, offsets, slideNeighbors, clearLongPress, resetDragState]);
+
+  // Os dados de cada atalho vêm de `items` (busca por id); a ordem da
+  // lista é a fixa da sessão (layoutOrder) — a ordem de `items` não move
+  // a lista.
+  const byId = new Map(items.map((it) => [it.id, it]));
   // Com menos de 2 atalhos não há o que reordenar: fileira normal.
-  if (items.length < 2) {
+  if (layoutOrder.length < 2) {
     return (
       <View className="bg-surface rounded-row px-2 py-3 flex-row gap-1">
-        {items.map((it) => (
-          <View key={it.id} className="flex-1">
-            <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} />
-          </View>
-        ))}
+        {layoutOrder.map((id) => {
+          const it = byId.get(id);
+          if (!it) return null;
+          return (
+            <View key={it.id} className="flex-1">
+              <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} />
+            </View>
+          );
+        })}
       </View>
     );
   }
@@ -579,182 +803,27 @@ function ShortcutsRow({ items, onReorder }: {
       className="bg-surface rounded-row px-2 py-3 flex-row gap-1"
       onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
     >
-      {items.map((it, i) => (
-        <DraggableShortcut
-          key={it.id}
-          id={it.id}
-          index={i}
-          icon={it.icon}
-          label={it.label}
-          onPress={it.onPress}
-          badge={it.badge}
-          offset={offsets[it.id]}
-          shared={shared}
-          onCommit={commitDrag}
-          onReset={resetDrag}
-        />
-      ))}
+      {layoutOrder.map((id) => {
+        const it = byId.get(id);
+        if (!it) return null;
+        return (
+          <Animated.View
+            key={it.id}
+            className="flex-1"
+            style={{
+              transform: [{ translateX: offsets[it.id] }],
+              // O arrastado SÓ muda de lugar: sem crescer, sem sombra, sem
+              // transparência. O zIndex só decide quem pinta por cima no
+              // cruzamento.
+              zIndex: draggingId === it.id ? 1 : 0,
+            }}
+            {...responders[it.id].panHandlers}
+          >
+            <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} />
+          </Animated.View>
+        );
+      })}
     </View>
-  );
-}
-
-/** Um atalho arrastável: o gesto só ativa depois de segurar (250 ms) — o
- *  toque rápido continua abrindo a tela. Enquanto arrasta, o ícone segue o
- *  dedo; os vizinhos deslizam com mola para o lugar que vai ficar livre.
- *  Cada atalho tem o seu próprio deslocamento (`offset`): o arrastado é
- *  posto cru (segue o dedo) e os vizinhos só recebem mola quando o lugar
- *  de destino MUDA — nunca a cada quadro, para não tremer com o dedo. */
-function DraggableShortcut({ id, index, icon, label, onPress, badge, offset, shared, onCommit, onReset }: {
-  id: ShortcutId;
-  index: number;
-  icon: React.ReactNode;
-  label: string;
-  onPress: () => void;
-  /** Bolinha vermelha com a quantidade (ex.: mensagens sem classificar). */
-  badge?: number;
-  /** Deslocamento deste atalho (valor compartilhado, só dele). */
-  offset: SharedValue<number>;
-  shared: DragShared;
-  onCommit: (from: number, to: number) => void;
-  onReset: () => void;
-}) {
-  const pan = Gesture.Pan()
-    .activateAfterLongPress(250)
-    .onStart(() => {
-      'worklet';
-      shared.fromIndex.value = index;
-      shared.toIndex.value = index;
-      shared.dragId.value = id;
-      shared.isSettling.value = false;
-    })
-    .onUpdate((e) => {
-      'worklet';
-      const cs = shared.centers.value;
-      const n = cs.length;
-      if (n < 2 || shared.dragId.value !== id) return;
-      const from = cs[shared.fromIndex.value];
-      if (!Number.isFinite(from)) return;
-      const first = cs[0];
-      const last = cs[n - 1];
-      if (!Number.isFinite(first) || !Number.isFinite(last)) return;
-      const min = first - from;
-      const max = last - from;
-      // O arrastado segue o dedo, cru (o dedo está em cima dele, então
-      // qualquer micro-tremor do dedo não aparece).
-      offset.value = Math.max(min, Math.min(max, e.translationX));
-      // Posição mais próxima do centro arrastado.
-      const c = from + offset.value;
-      let best = shared.fromIndex.value;
-      let bestD = Math.abs(cs[best] - c);
-      for (let i = 0; i < n; i++) {
-        const d = Math.abs(cs[i] - c);
-        if (Number.isFinite(d) && d < bestD) {
-          bestD = d;
-          best = i;
-        }
-      }
-      // Só quando o lugar de destino MUDA os vizinhos deslizam (com mola)
-      // para abrir espaço — a mola é desacoplada do dedo, então o vizinho
-      // desliza liso e não treme junto com o dedo.
-      if (best !== shared.toIndex.value) {
-        shared.toIndex.value = best;
-        const step =
-          cs.length > 1 && Number.isFinite(cs[1]) && Number.isFinite(cs[0]) ? cs[1] - cs[0] : 0;
-        const orderIds = shared.order.value;
-        const fromIdx = shared.fromIndex.value;
-        const cur = shared.targets.value;
-        const merged: Record<ShortcutId, number> = { ...cur };
-        let changed = false;
-        for (let i = 0; i < orderIds.length; i++) {
-          const oid = orderIds[i];
-          if (oid === id) continue;
-          let t = 0;
-          if (step > 0) {
-            // Indo para a direita: os lugares from+1..best andam 1 para a esquerda.
-            if (best > fromIdx && i > fromIdx && i <= best) t = -step;
-            // Indo para a esquerda: os lugares best..from-1 andam 1 para a direita.
-            else if (best < fromIdx && i >= best && i < fromIdx) t = step;
-          }
-          if (cur[oid] !== t) {
-            merged[oid] = t;
-            shared.offsets[oid].value = withSpring(t, SHORTCUT_SPRING);
-            changed = true;
-          }
-        }
-        if (changed) shared.targets.value = merged;
-      }
-    })
-    .onEnd(() => {
-      'worklet';
-      const from = shared.fromIndex.value;
-      const to = shared.toIndex.value;
-      shared.isSettling.value = true;
-      if (from === to) {
-        offset.value = withSpring(0, SHORTCUT_SPRING, () => {
-          runOnJS(onReset)();
-        });
-        return;
-      }
-      const cs = shared.centers.value;
-      const target = cs[to] - cs[from];
-      if (!Number.isFinite(target)) {
-        offset.value = withSpring(0, SHORTCUT_SPRING, () => {
-          runOnJS(onReset)();
-        });
-        return;
-      }
-      offset.value = withSpring(target, SHORTCUT_SPRING, () => {
-        runOnJS(onCommit)(from, to);
-      });
-    })
-    .onFinalize(() => {
-      'worklet';
-      // Cancelado antes de soltar (ex.: gesto interrompido): tudo volta ao
-      // lugar sem trocar a ordem. Depois de um fim normal, isSettling já é true.
-      if (!shared.isSettling.value && shared.dragId.value === id) {
-        shared.toIndex.value = shared.fromIndex.value;
-        const orderIds = shared.order.value;
-        const cur = shared.targets.value;
-        const merged: Record<ShortcutId, number> = { ...cur };
-        let changed = false;
-        for (let i = 0; i < orderIds.length; i++) {
-          const oid = orderIds[i];
-          if (oid === id) continue;
-          if (cur[oid] !== 0) {
-            merged[oid] = 0;
-            shared.offsets[oid].value = withSpring(0, SHORTCUT_SPRING);
-            changed = true;
-          }
-        }
-        if (changed) shared.targets.value = merged;
-        offset.value = withSpring(0, SHORTCUT_SPRING, () => {
-          runOnJS(onReset)();
-        });
-      }
-    });
-
-  // O estilo SÓ LÊ o deslocamento deste atalho — nenhuma animação é criada
-  // aqui (o FlowSwipeRow faz igual: molas só nos callbacks do gesto).
-  // Criar withSpring dentro do estilo recriava a animação a cada quadro e
-  // era o que fazia o atalho sumir ao segurar.
-  const style = useAnimatedStyle(() => {
-    'worklet';
-    return {
-      transform: [{ translateX: offset.value }],
-      // O arrastado SÓ muda de lugar: sem crescer, sem sombra, sem
-      // transparência — o levantamento (maior + sombra) fazia o ícone
-      // parecer um cartão/foto por cima e era a "piscada" que o Tiago
-      // apontou. O zIndex só decide quem pinta por cima no cruzamento.
-      zIndex: shared.dragId.value === id ? 1 : 0,
-    };
-  });
-
-  return (
-    <Animated.View className="flex-1" style={style}>
-      <GestureDetector gesture={pan}>
-        <TileShortcut icon={icon} label={label} onPress={onPress} badge={badge} />
-      </GestureDetector>
-    </Animated.View>
   );
 }
 

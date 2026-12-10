@@ -1,3 +1,4 @@
 <resources>
   <string name="app_name">MyFinance</string>
+  <string name="expo_runtime_version">199.0.0</string>
 </resources>

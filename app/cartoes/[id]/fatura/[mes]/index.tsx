@@ -27,7 +27,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { View, Text, Pressable, StyleSheet, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
@@ -114,6 +114,32 @@ export default function FaturaScreen() {
   const [loaded, setLoaded] = React.useState(false);
   /** "Outras faturas deste cartão" (esboço): faturas do cartão com status ao vivo. */
   const [otherInvoices, setOtherInvoices] = React.useState<Awaited<ReturnType<Services['invoices']['listInvoicesByCard']>>>([]);
+
+  /** A lista não pode voltar sozinha ao topo quando a fatura recarrega
+   *  (ex.: sincronização em segundo plano enquanto o usuário rola os itens).
+   *  Guarda a posição da rolagem e devolve o usuário ao mesmo lugar. */
+  const scrollRef = React.useRef<ScrollViewInstance | null>(null);
+  const scrollYRef = React.useRef(0);
+  /** Mês da última restauração — trocar de mês vai para o topo (lista nova);
+   *  só recarga do MESMO mês restaura a posição. */
+  const lastMesRef = React.useRef(mes);
+
+  /** Depois de uma recarga do mesmo mês, devolve a rolagem ao lugar onde o
+   *  usuário estava (sem animação, para não aparecer o salto). Troca de mês
+   *  vai para o topo e zera a posição guardada. */
+  React.useEffect(() => {
+    if (!detail || !loaded) return;
+    if (lastMesRef.current !== mes) {
+      lastMesRef.current = mes;
+      scrollYRef.current = 0;
+      return;
+    }
+    if (scrollYRef.current > 0) {
+      const y = scrollYRef.current;
+      const t = setTimeout(() => scrollRef.current?.scrollTo({ y, animated: false }), 50);
+      return () => clearTimeout(t);
+    }
+  }, [detail, loaded, mes]);
 
   // v190: ao trocar de mês, NÃO apaga mais a fatura anterior — ela fica
   // visível até a nova chegar (sem a piscada do "Carregando..."); quando
@@ -223,6 +249,8 @@ export default function FaturaScreen() {
             onChange={(m) => router.setParams({ mes: m })}
           />
         }
+        scrollRef={scrollRef}
+        onScroll={(e) => { scrollYRef.current = e.nativeEvent.contentOffset.y; }}
       >
         <Card><Text className="text-slate-500 text-sm">Sem fatura neste mês — nenhum lançamento neste mês.</Text></Card>
       </Screen>
@@ -335,6 +363,8 @@ export default function FaturaScreen() {
           onChange={(m) => router.setParams({ mes: m })}
         />
       }
+      scrollRef={scrollRef}
+      onScroll={(e) => { scrollYRef.current = e.nativeEvent.contentOffset.y; }}
     >
       {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
           colunas no cartão escuro (mesmo gradiente do cartão da Início,
@@ -414,7 +444,12 @@ export default function FaturaScreen() {
           // Estornar em nenhuma parcela do plano. À vista não muda.
           const refundBlocked = item.installment_id != null
             && detail.refundBlockedInstallmentIds.includes(item.installment_id);
-          const canRefund = item.amount_cents > 0 && !isRefunded && refundKey != null && !refundBlocked;
+          // Parcela que não é a 1ª (ex.: 2/2, a última) não tem Estornar —
+          // não faz sentido estornar uma coisa que já está terminando de pagar.
+          // Item fixo também não tem Estornar na fatura.
+          const isLaterInstallment = item.sequence_number != null && item.sequence_number > 1;
+          const isFixed = item.source_system === 'RECURRENCE';
+          const canRefund = item.amount_cents > 0 && !isRefunded && refundKey != null && !refundBlocked && !isLaterInstallment && !isFixed;
           return (
           <Card key={item.id} className="!py-2.5">
             <View className="flex-row justify-between items-center gap-2">

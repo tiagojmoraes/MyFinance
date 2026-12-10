@@ -21,7 +21,7 @@ import { Footer } from './Footer';
 /** Telas "raiz" (rodapé + início): não mostram o botão Voltar. */
 const MAIN_SCREENS = ['/', '/lancamento', '/fluxo', '/cadastro', '/ajustes'];
 
-export function Screen({ title, titleNode, subtitle, children, action, accent, accentTextClass, footerArea, headerArea, body, overlay, scrollRef, hero }: {
+export function Screen({ title, titleNode, subtitle, children, action, accent, accentTextClass, footerArea, headerArea, body, overlay, scrollRef, onScroll, hero }: {
   /** v195: opcional quando `hero` está presente (o hero substitui o cabeçalho). */
   title?: string;
   /** Substitui o texto do título (ex.: campo de busca inline no Fluxo). */
@@ -47,6 +47,9 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
   /** v137: ref da ScrollView interna — a tela rola até o topo (ex.: ao tocar
    *  em "Alterar" num orçamento lá embaixo, o formulário fica visível). */
   scrollRef?: React.RefObject<ScrollViewInstance | null>;
+  /** Rolagem da ScrollView interna — a tela guarda a posição para devolver
+   *  o usuário ao mesmo lugar depois de uma recarga (ex.: Fatura). */
+  onScroll?: (e: { nativeEvent: { contentOffset: { y: number } } }) => void;
   /** v195: hero no lugar do cabeçalho branco (ex.: "Saldo geral" da Início,
    *  sobre o verde-escuro da marca). A barra de status fica clara sobre ele. */
   hero?: React.ReactNode;
@@ -122,7 +125,7 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
       {/* v10: área fixa abaixo do cabeçalho (não rola) — saldo consolidado + seletor de mês */}
       {headerArea ? <View className="px-4 pt-3 gap-2">{headerArea}</View> : null}
       {body ? <View className="flex-1">{body}</View> : (
-        <ScrollView ref={scrollRef} className="flex-1" contentContainerClassName="px-4 pt-4 pb-8 gap-3">
+        <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} className="flex-1" contentContainerClassName="px-4 pt-4 pb-8 gap-3">
           {children}
         </ScrollView>
       )}
