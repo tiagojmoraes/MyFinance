@@ -32,7 +32,7 @@ import type { InstallmentService } from './InstallmentService';
 import { matchOfxLine, matchCardInstallment, type ExistingTx } from '../lib/ofxMatch';
 import { buildGroupMonths, groupStatusItems, openGroupMonthTotals, paidGroupMonthTotals, type FlowTx, type PaidGroupMonthTotal } from '../lib/flowModel';
 import { normalizeText } from '../lib/text';
-import { addDays, daysBetween, nowIso, spDateOfIso, todaySP } from '../lib/dates';
+import { addDays, daysBetween, noonUtcIsoOf, nowIso, spDateOfIso, todaySP } from '../lib/dates';
 
 let memStore: SecureStoreLike | null = null;
 
@@ -921,6 +921,17 @@ export class PluggyService {
       return;
     }
     if (!item.matchedTxId) throw new Error('Nada previsto para efetivar neste item');
+    // v202 — a data do lançamento passa a ser a data do movimento do banco:
+    // o dinheiro entrou no dia do movimento, não no dia previsto. O
+    // setPaymentStatus abaixo lê o lançamento de novo, então o movimento
+    // financeiro já nasce com a data nova.
+    const matched = await this.transactionsRepo.getById(item.matchedTxId);
+    if (matched && matched.occurred_on !== item.date) {
+      await this.db.runAsync(
+        'UPDATE transactions SET occurred_on = ?, occurred_at = ? WHERE id = ?',
+        [item.date, noonUtcIsoOf(item.date), item.matchedTxId]
+      );
+    }
     await this.transactions.setPaymentStatus(item.matchedTxId, true);
   }
 
