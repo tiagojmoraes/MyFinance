@@ -87,6 +87,7 @@ const KIND_CREDITO = [
   'estorno', 'estornada', 'estornado', 'reembolso', 'devolucao', 'devolvido',
   'cashback', 'pix recebido', 'pagamento recebido', 'rendimento', 'resgatado',
   'transferencia recebida', 'chargeback', 'afiliado', 'vendeu', 'venda aprovada',
+  'creditado', 'creditada',
 ];
 
 /** Palavras que indicam DINHEIRO SAINDO (débito). */
