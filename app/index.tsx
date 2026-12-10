@@ -21,7 +21,7 @@
 
 import React from 'react'; // v48 #2 — useMemo para totais da Home
 import { View, Text, Pressable, StyleSheet, Animated, PanResponder } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton, HeaderAction } from '../src/components/ui';
 import { CreditCardDeck, CreditCardFace } from '../src/components/CreditCardDeck';
@@ -216,6 +216,17 @@ export default function HomeScreen() {
       void refreshPendingCount(svc);
     }
   });
+
+  // Bolinhas (sincronizar + Mensagens) atualizam toda vez que a Visão Geral
+  // ganha foco. O useDataEffect pula a carga quando dataVersion não mudou,
+  // então voltar para a tela não atualizava as contagens e a bolinha ficava
+  // em branco mesmo com pendência.
+  useFocusEffect(
+    React.useCallback(() => {
+      void refreshPendingCount(services);
+      void services.bankMessages.countPending().then(setMsgCount).catch(() => undefined);
+    }, [services, refreshPendingCount])
+  );
 
   // v68: "AÇÕES RÁPIDAS" só é formada se estiver alguma opção ativada —
   // se nenhuma estiver, a seção INTEIRA some.
