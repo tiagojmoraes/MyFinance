@@ -39,16 +39,21 @@ export default function RootLayout() {
   // Atualização automática do preview (2026-12-08, a pedido de Tiago):
   // ao abrir o app, se houver update novo publicado, baixa e recarrega
   // sozinho — não precisa mais reinstalar o APK nem abrir Updates e tocar
-  // no update. Só roda quando o app está rodando um update publicado
-  // (updateId presente); no Metro (sem updateId) não faz nada. Qualquer
-  // falha (sem rede, sem update) fica na versão atual, sem incomodar.
-  // Não recarrega ao voltar do segundo plano, para não perder o que ele
-  // estiver preenchendo — a próxima abertura a frio pega o update.
+  // no update. Qualquer falha (sem rede, sem update) fica na versão atual,
+  // sem incomodar. Não recarrega ao voltar do segundo plano, para não
+  // perder o que ele estiver preenchendo — a próxima abertura a frio pega
+  // o update.
+  // v201 — o `updateId` NÃO pode ser exigido: o APK instalado roda o código
+  // embutido (não um update publicado), então `updateId` não está presente
+  // e o efeito retornava antes de checar — o app nunca buscava update no
+  // servidor e nada mudava, mesmo com update publicado. Basta `isEnabled`
+  // (falso no Metro, verdadeiro no APK) para distinguir desenvolvimento de
+  // produção.
   React.useEffect(() => {
     let cancelled = false;
     const applyUpdate = async () => {
       try {
-        if (!Updates.isEnabled || !Updates.updateId) return;
+        if (!Updates.isEnabled) return;
         const res = await Updates.checkForUpdateAsync();
         if (cancelled || !res.isAvailable) return;
         await Updates.fetchUpdateAsync();

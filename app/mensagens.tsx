@@ -63,7 +63,21 @@ export default function MensagensScreen() {
           : 'pendente'
         : 'sem-suporte'
     );
-    setCapturadas(getCapturedBankNotifications());
+    const caps = getCapturedBankNotifications();
+    setCapturadas(caps);
+    // v201 — auto-importa notificações capturadas com valor para a lista:
+    // a notificação da barra (ex.: Pix recebido) entra na lista de lançar
+    // sozinha, sem precisar tocar em "Lançar" no grid; sem valor (promo)
+    // não entra (ingest devolve motivo e não insere). O dedupe do ingest
+    // evita duplicar o que já está na lista ou já virou lançamento.
+    for (const c of caps) {
+      if (!c?.body) continue;
+      try {
+        await services.bankMessages.ingest(c.appName ?? c.appPackage, c.body);
+      } catch {
+        // sem valor ou erro: fica só no grid, sem entrar na lista.
+      }
+    }
     // lista do banco (notificações já importadas, esperando o lançamento)
     setMsgs(await services.bankMessages.listPending());
     setBodiesAtivos(await services.bankMessages.listActiveBodies());

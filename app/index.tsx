@@ -31,6 +31,7 @@ import { todaySP, addDays } from '../src/lib/dates';
 import { loadCategories } from '../src/lib/formOptions';
 import { ICONS } from '../src/theme/icons';
 import { SETTING_KEYS } from '../src/services/SettingsService';
+import { getCapturedBankNotifications } from '../src/lib/bankNotifications';
 import type { Services } from '../src/services';
 import type { AccountBalance } from '../src/services/BalanceService';
 import type { PluggyReviewItem } from '../src/services/PluggyService';
@@ -221,10 +222,42 @@ export default function HomeScreen() {
   // ganha foco. O useDataEffect pula a carga quando dataVersion não mudou,
   // então voltar para a tela não atualizava as contagens e a bolinha ficava
   // em branco mesmo com pendência.
+  // v201 — guarda de corrida: o refresh roda fora da fila de cargas do
+  // useDataEffect, então duas leituras podem voltar fora de ordem; só a
+  // leitura mais recente pode escrever no estado, senão uma leitura velha
+  // (ex.: feita antes de uma mensagem ser resolvida) sobrescreve a nova e
+  // a bolinha some mesmo com mensagem pendente.
+  const badgeRefreshRun = React.useRef(0);
   useFocusEffect(
     React.useCallback(() => {
       void refreshPendingCount(services);
-      void services.bankMessages.countPending().then(setMsgCount).catch(() => undefined);
+      const run = ++badgeRefreshRun.current;
+      // v201 — a bolinha do Mensagens tem que mostrar quantas mensagens
+      // ele ainda não resolveu, mesmo antes de abrir a tela: importa
+      // primeiro as notificações capturadas com valor (ex.: Pix recebido)
+      // para a lista, igual ao auto-import da tela Mensagens; sem valor
+      // (promo) não entra. O dedupe do ingest evita duplicar.
+      void (async () => {
+        try {
+          const caps = getCapturedBankNotifications();
+          for (const c of caps) {
+            if (!c?.body) continue;
+            try {
+              await services.bankMessages.ingest(c.appName ?? c.appPackage, c.body);
+            } catch {
+              // sem valor ou erro: fica só no grid, sem entrar na lista.
+            }
+          }
+        } catch {
+          // sem captura: segue só com a contagem do banco.
+        }
+        try {
+          const n = await services.bankMessages.countPending();
+          if (badgeRefreshRun.current === run) setMsgCount(n);
+        } catch {
+          // mantém a última contagem.
+        }
+      })();
     }, [services, refreshPendingCount])
   );
 
