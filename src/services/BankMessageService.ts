@@ -320,12 +320,16 @@ export class BankMessageService {
     }
     const received = receivedAt ?? nowIso();
     const txDate = parsed.date ?? spDateOfIso(received);
-    // dedupe: mesmo corpo + valor + data já na lista (ou já lançada) → não duplica
+    // dedupe: mesmo corpo + valor + data já na lista (ou já lançada, ou já
+    // DESCARTADA) → não duplica. A descartada PRECISA entrar no dedupe: sem
+    // isso, o auto-import da tela Mensagens re-insere a notificação que o
+    // usuário acabou de excluir da lista (ela continua na barra do Android)
+    // e o Excluir parece não funcionar.
     // v71: devolve o STATUS do registro existente — o grid usa para saber se a
     // notificação está aguardando (NEW) ou já virou lançamento (LANCADO).
     const dup = await this.db.getFirstAsync<{ id: string; status: BankMessageStatus }>(
       `SELECT id, status FROM bank_messages
-        WHERE body = ? AND amount_cents = ? AND COALESCE(tx_date, '') = ? AND status != 'DESCARTADA' LIMIT 1`,
+        WHERE body = ? AND amount_cents = ? AND COALESCE(tx_date, '') = ? LIMIT 1`,
       [body.trim(), parsed.amountCents, txDate]
     );
     if (dup) return { inserted: false, id: dup.id, motivo: 'Essa notificação já está na lista', status: dup.status };

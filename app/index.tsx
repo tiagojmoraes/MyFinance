@@ -560,7 +560,6 @@ function ShortcutsRow({ items, onReorder }: {
   const startOffsetRef = React.useRef(0);
   const grantDxRef = React.useRef(0);
   const longPressedRef = React.useRef(false);
-  const longPressTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   // O onReorder mais recente (o do pai muda quando a ordem salva muda);
   // os callbacks do responder leem daqui para não fechar sobre um velho.
   const onReorderRef = React.useRef(onReorder);
@@ -603,11 +602,15 @@ function ShortcutsRow({ items, onReorder }: {
   }, [setKey]); // intencional: só o conjunto dispara
 
   const clearLongPress = React.useCallback(() => {
-    if (longPressTimerRef.current !== null) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
+    // Sem temporizador: o segurar é armado pelo onLongPress do Pressable.
+    // Só desarma a flag (toque rápido / fim do gesto / soltar sem arrastar).
     longPressedRef.current = false;
+  }, []);
+
+  // Arma o segurar: chamado pelo onLongPress do Pressable do atalho (250 ms
+  // segurando). É o que libera o arrastar no onMoveShouldSetPanResponder.
+  const armLongPress = React.useCallback(() => {
+    longPressedRef.current = true;
   }, []);
 
   // Fim do gesto: só limpa o estado do arrastar. Os deslocamentos NÃO
@@ -661,11 +664,12 @@ function ShortcutsRow({ items, onReorder }: {
       const homeIndex = layoutOrder.indexOf(id);
       map[id] = PanResponder.create({
         onStartShouldSetPanResponder: () => {
-          // Anota o segurar (250 ms); não rouba o gesto no toque — o toque
-          // rápido e a rolagem passam livres.
-          longPressedRef.current = false;
-          if (longPressTimerRef.current !== null) clearTimeout(longPressTimerRef.current);
-          longPressTimerRef.current = setTimeout(() => { longPressedRef.current = true; }, 250);
+          // NÃO arma o segurar aqui: o Pressable do atalho rouba o toque no
+          // toque (ele vira o responder primeiro), então este callback nem é
+          // chamado e o temporizador de 250 ms nunca disparava — era por isso
+          // que o arrastar não começava nunca (atalho "travado"). O segurar
+          // é armado pelo onLongPress do Pressable (delayLongPress 250 ms),
+          // que dispara porque o Pressable É o responder do toque.
           return false;
         },
         onMoveShouldSetPanResponder: (_evt, gs) => {
@@ -675,15 +679,10 @@ function ShortcutsRow({ items, onReorder }: {
           // lugar e depois atualizava) e o sistema perdia qual atalho
           // estava sendo arrastado — era a piscada.
           if (draggingRef.current !== null) return false;
-          // Já andou bastante antes do segurar: é rolagem/toque, não é
-          // arrastar — desarma o segurar para não roubar a rolagem.
+          // Já andou antes do segurar: é rolagem/toque, não é arrastar.
+          // O segurar (onLongPress do Pressable, 250 ms) ainda não armou,
+          // então não rouba o gesto.
           if (!longPressedRef.current) {
-            if (Math.abs(gs.dx) > 10 || Math.abs(gs.dy) > 10) {
-              if (longPressTimerRef.current !== null) {
-                clearTimeout(longPressTimerRef.current);
-                longPressTimerRef.current = null;
-              }
-            }
             return false;
           }
           // Depois do segurar, só rouba se for na horizontal.
@@ -835,7 +834,7 @@ function ShortcutsRow({ items, onReorder }: {
           if (!it) return null;
           return (
             <View key={it.id} className="flex-1">
-              <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} />
+              <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} onLongPress={armLongPress} onPressOut={clearLongPress} />
             </View>
           );
         })}
@@ -863,7 +862,7 @@ function ShortcutsRow({ items, onReorder }: {
             }}
             {...responders[it.id].panHandlers}
           >
-            <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} />
+            <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} onLongPress={armLongPress} onPressOut={clearLongPress} />
           </Animated.View>
         );
       })}
@@ -875,13 +874,19 @@ function ShortcutsRow({ items, onReorder }: {
  *  arredondados (52px, fundo verde-claro) com o ícone de linha e o rótulo
  *  embaixo. Os atalhos ficam numa linha só, dentro de um cartão branco
  *  logo abaixo do hero (ver `quickActions`). */
-function TileShortcut({ icon, label, onPress, badge }: {
+function TileShortcut({ icon, label, onPress, badge, onLongPress, onPressOut }: {
   icon: React.ReactNode;
   label: string;
   onPress: () => void;
   /** Bolinha vermelha com a quantidade (ex.: mensagens sem classificar);
    *  só aparece quando > 0, no mesmo estilo da do botão sincronizar. */
   badge?: number;
+  /** Segurar 250 ms arma o arrastar (o PanResponder do pai rouba o gesto
+   *  depois disso); soltar sem arrastar desarma. O onLongPress do Pressable
+   *  é o único lugar confiável para armar — o Pressable é o responder do
+   *  toque, então ele dispara; o onStartShouldSetPanResponder do pai não. */
+  onLongPress?: () => void;
+  onPressOut?: () => void;
 }) {
   // Sem feedback de transparência no toque nem no arrastar: o `active:opacity-70`
   // do botão brigava com o gesto de arrastar e fazia o atalho piscar enquanto
@@ -890,6 +895,9 @@ function TileShortcut({ icon, label, onPress, badge }: {
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={250}
+      onPressOut={onPressOut}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint="Segure e arraste para mudar a posição"

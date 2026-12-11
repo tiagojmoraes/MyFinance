@@ -154,6 +154,14 @@ export default function MensagensScreen() {
     if (!deleting) return;
     try {
       await services.bankMessages.discard(deleting.id);
+      // A notificação continua na barra do Android — sem tirar daqui, ela
+      // voltava para o grid na próxima recarga. Tira dos dois lugares.
+      const corpo = (deleting.body ?? '').trim();
+      const cap = capturadas.find((c) => (c.body ?? '').trim() === corpo);
+      if (cap) {
+        removeCapturedBankNotification(cap.id);
+        setCapturadas((prev) => prev.filter((c) => c.id !== cap.id));
+      }
       setDeleting(null);
       await load();
     } catch (err) {
