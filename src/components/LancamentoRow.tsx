@@ -40,8 +40,6 @@ export interface LancamentoRowProps {
   subtitle: string;
   /** Texto pequeno de status na linha do subtítulo, à direita (ex.: "Pago", "Não pago", "Venceu 02/12"). */
   statusText?: string | null;
-  /** Asterisco vermelho no meio do chip do status — vencimento empurrado para o dia útil. */
-  statusMark?: boolean;
   /** Classe de cor do status (ex.: text-rose-600). Ignorada quando `settled`. */
   statusClassName?: string;
   /** v130 — cor do chip do status: receita verde, despesa vermelho. */
@@ -154,7 +152,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 </View>
                 {a.statusText ? (
                   <View className={`rounded-full px-2 py-0.5 shrink-0 ${chipCls}`}>
-                    <Text className={`text-xs font-bold leading-4 ${chipTxt}`}>{a.statusText}{a.statusMark ? (<Text style={{ color: a.settled ? '#ffffff' : '#dc2626' }}> *</Text>) : null}</Text>
+                    <Text className={`text-xs font-bold leading-4 ${chipTxt}`}>{a.statusText}</Text>
                   </View>
                 ) : null}
               </View>
