@@ -913,7 +913,15 @@ export class PluggyService {
    *  na transação da ocorrência, sem mexer na regra nem nos próximos). */
   async confirmPending(item: PluggyReviewItem): Promise<void> {
     if (item.groupId && item.groupMonth) {
-      await this.confirmGroupMonth(item.groupId, item.groupMonth);
+      // v202 — a data do grupo passa a ser a data do movimento do banco:
+      // o dinheiro entrou no dia do movimento, não no dia previsto.
+      // updateGroupHeader já repassa a data nova para as linhas do grupo.
+      const header = await this.transactionsRepo.getById(item.groupId);
+      if (header && header.occurred_on !== item.date) {
+        await this.transactions.updateGroupHeader(item.groupId, { date: item.date });
+      }
+      // O grupo pode ter mudado de mês com a data nova — efetivar no mês da data do banco.
+      await this.confirmGroupMonth(item.groupId, item.date.slice(0, 7));
       return;
     }
     if (item.installmentId) {
