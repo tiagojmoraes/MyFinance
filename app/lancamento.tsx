@@ -1622,6 +1622,7 @@ export default function LancamentoScreen() {
       <ScopeConfirmDialog
         visible={confirmEditOpen}
         title="Confirmar alterações?"
+        tone={kind === 'INCOME' ? 'income' : 'expense'}
         message={
           editIsRecurrence && editRuleId
             ? `"${editLabel ?? (description || 'Conta fixa')}" é uma conta fixa. Alterar só este lançamento ou também os próximos? Na opção "Este e os próximos", o mês já pago fica onde está.`

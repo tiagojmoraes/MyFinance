@@ -46,6 +46,9 @@ export function ConfirmDialog(props: {
             <Pressable
               key={b.label}
               onPress={b.onPress}
+              // Sinal de toque: ao apertar, o botão escurece (opacidade) para
+              // o usuário ver que o toque foi registrado — não é pop-up.
+              style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}
               className={`rounded-xl border px-3 py-3 ${
                 b.color === 'red'
                   ? 'border-rose-100 bg-rose-50'

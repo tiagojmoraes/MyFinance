@@ -9,7 +9,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 
 export type ScopeChoice = 'ONE' | 'FROM_HERE';
 
-export function ScopeConfirmDialog({ visible, title, message, oneLabel, fromHereLabel, confirmLabel, onChoose, onConfirm, onClose }: {
+export function ScopeConfirmDialog({ visible, title, message, oneLabel, fromHereLabel, confirmLabel, onChoose, onConfirm, onClose, tone = 'income' }: {
   visible: boolean;
   title: string;
   message?: string;
@@ -22,11 +22,15 @@ export function ScopeConfirmDialog({ visible, title, message, oneLabel, fromHere
   onChoose?: (scope: ScopeChoice) => void | Promise<void>;
   onConfirm?: () => void | Promise<void>;
   onClose: () => void;
+  /** Cor dos botões de escopo: segue a cor semântica do lançamento —
+   *  despesa = vermelho, receita = verde (numa despesa, verde é estranho). */
+  tone?: 'expense' | 'income';
 }) {
+  const scopeColor = tone === 'expense' ? 'red' as const : 'green' as const;
   const buttons = oneLabel && fromHereLabel && onChoose
     ? [
-        { label: oneLabel, color: 'green' as const, onPress: () => onChoose('ONE') },
-        { label: fromHereLabel, color: 'green' as const, onPress: () => onChoose('FROM_HERE') },
+        { label: oneLabel, color: scopeColor, onPress: () => onChoose('ONE') },
+        { label: fromHereLabel, color: scopeColor, onPress: () => onChoose('FROM_HERE') },
         { label: 'Cancelar', color: 'gray' as const, onPress: onClose },
       ]
     : [

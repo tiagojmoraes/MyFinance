@@ -371,6 +371,7 @@ export default function PlanoEditScreen() {
       <ScopeConfirmDialog
         visible={confirmOpen}
         title="Confirmar alterações?"
+        tone={isIncome ? 'income' : 'expense'}
         message={
           temAlvo
             ? `"${description.trim() || 'Parcelamento'}": alterar só a parcela ${parcelSeq} (as demais ficam como estão) ou ela e as próximas?\nParcelas pagas (${paidCount}) ficam intactas.`
