@@ -913,15 +913,9 @@ export class PluggyService {
    *  na transação da ocorrência, sem mexer na regra nem nos próximos). */
   async confirmPending(item: PluggyReviewItem): Promise<void> {
     if (item.groupId && item.groupMonth) {
-      // v202 — a data do grupo passa a ser a data do movimento do banco:
-      // o dinheiro entrou no dia do movimento, não no dia previsto.
-      // updateGroupHeader já repassa a data nova para as linhas do grupo.
-      const header = await this.transactionsRepo.getById(item.groupId);
-      if (header && header.occurred_on !== item.date) {
-        await this.transactions.updateGroupHeader(item.groupId, { date: item.date });
-      }
-      // O grupo pode ter mudado de mês com a data nova — efetivar no mês da data do banco.
-      await this.confirmGroupMonth(item.groupId, item.date.slice(0, 7));
+      // v202 — só os itens DESTE MÊS mudam de data (para a data do movimento
+      // do banco). Não mexe no grupo como um todo nem em parcelas futuras.
+      await this.confirmGroupMonth(item.groupId, item.groupMonth, item.date);
       return;
     }
     if (item.installmentId) {
@@ -948,7 +942,7 @@ export class PluggyService {
    *  conta + parcelas em conta), tudo ou nada numa transação só — a MESMA
    *  mecânica do "efetivar grupo" do Fluxo (toggleGroupPayment). Itens de
    *  CARTÃO não entram (são pagos pela fatura, ciclo próprio). */
-  async confirmGroupMonth(groupId: string, month: string): Promise<void> {
+  async confirmGroupMonth(groupId: string, month: string, bankDate?: string): Promise<void> {
     const rows = await this.transactions.listFlow(month);
     const built = await buildGroupMonths(this.db, month, rows as unknown as FlowTx[]);
     const grp = built.gm[groupId];
@@ -959,6 +953,31 @@ export class PluggyService {
     const pendingInsts = insts.filter((i) => i.status !== 'PAID');
     if (pendingTxs.length === 0 && pendingInsts.length === 0) throw new Error('Grupo já está efetivado');
     await this.db.transactionAsync(async () => {
+      // v202 — só os itens DESTE MÊS mudam de data (para a data do movimento
+      // do banco): o cabeçalho, as linhas pendentes e as parcelas pendentes
+      // deste mês. Não usa updateGroupHeader — ele mexeria no grupo inteiro
+      // (fixas e parcelas futuras). Só vale quando a data do banco foi dada.
+      if (bankDate) {
+        if (grp.header.occurred_on !== bankDate) {
+          await this.db.runAsync(
+            'UPDATE transactions SET occurred_on = ?, occurred_at = ? WHERE id = ?',
+            [bankDate, noonUtcIsoOf(bankDate), grp.header.id]
+          );
+        }
+        for (const t of pendingTxs) {
+          if (t.occurred_on !== bankDate) {
+            await this.db.runAsync(
+              'UPDATE transactions SET occurred_on = ?, occurred_at = ? WHERE id = ?',
+              [bankDate, noonUtcIsoOf(bankDate), t.id]
+            );
+          }
+        }
+        for (const i of pendingInsts) {
+          if (i.dueDate !== bankDate) {
+            await this.db.runAsync('UPDATE installments SET due_date = ? WHERE id = ?', [bankDate, i.installmentId]);
+          }
+        }
+      }
       for (const t of pendingTxs) await this.transactions.setPaymentStatus(t.id, true);
       for (const i of pendingInsts) await this.installments.setPaymentStatus(i.installmentId, true);
     });
