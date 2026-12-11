@@ -211,6 +211,7 @@ export class TransactionRepo {
          LEFT JOIN cards cd ON cd.id = t.card_id
          LEFT JOIN accounts ta ON ta.id = t.transfer_account_id
          LEFT JOIN installment_plans ip ON ip.original_transaction_id = t.id
+         LEFT JOIN recurrence_rules r ON r.id = t.recurrence_rule_id
         WHERE ${where.join(' AND ')}
         ORDER BY t.occurred_on DESC, t.occurred_at DESC`,
       params as never
