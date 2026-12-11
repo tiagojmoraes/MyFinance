@@ -36,13 +36,14 @@ import React from 'react';
 import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-native';
 import { showToast } from '../lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, TextField, Select, Button, DateField, Segmented, QrGlyph } from '../src/components/ui';
+import { Screen, Card, TextField, Select, Button, DateField, Segmented, QrGlyph, SectionTitle } from '../src/components/ui';
+import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { ScopeConfirmDialog } from '../src/components/ScopeConfirmDialog';
 import { InstallmentPreview } from '../src/components/InstallmentPreview';
 import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
 import { NfceScannerModal } from '../src/components/NfceScannerModal';
 import { MoneyInput } from '../src/components/MoneyInput';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { extractAccessKey as extractAccessKeyNfce, type NfceHeader } from '../src/parsers/nfce';
 import type { NfcePreparedItem } from '../src/services/NfceService';
@@ -1419,6 +1420,25 @@ export default function LancamentoScreen() {
                       })()}
                     </>
                   ) : null}
+                  {/* v202 — Administrar parcelas DENTRO da linha parcelada do
+                      grupo (que nem o parcelamento simples): abre a linha,
+                      rola a tela e acha a seção. Sem botão, sem navegar. Só
+                      linha parcelada já salva, de despesa, com parcelas em
+                      aberto — fixo não tem parcela para administrar. */}
+                  {l.persistedKind === 'PARCELADO' && l.persistedPlanId && l.dir === 'DEBIT' && (l.pendingInstallments ?? 0) > 0 ? (
+                    <GroupLineAnticipate
+                      planId={l.persistedPlanId}
+                      accounts={accounts}
+                      onAnticipated={(fresh) => {
+                        updateLine(l.key, {
+                          pendingInstallments: fresh.pendingCount,
+                          parcelas: String(fresh.totalInstallments),
+                          persistedParcelas: String(fresh.totalInstallments),
+                        });
+                        bump();
+                      }}
+                    />
+                  ) : null}
                 </View>
               ) : (
                 // v9: linha RETRAÍDA (sanfona) — toque para reabrir
@@ -1642,5 +1662,183 @@ export default function LancamentoScreen() {
         onClose={() => setConfirmEditOpen(false)}
       />
     </Screen>
+  );
+}
+
+/** Administrar parcelas DENTRO da linha parcelada do grupo (v202): a mesma
+ *  seção da tela do parcelamento simples — antecipar as últimas em aberto.
+ *  Sem botão e sem navegar: a linha abre, rola a tela e a seção está lá.
+ *  Só despesa com parcelas em aberto (antecipação vale para plano de despesa;
+ *  fixo não tem parcela para administrar). Depois de antecipar, avisa o pai
+ *  com os números novos do plano (total e em aberto) para a linha acompanhar
+ *  sem recarregar o formulário (as edições não salvas das outras linhas ficam). */
+function GroupLineAnticipate({ planId, accounts, onAnticipated }: {
+  planId: string;
+  accounts: Array<{ id: string; label: string }>;
+  onAnticipated: (fresh: { pendingCount: number; totalInstallments: number }) => void;
+}) {
+  const services = useServices();
+  const [pendings, setPendings] = React.useState<Array<{ sequence: number; amountCents: number }>>([]);
+  const [totalInst, setTotalInst] = React.useState(0);
+  const [antQtd, setAntQtd] = React.useState('1');
+  const [antCents, setAntCents] = React.useState(0);
+  const [antDate, setAntDate] = React.useState(todaySP());
+  const [antAccountId, setAntAccountId] = React.useState<string | null>(null);
+  const [antConfirmOpen, setAntConfirmOpen] = React.useState(false);
+  const [antBusy, setAntBusy] = React.useState(false);
+  const [loaded, setLoaded] = React.useState(false);
+
+  const loadPendings = React.useCallback(async () => {
+    const data = await services.installments.getPlanEditData(planId);
+    if (!data) return;
+    setPendings(
+      data.installments
+        .filter((i) => i.status === 'PENDING')
+        .map((i) => ({ sequence: i.sequence, amountCents: i.amountCents }))
+        .sort((a, b) => a.sequence - b.sequence)
+    );
+    setTotalInst(data.plan.total_installments);
+    // Conta do pagamento: a do plano, quando ela está na lista (corrente).
+    setAntAccountId(
+      data.plan.account_id && accounts.some((a) => a.id === data.plan.account_id)
+        ? data.plan.account_id
+        : null
+    );
+    setLoaded(true);
+  }, [services, planId, accounts]);
+
+  React.useEffect(() => {
+    void loadPendings();
+  }, [loadPendings]);
+
+  const antQtdNum = Math.trunc(Number(antQtd.replace(/\D/g, '')) || 0);
+
+  /** Alvo da antecipação: as últimas `antQtdNum` parcelas em aberto. */
+  const antTarget = React.useMemo(() => {
+    const n = Math.min(Math.max(antQtdNum, 0), pendings.length);
+    const targets = n > 0 ? pendings.slice(-n) : [];
+    return {
+      from: targets[0]?.sequence ?? 0,
+      to: targets[targets.length - 1]?.sequence ?? 0,
+      count: targets.length,
+      nominal: targets.reduce((a, b) => a + b.amountCents, 0),
+    };
+  }, [pendings, antQtdNum]);
+
+  const validateAnt = (): string | null => {
+    if (antQtdNum < 1) return 'Informe a quantidade de parcelas.';
+    if (antQtdNum > pendings.length) return `Só há ${pendings.length} parcela(s) em aberto.`;
+    if (antCents <= 0) return 'Informe o valor que você está pagando.';
+    if (!antAccountId) return 'Escolha a conta do pagamento.';
+    return null;
+  };
+
+  /** Confirma a antecipação: parcelas saem do plano e o lançamento nasce. */
+  const doAntecipar = async () => {
+    const err = validateAnt();
+    if (err) {
+      showToast(err, 'err');
+      return;
+    }
+    setAntBusy(true);
+    try {
+      await services.installments.anticipateFromEnd(planId, {
+        quantity: antQtdNum,
+        paidCents: antCents,
+        date: antDate,
+        accountId: antAccountId!,
+      });
+      setAntConfirmOpen(false);
+      setAntQtd('1');
+      setAntCents(0);
+      const fresh = await services.installments.getPlanEditData(planId);
+      if (fresh) {
+        setPendings(
+          fresh.installments
+            .filter((i) => i.status === 'PENDING')
+            .map((i) => ({ sequence: i.sequence, amountCents: i.amountCents }))
+            .sort((a, b) => a.sequence - b.sequence)
+        );
+        setTotalInst(fresh.plan.total_installments);
+        onAnticipated({ pendingCount: fresh.pendingCount, totalInstallments: fresh.plan.total_installments });
+      }
+      showToast(`Antecipadas ${antQtdNum} parcela(s)`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), 'err');
+    } finally {
+      setAntBusy(false);
+    }
+  };
+
+  if (!loaded || pendings.length === 0) return null;
+  return (
+    <>
+      <SectionTitle large>Administrar parcelas</SectionTitle>
+      <Card className="gap-3">
+        <Text className="text-sm font-semibold text-slate-900">Antecipar as últimas parcelas</Text>
+        <TextField
+          label={`Quantidade (máx. ${pendings.length})`}
+          value={antQtd}
+          onChangeText={setAntQtd}
+          placeholder="2"
+          keyboardType="numeric"
+        />
+        <MoneyInput
+          label="Valor que você está pagando (R$)"
+          cents={antCents}
+          onChangeCents={setAntCents}
+        />
+        <DateField label="Data do pagamento" value={antDate} onChange={setAntDate} />
+        <Select
+          label="Conta do pagamento"
+          items={accounts}
+          selectedId={antAccountId}
+          onSelect={setAntAccountId}
+        />
+        {antTarget.count > 0 ? (
+          <>
+            <Text className="text-xs text-slate-500">
+              Sai do plano: {antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} ({antTarget.count} parcela(s)) — total {totalInst} → {totalInst - antTarget.count}
+            </Text>
+            <Text
+              className={`text-xs font-semibold rounded-lg px-2.5 py-1.5 ${
+                antCents <= 0 || antTarget.nominal - antCents >= 0
+                  ? 'text-emerald-700 bg-emerald-50'
+                  : 'text-amber-700 bg-amber-50'
+              }`}
+            >
+              {antCents <= 0
+                ? `Nominal: ${formatBRL(antTarget.nominal)}`
+                : antTarget.nominal - antCents >= 0
+                  ? `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · desconto ${formatBRL(antTarget.nominal - antCents)}${antTarget.nominal > 0 ? ` (${Math.round(((antTarget.nominal - antCents) / antTarget.nominal) * 100)}%)` : ''}`
+                  : `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ACRÉSCIMO ${formatBRL(antCents - antTarget.nominal)} (juros/multa?)`}
+            </Text>
+            <Button
+              label="Antecipar"
+              onPress={() => {
+                const err = validateAnt();
+                if (err) showToast(err, 'err');
+                else setAntConfirmOpen(true);
+              }}
+              loading={antBusy}
+            />
+          </>
+        ) : null}
+      </Card>
+      <ConfirmDialog
+        visible={antConfirmOpen}
+        title="Antecipar estas parcelas?"
+        message={
+          antTarget.count > 0
+            ? `Sai do plano: ${antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} (${antTarget.count} parcela(s)) — total ${totalInst} → ${totalInst - antTarget.count}. Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ${antTarget.nominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(antTarget.nominal - antCents))}. O pagamento entra como despesa na conta escolhida.`
+            : undefined
+        }
+        buttons={[
+          { label: 'Antecipar', color: 'green', onPress: doAntecipar },
+          { label: 'Cancelar', color: 'gray', onPress: () => setAntConfirmOpen(false) },
+        ]}
+        onClose={() => setAntConfirmOpen(false)}
+      />
+    </>
   );
 }
