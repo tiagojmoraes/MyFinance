@@ -7,8 +7,8 @@
  *   · Amortizar ou antecipar parcelas (só despesa): dois tipos — Amortização
  *     (vincenda, da atual para frente: as PRÓXIMAS em aberto saem) e
  *     Antecipação (do final para cá: as ÚLTIMAS em aberto saem). O pagamento
- *     vira despesa na conta escolhida; na amortização o total não muda (o
- *     prazo final fica o mesmo), na antecipação o total cai;
+ *     vira despesa na conta escolhida; nos dois o total cai (as que sobram
+ *     são renumeradas) e na amortização o prazo final não muda;
  *   · Ajustar o parcelamento: o usuário DIGITA o número de parcelas e o
  *     valor (total restante ou valor da parcela, conforme o modo do plano) —
  *     sem recálculo automático; a prévia só mostra a consequência do que
@@ -330,7 +330,7 @@ export default function AjustarParcelasScreen() {
                 {antTarget.count > 0 ? (
                   <>
                     <Text className="text-xs text-slate-500">
-                      Sai do plano: {antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} ({antTarget.count} parcela(s)) — {antType === 'AMORTIZAR' ? `total ${totalInstOriginal} (não muda; o prazo final fica o mesmo)` : `total ${totalInstOriginal} → ${totalInstOriginal - antTarget.count}`}
+                      Sai do plano: {antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} ({antTarget.count} parcela(s)) — total {totalInstOriginal} → {totalInstOriginal - antTarget.count}{antType === 'AMORTIZAR' ? ' (as que sobram são renumeradas; o prazo final não muda)' : ''}
                     </Text>
                     <Text
                       className={`text-xs font-semibold rounded-lg px-2.5 py-1.5 ${
@@ -408,7 +408,7 @@ export default function AjustarParcelasScreen() {
         title={antType === 'AMORTIZAR' ? 'Amortizar estas parcelas?' : 'Antecipar estas parcelas?'}
         message={
           antTarget.count > 0
-            ? `Sai do plano: ${antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} (${antTarget.count} parcela(s)) — ${antType === 'AMORTIZAR' ? `total ${totalInstOriginal} (não muda; o prazo final fica o mesmo)` : `total ${totalInstOriginal} → ${totalInstOriginal - antTarget.count}`}. Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ${antTarget.nominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(antTarget.nominal - antCents))}. O pagamento entra como despesa na conta escolhida.`
+            ? `Sai do plano: ${antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} (${antTarget.count} parcela(s)) — total ${totalInstOriginal} → ${totalInstOriginal - antTarget.count}${antType === 'AMORTIZAR' ? ' (as que sobram são renumeradas; o prazo final não muda)' : ''}. Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ${antTarget.nominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(antTarget.nominal - antCents))}. O pagamento entra como despesa na conta escolhida.`
             : undefined
         }
         buttons={[

@@ -1084,9 +1084,24 @@ export class InstallmentService {
         await this.invoiceService.rebuildTotalsMany(affected.map((inv) => inv.invoice_id));
       }
 
+      if (direction === 'START') {
+        // Renumeração: as em aberto que sobraram descem N posições (ex.:
+        // amortizou 5 de 10 → as que eram 6-10 viram 1-5; total 10 → 5).
+        // As pagas não mudam; o prazo final (mês da última) fica o mesmo.
+        const maxTargetSeq = targets[targets.length - 1].sequence_number;
+        await this.db.runAsync(
+          "UPDATE installments SET sequence_number = sequence_number - ? WHERE plan_id = ? AND status = 'PENDING' AND sequence_number > ?",
+          [input.quantity, planId, maxTargetSeq]
+        );
+      }
+
       const restantes = all.filter((i) => i.status !== 'CANCELED' && !targetIds.includes(i.id));
-      // total do plano = maior sequência que sobrou (360 → 330; quitação total → 112/112)
-      const novoTotal = restantes.reduce((m, i) => Math.max(m, i.sequence_number), 0);
+      // total do plano: na antecipação é a maior sequência que sobrou (360 → 330);
+      // na amortização as que sobraram foram renumeradas, então o total cai N
+      // (360 → 228) e a próxima vira a 1ª.
+      const novoTotal = direction === 'START'
+        ? Math.max(0, plan.total_installments - input.quantity)
+        : restantes.reduce((m, i) => Math.max(m, i.sequence_number), 0);
       await this.db.runAsync('UPDATE installment_plans SET total_installments = ? WHERE id = ?', [novoTotal, planId]);
 
       const paidSum = restantes.filter((i) => i.status === 'PAID').reduce((a, b) => a + b.amount_cents, 0);
