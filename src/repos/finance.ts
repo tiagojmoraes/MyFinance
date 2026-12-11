@@ -202,7 +202,9 @@ export class TransactionRepo {
               (SELECT COALESCE(SUM(ch.amount_cents), 0) FROM transactions ch
                 WHERE ch.parent_transaction_id = t.id AND ch.type = 'EXPENSE' AND ch.status != 'VOIDED') AS group_debits_cents,
               (SELECT COALESCE(SUM(ch.amount_cents), 0) FROM transactions ch
-                WHERE ch.parent_transaction_id = t.id AND ch.type = 'INCOME' AND ch.status != 'VOIDED') AS group_credits_cents
+                WHERE ch.parent_transaction_id = t.id AND ch.type = 'INCOME' AND ch.status != 'VOIDED') AS group_credits_cents,
+              r.day_of_month AS rule_day_of_month, r.step_months AS rule_step_months,
+              r.step_days AS rule_step_days, r.start_date AS rule_start_date
          FROM transactions t
          LEFT JOIN categories c ON c.id = t.category_id
          LEFT JOIN accounts a ON a.id = t.account_id

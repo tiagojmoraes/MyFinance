@@ -1204,6 +1204,10 @@ export class InstallmentService {
     status: 'PENDING' | 'PAID' | 'CANCELED';
     type: 'EXPENSE' | 'INCOME';
     accountName: string | null;
+    firstDueDate: string | null;
+    stepMonths: number | null;
+    stepDays: number | null;
+    startSequence: number | null;
   }>> {
     // v86 (DESEMPENHO): faixa indexável no lugar de LIKE 'YYYY-MM%'.
     const dueRange = monthRange(month);
@@ -1217,7 +1221,11 @@ export class InstallmentService {
               ins.due_date AS dueDate,
               ins.status AS status,
               COALESCE(t.type, 'EXPENSE') AS type,
-              a.name AS accountName
+              a.name AS accountName,
+              p.first_due_date AS firstDueDate,
+              p.step_months AS stepMonths,
+              p.step_days AS stepDays,
+              (SELECT MIN(sequence_number) FROM installments WHERE plan_id = p.id) AS startSequence
          FROM installments ins
          JOIN installment_plans p ON p.id = ins.plan_id
          LEFT JOIN transactions t ON t.id = p.original_transaction_id
