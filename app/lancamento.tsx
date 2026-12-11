@@ -1451,19 +1451,6 @@ export default function LancamentoScreen() {
                     {l.dir === 'DEBIT' ? '−' : '+'}
                     {formatBRL(l.cents)}
                   </Text>
-                  {/* Ajuste de parcelas: só linha parcelada já salva, de
-                      despesa, com parcelas em aberto — abre a tela de ajuste
-                      do plano (antecipar / ajustar). Nunca no cabeçalho do
-                      grupo, nunca em fixa, à vista ou receita. */}
-                  {l.persistedKind === 'PARCELADO' && l.persistedPlanId && l.dir === 'DEBIT' && (l.pendingInstallments ?? 0) > 0 ? (
-                    <Pressable
-                      onPress={() => router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: l.persistedPlanId } })}
-                      accessibilityLabel={`Ajustar parcelas ${l.description || 'sem descrição'}`}
-                      className="rounded-lg bg-violet-50 px-2 py-1"
-                    >
-                      <Text className="text-xs font-semibold text-violet-700">{ICONS.ajuste} Ajuste</Text>
-                    </Pressable>
-                  ) : null}
                   {lines.length > 1 ? (
                     <Pressable
                       onPress={() => removeLine(l.key)}

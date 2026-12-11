@@ -1478,13 +1478,17 @@ export default function FluxoScreen() {
         onPress: () => router.push({ pathname: '/plano/[id]', params: { id: inst.planId, seq: String(inst.sequenceNumber) } }),
       },
     ];
-    // Ajuste de parcelas: só parcela de DESPESA, nível superior (filha do grupo não tem swipe).
+    // Ajuste de parcelas: só parcela de DESPESA. No nível superior vai no
+    // swipe junto com Alterar/Excluir; na linha filha do grupo (consolidado)
+    // é a ÚNICA ação do swipe — é o atalho direto que o Tiago pediu (o
+    // botão "± Ajuste" dentro de Alterar lançamento saiu).
+    const ajusteAction: SwipeAction = {
+      label: 'Ajuste',
+      bgClass: 'bg-violet-600',
+      onPress: () => router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: inst.planId } }),
+    };
     if (!opts.child && !isIncome) {
-      actions.push({
-        label: 'Ajuste',
-        bgClass: 'bg-violet-600',
-        onPress: () => router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: inst.planId } }),
-      });
+      actions.push(ajusteAction);
     }
     // v18 (bug 4): parcela PAGA não oferece Excluir (pagas nunca são excluídas).
     if (!opts.child && !paid) {
@@ -1508,7 +1512,7 @@ export default function FluxoScreen() {
       amountClass: paid ? 'text-slate-400' : isIncome ? 'text-emerald-600' : 'text-rose-600',
       accentClass: paid ? 'bg-slate-300' : isIncome ? 'bg-emerald-500' : 'bg-rose-500',
       primary,
-      actions: opts.child ? [] : actions,
+      actions: opts.child ? (isIncome ? [] : [ajusteAction]) : actions,
       demo: opts.demo,
     });
   };
