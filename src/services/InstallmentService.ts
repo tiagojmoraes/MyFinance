@@ -11,7 +11,7 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { addMonths, addDays, monthAdd, nowIso, noonUtcIsoOf, todaySP, monthRange } from '../lib/dates';
+import { addMonths, addDays, monthAdd, nowIso, noonUtcIsoOf, todaySP, monthRange, nextBusinessDay } from '../lib/dates';
 import { divideCents } from '../lib/money';
 import { InstallmentPlanRepo, InstallmentRepo, TransactionRepo, FinancialMoveRepo } from '../repos/finance';
 import { InvoiceItemRepo } from '../repos/invoices';
@@ -156,7 +156,7 @@ export class InstallmentService {
       const stepMonths = input.stepDays && input.stepDays > 0 ? 1 : Math.max(1, input.stepMonths ?? 1);
       const stepDays = input.stepDays && input.stepDays > 0 ? Math.trunc(input.stepDays) : null;
       const dueOf = (i: number): string =>
-        stepDays ? addDays(input.firstDueDate, i * stepDays) : addMonths(input.firstDueDate, i * stepMonths);
+        nextBusinessDay(stepDays ? addDays(input.firstDueDate, i * stepDays) : addMonths(input.firstDueDate, i * stepMonths));
       await this.plans.insert({
         id: planId,
         original_transaction_id: txId,
@@ -360,7 +360,7 @@ export class InstallmentService {
       const stepDays = plan.step_days && plan.step_days > 0 ? Math.trunc(plan.step_days) : null;
       const stepMonths = Math.max(1, plan.step_months ?? 1);
       const dueOf = (base: string, k: number): string =>
-        stepDays ? addDays(base, k * stepDays) : addMonths(base, k * stepMonths);
+        nextBusinessDay(stepDays ? addDays(base, k * stepDays) : addMonths(base, k * stepMonths));
       let moved = 0;
       if (input.dueDate && (input.dueDate !== target.due_date || input.recalibrate)) {
         const group = pickGroup();
@@ -507,7 +507,7 @@ export class InstallmentService {
     const stepMonths = Math.max(1, plan.step_months ?? 1);
     /** Vencimento da kª parcela a partir de uma base, respeitando a cadência. */
     const dueOf = (base: string, k: number): string =>
-      stepDays ? addDays(base, k * stepDays) : addMonths(base, k * stepMonths);
+      nextBusinessDay(stepDays ? addDays(base, k * stepDays) : addMonths(base, k * stepMonths));
 
     // ---------- 1) Âncora: descrição, categoria e data da compra ----------
     if (anchor) {

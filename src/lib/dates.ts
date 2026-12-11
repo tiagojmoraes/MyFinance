@@ -200,6 +200,18 @@ export function addDays(ymd: Ymd, n: number): Ymd {
 }
 
 /**
+ * Próximo dia útil: sábado soma 2 dias, domingo soma 1, dia útil não muda.
+ * A conta é sempre a partir da data original — não acumula o empurrão.
+ */
+export function nextBusinessDay(ymd: Ymd): Ymd {
+  const { y, m, d } = partsOf(ymd);
+  const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  if (weekday === 6) return addDays(ymd, 2);
+  if (weekday === 0) return addDays(ymd, 1);
+  return ymd;
+}
+
+/**
  * v87: quantos dias vai de uma data até outra (positivo = depois).
  * Usa UTC no meio-dia (sem fuso) — as datas do app são strings de dia.
  */

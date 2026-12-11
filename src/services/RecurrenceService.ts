@@ -6,7 +6,7 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { todaySP, monthOf, monthAdd, dayInMonth, lastDayNumberOf, addDays, daysBetween, noonUtcIsoOf } from '../lib/dates';
+import { todaySP, monthOf, monthAdd, dayInMonth, lastDayNumberOf, addDays, daysBetween, noonUtcIsoOf, nextBusinessDay } from '../lib/dates';
 import { RecurrenceRepo } from '../repos/misc';
 import { TransactionRepo, FinancialMoveRepo } from '../repos/finance';
 import type { RecurrenceRuleRow } from '../repos/misc';
@@ -122,7 +122,7 @@ export class RecurrenceService {
         let guard = 0;
         while (ymd <= todayYmd && !(rule.end_date && ymd > rule.end_date) && guard < 600) {
           guard++;
-          candidates.push({ month: monthOf(ymd), ymd, ref: `REC:${rule.id}:D:${ymd}`, conta: true });
+          candidates.push({ month: monthOf(ymd), ymd: nextBusinessDay(ymd), ref: `REC:${rule.id}:D:${ymd}`, conta: true });
           ymd = addDays(ymd, stepDays);
         }
       } else {
@@ -149,7 +149,7 @@ export class RecurrenceService {
             month = monthAdd(month, 1);
             continue;
           }
-          candidates.push({ month, ymd, ref: `REC:${rule.id}:${month}`, conta: false });
+          candidates.push({ month, ymd: nextBusinessDay(ymd), ref: `REC:${rule.id}:${month}`, conta: false });
           month = monthAdd(month, 1);
         }
       }
@@ -270,7 +270,7 @@ export class RecurrenceService {
           guard++;
           if (ymd > todayYmd) {
             const month = monthOf(ymd);
-            candidates.push({ month, ymd, ref: refOf(ymd, month) });
+            candidates.push({ month, ymd: nextBusinessDay(ymd), ref: refOf(ymd, month) });
           }
           ymd = addDays(ymd, stepDays);
         }
@@ -304,7 +304,7 @@ export class RecurrenceService {
             month = monthAdd(month, 1);
             continue;
           }
-          candidates.push({ month, ymd, ref: refOf(ymd, month) });
+          candidates.push({ month, ymd: nextBusinessDay(ymd), ref: refOf(ymd, month) });
           month = monthAdd(month, 1);
         }
       }
@@ -645,9 +645,9 @@ export class RecurrenceService {
       account_id: newAccountId,
       card_id: newCardId,
     };
-    /** Nova data da ocorrência do mês: dia novo, limitado ao último dia do mês. */
+    /** Nova data da ocorrência do mês: dia novo, limitado ao último dia do mês, no próximo dia útil. */
     const reposiciona = (month: string): string =>
-      dayInMonth(month, Math.min(newDay, lastDayNumberOf(month)));
+      nextBusinessDay(dayInMonth(month, Math.min(newDay, lastDayNumberOf(month))));
 
     // --- v17: sincroniza valor/dia/descrição de uma ocorrência (linha do Fluxo).
     const syncOcorrencia = async (txId: string, ymd: string, opts: { confirmed: boolean }) => {
