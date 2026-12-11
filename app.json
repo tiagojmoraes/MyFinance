@@ -5,7 +5,10 @@
     "version": "201.1.0",
     "updates": {
       "url": "https://u.expo.dev/cf1c973e-4e87-432a-ae6f-495d637824d7",
-      "channel": "main"
+      "channel": "main",
+      "requestHeaders": {
+        "expo-channel-name": "main"
+      }
     },
     "runtimeVersion": "199.0.0",
     "scheme": "myfinance",
