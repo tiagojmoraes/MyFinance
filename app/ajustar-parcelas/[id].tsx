@@ -4,6 +4,11 @@
  * O "Ajustar" de um lançamento PARCELADO (no Fluxo, na fatura ou dentro do
  * consolidado) abre ESTA tela. Ela tem duas partes, e só as parcelas EM
  * ABERTO mudam — as pagas nunca são tocadas:
+ *   · Decisão de direção no topo (só despesa): dois nortes empilhados —
+ *     "Diminuir parcelas" (verde, bom) e "Aumentar parcelas" (vermelho,
+ *     ruim). "Diminuir" mostra só a Parte 1; "Aumentar" mostra só a Parte 2
+ *     e trava: o novo total tem que ser maior que o atual. Em plano de
+ *     receita a decisão não aparece (só existe a Parte 2);
  *   · Antecipar, vincendas ou quitação (só despesa): três botões roxos no topo
  *     com breve descrição embaixo — Antecipar (do final para cá, as últimas
  *     em aberto saem), Vincendas (da atual para frente, as próximas saem e
@@ -51,6 +56,9 @@ export default function AjustarParcelasScreen() {
   /** Parcelas em aberto (sequência + valor) — alvo da antecipação. */
   const [pendings, setPendings] = React.useState<Array<{ sequence: number; amountCents: number }>>([]);
   const [antAccounts, setAntAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
+
+  // Direção do ajuste (só despesa): diminuir (bom, verde) ou aumentar (ruim, vermelho).
+  const [direcao, setDirecao] = React.useState<'DIMINUIR' | 'AUMENTAR'>('DIMINUIR');
 
   // Baixa de parcelas: Antecipar (do final), Vincendas (da atual) ou Quitação (todas).
   const [antType, setAntType] = React.useState<'ANTECIPAR' | 'VINCENDAS' | 'QUITACAO'>('ANTECIPAR');
@@ -221,6 +229,10 @@ export default function AjustarParcelasScreen() {
   const validateAdjust = (): string | null => {
     if (!Number.isInteger(adjCount) || adjCount < 1) return 'Informe o número de parcelas.';
     if (adjCount <= paidCount) return `O total precisa ser maior que as ${paidCount} parcela(s) já paga(s).`;
+    // Trava do norte "Aumentar": o novo total tem que ser maior que o atual.
+    if (direcao === 'AUMENTAR' && adjCount <= totalInstOriginal) {
+      return `Para aumentar, o novo número de parcelas tem que ser maior que ${totalInstOriginal}.`;
+    }
     if (mode === 'FIXED_PER_MONTH') {
       if (fixedCents <= 0) return 'Informe o valor da parcela.';
     } else if (divideTotalCents <= 0) {
@@ -302,8 +314,35 @@ export default function AjustarParcelasScreen() {
         <Card><Text className="text-slate-500">Carregando...</Text></Card>
       ) : (
         <>
-          {/* Parte 1 — Antecipar, vincendas ou quitação (só despesa). */}
+          {/* Decisão de direção no topo (só despesa): diminuir ou aumentar. */}
           {!isIncome && pendingCount > 0 ? (
+            <>
+              <SectionTitle large>O que você quer fazer?</SectionTitle>
+              <View className="gap-2">
+                <Pressable
+                  onPress={() => setDirecao('DIMINUIR')}
+                  accessibilityRole="button"
+                  accessibilityLabel="Diminuir parcelas: antecipar, pagar as próximas ou quitar"
+                  className={`items-center rounded-xl px-3 py-3 ${direcao === 'DIMINUIR' ? 'bg-emerald-600' : 'bg-emerald-50'}`}
+                >
+                  <Text className={`text-base font-bold text-center ${direcao === 'DIMINUIR' ? 'text-white' : 'text-emerald-700'}`}>Diminuir parcelas</Text>
+                  <Text className={`text-xs text-center ${direcao === 'DIMINUIR' ? 'text-emerald-100' : 'text-emerald-600'}`}>antecipar, pagar as próximas ou quitar</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setDirecao('AUMENTAR')}
+                  accessibilityRole="button"
+                  accessibilityLabel="Aumentar parcelas: renegociar para mais parcelas"
+                  className={`items-center rounded-xl px-3 py-3 ${direcao === 'AUMENTAR' ? 'bg-rose-600' : 'bg-rose-50'}`}
+                >
+                  <Text className={`text-base font-bold text-center ${direcao === 'AUMENTAR' ? 'text-white' : 'text-rose-700'}`}>Aumentar parcelas</Text>
+                  <Text className={`text-xs text-center ${direcao === 'AUMENTAR' ? 'text-rose-100' : 'text-rose-600'}`}>renegociar para mais parcelas</Text>
+                </Pressable>
+              </View>
+            </>
+          ) : null}
+
+          {/* Parte 1 — Antecipar, vincendas ou quitação (só despesa, só quando diminuir). */}
+          {!isIncome && pendingCount > 0 && direcao === 'DIMINUIR' ? (
             <>
               <SectionTitle large>
                 {antType === 'VINCENDAS' ? 'Pagar as próximas parcelas' : antType === 'QUITACAO' ? 'Quitar o financiamento' : 'Antecipar as últimas parcelas'}
@@ -394,8 +433,8 @@ export default function AjustarParcelasScreen() {
             </>
           ) : null}
 
-          {/* Parte 2 — Ajustar o parcelamento (valores digitados, sem recálculo). */}
-          {pendingCount > 0 ? (
+          {/* Parte 2 — Ajustar o parcelamento (só quando aumentar; em receita, sempre). */}
+          {pendingCount > 0 && (isIncome || direcao === 'AUMENTAR') ? (
             <>
               <SectionTitle large>Ajustar o parcelamento</SectionTitle>
               <Card className="gap-3">
