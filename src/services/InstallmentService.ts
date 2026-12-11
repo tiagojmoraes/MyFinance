@@ -1008,24 +1008,46 @@ export class InstallmentService {
    *  Excluir o lançamento depois NÃO devolve as parcelas (a tela avisa);
    *  para voltar atrás, aumente o nº de parcelas na edição do plano.
    */
+  /** Antecipação: quita as ÚLTIMAS parcelas em aberto (do final para cá). */
   async anticipateFromEnd(planId: string, input: {
     quantity: number;
     paidCents: number;
     date: string;
     accountId: string;
   }): Promise<{ nominalCents: number; discountCents: number; remainingCount: number; newTotalInstallments: number }> {
+    return this.settleInstallments(planId, input, 'END');
+  }
+
+  /** Amortização (vincenda): quita as PRÓXIMAS parcelas em aberto (da atual para frente). */
+  async amortizeFromStart(planId: string, input: {
+    quantity: number;
+    paidCents: number;
+    date: string;
+    accountId: string;
+  }): Promise<{ nominalCents: number; discountCents: number; remainingCount: number; newTotalInstallments: number }> {
+    return this.settleInstallments(planId, input, 'START');
+  }
+
+  /** Baixa comum: quita N parcelas em aberto (as últimas ou as próximas) e cria o pagamento. */
+  private async settleInstallments(planId: string, input: {
+    quantity: number;
+    paidCents: number;
+    date: string;
+    accountId: string;
+  }, direction: 'START' | 'END'): Promise<{ nominalCents: number; discountCents: number; remainingCount: number; newTotalInstallments: number }> {
+    const label = direction === 'START' ? 'Amortização' : 'Antecipação';
     if (!Number.isInteger(input.quantity) || input.quantity < 1) throw new Error('Informe a quantidade de parcelas');
     if (!input.paidCents || input.paidCents <= 0) throw new Error('Informe o valor que você está pagando');
     if (!input.accountId) throw new Error('Escolha a conta do pagamento');
     const plan = await this.plans.getById(planId);
     if (!plan) throw new Error('Plano não encontrado');
-    if ((await this.planTypeOf(plan)) === 'INCOME') throw new Error('Antecipação vale para plano de despesa');
+    if ((await this.planTypeOf(plan)) === 'INCOME') throw new Error(`${label} vale para plano de despesa`);
     const all = await this.installments.getByPlan(planId);
     const pendings = all.filter((i) => i.status === 'PENDING').sort((a, b) => a.sequence_number - b.sequence_number);
-    if (pendings.length === 0) throw new Error('Não há parcelas em aberto para antecipar');
+    if (pendings.length === 0) throw new Error(`Não há parcelas em aberto para ${direction === 'START' ? 'amortizar' : 'antecipar'}`);
     if (input.quantity > pendings.length) throw new Error(`Só há ${pendings.length} parcela(s) em aberto`);
 
-    const targets = pendings.slice(-input.quantity); // as últimas para cá
+    const targets = direction === 'START' ? pendings.slice(0, input.quantity) : pendings.slice(-input.quantity);
     // nominal = soma dos valores REAIS das parcelas que saem (com reajuste, entra o valor real)
     const nominal = targets.reduce((a, b) => a + b.amount_cents, 0);
     const discount = nominal - input.paidCents; // negativo = acréscimo (juros/multa)
@@ -1035,7 +1057,7 @@ export class InstallmentService {
       // despesa do pagamento (data futura segue a regra geral: nasce previsão)
       const anchor = plan.original_transaction_id ? await this.transactions.getById(plan.original_transaction_id) : null;
       await this.txService.createAccountExpense({
-        description: `Antecipação de ${targets.length} parcela(s)`,
+        description: `${label} de ${targets.length} parcela(s)`,
         amountCents: input.paidCents,
         date: input.date,
         categoryId: anchor?.category_id ?? null,

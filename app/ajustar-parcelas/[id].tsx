@@ -4,8 +4,11 @@
  * O "Ajustar" de um lançamento PARCELADO (no Fluxo, na fatura ou dentro do
  * consolidado) abre ESTA tela. Ela tem duas partes, e só as parcelas EM
  * ABERTO mudam — as pagas nunca são tocadas:
- *   · Antecipar as últimas parcelas (só despesa): as últimas em aberto saem
- *     do plano e o pagamento vira despesa na conta escolhida;
+ *   · Amortizar ou antecipar parcelas (só despesa): dois tipos — Amortização
+ *     (vincenda, da atual para frente: as PRÓXIMAS em aberto saem) e
+ *     Antecipação (do final para cá: as ÚLTIMAS em aberto saem). O pagamento
+ *     vira despesa na conta escolhida; na amortização o total não muda (o
+ *     prazo final fica o mesmo), na antecipação o total cai;
  *   · Ajustar o parcelamento: o usuário DIGITA o número de parcelas e o
  *     valor (total restante ou valor da parcela, conforme o modo do plano) —
  *     sem recálculo automático; a prévia só mostra a consequência do que
@@ -49,7 +52,8 @@ export default function AjustarParcelasScreen() {
   const [pendings, setPendings] = React.useState<Array<{ sequence: number; amountCents: number }>>([]);
   const [antAccounts, setAntAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
 
-  // Antecipação (mesma lógica da tela do plano).
+  // Antecipação / amortização (mesma lógica da tela do plano).
+  const [antType, setAntType] = React.useState<'AMORTIZAR' | 'ANTECIPAR'>('ANTECIPAR');
   const [antQtd, setAntQtd] = React.useState('1');
   const [antCents, setAntCents] = React.useState(0);
   const [antDate, setAntDate] = React.useState(todaySP());
@@ -124,21 +128,21 @@ export default function AjustarParcelasScreen() {
     return null;
   })();
 
-  // ---------- Antecipar as últimas parcelas em aberto ----------
+  // ---------- Amortizar / antecipar parcelas em aberto ----------
   /** Quantidade digitada (só dígitos). */
   const antQtdNum = Math.trunc(Number(antQtd.replace(/\D/g, '')) || 0);
 
-  /** Alvo da antecipação: as últimas `antQtdNum` parcelas em aberto. */
+  /** Alvo: as PRÓXIMAS `antQtdNum` (amortização) ou as ÚLTIMAS (antecipação). */
   const antTarget = React.useMemo(() => {
     const n = Math.min(Math.max(antQtdNum, 0), pendings.length);
-    const targets = n > 0 ? pendings.slice(-n) : [];
+    const targets = n > 0 ? (antType === 'AMORTIZAR' ? pendings.slice(0, n) : pendings.slice(-n)) : [];
     return {
       from: targets[0]?.sequence ?? 0,
       to: targets[targets.length - 1]?.sequence ?? 0,
       count: targets.length,
       nominal: targets.reduce((a, b) => a + b.amountCents, 0),
     };
-  }, [pendings, antQtdNum]);
+  }, [pendings, antQtdNum, antType]);
 
   /** Erro de validação (ou null) antes de abrir a confirmação. */
   const validateAnt = (): string | null => {
@@ -149,7 +153,7 @@ export default function AjustarParcelasScreen() {
     return null;
   };
 
-  /** Confirma a antecipação: parcelas saem do plano e o lançamento nasce. */
+  /** Confirma a baixa: parcelas saem do plano e o lançamento nasce. */
   const doAntecipar = async () => {
     const err = validateAnt();
     if (err) {
@@ -158,12 +162,17 @@ export default function AjustarParcelasScreen() {
     }
     setAntBusy(true);
     try {
-      await services.installments.anticipateFromEnd(id, {
+      const input = {
         quantity: antQtdNum,
         paidCents: antCents,
         date: antDate,
         accountId: antAccountId!,
-      });
+      };
+      if (antType === 'AMORTIZAR') {
+        await services.installments.amortizeFromStart(id, input);
+      } else {
+        await services.installments.anticipateFromEnd(id, input);
+      }
       setAntConfirmOpen(false);
       const fresh = await loadData(services);
       if (!fresh || fresh.pendingCount === 0) {
@@ -274,11 +283,31 @@ export default function AjustarParcelasScreen() {
         <Card><Text className="text-slate-500">Carregando...</Text></Card>
       ) : (
         <>
-          {/* Parte 1 — Antecipar as últimas parcelas (só despesa). */}
+          {/* Parte 1 — Amortizar ou antecipar parcelas (só despesa). */}
           {!isIncome && pendingCount > 0 ? (
             <>
-              <SectionTitle large>Antecipar as últimas parcelas</SectionTitle>
+              <SectionTitle large>{antType === 'AMORTIZAR' ? 'Amortizar as próximas parcelas' : 'Antecipar as últimas parcelas'}</SectionTitle>
               <Card className="gap-3">
+                <View className="flex-row gap-2">
+                  <Pressable
+                    onPress={() => setAntType('AMORTIZAR')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Amortização: da atual para frente"
+                    className={`flex-1 items-center rounded-xl px-2 py-2.5 ${antType === 'AMORTIZAR' ? 'bg-violet-600' : 'bg-slate-100'}`}
+                  >
+                    <Text className={`text-sm font-bold ${antType === 'AMORTIZAR' ? 'text-white' : 'text-slate-700'}`}>Amortização</Text>
+                    <Text className={`text-[11px] ${antType === 'AMORTIZAR' ? 'text-violet-100' : 'text-slate-500'}`}>da atual para frente</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setAntType('ANTECIPAR')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Antecipação: do final para cá"
+                    className={`flex-1 items-center rounded-xl px-2 py-2.5 ${antType === 'ANTECIPAR' ? 'bg-violet-600' : 'bg-slate-100'}`}
+                  >
+                    <Text className={`text-sm font-bold ${antType === 'ANTECIPAR' ? 'text-white' : 'text-slate-700'}`}>Antecipação</Text>
+                    <Text className={`text-[11px] ${antType === 'ANTECIPAR' ? 'text-violet-100' : 'text-slate-500'}`}>do final para cá</Text>
+                  </Pressable>
+                </View>
                 <TextField
                   label={`Quantidade (máx. ${pendingCount})`}
                   value={antQtd}
@@ -301,7 +330,7 @@ export default function AjustarParcelasScreen() {
                 {antTarget.count > 0 ? (
                   <>
                     <Text className="text-xs text-slate-500">
-                      Sai do plano: {antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} ({antTarget.count} parcela(s)) — total {totalInstOriginal} → {totalInstOriginal - antTarget.count}
+                      Sai do plano: {antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} ({antTarget.count} parcela(s)) — {antType === 'AMORTIZAR' ? `total ${totalInstOriginal} (não muda; o prazo final fica o mesmo)` : `total ${totalInstOriginal} → ${totalInstOriginal - antTarget.count}`}
                     </Text>
                     <Text
                       className={`text-xs font-semibold rounded-lg px-2.5 py-1.5 ${
@@ -317,7 +346,7 @@ export default function AjustarParcelasScreen() {
                           : `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ACRÉSCIMO ${formatBRL(antCents - antTarget.nominal)} (juros/multa?)`}
                     </Text>
                     <Button
-                      label="Antecipar"
+                      label={antType === 'AMORTIZAR' ? 'Amortizar' : 'Antecipar'}
                       onPress={() => {
                         const err = validateAnt();
                         if (err) showToast(err, 'err');
@@ -373,17 +402,17 @@ export default function AjustarParcelasScreen() {
         </>
       )}
 
-      {/* Confirmação da ANTECIPAÇÃO, com a conta inteira antes de efetivar. */}
+      {/* Confirmação da baixa (amortização ou antecipação), com a conta inteira antes de efetivar. */}
       <ConfirmDialog
         visible={antConfirmOpen}
-        title="Antecipar estas parcelas?"
+        title={antType === 'AMORTIZAR' ? 'Amortizar estas parcelas?' : 'Antecipar estas parcelas?'}
         message={
           antTarget.count > 0
-            ? `Sai do plano: ${antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} (${antTarget.count} parcela(s)) — total ${totalInstOriginal} → ${totalInstOriginal - antTarget.count}. Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ${antTarget.nominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(antTarget.nominal - antCents))}. O pagamento entra como despesa na conta escolhida.`
+            ? `Sai do plano: ${antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} (${antTarget.count} parcela(s)) — ${antType === 'AMORTIZAR' ? `total ${totalInstOriginal} (não muda; o prazo final fica o mesmo)` : `total ${totalInstOriginal} → ${totalInstOriginal - antTarget.count}`}. Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ${antTarget.nominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(antTarget.nominal - antCents))}. O pagamento entra como despesa na conta escolhida.`
             : undefined
         }
         buttons={[
-          { label: 'Antecipar', color: 'green', onPress: doAntecipar },
+          { label: antType === 'AMORTIZAR' ? 'Amortizar' : 'Antecipar', color: 'green', onPress: doAntecipar },
           { label: 'Cancelar', color: 'gray', onPress: () => setAntConfirmOpen(false) },
         ]}
         onClose={() => setAntConfirmOpen(false)}
