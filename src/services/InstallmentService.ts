@@ -1102,6 +1102,23 @@ export class InstallmentService {
     });
   }
 
+  /** Quitação (amortização): quita TODAS as parcelas em aberto de uma vez. */
+  async settlePlan(planId: string, input: {
+    paidCents: number;
+    date: string;
+    accountId: string;
+  }): Promise<{ nominalCents: number; discountCents: number; remainingCount: number; newTotalInstallments: number }> {
+    const all = await this.installments.getByPlan(planId);
+    const pendingCount = all.filter((i) => i.status === 'PENDING').length;
+    if (pendingCount === 0) throw new Error('Não há parcelas em aberto para quitar');
+    return this.anticipateFromEnd(planId, {
+      quantity: pendingCount,
+      paidCents: input.paidCents,
+      date: input.date,
+      accountId: input.accountId,
+    });
+  }
+
   /**
    * v21 (bug 1): dados do plano para a tela de edição específica — âncora
    *  (descrição, categoria, data da compra) + parcelas + destino.

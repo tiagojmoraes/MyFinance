@@ -5,7 +5,9 @@
  * consolidado) abre ESTA tela. Ela tem duas partes, e só as parcelas EM
  * ABERTO mudam — as pagas nunca são tocadas:
  *   · Antecipar as últimas parcelas (só despesa): as últimas em aberto saem
- *     do plano e o pagamento vira despesa na conta escolhida;
+ *     do plano e o pagamento vira despesa na conta escolhida. O botão
+ *     "Quitar financiamento" quita TODAS as em aberto de uma vez (amortização
+ *     do financiamento inteiro) com o valor digitado;
  *   · Ajustar o parcelamento: o usuário DIGITA o número de parcelas e o
  *     valor (total restante ou valor da parcela, conforme o modo do plano) —
  *     sem recálculo automático; a prévia só mostra a consequência do que
@@ -56,6 +58,8 @@ export default function AjustarParcelasScreen() {
   const [antAccountId, setAntAccountId] = React.useState<string | null>(null);
   const [antConfirmOpen, setAntConfirmOpen] = React.useState(false);
   const [antBusy, setAntBusy] = React.useState(false);
+  const [quitConfirmOpen, setQuitConfirmOpen] = React.useState(false);
+  const [quitBusy, setQuitBusy] = React.useState(false);
 
   // Ajuste (quantidade e valor digitados pelo usuário).
   const [adjConfirmOpen, setAdjConfirmOpen] = React.useState(false);
@@ -140,10 +144,24 @@ export default function AjustarParcelasScreen() {
     };
   }, [pendings, antQtdNum]);
 
+  /** Nominal de TODAS as em aberto — alvo da quitação. */
+  const allPendingNominal = React.useMemo(
+    () => pendings.reduce((a, b) => a + b.amountCents, 0),
+    [pendings]
+  );
+
   /** Erro de validação (ou null) antes de abrir a confirmação. */
   const validateAnt = (): string | null => {
     if (antQtdNum < 1) return 'Informe a quantidade de parcelas.';
     if (antQtdNum > pendingCount) return `Só há ${pendingCount} parcela(s) em aberto.`;
+    if (antCents <= 0) return 'Informe o valor que você está pagando.';
+    if (!antAccountId) return 'Escolha a conta do pagamento.';
+    return null;
+  };
+
+  /** Erro de validação da quitação (ou null) antes de abrir a confirmação. */
+  const validateQuit = (): string | null => {
+    if (pendingCount < 1) return 'Não há parcelas em aberto para quitar.';
     if (antCents <= 0) return 'Informe o valor que você está pagando.';
     if (!antAccountId) return 'Escolha a conta do pagamento.';
     return null;
@@ -179,6 +197,30 @@ export default function AjustarParcelasScreen() {
       showToast(e instanceof Error ? e.message : String(e), 'err');
     } finally {
       setAntBusy(false);
+    }
+  };
+
+  /** Confirma a quitação: TODAS as em aberto saem e o plano é encerrado. */
+  const doQuitar = async () => {
+    const err = validateQuit();
+    if (err) {
+      showToast(err, 'err');
+      return;
+    }
+    setQuitBusy(true);
+    try {
+      await services.installments.settlePlan(id, {
+        paidCents: antCents,
+        date: antDate,
+        accountId: antAccountId!,
+      });
+      setQuitConfirmOpen(false);
+      showToast('Financiamento quitado');
+      router.back();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), 'err');
+    } finally {
+      setQuitBusy(false);
     }
   };
 
@@ -325,6 +367,16 @@ export default function AjustarParcelasScreen() {
                       }}
                       loading={antBusy}
                     />
+                    <Button
+                      label="Quitar financiamento"
+                      variant="outline"
+                      onPress={() => {
+                        const err = validateQuit();
+                        if (err) showToast(err, 'err');
+                        else setQuitConfirmOpen(true);
+                      }}
+                      loading={quitBusy}
+                    />
                   </>
                 ) : null}
               </Card>
@@ -387,6 +439,22 @@ export default function AjustarParcelasScreen() {
           { label: 'Cancelar', color: 'gray', onPress: () => setAntConfirmOpen(false) },
         ]}
         onClose={() => setAntConfirmOpen(false)}
+      />
+
+      {/* Confirmação da QUITAÇÃO: todas as em aberto saem de uma vez. */}
+      <ConfirmDialog
+        visible={quitConfirmOpen}
+        title="Quitar o financiamento?"
+        message={
+          pendingCount > 0
+            ? `Vai quitar TODAS as ${pendingCount} parcela(s) em aberto — nominal ${formatBRL(allPendingNominal)} · você paga ${formatBRL(antCents)} · ${allPendingNominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(allPendingNominal - antCents))}. O pagamento entra como despesa na conta escolhida e o plano é encerrado.`
+            : undefined
+        }
+        buttons={[
+          { label: 'Quitar', color: 'green', onPress: doQuitar },
+          { label: 'Cancelar', color: 'gray', onPress: () => setQuitConfirmOpen(false) },
+        ]}
+        onClose={() => setQuitConfirmOpen(false)}
       />
 
       {/* Confirmação do AJUSTE, com o que vai mudar antes de efetivar. */}
