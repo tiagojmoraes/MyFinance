@@ -129,7 +129,7 @@ import { AccountRepo } from '../src/repos/accounts';
 import { orcadoPrevistoGastoLinha, orcadoGastoLinha } from '../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../src/lib/monthEndBalance';
 import { diffExtrato } from '../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
-import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf, normalizeYmd } from '../src/lib/dates';
+import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf, normalizeYmd, wasShiftedToBusinessDay, dayInMonth, monthAdd, addDays, daysBetween, addMonths } from '../src/lib/dates';
 import {
   buildGroupMonths,
   groupMonthDate,
@@ -1143,6 +1143,40 @@ export default function FluxoScreen() {
   };
 
   /** Linha padrão + gesto: todo card de lançamento passa por aqui. */
+  /** Asterisco do dia útil — parcela: compara o vencimento com a data nominal da regra do plano. */
+  const installmentShifted = (inst: InstAgg): boolean => {
+    if (!inst.firstDueDate || inst.startSequence == null) return false;
+    const offset = inst.sequenceNumber - inst.startSequence;
+    const stepDays = inst.stepDays && inst.stepDays > 0 ? inst.stepDays : null;
+    const stepMonths = Math.max(1, inst.stepMonths ?? 1);
+    const nominal = stepDays
+      ? addDays(inst.firstDueDate, offset * stepDays)
+      : addMonths(inst.firstDueDate, offset * stepMonths);
+    return wasShiftedToBusinessDay(nominal, inst.dueDate);
+  };
+
+  /** Asterisco do dia útil — conta fixa: compara a data com o dia da regra. */
+  const fixedShifted = (tx: FlowTx): boolean => {
+    if (tx.source_system !== 'RECURRENCE' && !tx.recurrence_rule_id) return false;
+    const day = tx.rule_day_of_month;
+    const month = monthOf(tx.occurred_on);
+    if (day != null) {
+      const nominalThis = dayInMonth(month, Math.min(day, lastDayNumberOf(month)));
+      const prevMonth = monthAdd(month, -1);
+      const nominalPrev = dayInMonth(prevMonth, Math.min(day, lastDayNumberOf(prevMonth)));
+      if (wasShiftedToBusinessDay(nominalThis, tx.occurred_on) || wasShiftedToBusinessDay(nominalPrev, tx.occurred_on)) return true;
+    }
+    const stepDays = tx.rule_step_days;
+    const start = tx.rule_start_date;
+    if (stepDays && stepDays > 0 && start) {
+      for (const back of [1, 2]) {
+        const d = addDays(tx.occurred_on, -back);
+        if (d >= start && daysBetween(start, d) % stepDays === 0 && wasShiftedToBusinessDay(d, tx.occurred_on)) return true;
+      }
+    }
+    return false;
+  };
+
   const renderFlowRow = (a: {
     key: string;
     dashed?: boolean;
@@ -1155,6 +1189,8 @@ export default function FluxoScreen() {
     statusText?: string | null;
     statusClassName?: string;
     statusTone?: 'income' | 'expense' | 'neutral';
+    /** Asterisco vermelho no meio do chip do status — vencimento empurrado para o dia útil. */
+    statusMark?: boolean;
     subLeading?: React.ReactNode | null;
     onBodyPress?: (() => void) | null;
     amount: string;
@@ -1186,6 +1222,7 @@ export default function FluxoScreen() {
         statusText={a.statusText}
         statusClassName={a.statusClassName}
         statusTone={a.statusTone}
+        statusMark={a.statusMark}
         subLeading={a.subLeading}
         onBodyPress={a.onBodyPress}
         amount={a.amount}
@@ -1225,6 +1262,7 @@ export default function FluxoScreen() {
       statusText: status.text,
       statusClassName: status.cls,
       statusTone: tx.type === 'INCOME' ? 'income' : tx.type === 'EXPENSE' ? 'expense' : 'neutral',
+      statusMark: fixedShifted(tx),
       subLeading: childMarker,
       amount: `${tx.type === 'INCOME' ? '+' : tx.type === 'TRANSFER' ? '⇄ ' : '−'}${formatBRL(tx.amount_cents)}`,
       amountClass: `${amountColor(tx)} ${tx.status === 'VOIDED' ? 'line-through opacity-50' : ''}`,
@@ -1507,6 +1545,7 @@ export default function FluxoScreen() {
       statusText,
       statusClassName: late ? 'text-rose-600 font-semibold' : undefined,
       statusTone: isIncome ? 'income' : 'expense',
+      statusMark: installmentShifted(inst),
       subLeading: pill,
       amount: `${isIncome ? '+' : '−'}${formatBRL(inst.amountCents)}`,
       amountClass: paid ? 'text-slate-400' : isIncome ? 'text-emerald-600' : 'text-rose-600',

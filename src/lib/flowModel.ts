@@ -44,6 +44,11 @@ export interface FlowTx {
   plan_id: string | null;
   plan_total_installments: number | null;
   plan_paid_count: number | null;
+  /** Regra da conta fixa (quando a linha é ocorrência de RECURRENCE). */
+  rule_day_of_month?: number | null;
+  rule_step_months?: number | null;
+  rule_step_days?: number | null;
+  rule_start_date?: string | null;
 }
 
 /** Parcela de plano (em conta) agregada na tela Fluxo. */
@@ -63,6 +68,12 @@ export interface InstAgg {
   /** v174 — id da conta do plano (para o casamento da Revisão saber de
    *  qual conta é o total do mês do grupo). */
   accountId?: string | null;
+  /** Dados da regra do plano — para saber se o vencimento foi empurrado
+   *  para o dia útil (asterisco no Fluxo). */
+  firstDueDate?: string | null;
+  stepMonths?: number | null;
+  stepDays?: number | null;
+  startSequence?: number | null;
 }
 
 /** v12/v13: o consolidado em um dado MÊS — cabeçalho + conteúdo REAL daquele mês. */
@@ -212,12 +223,15 @@ export async function buildGroupMonths(
       `SELECT t.*, c.name AS category_name, a.name AS account_name,
               cd.name AS card_name, ta.name AS transfer_account_name,
               NULL AS plan_id, NULL AS plan_total_installments, NULL AS plan_paid_count,
-              0 AS child_count, 0 AS group_debits_cents, 0 AS group_credits_cents
+              0 AS child_count, 0 AS group_debits_cents, 0 AS group_credits_cents,
+              r.day_of_month AS rule_day_of_month, r.step_months AS rule_step_months,
+              r.step_days AS rule_step_days, r.start_date AS rule_start_date
          FROM transactions t
          LEFT JOIN categories c ON c.id = t.category_id
          LEFT JOIN accounts a ON a.id = t.account_id
          LEFT JOIN cards cd ON cd.id = t.card_id
          LEFT JOIN accounts ta ON ta.id = t.transfer_account_id
+         LEFT JOIN recurrence_rules r ON r.id = t.recurrence_rule_id
         WHERE t.recurrence_rule_id IN (${marks})
           AND t.occurred_on >= ? AND t.occurred_on < ? AND t.status != 'VOIDED'`,
       [...part, range.start, range.end] as never
@@ -250,7 +264,11 @@ export async function buildGroupMonths(
               ins.status AS status,
               COALESCE(t.type, 'EXPENSE') AS type,
               a.name AS accountName,
-              p.account_id AS accountId
+              p.account_id AS accountId,
+              p.first_due_date AS firstDueDate,
+              p.step_months AS stepMonths,
+              p.step_days AS stepDays,
+              (SELECT MIN(sequence_number) FROM installments WHERE plan_id = p.id) AS startSequence
          FROM installments ins
          JOIN installment_plans p ON p.id = ins.plan_id
          LEFT JOIN transactions t ON t.id = p.original_transaction_id
@@ -538,12 +556,15 @@ async function loadGroupMonthContent(
       `SELECT t.*, c.name AS category_name, a.name AS account_name,
               cd.name AS card_name, ta.name AS transfer_account_name,
               NULL AS plan_id, NULL AS plan_total_installments, NULL AS plan_paid_count,
-              0 AS child_count, 0 AS group_debits_cents, 0 AS group_credits_cents
+              0 AS child_count, 0 AS group_debits_cents, 0 AS group_credits_cents,
+              r.day_of_month AS rule_day_of_month, r.step_months AS rule_step_months,
+              r.step_days AS rule_step_days, r.start_date AS rule_start_date
          FROM transactions t
          LEFT JOIN categories c ON c.id = t.category_id
          LEFT JOIN accounts a ON a.id = t.account_id
          LEFT JOIN cards cd ON cd.id = t.card_id
-         LEFT JOIN accounts ta ON ta.id = t.transfer_account_id
+         LEFT JOIN accounts ta ON ta.id = t.transfer_account_name
+         LEFT JOIN recurrence_rules r ON r.id = t.recurrence_rule_id
         WHERE t.recurrence_rule_id IN (${marks})
           AND t.occurred_on >= ? AND t.occurred_on < ? AND t.status != 'VOIDED'`,
       [...part, range.start, range.end] as never
@@ -570,7 +591,11 @@ async function loadGroupMonthContent(
               ins.status AS status,
               COALESCE(t.type, 'EXPENSE') AS type,
               a.name AS accountName,
-              p.account_id AS accountId
+              p.account_id AS accountId,
+              p.first_due_date AS firstDueDate,
+              p.step_months AS stepMonths,
+              p.step_days AS stepDays,
+              (SELECT MIN(sequence_number) FROM installments WHERE plan_id = p.id) AS startSequence
          FROM installments ins
          JOIN installment_plans p ON p.id = ins.plan_id
          LEFT JOIN transactions t ON t.id = p.original_transaction_id

@@ -211,6 +211,11 @@ export function nextBusinessDay(ymd: Ymd): Ymd {
   return ymd;
 }
 
+/** A data real é exatamente o empurrão da data nominal para o dia útil? */
+export function wasShiftedToBusinessDay(nominal: Ymd, actual: Ymd): boolean {
+  return nominal !== actual && nextBusinessDay(nominal) === actual;
+}
+
 /**
  * v87: quantos dias vai de uma data até outra (positivo = depois).
  * Usa UTC no meio-dia (sem fuso) — as datas do app são strings de dia.
