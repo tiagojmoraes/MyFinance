@@ -1456,6 +1456,14 @@ export default function FluxoScreen() {
         onPress: () => router.push({ pathname: '/plano/[id]', params: { id: inst.planId, seq: String(inst.sequenceNumber) } }),
       },
     ];
+    // Ajuste de parcelas: só parcela de DESPESA, nível superior (filha do grupo não tem swipe).
+    if (!opts.child && !isIncome) {
+      actions.push({
+        label: 'Ajuste',
+        bgClass: 'bg-violet-600',
+        onPress: () => router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: inst.planId } }),
+      });
+    }
     // v18 (bug 4): parcela PAGA não oferece Excluir (pagas nunca são excluídas).
     if (!opts.child && !paid) {
       actions.push({

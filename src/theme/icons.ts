@@ -49,6 +49,7 @@ export const ICONS = {
   recolher: '▾',
   excluir: '🗑️',
   editar: '✏️',
+  ajuste: '±', // ajuste de parcelas (pra mais ou pra menos)
   check: '✓',
   voltar: '‹',
   avancar: '›',

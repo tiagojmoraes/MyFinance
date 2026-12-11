@@ -526,6 +526,26 @@ export default function FaturaScreen() {
                   >
                     <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
                   </Pressable>
+                  {item.amount_cents >= 0 ? (
+                    <Pressable
+                      onPress={async () => {
+                        try {
+                          const row = await services.installments.getPlanRefByInstallment(item.installment_id!);
+                          if (!row?.plan_id) {
+                            showToast('Parcelamento não encontrado', 'err');
+                            return;
+                          }
+                          router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: row.plan_id } });
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : String(err), 'err');
+                        }
+                      }}
+                      accessibilityLabel={`Ajustar parcelas ${item.description}`}
+                      className="px-2 py-1 rounded-lg bg-violet-50"
+                    >
+                      <Text className="text-xs font-semibold text-violet-700">{ICONS.ajuste} Ajuste</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     onPress={async () => {
                       // v87: sem try/catch (erro virava unhandled rejection)
