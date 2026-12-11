@@ -316,8 +316,8 @@ export default function AjustarParcelasScreen() {
                     accessibilityLabel="Antecipar: do final para cá"
                     className={`flex-1 items-center rounded-xl px-1 py-2.5 ${antType === 'ANTECIPAR' ? 'bg-violet-600' : 'bg-slate-100'}`}
                   >
-                    <Text className={`text-sm font-bold ${antType === 'ANTECIPAR' ? 'text-white' : 'text-slate-700'}`}>Antecipar</Text>
-                    <Text className={`text-[11px] ${antType === 'ANTECIPAR' ? 'text-violet-100' : 'text-slate-500'}`}>do final para cá</Text>
+                    <Text className={`text-sm font-bold text-center ${antType === 'ANTECIPAR' ? 'text-white' : 'text-slate-700'}`}>Antecipar</Text>
+                    <Text className={`text-[11px] text-center ${antType === 'ANTECIPAR' ? 'text-violet-100' : 'text-slate-500'}`}>do final para cá</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => setAntType('VINCENDAS')}
@@ -325,8 +325,8 @@ export default function AjustarParcelasScreen() {
                     accessibilityLabel="Vincendas: da atual para frente"
                     className={`flex-1 items-center rounded-xl px-1 py-2.5 ${antType === 'VINCENDAS' ? 'bg-violet-600' : 'bg-slate-100'}`}
                   >
-                    <Text className={`text-sm font-bold ${antType === 'VINCENDAS' ? 'text-white' : 'text-slate-700'}`}>Vincendas</Text>
-                    <Text className={`text-[11px] ${antType === 'VINCENDAS' ? 'text-violet-100' : 'text-slate-500'}`}>da atual para frente</Text>
+                    <Text className={`text-sm font-bold text-center ${antType === 'VINCENDAS' ? 'text-white' : 'text-slate-700'}`}>Vincendas</Text>
+                    <Text className={`text-[11px] text-center ${antType === 'VINCENDAS' ? 'text-violet-100' : 'text-slate-500'}`}>da atual para frente</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => setAntType('QUITACAO')}
@@ -334,8 +334,8 @@ export default function AjustarParcelasScreen() {
                     accessibilityLabel="Quitação: todas de uma vez"
                     className={`flex-1 items-center rounded-xl px-1 py-2.5 ${antType === 'QUITACAO' ? 'bg-violet-600' : 'bg-slate-100'}`}
                   >
-                    <Text className={`text-sm font-bold ${antType === 'QUITACAO' ? 'text-white' : 'text-slate-700'}`}>Quitação</Text>
-                    <Text className={`text-[11px] ${antType === 'QUITACAO' ? 'text-violet-100' : 'text-slate-500'}`}>todas de uma vez</Text>
+                    <Text className={`text-sm font-bold text-center ${antType === 'QUITACAO' ? 'text-white' : 'text-slate-700'}`}>Quitação</Text>
+                    <Text className={`text-[11px] text-center ${antType === 'QUITACAO' ? 'text-violet-100' : 'text-slate-500'}`}>todas de uma vez</Text>
                   </Pressable>
                 </View>
                 {antType === 'QUITACAO' ? (
