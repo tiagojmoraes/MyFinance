@@ -48,6 +48,7 @@ export interface SwipeAction {
 function iconForLabel(label: string): string | null {
   if (label.includes('Excluir')) return ICONS.excluir;
   if (label.includes('Alterar')) return ICONS.editar;
+  if (label.includes('Ajuste')) return ICONS.ajuste;
   if (label.includes('Desfazer')) return '↩';
   if (label.includes('Pagar')) return ICONS.despesa;
   if (label.includes('Receber')) return ICONS.receita;

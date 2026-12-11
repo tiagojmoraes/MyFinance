@@ -1283,12 +1283,34 @@ export default function FluxoScreen() {
             : groupSaldo < 0
               ? { label: 'Pagar saldo', bgClass: 'bg-rose-600', onPress: () => toggleGroupPayment(grp) }
               : { label: 'Efetivar', bgClass: 'bg-slate-600', onPress: () => toggleGroupPayment(grp) };
+    // Ajuste de parcelas na cabeça do card: só quando o grupo é UM parcelamento
+    // ("tudo consolidado") — todas as parcelas do mês são do mesmo plano, de
+    // despesa, e não há linha fixa nem à vista. Grupo misto (fixo + parcelado)
+    // não tem Ajuste no cabeçalho; o Ajuste fica só na linha parcelada.
+    const groupPlanIds = new Set(grp.installments.map((i) => i.planId));
+    const headerChildren = grp.isHeaderMonth ? children : [];
+    const singleExpensePlan =
+      grp.installments.length > 0 &&
+      groupPlanIds.size === 1 &&
+      grp.occurrences.length === 0 &&
+      headerChildren.length === 0 &&
+      grp.installments.every((i) => i.type !== 'INCOME');
     const actions: SwipeAction[] = [
       {
         label: 'Alterar',
         bgClass: 'bg-slate-700',
         onPress: () => router.push({ pathname: '/lancamento', params: { edit: tx.id, month } }),
       },
+      ...(singleExpensePlan
+        ? [
+            {
+              label: 'Ajuste',
+              bgClass: 'bg-violet-600',
+              onPress: () =>
+                router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: grp.installments[0].planId } }),
+            } as SwipeAction,
+          ]
+        : []),
       { label: 'Excluir', bgClass: 'bg-rose-600', onPress: () => setConfirm({ kind: 'group', tx }) },
     ];
     return (
