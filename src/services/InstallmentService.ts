@@ -1057,7 +1057,7 @@ export class InstallmentService {
       // despesa do pagamento (data futura segue a regra geral: nasce previsão)
       const anchor = plan.original_transaction_id ? await this.transactions.getById(plan.original_transaction_id) : null;
       await this.txService.createAccountExpense({
-        description: `${label} de ${targets.length} parcela(s)`,
+        description: `Antecipação de ${targets.length} parcela(s)`,
         amountCents: input.paidCents,
         date: input.date,
         categoryId: anchor?.category_id ?? null,
