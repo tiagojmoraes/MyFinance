@@ -154,7 +154,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 </View>
                 {a.statusText ? (
                   <View className={`rounded-full px-2 py-0.5 shrink-0 ${chipCls}`}>
-                    <Text className={`text-xs font-bold leading-4 ${chipTxt}`}>{a.statusText}{a.statusMark ? (<Text style={{ color: a.settled ? '#ffffff' : '#dc2626' }}> *</Text>) : null}</Text>
+                    <Text className={`text-xs font-bold leading-4 ${chipTxt}`}>{a.statusText}{a.statusMark ? (<Text style={{ color: a.settled ? '#ffffff' : '#dc2626' }}> →</Text>) : null}</Text>
                   </View>
                 ) : null}
               </View>
