@@ -4,10 +4,11 @@
  * O "Ajustar" de um lançamento PARCELADO (no Fluxo, na fatura ou dentro do
  * consolidado) abre ESTA tela. Ela tem duas partes, e só as parcelas EM
  * ABERTO mudam — as pagas nunca são tocadas:
- *   · Antecipar as últimas parcelas (só despesa): as últimas em aberto saem
- *     do plano e o pagamento vira despesa na conta escolhida. O botão
- *     "Quitar financiamento" quita TODAS as em aberto de uma vez (amortização
- *     do financiamento inteiro) com o valor digitado;
+ *   · Antecipar, vincendas ou quitação (só despesa): três botões roxos no topo
+ *     com breve descrição embaixo — Antecipar (do final para cá, as últimas
+ *     em aberto saem), Vincendas (da atual para frente, as próximas saem e
+ *     as que sobram são renumeradas) e Quitação (todas as em aberto saem e
+ *     o plano é encerrado). O pagamento vira despesa na conta escolhida;
  *   · Ajustar o parcelamento: o usuário DIGITA o número de parcelas e o
  *     valor (total restante ou valor da parcela, conforme o modo do plano) —
  *     sem recálculo automático; a prévia só mostra a consequência do que
@@ -51,15 +52,14 @@ export default function AjustarParcelasScreen() {
   const [pendings, setPendings] = React.useState<Array<{ sequence: number; amountCents: number }>>([]);
   const [antAccounts, setAntAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
 
-  // Antecipação (mesma lógica da tela do plano).
+  // Baixa de parcelas: Antecipar (do final), Vincendas (da atual) ou Quitação (todas).
+  const [antType, setAntType] = React.useState<'ANTECIPAR' | 'VINCENDAS' | 'QUITACAO'>('ANTECIPAR');
   const [antQtd, setAntQtd] = React.useState('1');
   const [antCents, setAntCents] = React.useState(0);
   const [antDate, setAntDate] = React.useState(todaySP());
   const [antAccountId, setAntAccountId] = React.useState<string | null>(null);
   const [antConfirmOpen, setAntConfirmOpen] = React.useState(false);
   const [antBusy, setAntBusy] = React.useState(false);
-  const [quitConfirmOpen, setQuitConfirmOpen] = React.useState(false);
-  const [quitBusy, setQuitBusy] = React.useState(false);
 
   // Ajuste (quantidade e valor digitados pelo usuário).
   const [adjConfirmOpen, setAdjConfirmOpen] = React.useState(false);
@@ -128,61 +128,71 @@ export default function AjustarParcelasScreen() {
     return null;
   })();
 
-  // ---------- Antecipar as últimas parcelas em aberto ----------
-  /** Quantidade digitada (só dígitos). */
+  // ---------- Baixa de parcelas em aberto ----------
+  /** Quantidade digitada (só dígitos). Na quitação é sempre TODAS. */
   const antQtdNum = Math.trunc(Number(antQtd.replace(/\D/g, '')) || 0);
 
-  /** Alvo da antecipação: as últimas `antQtdNum` parcelas em aberto. */
+  /** Alvo: as ÚLTIMAS (antecipar), as PRÓXIMAS (vincendas) ou TODAS (quitação). */
   const antTarget = React.useMemo(() => {
-    const n = Math.min(Math.max(antQtdNum, 0), pendings.length);
-    const targets = n > 0 ? pendings.slice(-n) : [];
+    const n = antType === 'QUITACAO' ? pendings.length : Math.min(Math.max(antQtdNum, 0), pendings.length);
+    const targets = n > 0 ? (antType === 'ANTECIPAR' ? pendings.slice(-n) : pendings.slice(0, n)) : [];
     return {
       from: targets[0]?.sequence ?? 0,
       to: targets[targets.length - 1]?.sequence ?? 0,
       count: targets.length,
       nominal: targets.reduce((a, b) => a + b.amountCents, 0),
     };
-  }, [pendings, antQtdNum]);
-
-  /** Nominal de TODAS as em aberto — alvo da quitação. */
-  const allPendingNominal = React.useMemo(
-    () => pendings.reduce((a, b) => a + b.amountCents, 0),
-    [pendings]
-  );
+  }, [pendings, antQtdNum, antType]);
 
   /** Erro de validação (ou null) antes de abrir a confirmação. */
-  const validateAnt = (): string | null => {
-    if (antQtdNum < 1) return 'Informe a quantidade de parcelas.';
-    if (antQtdNum > pendingCount) return `Só há ${pendingCount} parcela(s) em aberto.`;
+  const validateBaixa = (): string | null => {
+    if (antType !== 'QUITACAO') {
+      if (antQtdNum < 1) return 'Informe a quantidade de parcelas.';
+      if (antQtdNum > pendingCount) return `Só há ${pendingCount} parcela(s) em aberto.`;
+    } else if (pendingCount < 1) {
+      return 'Não há parcelas em aberto para quitar.';
+    }
     if (antCents <= 0) return 'Informe o valor que você está pagando.';
     if (!antAccountId) return 'Escolha a conta do pagamento.';
     return null;
   };
 
-  /** Erro de validação da quitação (ou null) antes de abrir a confirmação. */
-  const validateQuit = (): string | null => {
-    if (pendingCount < 1) return 'Não há parcelas em aberto para quitar.';
-    if (antCents <= 0) return 'Informe o valor que você está pagando.';
-    if (!antAccountId) return 'Escolha a conta do pagamento.';
-    return null;
-  };
-
-  /** Confirma a antecipação: parcelas saem do plano e o lançamento nasce. */
-  const doAntecipar = async () => {
-    const err = validateAnt();
+  /** Confirma a baixa: parcelas saem do plano e o lançamento nasce. */
+  const doBaixa = async () => {
+    const err = validateBaixa();
     if (err) {
       showToast(err, 'err');
       return;
     }
     setAntBusy(true);
     try {
-      await services.installments.anticipateFromEnd(id, {
-        quantity: antQtdNum,
-        paidCents: antCents,
-        date: antDate,
-        accountId: antAccountId!,
-      });
+      if (antType === 'VINCENDAS') {
+        await services.installments.amortizeFromStart(id, {
+          quantity: antQtdNum,
+          paidCents: antCents,
+          date: antDate,
+          accountId: antAccountId!,
+        });
+      } else if (antType === 'QUITACAO') {
+        await services.installments.settlePlan(id, {
+          paidCents: antCents,
+          date: antDate,
+          accountId: antAccountId!,
+        });
+      } else {
+        await services.installments.anticipateFromEnd(id, {
+          quantity: antQtdNum,
+          paidCents: antCents,
+          date: antDate,
+          accountId: antAccountId!,
+        });
+      }
       setAntConfirmOpen(false);
+      if (antType === 'QUITACAO') {
+        showToast('Financiamento quitado');
+        router.back();
+        return;
+      }
       const fresh = await loadData(services);
       if (!fresh || fresh.pendingCount === 0) {
         showToast('Plano quitado — sem parcelas em aberto');
@@ -197,30 +207,6 @@ export default function AjustarParcelasScreen() {
       showToast(e instanceof Error ? e.message : String(e), 'err');
     } finally {
       setAntBusy(false);
-    }
-  };
-
-  /** Confirma a quitação: TODAS as em aberto saem e o plano é encerrado. */
-  const doQuitar = async () => {
-    const err = validateQuit();
-    if (err) {
-      showToast(err, 'err');
-      return;
-    }
-    setQuitBusy(true);
-    try {
-      await services.installments.settlePlan(id, {
-        paidCents: antCents,
-        date: antDate,
-        accountId: antAccountId!,
-      });
-      setQuitConfirmOpen(false);
-      showToast('Financiamento quitado');
-      router.back();
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : String(e), 'err');
-    } finally {
-      setQuitBusy(false);
     }
   };
 
@@ -316,18 +302,53 @@ export default function AjustarParcelasScreen() {
         <Card><Text className="text-slate-500">Carregando...</Text></Card>
       ) : (
         <>
-          {/* Parte 1 — Antecipar as últimas parcelas (só despesa). */}
+          {/* Parte 1 — Antecipar, vincendas ou quitação (só despesa). */}
           {!isIncome && pendingCount > 0 ? (
             <>
-              <SectionTitle large>Antecipar as últimas parcelas</SectionTitle>
+              <SectionTitle large>
+                {antType === 'VINCENDAS' ? 'Pagar as próximas parcelas' : antType === 'QUITACAO' ? 'Quitar o financiamento' : 'Antecipar as últimas parcelas'}
+              </SectionTitle>
               <Card className="gap-3">
-                <TextField
-                  label={`Quantidade (máx. ${pendingCount})`}
-                  value={antQtd}
-                  onChangeText={setAntQtd}
-                  placeholder="2"
-                  keyboardType="numeric"
-                />
+                <View className="flex-row gap-2">
+                  <Pressable
+                    onPress={() => setAntType('ANTECIPAR')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Antecipar: do final para cá"
+                    className={`flex-1 items-center rounded-xl px-1 py-2.5 ${antType === 'ANTECIPAR' ? 'bg-violet-600' : 'bg-slate-100'}`}
+                  >
+                    <Text className={`text-sm font-bold ${antType === 'ANTECIPAR' ? 'text-white' : 'text-slate-700'}`}>Antecipar</Text>
+                    <Text className={`text-[11px] ${antType === 'ANTECIPAR' ? 'text-violet-100' : 'text-slate-500'}`}>do final para cá</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setAntType('VINCENDAS')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Vincendas: da atual para frente"
+                    className={`flex-1 items-center rounded-xl px-1 py-2.5 ${antType === 'VINCENDAS' ? 'bg-violet-600' : 'bg-slate-100'}`}
+                  >
+                    <Text className={`text-sm font-bold ${antType === 'VINCENDAS' ? 'text-white' : 'text-slate-700'}`}>Vincendas</Text>
+                    <Text className={`text-[11px] ${antType === 'VINCENDAS' ? 'text-violet-100' : 'text-slate-500'}`}>da atual para frente</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setAntType('QUITACAO')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Quitação: todas de uma vez"
+                    className={`flex-1 items-center rounded-xl px-1 py-2.5 ${antType === 'QUITACAO' ? 'bg-violet-600' : 'bg-slate-100'}`}
+                  >
+                    <Text className={`text-sm font-bold ${antType === 'QUITACAO' ? 'text-white' : 'text-slate-700'}`}>Quitação</Text>
+                    <Text className={`text-[11px] ${antType === 'QUITACAO' ? 'text-violet-100' : 'text-slate-500'}`}>todas de uma vez</Text>
+                  </Pressable>
+                </View>
+                {antType === 'QUITACAO' ? (
+                  <Text className="text-xs text-slate-500">Vai quitar TODAS as {pendingCount} parcela(s) em aberto.</Text>
+                ) : (
+                  <TextField
+                    label={`Quantidade (máx. ${pendingCount})`}
+                    value={antQtd}
+                    onChangeText={setAntQtd}
+                    placeholder="2"
+                    keyboardType="numeric"
+                  />
+                )}
                 <MoneyInput
                   label="Valor que você está pagando (R$)"
                   cents={antCents}
@@ -343,7 +364,7 @@ export default function AjustarParcelasScreen() {
                 {antTarget.count > 0 ? (
                   <>
                     <Text className="text-xs text-slate-500">
-                      Sai do plano: {antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} ({antTarget.count} parcela(s)) — total {totalInstOriginal} → {totalInstOriginal - antTarget.count}
+                      Sai do plano: {antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} ({antTarget.count} parcela(s)) — total {totalInstOriginal} → {totalInstOriginal - antTarget.count}{antType === 'VINCENDAS' ? ' (as que sobram são renumeradas; o prazo final não muda)' : antType === 'QUITACAO' ? ' (o plano será encerrado)' : ''}
                     </Text>
                     <Text
                       className={`text-xs font-semibold rounded-lg px-2.5 py-1.5 ${
@@ -359,23 +380,13 @@ export default function AjustarParcelasScreen() {
                           : `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ACRÉSCIMO ${formatBRL(antCents - antTarget.nominal)} (juros/multa?)`}
                     </Text>
                     <Button
-                      label="Antecipar"
+                      label={antType === 'VINCENDAS' ? 'Vincendas' : antType === 'QUITACAO' ? 'Quitar financiamento' : 'Antecipar'}
                       onPress={() => {
-                        const err = validateAnt();
+                        const err = validateBaixa();
                         if (err) showToast(err, 'err');
                         else setAntConfirmOpen(true);
                       }}
                       loading={antBusy}
-                    />
-                    <Button
-                      label="Quitar financiamento"
-                      variant="outline"
-                      onPress={() => {
-                        const err = validateQuit();
-                        if (err) showToast(err, 'err');
-                        else setQuitConfirmOpen(true);
-                      }}
-                      loading={quitBusy}
                     />
                   </>
                 ) : null}
@@ -425,36 +436,20 @@ export default function AjustarParcelasScreen() {
         </>
       )}
 
-      {/* Confirmação da ANTECIPAÇÃO, com a conta inteira antes de efetivar. */}
+      {/* Confirmação da baixa (antecipar, vincendas ou quitação), com a conta inteira antes de efetivar. */}
       <ConfirmDialog
         visible={antConfirmOpen}
-        title="Antecipar estas parcelas?"
+        title={antType === 'VINCENDAS' ? 'Pagar estas vincendas?' : antType === 'QUITACAO' ? 'Quitar o financiamento?' : 'Antecipar estas parcelas?'}
         message={
           antTarget.count > 0
-            ? `Sai do plano: ${antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} (${antTarget.count} parcela(s)) — total ${totalInstOriginal} → ${totalInstOriginal - antTarget.count}. Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ${antTarget.nominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(antTarget.nominal - antCents))}. O pagamento entra como despesa na conta escolhida.`
+            ? `Sai do plano: ${antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} (${antTarget.count} parcela(s)) — total ${totalInstOriginal} → ${totalInstOriginal - antTarget.count}${antType === 'VINCENDAS' ? ' (as que sobram são renumeradas; o prazo final não muda)' : antType === 'QUITACAO' ? ' (o plano será encerrado)' : ''}. Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ${antTarget.nominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(antTarget.nominal - antCents))}. O pagamento entra como despesa na conta escolhida.`
             : undefined
         }
         buttons={[
-          { label: 'Antecipar', color: 'green', onPress: doAntecipar },
+          { label: antType === 'VINCENDAS' ? 'Vincendas' : antType === 'QUITACAO' ? 'Quitar' : 'Antecipar', color: 'green', onPress: doBaixa },
           { label: 'Cancelar', color: 'gray', onPress: () => setAntConfirmOpen(false) },
         ]}
         onClose={() => setAntConfirmOpen(false)}
-      />
-
-      {/* Confirmação da QUITAÇÃO: todas as em aberto saem de uma vez. */}
-      <ConfirmDialog
-        visible={quitConfirmOpen}
-        title="Quitar o financiamento?"
-        message={
-          pendingCount > 0
-            ? `Vai quitar TODAS as ${pendingCount} parcela(s) em aberto — nominal ${formatBRL(allPendingNominal)} · você paga ${formatBRL(antCents)} · ${allPendingNominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(allPendingNominal - antCents))}. O pagamento entra como despesa na conta escolhida e o plano é encerrado.`
-            : undefined
-        }
-        buttons={[
-          { label: 'Quitar', color: 'green', onPress: doQuitar },
-          { label: 'Cancelar', color: 'gray', onPress: () => setQuitConfirmOpen(false) },
-        ]}
-        onClose={() => setQuitConfirmOpen(false)}
       />
 
       {/* Confirmação do AJUSTE, com o que vai mudar antes de efetivar. */}
