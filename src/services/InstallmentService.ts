@@ -1008,46 +1008,24 @@ export class InstallmentService {
    *  Excluir o lançamento depois NÃO devolve as parcelas (a tela avisa);
    *  para voltar atrás, aumente o nº de parcelas na edição do plano.
    */
-  /** Antecipação: quita as ÚLTIMAS parcelas em aberto (do final para cá). */
   async anticipateFromEnd(planId: string, input: {
     quantity: number;
     paidCents: number;
     date: string;
     accountId: string;
   }): Promise<{ nominalCents: number; discountCents: number; remainingCount: number; newTotalInstallments: number }> {
-    return this.settleInstallments(planId, input, 'END');
-  }
-
-  /** Amortização (vincenda): quita as PRÓXIMAS parcelas em aberto (da atual para frente). */
-  async amortizeFromStart(planId: string, input: {
-    quantity: number;
-    paidCents: number;
-    date: string;
-    accountId: string;
-  }): Promise<{ nominalCents: number; discountCents: number; remainingCount: number; newTotalInstallments: number }> {
-    return this.settleInstallments(planId, input, 'START');
-  }
-
-  /** Baixa comum: quita N parcelas em aberto (as últimas ou as próximas) e cria o pagamento. */
-  private async settleInstallments(planId: string, input: {
-    quantity: number;
-    paidCents: number;
-    date: string;
-    accountId: string;
-  }, direction: 'START' | 'END'): Promise<{ nominalCents: number; discountCents: number; remainingCount: number; newTotalInstallments: number }> {
-    const label = direction === 'START' ? 'Amortização' : 'Antecipação';
     if (!Number.isInteger(input.quantity) || input.quantity < 1) throw new Error('Informe a quantidade de parcelas');
     if (!input.paidCents || input.paidCents <= 0) throw new Error('Informe o valor que você está pagando');
     if (!input.accountId) throw new Error('Escolha a conta do pagamento');
     const plan = await this.plans.getById(planId);
     if (!plan) throw new Error('Plano não encontrado');
-    if ((await this.planTypeOf(plan)) === 'INCOME') throw new Error(`${label} vale para plano de despesa`);
+    if ((await this.planTypeOf(plan)) === 'INCOME') throw new Error('Antecipação vale para plano de despesa');
     const all = await this.installments.getByPlan(planId);
     const pendings = all.filter((i) => i.status === 'PENDING').sort((a, b) => a.sequence_number - b.sequence_number);
-    if (pendings.length === 0) throw new Error(`Não há parcelas em aberto para ${direction === 'START' ? 'amortizar' : 'antecipar'}`);
+    if (pendings.length === 0) throw new Error('Não há parcelas em aberto para antecipar');
     if (input.quantity > pendings.length) throw new Error(`Só há ${pendings.length} parcela(s) em aberto`);
 
-    const targets = direction === 'START' ? pendings.slice(0, input.quantity) : pendings.slice(-input.quantity);
+    const targets = pendings.slice(-input.quantity); // as últimas para cá
     // nominal = soma dos valores REAIS das parcelas que saem (com reajuste, entra o valor real)
     const nominal = targets.reduce((a, b) => a + b.amount_cents, 0);
     const discount = nominal - input.paidCents; // negativo = acréscimo (juros/multa)
@@ -1084,24 +1062,9 @@ export class InstallmentService {
         await this.invoiceService.rebuildTotalsMany(affected.map((inv) => inv.invoice_id));
       }
 
-      if (direction === 'START') {
-        // Renumeração: as em aberto que sobraram descem N posições (ex.:
-        // amortizou 5 de 10 → as que eram 6-10 viram 1-5; total 10 → 5).
-        // As pagas não mudam; o prazo final (mês da última) fica o mesmo.
-        const maxTargetSeq = targets[targets.length - 1].sequence_number;
-        await this.db.runAsync(
-          "UPDATE installments SET sequence_number = sequence_number - ? WHERE plan_id = ? AND status = 'PENDING' AND sequence_number > ?",
-          [input.quantity, planId, maxTargetSeq]
-        );
-      }
-
       const restantes = all.filter((i) => i.status !== 'CANCELED' && !targetIds.includes(i.id));
-      // total do plano: na antecipação é a maior sequência que sobrou (360 → 330);
-      // na amortização as que sobraram foram renumeradas, então o total cai N
-      // (360 → 228) e a próxima vira a 1ª.
-      const novoTotal = direction === 'START'
-        ? Math.max(0, plan.total_installments - input.quantity)
-        : restantes.reduce((m, i) => Math.max(m, i.sequence_number), 0);
+      // total do plano = maior sequência que sobrou (360 → 330; quitação total → 112/112)
+      const novoTotal = restantes.reduce((m, i) => Math.max(m, i.sequence_number), 0);
       await this.db.runAsync('UPDATE installment_plans SET total_installments = ? WHERE id = ?', [novoTotal, planId]);
 
       const paidSum = restantes.filter((i) => i.status === 'PAID').reduce((a, b) => a + b.amount_cents, 0);
