@@ -563,7 +563,7 @@ async function loadGroupMonthContent(
          LEFT JOIN categories c ON c.id = t.category_id
          LEFT JOIN accounts a ON a.id = t.account_id
          LEFT JOIN cards cd ON cd.id = t.card_id
-         LEFT JOIN accounts ta ON ta.id = t.transfer_account_name
+         LEFT JOIN accounts ta ON ta.id = t.transfer_account_id
          LEFT JOIN recurrence_rules r ON r.id = t.recurrence_rule_id
         WHERE t.recurrence_rule_id IN (${marks})
           AND t.occurred_on >= ? AND t.occurred_on < ? AND t.status != 'VOIDED'`,
