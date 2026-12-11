@@ -174,6 +174,9 @@ export default function LancamentoScreen() {
   const recurrenceScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('ONE');
   // v62 — consolidado: o escopo (só este mês / este e os próximos) vale para as linhas Fixas e Parceladas
   const groupScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('FROM_HERE');
+  /** Mês de onde o usuário veio no Fluxo (params.month, senão o mês do
+   *  lançamento) — para voltar sem recarregar a página depois de salvar. */
+  const cameFromMonthRef = React.useRef<string | null>(null);
   /** v10: tipo do lançamento em edição (grupo consolidado tem edição própria). */
   const [editKind, setEditKind] = React.useState<'SIMPLE' | 'CONSOLIDATED' | null>(null);
   const [cents, setCents] = React.useState(0);
@@ -338,6 +341,10 @@ export default function LancamentoScreen() {
     // ---------- ALTERAR (v9/v10): preenche o formulário com o lançamento real ----------
     if (params.edit) {
       const row = await new TransactionRepo(svc.db).getById(String(params.edit));
+      // Mês de onde veio: o mês que o Fluxo mostrava (params.month) ou o
+      // mês do lançamento — é ele que a volta do salvar compara com o mês
+      // novo para decidir entre voltar (sem recarregar) ou trocar de mês.
+      if (row) cameFromMonthRef.current = params.month ? String(params.month) : row.occurred_on.slice(0, 7);
       // v10: GRUPO CONSOLIDADO — edição do cabeçalho (Descrição do Grupo Geral + data)
       if (row && row.kind === 'CONSOLIDATED') {
         const [children, rules, plans] = await Promise.all([
@@ -759,7 +766,17 @@ export default function LancamentoScreen() {
           bump();
           // v129 — volta para o Fluxo no mês do lançamento (data do
           // vencimento), em vez de cair sempre no mês de hoje.
-          router.replace({ pathname: '/fluxo', params: { month: date.slice(0, 7) } });
+          // Sem recarregar a página: se for EDIÇÃO e o mês do lançamento
+          // for o mesmo de onde veio, VOLTA para o Fluxo que já está
+          // aberto — a lista fica na tela e se atualiza sozinha, sem
+          // "Carregando...". Só cria um Fluxo novo (com a carga completa)
+          // quando o mês mudou ou for lançamento novo.
+          const targetMonth = date.slice(0, 7);
+          if (editId != null && cameFromMonthRef.current === targetMonth && router.canGoBack()) {
+            router.back();
+          } else {
+            router.replace({ pathname: '/fluxo', params: { month: targetMonth } });
+          }
         },
       });
     } catch (err) {
