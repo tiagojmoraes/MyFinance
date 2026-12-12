@@ -606,13 +606,15 @@ export class PluggyService {
   async rawDiagnostic(): Promise<string> {
     const mask = (v: string): string =>
       v.length <= 6 ? '***' : `${v.slice(0, 3)}***${v.slice(-2)}`;
-    const SENSITIVE = /document|cpf|cnpj|accountnumber|transfernumber|itemid|^id$|accountid/i;
+    const SENSITIVE = /document|cpf|cnpj|taxnumber|accountnumber|transfernumber|itemid|^id$|accountid/i;
     const scrub = (value: unknown, key = ''): unknown => {
       if (Array.isArray(value)) return value.map((v) => scrub(v, key));
       if (value && typeof value === 'object') {
         const out: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-          out[k] = scrub(v, k);
+          out[k] = key === 'documentNumber' && k === 'value' && typeof v === 'string'
+            ? mask(v)
+            : scrub(v, k);
         }
         return out;
       }
