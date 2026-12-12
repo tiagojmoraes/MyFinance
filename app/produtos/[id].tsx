@@ -545,7 +545,7 @@ export default function ProdutoEditScreen() {
                         {l.alias_text ?? l.nfDescription ?? l.store_product_code ?? '(sem descrição)'}
                       </Text>
                       <Text className="text-xs text-slate-500 mt-0.5">
-                        {l.store_name ?? l.nfStoreName ?? 'Loja'}{l.ean ? ` • EAN ${l.ean}` : ''}
+                        {l.store_name ?? l.nfStoreName ?? 'Loja'}{l.ean && isValidEan(l.ean) ? ` • EAN ${l.ean}` : ''}
                       </Text>
                     </View>
                   </View>

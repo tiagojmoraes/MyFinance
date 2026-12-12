@@ -23,6 +23,7 @@ import { theme } from '../src/theme';
 import { displayProductName, productKey } from '../src/lib/productName';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { showToast } from '../src/lib/toast';
+import { isValidEan } from '../src/parsers/nfce';
 
 interface PendingGroup {
   groupKey: string;
@@ -337,7 +338,7 @@ const ProductCard = React.memo(function ProductCard({ product, categoryLabel, on
             </View>
             <View className="flex-1 min-w-0">
               <Text className="font-semibold text-slate-900" numberOfLines={1}>{displayProductName(product.name)}</Text>
-              <Text className="text-xs text-slate-500 mt-0.5" numberOfLines={1}>{product.ean ? `EAN ${product.ean}` : 'sem EAN'} • {categoryLabel}</Text>
+              <Text className="text-xs text-slate-500 mt-0.5" numberOfLines={1}>{product.ean && isValidEan(product.ean) ? `EAN ${product.ean}` : 'sem EAN'} • {categoryLabel}</Text>
               {inactive ? (
                 <Text className="text-xs text-slate-500 mt-0.5">Inativo</Text>
               ) : null}
