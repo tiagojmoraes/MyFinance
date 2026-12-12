@@ -268,24 +268,20 @@ export async function storeAndResolveItems(ctx: NfceContext,
       if (existing) {
         // v26: reprocesso completa campos que a leitura antiga deixou vazios
         // (valor, quantidade, unidade, código da loja) — sem duplicar itens.
-        // v124: o EAN gravado que é IGUAL ao código da loja da releitura era
-        // a confusão antiga (código de 8 dígitos virando EAN) — troca pelo EAN
-        // de verdade da releitura, ou limpa se a releitura não trouxe EAN.
         await ctx.db.runAsync(
           `UPDATE nfce_items
               SET total_cents = COALESCE(total_cents, ?),
                   qty = COALESCE(qty, ?),
                   unit_original = COALESCE(unit_original, ?),
                   store_product_code = COALESCE(store_product_code, ?),
-                  ean_extracted = CASE WHEN ean_extracted = ? THEN ? ELSE COALESCE(ean_extracted, ?) END,
+                  ean_extracted = COALESCE(ean_extracted, ?),
                   unit_price_cents = COALESCE(unit_price_cents, ?),
                   discount_cents = COALESCE(discount_cents, ?)
             WHERE id = ?`,
           [
             raw.totalCents, raw.qty, raw.unitOriginal,
-            raw.storeProductCode,
-            raw.storeProductCode, raw.eanExtracted, raw.eanExtracted,
-            raw.unitPriceCents, raw.discountCents,
+            raw.storeProductCode, raw.eanExtracted, raw.unitPriceCents,
+            raw.discountCents,
             existing.id,
           ] as never
         );
