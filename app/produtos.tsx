@@ -58,7 +58,7 @@ interface ProductRow {
    *  Lista até o usuário classificar. */
   origin?: 'USER' | 'NFCE' | null;
 }
-interface CategoryRow { id: string; name: string; parent_id: string | null; archived_at: string | null; }
+interface CategoryRow { id: string; name: string; parent_id: string | null; archived_at: string | null; icon?: string | null; }
 /** v102 — regra persistida em `nfce_item_ignores` (catálogo Inativos e excluídos). */
 interface IgnoredRule {
   id: string;
@@ -174,8 +174,8 @@ export default function ProdutosScreen() {
   // v201.1 — agrupa produtos por categoria › subcategoria (produto direto na
   // categoria, sem subcategoria, fica logo abaixo do cabeçalho dela).
   const groupByCategory = React.useCallback((list: ProductRow[]) => {
-    type Sub = { key: string; name: string | null; items: ProductRow[] };
-    type Cat = { key: string; name: string; total: number; subs: Sub[] };
+    type Sub = { key: string; name: string | null; icon: string | null; items: ProductRow[] };
+    type Cat = { key: string; name: string; icon: string | null; total: number; subs: Sub[] };
     const cats = new Map<string, Cat>();
     for (const prod of list) {
       const row = prod.category_id ? categories.find((c) => c.id === prod.category_id) : undefined;
@@ -185,9 +185,9 @@ export default function ProdutosScreen() {
       const subName = parent && row ? row.name : null;
       const subKey = parent && row ? row.id : '__direto__';
       let cat = cats.get(catKey);
-      if (!cat) { cat = { key: catKey, name: catName, total: 0, subs: [] }; cats.set(catKey, cat); }
+      if (!cat) { cat = { key: catKey, name: catName, icon: (parent ?? row)?.icon ?? null, total: 0, subs: [] }; cats.set(catKey, cat); }
       let sub = cat.subs.find((x) => x.key === subKey);
-      if (!sub) { sub = { key: subKey, name: subName, items: [] }; cat.subs.push(sub); }
+      if (!sub) { sub = { key: subKey, name: subName, icon: parent && row ? (row.icon ?? parent.icon ?? null) : ((parent ?? row)?.icon ?? null), items: [] }; cat.subs.push(sub); }
       sub.items.push(prod);
       cat.total += 1;
     }
@@ -201,56 +201,72 @@ export default function ProdutosScreen() {
 
   const renderGrouped = (list: ProductRow[]) => {
     if (search.trim()) {
-      return list.map((prod) => (
-        <ProductCard key={prod.id} product={prod} onToggleStatus={toggleProductStatus} />
-      ));
+      return list.map((prod) => {
+        const row = prod.category_id ? categories.find((c) => c.id === prod.category_id) : undefined;
+        const parent = row?.parent_id ? categories.find((c) => c.id === row.parent_id) : undefined;
+        return (
+          <ProductCard key={prod.id} product={prod} icon={row?.icon ?? parent?.icon ?? null} onToggleStatus={toggleProductStatus} />
+        );
+      });
     }
     return groupByCategory(list).map((cat) => {
       const catOpen = !closedCats.has(cat.key);
       return (
-        <Card key={cat.key} className="!py-1.5">
+        <Card key={cat.key} className="!py-2">
           <Pressable
             onPress={() => toggleIn(setClosedCats, cat.key)}
             accessibilityRole="button"
             accessibilityLabel={`${catOpen ? 'Recolher' : 'Expandir'} ${cat.name}`}
-            className="flex-row items-center gap-3 py-2.5"
+            className="flex-row items-center gap-3 py-2"
             style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
           >
-            <View className="w-8 h-8 rounded-lg bg-slate-100 items-center justify-center">
-              <Text className="text-sm text-slate-600">{catOpen ? '▾' : '▸'}</Text>
+            <View className="w-8 h-8 rounded-lg bg-[#064E3B] items-center justify-center">
+              <Text className="text-sm text-white">{catOpen ? '▾' : '▸'}</Text>
             </View>
-            <Text className="flex-1 text-base font-bold text-slate-900">{cat.name}</Text>
+            <Text className="flex-1 text-base font-bold text-slate-900">{cat.icon ? `${cat.icon} ` : ''}{cat.name}</Text>
             <Text className="text-sm text-slate-500">{cat.total} produto{cat.total === 1 ? '' : 's'}</Text>
           </Pressable>
-          {catOpen ? cat.subs.map((sub) => {
-            if (sub.name === null) {
-              return sub.items.map((prod) => (
-                <ProductCard key={prod.id} product={prod} nested onToggleStatus={toggleProductStatus} />
-              ));
-            }
-            const subKey = `${cat.key}:${sub.key}`;
-            const subOpen = openSubs.has(subKey);
-            return (
-              <View key={sub.key} className="border-t border-slate-100">
-                <Pressable
-                  onPress={() => toggleIn(setOpenSubs, subKey)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${subOpen ? 'Recolher' : 'Expandir'} ${sub.name}`}
-                  className="flex-row items-center gap-3 py-2.5 pl-3.5"
-                  style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-                >
-                  <View className="w-8 h-8 rounded-lg bg-slate-100 items-center justify-center">
-                    <Text className="text-sm text-slate-600">{subOpen ? '▾' : '▸'}</Text>
+          {catOpen ? (
+            <View className="ml-3.5 border-l-[3px] border-emerald-200 pl-3 gap-2 pb-1.5">
+              {cat.subs.map((sub) => {
+                if (sub.name === null) {
+                  return (
+                    <View key={sub.key} className="bg-slate-50 rounded-2xl px-3 py-1">
+                      {sub.items.map((prod) => (
+                        <ProductCard key={prod.id} product={prod} nested icon={sub.icon} onToggleStatus={toggleProductStatus} />
+                      ))}
+                    </View>
+                  );
+                }
+                const subKey = `${cat.key}:${sub.key}`;
+                const subOpen = openSubs.has(subKey);
+                return (
+                  <View key={sub.key} className="bg-slate-50 rounded-2xl px-3 py-1">
+                    <Pressable
+                      onPress={() => toggleIn(setOpenSubs, subKey)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${subOpen ? 'Recolher' : 'Expandir'} ${sub.name}`}
+                      className="flex-row items-center gap-2.5 py-2.5"
+                      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+                    >
+                      <View className="w-7 h-7 rounded-lg bg-slate-200 items-center justify-center">
+                        <Text className="text-xs text-slate-600">{subOpen ? '▾' : '▸'}</Text>
+                      </View>
+                      <Text className="flex-1 font-bold text-slate-800">{sub.icon ? `${sub.icon} ` : ''}{sub.name}</Text>
+                      <Text className="text-sm text-slate-500">{sub.items.length}</Text>
+                    </Pressable>
+                    {subOpen ? (
+                      <View className="ml-3 border-l-[3px] border-slate-200 pl-3 pb-2">
+                        {sub.items.map((prod) => (
+                          <ProductCard key={prod.id} product={prod} nested icon={sub.icon} onToggleStatus={toggleProductStatus} />
+                        ))}
+                      </View>
+                    ) : null}
                   </View>
-                  <Text className="flex-1 font-bold text-slate-800">{sub.name}</Text>
-                  <Text className="text-sm text-slate-500">{sub.items.length}</Text>
-                </Pressable>
-                {subOpen ? sub.items.map((prod) => (
-                  <ProductCard key={prod.id} product={prod} nested onToggleStatus={toggleProductStatus} />
-                )) : null}
-              </View>
-            );
-          }) : null}
+                );
+              })}
+            </View>
+          ) : null}
         </Card>
       );
     });
@@ -383,12 +399,14 @@ export default function ProdutosScreen() {
   );
 }
 
-const ProductCard = React.memo(function ProductCard({ product, nested, onToggleStatus }: {
+const ProductCard = React.memo(function ProductCard({ product, nested, icon, onToggleStatus }: {
   product: ProductRow;
   /** v201.1 — dentro do grupo categoria › subcategoria: linha compacta,
    *  sem cartão próprio e sem a linha de EAN/categoria (a categoria já é o
    *  cabeçalho do grupo; o EAN mora na tela do produto). */
   nested?: boolean;
+  /** Pictograma da (sub)categoria do produto (sem a cestinha genérica). */
+  icon?: string | null;
   /** v123 — swipe para a esquerda: inativa (ou reativa) o produto.
    *  v155: recebe o produto e usa o callback estável da tela — antes cada
    *  render criava uma função nova e o `React.memo` nunca valia, então
@@ -410,9 +428,9 @@ const ProductCard = React.memo(function ProductCard({ product, nested, onToggleS
         accessibilityLabel={`Editar ${product.name}`}
       >
         {nested ? (
-          <View className={`flex-row items-center gap-3 border-t border-slate-50 py-2 pl-14 pr-1 bg-white ${inactive ? 'opacity-60' : ''}`}>
-            <View className="w-10 h-10 rounded-xl bg-emerald-50 items-center justify-center">
-              <Text className="text-xl">{ICONS.produtos}</Text>
+          <View className={`flex-row items-center gap-2.5 border-t border-slate-100 py-2 pr-1 ${inactive ? 'opacity-60' : ''}`}>
+            <View className="w-9 h-9 rounded-lg bg-white items-center justify-center">
+              <Text className="text-lg">{icon ?? ICONS.produtos}</Text>
             </View>
             <Text className="flex-1 min-w-0 font-semibold text-slate-900" numberOfLines={1}>{displayProductName(product.name)}</Text>
             <Text className="text-2xl text-slate-400">›</Text>
@@ -421,7 +439,7 @@ const ProductCard = React.memo(function ProductCard({ product, nested, onToggleS
           <Card className={inactive ? '!py-3 opacity-60' : '!py-3'}>
             <View className="flex-row items-center gap-3">
               <View className="w-12 h-12 rounded-xl bg-emerald-50 items-center justify-center">
-                <Text className="text-2xl">{ICONS.produtos}</Text>
+                <Text className="text-2xl">{icon ?? ICONS.produtos}</Text>
               </View>
               <Text className="flex-1 min-w-0 font-semibold text-slate-900" numberOfLines={1}>{displayProductName(product.name)}</Text>
               <Text className="text-2xl text-slate-400">›</Text>

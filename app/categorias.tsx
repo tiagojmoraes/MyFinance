@@ -195,7 +195,7 @@ export default function CategoriasScreen() {
     const isOpen = !!openCats[c.id];
     return (
       <Pressable key={c.id} onPress={() => openEdit(c)} accessibilityRole="button" accessibilityLabel={`Editar ${c.name}`}>
-        <Card className={`!py-2.5 ${isChild ? 'ml-4 border-dashed' : 'mb-1'}`}>
+        <Card className={`!py-2.5 ${isChild ? '!bg-slate-50 !shadow-none' : 'mb-1'}`}>
           <View className="flex-row items-center gap-2">
             {/* v14 — seta ANTES do pictograma (▸ recolhido / ▾ aberto).
                 v144: a seta aparece em toda categoria pai — ela abre o grupo
@@ -208,14 +208,14 @@ export default function CategoriasScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`${isOpen ? 'Recolher' : 'Expandir'} ${c.name}`}
                 hitSlop={6}
-                className="w-4 items-center justify-center"
+                className="w-8 h-8 rounded-lg bg-[#064E3B] items-center justify-center"
               >
-                <Text className="text-sm font-bold text-emerald-700 w-4 text-center">
+                <Text className="text-sm text-white text-center">
                   {isOpen ? ICONS.recolher : ICONS.expandir}
                 </Text>
               </Pressable>
             ) : (
-              <View className="w-4" />
+              <View className="w-8" />
             )}
             <View className="w-9 h-9 rounded-lg bg-slate-50 items-center justify-center">
               <Text className="text-lg">{c.icon ?? '🏷️'}</Text>
@@ -223,7 +223,7 @@ export default function CategoriasScreen() {
             <View className="flex-1">
               {/* v144: nome numa linha só — sem quebrar no meio da palavra. */}
               <Text className="font-semibold text-slate-900 text-sm" numberOfLines={1}>
-                {isChild ? '↳ ' : ''}{c.name}
+                {c.name}
               </Text>
             </View>
             {/* v144: pílula com o nº de subs, no lugar do subtítulo. */}
@@ -327,7 +327,7 @@ export default function CategoriasScreen() {
               {renderCat(c, false)}
               {/* v68: campo de nome da subcategoria DENTRO do cartão da categoria */}
               {subOpenFor === c.id ? (
-                <Card className="ml-4 gap-2 border-dashed">
+                <Card className="ml-3.5 gap-2 border-dashed">
                   <Text className="text-sm font-semibold text-slate-800">
                     Nova subcategoria em {c.icon ?? '🏷️'} {c.name}
                   </Text>
@@ -350,7 +350,11 @@ export default function CategoriasScreen() {
               ) : null}
               {/* v14 — subcategorias só renderizam quando o grupo está ABERTO
                   (v144: enquanto busca, mostra as subs da categoria achada) */}
-              {searching ? subsOf(c.id).map((sub) => renderCat(sub, true)) : openCats[c.id] ? subsOf(c.id).map((sub) => renderCat(sub, true)) : null}
+              {(searching || openCats[c.id]) && subsOf(c.id).length > 0 ? (
+                <View className="ml-3.5 border-l-[3px] border-emerald-200 pl-3 gap-1.5">
+                  {subsOf(c.id).map((sub) => renderCat(sub, true))}
+                </View>
+              ) : null}
             </View>
           ))}
         </>

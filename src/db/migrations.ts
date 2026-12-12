@@ -1322,6 +1322,29 @@ UPDATE products_catalog SET ean = '7897195981374' WHERE name = 'SUCO - LARANJA -
 UPDATE products_catalog SET ean = '7898925213741' WHERE name = 'UVA • PASSA • ESCURA' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898925213741');
 `,
     },
+    // v201.1 — pictogramas das categorias (pedido de Tiago, vídeo
+    // 2026-12-12): os genéricos/repetidos ganham o desenho certo, e as
+    // subcategorias da Compra Mensal ganham o delas — o produto no
+    // catálogo herda o pictograma da subcategoria.
+    {
+      version: 74,
+      name: 'v201_pictogramas_categorias',
+      sql: `
+UPDATE categories SET icon = '💡' WHERE name = 'Consumo';
+UPDATE categories SET icon = '🤝' WHERE name = 'Empréstimo';
+UPDATE categories SET icon = '🎓' WHERE name = 'Estudo';
+UPDATE categories SET icon = '🎮' WHERE name = 'Lazer';
+UPDATE categories SET icon = '🧾' WHERE name = 'Imposto';
+UPDATE categories SET icon = '💰' WHERE name = 'Renda';
+UPDATE categories SET icon = '💇' WHERE name = 'Cuidado Pessoal';
+UPDATE categories SET icon = '🧰' WHERE name = 'Manutenção Residencial';
+UPDATE categories SET icon = '🥦' WHERE name = 'FVL';
+UPDATE categories SET icon = '🧴' WHERE name = 'Restante';
+UPDATE categories SET icon = '🥩' WHERE name = 'Proteína';
+UPDATE categories SET icon = '🥫' WHERE name = 'Enlatado';
+UPDATE categories SET icon = '🧊' WHERE name = 'Refrigerado';
+`,
+    },
 ];
 
 /**

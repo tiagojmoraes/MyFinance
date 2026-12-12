@@ -85,6 +85,45 @@ export const CATEGORY_ICON_OPTIONS: string[] = [
   '🏋️', // academia
   '💼', // trabalho
   '📌', // fixo genérico
+  '🥦', // hortifruti
+  '🥩', // proteína / açougue
+  '🥫', // enlatado
+  '🧊', // refrigerado / congelado
+  '🧴', // higiene e limpeza
+  '🧹', // limpeza da casa
+  '🍞', // padaria
+  '🥛', // laticínios
+  '🍺', // bebida
+  '☕', // café
+  '🧾', // imposto / boleto
+  '🏦', // banco / empréstimo
+  '🤝', // empréstimo / acordo
+  '💰', // renda
+  '📈', // investimento
+  '🛡️', // seguro
+  '💇', // cuidado pessoal
+  '👕', // roupa
+  '👟', // calçado
+  '🚌', // transporte público
+  '🚕', // aplicativo de transporte
+  '🏍️', // moto
+  '🔌', // energia / internet
+  '📶', // internet / celular
+  '🎬', // cinema / streaming
+  '🎵', // música
+  '📚', // livros / estudo
+  '🧸', // crianças
+  '🎁', // presente
+  '❤️', // doação / família
+  '🏖️', // férias
+  '🧰', // manutenção
+  '🪑', // móveis
+  '🧺', // lavanderia / mercado
+  '💊', // farmácia
+  '🦷', // dentista
+  '👓', // ótica
+  '🚿', // banho / higiene
+  '🧻', // papel / descartável
 ];
 
 /** Normaliza direção da categoria (coluna categories.direction — migração v3). */
