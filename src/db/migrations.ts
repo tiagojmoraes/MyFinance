@@ -1283,6 +1283,45 @@ CREATE TABLE IF NOT EXISTS pluggy_dismissed (
       name: 'v179_meta_poupanca',
       sql: 'ALTER TABLE accounts ADD COLUMN target_cents INTEGER;',
     },
+    // v201.1 — RETROFIT único (pedido dele em 2026-12-12): as notas antigas
+    // foram lidas só na consulta resumida, sem EAN. As 10 notas salvas foram
+    // relidas na consulta completa e o EAN de cada item vinculado entra aqui,
+    // uma vez só — não é rotina do app. Só preenche produto sem EAN e nunca
+    // rouba EAN de outro. Itens "SEM GTIN" na nota (hortifruti a kg etc.)
+    // continuam sem, e EAN variável de peso (pão/bisnaquinha) ficou fora.
+    {
+      version: 73,
+      name: 'v201_retrofit_ean_notas_antigas',
+      sql: `
+UPDATE products_catalog SET ean = '7898906535756' WHERE name = 'ALFACE • AMERICANA' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898906535756');
+UPDATE products_catalog SET ean = '7891910020065' WHERE name = 'AÇUCAR • DEMERARA • 1KG' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7891910020065');
+UPDATE products_catalog SET ean = '7898906535701' WHERE name = 'BROCOLIS NINJA • BDJ • 150G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898906535701');
+UPDATE products_catalog SET ean = '7898000050124' WHERE name = 'CHAMPIGNON • 100G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898000050124');
+UPDATE products_catalog SET ean = '0000078912359' WHERE name = 'CHOCOLATE • BATON • 16G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '0000078912359');
+UPDATE products_catalog SET ean = '7891008123463' WHERE name = 'CHOCOLATE • TAB • 85G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7891008123463');
+UPDATE products_catalog SET ean = '7898906535800' WHERE name = 'COUVE FLOR • BDJ • 150G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898906535800');
+UPDATE products_catalog SET ean = '7898215151784' WHERE name = 'CREME DE LEITE - 200G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898215151784');
+UPDATE products_catalog SET ean = '7896022200961' WHERE name = 'FARINHA TRIGO • PREMIUM • 1KG' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7896022200961');
+UPDATE products_catalog SET ean = '7896005279489' WHERE name = 'FERMENTO • 100G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7896005279489');
+UPDATE products_catalog SET ean = '7896005803721' WHERE name = 'FILTRO PAPEL - N° 103' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7896005803721');
+UPDATE products_catalog SET ean = '7898215152002' WHERE name = 'LEITE CONDENSADO - 395G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898215152002');
+UPDATE products_catalog SET ean = '7896051111764' WHERE name = 'LEITE • ZERO LACTOSE • 1L' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7896051111764');
+UPDATE products_catalog SET ean = '7891172172106' WHERE name = 'LENCO PAPEL • BOX • 60UNI' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7891172172106');
+UPDATE products_catalog SET ean = '7896292340503' WHERE name = 'MILHO VERDE • LATA • 170G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7896292340503');
+UPDATE products_catalog SET ean = '7898906535572' WHERE name = 'MILHO • BDJ • 600G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898906535572');
+UPDATE products_catalog SET ean = '7891107101621' WHERE name = 'OLEO • SOJA • 900ML' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7891107101621');
+UPDATE products_catalog SET ean = '7898131940813' WHERE name = 'OVOS • BCO • GD • 12UND' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898131940813');
+UPDATE products_catalog SET ean = '7896982103388' WHERE name = 'OVOS • BCO • GD • 20UND' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7896982103388');
+UPDATE products_catalog SET ean = '7908643400702' WHERE name = 'PAPEL TOALHA - 2UN' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7908643400702');
+UPDATE products_catalog SET ean = '7896481055515' WHERE name = 'PIPOCA • 60G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7896481055515');
+UPDATE products_catalog SET ean = '7898215150688' WHERE name = 'QUEIJO - MUSSARELA - 500G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898215150688');
+UPDATE products_catalog SET ean = '7891991008785' WHERE name = 'REFRIGERANTE • ZERO • 1.5L' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7891991008785');
+UPDATE products_catalog SET ean = '7896077600037' WHERE name = 'REQUEIJAO - 180G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7896077600037');
+UPDATE products_catalog SET ean = '7891167099678' WHERE name = 'SARDINHA • ENLATADO • 110G' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7891167099678');
+UPDATE products_catalog SET ean = '7897195981374' WHERE name = 'SUCO - LARANJA - 900ML' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7897195981374');
+UPDATE products_catalog SET ean = '7898925213741' WHERE name = 'UVA • PASSA • ESCURA' AND (ean IS NULL OR ean = '') AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE ean = '7898925213741');
+`,
+    },
 ];
 
 /**
