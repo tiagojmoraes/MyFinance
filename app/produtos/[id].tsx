@@ -24,6 +24,7 @@ import { ICONS } from '../../src/theme/icons';
 import { theme } from '../../src/theme';
 import { displayProductName, productKey, normalizeForSave } from '../../src/lib/productName';
 import { DuplicateProductError } from '../../src/services/ProductService';
+import { isValidEan } from '../../src/parsers/nfce';
 import { parseKgToGrams, gramsToKgText } from '../../src/lib/money';
 import type { LinkedItem } from '../../src/services/ProductService';
 
@@ -334,7 +335,8 @@ export default function ProdutoEditScreen() {
           const created = await services.products.createManualProduct({
             name: normalizeForSave(name.trim()),
             // v103: EAN do item pendente (pré-preenchido) OU null; o usuário não digita.
-            ean: pendingEan ?? null,
+            // v124: só se for EAN de verdade (dígito verificador válido).
+            ean: pendingEan && isValidEan(pendingEan) ? pendingEan : null,
             baseUnit, categoryId: finalCategoryId,
             pantryPolicy: stockControl ? 'ALWAYS' : 'NEVER',
             stockControl,
@@ -354,7 +356,8 @@ export default function ProdutoEditScreen() {
         const created = await services.products.createManualProduct({
           name: normalizeForSave(name.trim()),
           // v103: EAN do item pendente (pré-preenchido) OU null; o usuário não digita.
-          ean: pendingEan ?? null,
+          // v124: só se for EAN de verdade (dígito verificador válido).
+          ean: pendingEan && isValidEan(pendingEan) ? pendingEan : null,
           baseUnit, categoryId: finalCategoryId,
           pantryPolicy: stockControl ? 'ALWAYS' : 'NEVER',
           stockControl,
@@ -590,7 +593,7 @@ export default function ProdutoEditScreen() {
             </View>
           ) : null}
 
-          {isNew && pendingEan ? (
+          {isNew && pendingEan && isValidEan(pendingEan) ? (
             <View className="bg-slate-50 rounded-lg p-2">
               <Text className="text-xs text-slate-500">EAN DA NF</Text>
               <Text className="font-medium text-slate-900">{pendingEan}</Text>

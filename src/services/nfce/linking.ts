@@ -13,6 +13,7 @@ import {
   convertToBaseUnit,
   isFirewallRejectionPage,
   looksLikeNfcePage,
+  isValidEan,
   type NfceHeader,
 } from '../../parsers/nfce';
 import { nfceWebEngine, WEBENGINE_TIMEOUT_MS } from '../NfceWebEngine';
@@ -173,7 +174,9 @@ export async function confirmItemProduct(ctx: NfceContext, itemId: string): Prom
    */
 export async function learnEan(ctx: NfceContext, productId: string, eanRaw: string | null): Promise<void> {
     const ean = normalizeEan(eanRaw);
-    if (!ean) return;
+    // v124: só grava EAN de verdade (dígito verificador válido) — número que
+    // é código da loja preso em item antigo não vira "código de barras".
+    if (!ean || !isValidEan(ean)) return;
     await ctx.db.runAsync(
       "UPDATE products_catalog SET ean = ? WHERE id = ? AND (ean IS NULL OR ean = '')",
       [ean, productId]
