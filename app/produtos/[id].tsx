@@ -91,6 +91,10 @@ export default function ProdutoEditScreen() {
   const [linked, setLinked] = React.useState<LinkedItem[]>([]);
   // v201.1 — desvincular: vínculo aguardando confirmação.
   const [unlinkTarget, setUnlinkTarget] = React.useState<LinkedItem | null>(null);
+  // v201.1 — informações + vinculados aglutinados num bloco recolhível
+  // (flechinha + contagem), começando fechado: tenha 1 ou 5 vínculos, o
+  // espaço na tela é o mesmo e o formulário já aparece (pedido de Tiago).
+  const [infoOpen, setInfoOpen] = React.useState(false);
   // v122 — produto ao qual o pendente já foi vinculado por um toque num
   // parecido (o salvar atualiza ele em vez de criar outro).
   const [linkedProductId, setLinkedProductId] = React.useState<string | null>(null);
@@ -546,54 +550,62 @@ export default function ProdutoEditScreen() {
       ) : (
         <>
         {!isNew ? (
-          <>
-            <Text className="text-lg font-bold text-slate-900">Informações do produto</Text>
-            <Card className="gap-2">
-              <View className="gap-1">
-                <Text className="text-sm text-slate-900"><Text className="font-bold">Nome</Text> {displayProductName(name) || '—'}</Text>
-                <Text className="text-sm text-slate-900"><Text className="font-bold">EAN</Text> {ean || 'sem EAN'}</Text>
-                <Text className="text-sm text-slate-900"><Text className="font-bold">Categoria</Text> {categoryName}{subcategoryName ? ` • Subcategoria ${subcategoryName}` : ''}</Text>
-                <Text className="text-sm text-slate-900"><Text className="font-bold">Unidade de medida</Text> {unitLabel}</Text>
-                <Text className="text-sm text-slate-900"><Text className="font-bold">Status</Text> {status === 'ATIVO' ? 'Ativo' : 'Inativo'}</Text>
+          <Card className="gap-3">
+            <Pressable
+              onPress={() => setInfoOpen((v) => !v)}
+              accessibilityRole="button"
+              accessibilityLabel={infoOpen ? 'Recolher informações do produto' : 'Expandir informações do produto'}
+              className="flex-row items-center gap-3"
+              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+            >
+              <View className="w-8 h-8 rounded-lg bg-slate-100 items-center justify-center">
+                <Text className="text-sm text-slate-600">{infoOpen ? '▾' : '▸'}</Text>
               </View>
-            </Card>
-          </>
-        ) : null}
-
-        {!isNew && linked.length > 0 ? (
-          <>
-            <Text className="text-lg font-bold text-slate-900">Vinculados a este produto ({linked.length})</Text>
-            <Card className="gap-3">
-              <View className="gap-3">
-                {linked.map((l) => (
-                  <FlowSwipeRow
-                    key={l.id}
-                    actionWidth={92}
-                    actions={[{
-                      label: 'Desvincular',
-                      bgClass: 'bg-rose-600',
-                      icon: '↩',
-                      onPress: () => setUnlinkTarget(l),
-                    }]}
-                  >
-                    <View className="flex-row items-center gap-3 bg-slate-50 rounded-xl px-3 py-2.5">
-                      <View className="w-11 h-11 rounded-xl bg-white items-center justify-center">
-                        <Ionicons name="barcode-outline" size={24} color="#475569" />
-                      </View>
-                      <View className="flex-1 min-w-0">
-                        <Text className="font-medium text-slate-900" numberOfLines={2}>
-                          {l.alias_text ?? l.nfDescription ?? l.store_product_code ?? '(sem descrição)'}
-                        </Text>
-                        <Text className="text-xs text-slate-500 mt-0.5">
-                          {l.store_name ?? l.nfStoreName ?? 'Loja'}{l.ean && isValidEan(l.ean) ? ` • EAN ${l.ean}` : ''}
-                        </Text>
-                      </View>
-                    </View>
-                  </FlowSwipeRow>
-                ))}
-              </View>
-            </Card>
-          </>
+              <Text className="flex-1 font-bold text-slate-900">Informações do produto</Text>
+              <Text className="text-sm text-slate-500">{linked.length} vinculado{linked.length === 1 ? '' : 's'}</Text>
+            </Pressable>
+            {infoOpen ? (
+              <>
+                <View className="gap-1 border-t border-slate-100 pt-3">
+                  <Text className="text-sm text-slate-900"><Text className="font-bold">Nome</Text> {displayProductName(name) || '—'}</Text>
+                  <Text className="text-sm text-slate-900"><Text className="font-bold">EAN</Text> {ean || 'sem EAN'}</Text>
+                  <Text className="text-sm text-slate-900"><Text className="font-bold">Categoria</Text> {categoryName}{subcategoryName ? ` • Subcategoria ${subcategoryName}` : ''}</Text>
+                  <Text className="text-sm text-slate-900"><Text className="font-bold">Unidade de medida</Text> {unitLabel}</Text>
+                  <Text className="text-sm text-slate-900"><Text className="font-bold">Status</Text> {status === 'ATIVO' ? 'Ativo' : 'Inativo'}</Text>
+                </View>
+                {linked.length > 0 ? (
+                  <View className="gap-3">
+                    {linked.map((l) => (
+                      <FlowSwipeRow
+                        key={l.id}
+                        actionWidth={92}
+                        actions={[{
+                          label: 'Desvincular',
+                          bgClass: 'bg-rose-600',
+                          icon: '↩',
+                          onPress: () => setUnlinkTarget(l),
+                        }]}
+                      >
+                        <View className="flex-row items-center gap-3 bg-slate-50 rounded-xl px-3 py-2.5">
+                          <View className="w-11 h-11 rounded-xl bg-white items-center justify-center">
+                            <Ionicons name="barcode-outline" size={24} color="#475569" />
+                          </View>
+                          <View className="flex-1 min-w-0">
+                            <Text className="font-medium text-slate-900" numberOfLines={2}>
+                              {l.alias_text ?? l.nfDescription ?? l.store_product_code ?? '(sem descrição)'}
+                            </Text>
+                            <Text className="text-xs text-slate-500 mt-0.5">
+                              {l.store_name ?? l.nfStoreName ?? 'Loja'}{l.ean && isValidEan(l.ean) ? ` • EAN ${l.ean}` : ''}
+                            </Text>
+                          </View>
+                        </View>
+                      </FlowSwipeRow>
+                    ))}
+                  </View>
+                ) : null}
+              </>
+            ) : null}
+          </Card>
         ) : null}
 
         {!isNew ? (
