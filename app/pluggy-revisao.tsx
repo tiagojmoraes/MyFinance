@@ -133,6 +133,9 @@ export default function PluggyRevisaoScreen() {
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
   const [chosen, setChosen] = React.useState<Record<string, string | null>>({});
   const [loading, setLoading] = React.useState(true);
+  // v201.1 — contas novas sem decisão (bolinha do sincronizar): atalho
+  // daqui para Bancos, senão ele clica na bolinha e não sabe do que é.
+  const [undecided, setUndecided] = React.useState(0);
   /** v136 — loading só no item tocado ('ALL' = o botão "Importar todos"). */
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
   /** v136 — categoria sendo trocada (só um item por vez mostra o seletor). */
@@ -158,6 +161,7 @@ export default function PluggyRevisaoScreen() {
       // investimentos com o saldo guardado atualizado, lançamentos e
       // faturas) e usa só a revisão; a importação continua por swipe/toque.
       const synced = await services.pluggy.syncAll(dateFrom, dateTo, cats, { requireLinks: true });
+      setUndecided(await services.pluggy.countUndecided().catch(() => 0));
       const review = synced.review;
       setItems(review.items);
       // v136 — a demonstração do swipe é no 1º item importável da 1ª carga.
@@ -451,6 +455,25 @@ export default function PluggyRevisaoScreen() {
         </Card>
       ) : (
         <>
+          {undecided > 0 ? (
+            <Pressable
+              onPress={() => router.push('/bancos-conectar')}
+              accessibilityRole="button"
+              accessibilityLabel={`${undecided} conta(s) nova(s) sem decisão — tocar para decidir em Bancos`}
+              className="flex-row items-center gap-3 rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3"
+            >
+              <View className="bg-rose-600 rounded-full min-w-[24px] h-6 px-1.5 items-center justify-center">
+                <Text className="text-white text-sm font-bold">{undecided}</Text>
+              </View>
+              <View className="flex-1">
+                <Text className="font-bold text-rose-700">
+                  {undecided === 1 ? '1 conta nova sem decisão' : `${undecided} contas novas sem decisão`}
+                </Text>
+                <Text className="text-xs text-rose-600">Toque para vincular ou marcar "Não quero vincular"</Text>
+              </View>
+              <Text className="text-xl font-bold text-rose-400">›</Text>
+            </Pressable>
+          ) : null}
           {/* v163 — "Nada pendente" quando não há Novos nem Ambíguos (sem
               voltar o cartão grande "Tudo em dia" que saiu na v140).
               v176 — "a efetivar" também é pendência. */}
