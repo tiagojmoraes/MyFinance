@@ -117,6 +117,7 @@ import { View, Text, Pressable, TextInput, Keyboard } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
+import { Ionicons } from '@expo/vector-icons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { LancamentoRow } from '../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
 import { FlowSwipeRow, type SwipeAction } from '../src/components/FlowSwipeRow'; // v68: swipe das linhas
@@ -1900,7 +1901,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
 
   const searchField = (
     <View className="flex-row items-center bg-slate-100 rounded-xl px-3 min-h-[44px]">
-      <Text className="text-base mr-2">{ICONS.busca}</Text>
+      <View className="mr-2"><Ionicons name="search" size={18} color="#64748b" /></View>
       <TextInput
         value={query}
         onChangeText={setQuery}
@@ -1940,7 +1941,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             hitSlop={8}
             className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
           >
-            <Text className="text-lg">{ICONS.busca}</Text>
+            <Ionicons name="search" size={20} color="#ffffff" />
           </Pressable>
           <Pressable
             onPress={() => setFilterOpen(true)}

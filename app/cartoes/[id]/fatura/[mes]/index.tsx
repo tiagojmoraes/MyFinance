@@ -351,7 +351,7 @@ export default function FaturaScreen() {
     <View className="gap-1">
       {searchOpen ? (
         <View className="flex-row items-center bg-white rounded-xl px-3 min-h-[44px]">
-          <Text className="text-base mr-2">{ICONS.busca}</Text>
+          <View className="mr-2"><Ionicons name="search" size={18} color="#64748b" /></View>
           <TextInput
             value={query}
             onChangeText={setQuery}
@@ -382,7 +382,7 @@ export default function FaturaScreen() {
           </View>
           <View className="flex-row items-center gap-2">
             <HeaderAction onPress={() => setSearchOpen(true)} accessibilityLabel="Buscar itens na fatura">
-              <Text className="text-lg">{ICONS.busca}</Text>
+              <Ionicons name="search" size={20} color="#ffffff" />
             </HeaderAction>
             <Badge status={detail.liveStatus} />
           </View>
