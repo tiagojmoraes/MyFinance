@@ -68,6 +68,15 @@ const INJECT_OPEN_ABAS = `(function(){
 /** v124 — a página JÁ é a consulta completa? Só ela traz "Código EAN". */
 const hasFullConsultation = (html: string): boolean => /C[oó]digo\s+EAN/i.test(html);
 
+/** v201.1 — identidade de computador para a SEGUNDA passagem (só SEFAZ-SP,
+ *  só para pegar o EAN): a resumida de celular não tem "Visualizar em
+ *  Abas" e o layout é decidido pelo User-Agent, não pelo tamanho da tela
+ *  (provado no HTML capturado no aparelho). A leitura principal continua
+ *  com a identidade genuína da WebView; se o firewall barrar esta, a
+ *  resumida guardada é entregue e nada piora. */
+const DESKTOP_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 /** v201.1 — na consulta completa, o EAN só aparece com o item expandido na
  *  aba "Produtos / Serviços": clica na aba, espera assentar e clica em
  *  todos os [+] de detalhe. */
@@ -105,7 +114,7 @@ interface ActiveJob {
   /** v124 — já tentou abrir "Visualizar em Abas" neste trabalho (só 1 vez). */
   abasTried: boolean;
   /** v201.1 — fase da busca pela consulta completa (EAN). */
-  phase: 'normal' | 'abas' | 'expandir';
+  phase: 'normal' | 'desktop' | 'abas' | 'expandir';
   /** v201.1 — recapturas extras esperando a completa assentar. */
   phaseWaits: number;
   /** v201.1 — resumida guardada: se a completa falhar, entrega ela. */
@@ -120,6 +129,8 @@ export function NfceWebEngineView() {
   const uaSentRef = React.useRef(false);
   const bufferRef = React.useRef<{ total: number; parts: Map<number, string> }>({ total: 0, parts: new Map() });
   const [jobUrl, setJobUrl] = React.useState<string | null>(null);
+  /** v201.1 — segunda passagem como computador (só para o EAN, SEFAZ-SP). */
+  const [desktopUa, setDesktopUa] = React.useState(false);
 
   const finishJob = React.useCallback((result: NfceWebEngineResult | null) => {
     const job = jobRef.current;
@@ -132,6 +143,7 @@ export function NfceWebEngineView() {
     jobRef.current = null;
     bufferRef.current = { total: 0, parts: new Map() };
     setJobUrl(null);
+    setDesktopUa(false);
     job.resolve(result);
   }, []);
 
@@ -188,9 +200,31 @@ export function NfceWebEngineView() {
       return;
     }
     // v201.1 — busca pela consulta completa (EAN): a resumida de celular
-    // nem tem o botão "Visualizar em Abas"; com a WebView larga o portal
-    // entrega o layout de computador, que tem. A resumida fica guardada:
-    // se a completa não trouxer EAN, entrega a resumida (nunca piora).
+    // nem tem o botão "Visualizar em Abas" e o layout é decidido pelo
+    // User-Agent. Segunda passagem como computador (SEFAZ-SP) só para o
+    // EAN; a resumida fica guardada e é entregue se algo falhar.
+    if (job.phase === 'desktop') {
+      if (hasFullConsultation(html)) {
+        finishJob({ html, url: job.url });
+        return;
+      }
+      if (/Visualizar em Abas/i.test(html)) {
+        job.phase = 'abas';
+        job.phaseWaits = 0;
+        nfceLog('motor: layout de computador chegou — abrindo "Visualizar em Abas"…');
+        webRef.current?.injectJavaScript(INJECT_OPEN_ABAS);
+        scheduleCapture(3500, 'consulta completa (abas)');
+        return;
+      }
+      if (job.phaseWaits < 3) {
+        job.phaseWaits += 1;
+        scheduleCapture(2500, `aguardando o layout de computador (${job.phaseWaits}/3)`);
+        return;
+      }
+      nfceLog('motor: layout de computador não veio — entregando a resumida guardada');
+      finishJob({ html: job.fallbackHtml ?? html, url: job.url });
+      return;
+    }
     if (job.phase === 'abas') {
       if (hasFullConsultation(html)) {
         finishJob({ html, url: job.url });
@@ -229,18 +263,29 @@ export function NfceWebEngineView() {
     }
     if (decision.action === 'deliver' && !hasFullConsultation(html) && !job.abasTried) {
       job.abasTried = true;
-      job.phase = 'abas';
       job.fallbackHtml = html;
-      // A completa leva mais duas capturas: estica o prazo do trabalho e,
-      // se estourar, entrega a resumida guardada em vez de falhar.
+      job.phaseWaits = 0;
+      // A completa leva mais capturas: estica o prazo do trabalho e, se
+      // estourar, entrega a resumida guardada em vez de falhar.
       clearTimeout(job.timer);
       job.timer = setTimeout(() => {
         nfceLog('motor: tempo esgotado na consulta completa — entregando a resumida guardada');
         finishJob(job.fallbackHtml ? { html: job.fallbackHtml, url: job.url } : null);
-      }, 18000);
-      nfceLog('motor: resumida sem EAN — abrindo "Visualizar em Abas" para ler a consulta completa…');
-      webRef.current?.injectJavaScript(INJECT_OPEN_ABAS);
-      scheduleCapture(3500, 'consulta completa (abas)');
+      }, 28000);
+      if (/nfce\.fazenda\.sp\.gov\.br/i.test(job.url)) {
+        // SEFAZ-SP: segunda passagem como computador (a resumida de
+        // celular não tem o botão das abas). Trocar a identidade remonta
+        // a WebView e relê a mesma URL já no layout de computador.
+        job.phase = 'desktop';
+        uaSentRef.current = false;
+        nfceLog('motor: resumida sem EAN — relendo como computador para abrir a consulta completa…');
+        setDesktopUa(true);
+      } else {
+        job.phase = 'abas';
+        nfceLog('motor: resumida sem EAN — abrindo "Visualizar em Abas" para ler a consulta completa…');
+        webRef.current?.injectJavaScript(INJECT_OPEN_ABAS);
+        scheduleCapture(3500, 'consulta completa (abas)');
+      }
       return;
     }
     if (decision.action === 'deliver' || decision.action === 'hand-over') {
@@ -324,13 +369,15 @@ export function NfceWebEngineView() {
     >
       {jobUrl ? (
         <WebView
+          // v201.1 — trocar a identidade remonta a WebView (sessão nova) e
+          // relê a mesma URL: é a segunda passagem como computador (EAN).
+          key={desktopUa ? 'desktop' : 'genuine'}
           ref={webRef}
           source={{ uri: jobUrl }}
-          // v201.1 — viewport largo (layout de computador): no layout de
-          // celular a resumida da SEFAZ-SP nem traz o botão "Visualizar em
-          // Abas", e sem ele não há consulta completa nem EAN. O contêiner
-          // de 1×1 com overflow hidden recorta a exibição; a página se
-          // renderiza larga por dentro.
+          userAgent={desktopUa ? DESKTOP_UA : undefined}
+          // v201.1 — viewport largo para o layout de computador renderizar
+          // inteiro na segunda passagem. O contêiner de 1×1 com overflow
+          // hidden recorta a exibição; a página se renderiza larga por dentro.
           style={{ width: 1280, height: 800 }}
           javaScriptEnabled
           domStorageEnabled
