@@ -595,6 +595,66 @@ export class PluggyService {
     return all;
   }
 
+  /**
+   * v201.1 — DIAGNÓSTICO TEMPORÁRIO (pedido de Tiago, 2026-12-12): retorno
+   * CRU da integração, sem filtrar campo nenhum — contas de cada banco,
+   * 3 movimentos recentes de cada conta e 2 investimentos — para estudar
+   * o que vem escondido (ex.: dados do outro lado da transferência).
+   * CPF/CNPJ, número de conta e ids vão mascarados (começo e fim).
+   * Remover junto com o botão na tela Bancos depois da análise.
+   */
+  async rawDiagnostic(): Promise<string> {
+    const mask = (v: string): string =>
+      v.length <= 6 ? '***' : `${v.slice(0, 3)}***${v.slice(-2)}`;
+    const SENSITIVE = /document|cpf|cnpj|accountnumber|transfernumber|itemid|^id$|accountid/i;
+    const scrub = (value: unknown, key = ''): unknown => {
+      if (Array.isArray(value)) return value.map((v) => scrub(v, key));
+      if (value && typeof value === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+          out[k] = scrub(v, k);
+        }
+        return out;
+      }
+      if (typeof value === 'string' && SENSITIVE.test(key)) return mask(value);
+      if (typeof value === 'number' && SENSITIVE.test(key)) return mask(String(value));
+      return value;
+    };
+    const cfg = await this.getConfig();
+    if (!cfg.itemIds.length) throw new Error('Nenhum banco conectado');
+    const report: Record<string, unknown> = {};
+    for (const [idx, itemId] of cfg.itemIds.entries()) {
+      const accountsData = await this.pluggyGet(`/accounts?itemId=${encodeURIComponent(itemId)}`);
+      const accounts = (accountsData.results as Array<Record<string, unknown>> | undefined) ?? [];
+      const perAccount: Record<string, unknown> = {};
+      for (const acc of accounts) {
+        const accId = String(acc.id ?? '');
+        let txs: unknown = 'sem movimentos';
+        try {
+          const txData = await this.pluggyGet(`/v2/transactions?accountId=${encodeURIComponent(accId)}`);
+          const results = (txData.results as unknown[] | undefined) ?? [];
+          txs = results.slice(0, 3);
+        } catch (e) {
+          txs = e instanceof Error ? e.message : String(e);
+        }
+        perAccount[`${String(acc.name ?? 'Conta')} (${String(acc.type ?? '')})`] = {
+          conta: acc,
+          movimentos_recentes: txs,
+        };
+      }
+      let investments: unknown = 'sem investimentos';
+      try {
+        const invData = await this.pluggyGet(`/investments?itemId=${encodeURIComponent(itemId)}`);
+        const results = (invData.results as unknown[] | undefined) ?? [];
+        investments = results.slice(0, 2);
+      } catch (e) {
+        investments = e instanceof Error ? e.message : String(e);
+      }
+      report[`banco_${idx + 1}`] = { contas: perAccount, investimentos: investments };
+    }
+    return JSON.stringify(scrub(report), null, 1);
+  }
+
   /** Validação rápida: autentica e lista as contas de todos os itens. */
   async testConnection(): Promise<PluggyAccount[]> {
     return this.listAllAccounts();
