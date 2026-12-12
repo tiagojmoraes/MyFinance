@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { showToast } from '../../src/lib/toast';
 import { Screen, Card, TextField, Select, Segmented, Button } from '../../src/components/ui';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
+import { FlowSwipeRow } from '../../src/components/FlowSwipeRow';
 import { useDataEffect } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { ICONS } from '../../src/theme/icons';
@@ -88,6 +89,8 @@ export default function ProdutoEditScreen() {
   // Vínculos do produto (tabela da verdade): cada loja/código ligado a ele,
   // com o EAN do item da NF — só na edição (produto novo ainda não tem vínculo).
   const [linked, setLinked] = React.useState<LinkedItem[]>([]);
+  // v201.1 — desvincular: vínculo aguardando confirmação.
+  const [unlinkTarget, setUnlinkTarget] = React.useState<LinkedItem | null>(null);
   // v122 — produto ao qual o pendente já foi vinculado por um toque num
   // parecido (o salvar atualiza ele em vez de criar outro).
   const [linkedProductId, setLinkedProductId] = React.useState<string | null>(null);
@@ -461,6 +464,25 @@ export default function ProdutoEditScreen() {
     }
   };
 
+  // v201.1 — desvincular: solta a ligação loja+código deste produto; os
+  // itens voltam para Pendentes e o estoque aplicado é desfeito.
+  const doUnlink = async () => {
+    if (!unlinkTarget) return;
+    try {
+      const { unlinkedItems } = await services.products.unlinkAlias(unlinkTarget.id);
+      setUnlinkTarget(null);
+      setLinked(await services.products.listLinkedItems(params.id!));
+      bump();
+      showToast(
+        unlinkedItems > 0
+          ? 'Desvinculado — o item voltou para Pendentes'
+          : 'Vínculo removido'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
   const tryInactivate = async () => {
     if (!isNew) {
       try {
@@ -536,19 +558,29 @@ export default function ProdutoEditScreen() {
             <Card className="gap-3">
               <View className="gap-3">
                 {linked.map((l) => (
-                  <View key={l.id} className="flex-row items-center gap-3">
-                    <View className="w-11 h-11 rounded-xl bg-slate-100 items-center justify-center">
-                      <Ionicons name="barcode-outline" size={24} color="#475569" />
+                  <FlowSwipeRow
+                    key={l.id}
+                    actions={[{
+                      label: 'Desvincular',
+                      bgClass: 'bg-rose-600',
+                      icon: '↩',
+                      onPress: () => setUnlinkTarget(l),
+                    }]}
+                  >
+                    <View className="flex-row items-center gap-3">
+                      <View className="w-11 h-11 rounded-xl bg-slate-100 items-center justify-center">
+                        <Ionicons name="barcode-outline" size={24} color="#475569" />
+                      </View>
+                      <View className="flex-1 min-w-0">
+                        <Text className="font-medium text-slate-900" numberOfLines={2}>
+                          {l.alias_text ?? l.nfDescription ?? l.store_product_code ?? '(sem descrição)'}
+                        </Text>
+                        <Text className="text-xs text-slate-500 mt-0.5">
+                          {l.store_name ?? l.nfStoreName ?? 'Loja'}{l.ean && isValidEan(l.ean) ? ` • EAN ${l.ean}` : ''}
+                        </Text>
+                      </View>
                     </View>
-                    <View className="flex-1 min-w-0">
-                      <Text className="font-medium text-slate-900" numberOfLines={2}>
-                        {l.alias_text ?? l.nfDescription ?? l.store_product_code ?? '(sem descrição)'}
-                      </Text>
-                      <Text className="text-xs text-slate-500 mt-0.5">
-                        {l.store_name ?? l.nfStoreName ?? 'Loja'}{l.ean && isValidEan(l.ean) ? ` • EAN ${l.ean}` : ''}
-                      </Text>
-                    </View>
-                  </View>
+                  </FlowSwipeRow>
                 ))}
               </View>
             </Card>
@@ -704,6 +736,16 @@ export default function ProdutoEditScreen() {
           { label: 'Cancelar', color: 'gray', onPress: () => setDeleteConfirm(false) },
         ]}
         onClose={() => setDeleteConfirm(false)}
+      />
+      <ConfirmDialog
+        visible={unlinkTarget !== null}
+        title="Desvincular?"
+        message={unlinkTarget ? `"${unlinkTarget.alias_text ?? unlinkTarget.nfDescription ?? unlinkTarget.store_product_code ?? 'Este item'}" sai de "${productName}" e volta para Pendentes do Catálogo, para classificar de novo. O estoque que entrou neste produto é desfeito.` : undefined}
+        buttons={[
+          { label: 'Desvincular', color: 'red', onPress: doUnlink },
+          { label: 'Cancelar', color: 'gray', onPress: () => setUnlinkTarget(null) },
+        ]}
+        onClose={() => setUnlinkTarget(null)}
       />
       <ConfirmDialog
         visible={duplicate !== null}

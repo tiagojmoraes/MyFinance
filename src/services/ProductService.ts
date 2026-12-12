@@ -373,6 +373,78 @@ export class ProductService {
     return this.aliasRepo.listForProductWithEan(productId);
   }
 
+  /**
+   * v201.1 — DESVINCULAR: desfaz a ligação (loja + código) → produto.
+   * Apaga o alias, solta os itens da nota (voltam para Pendentes do
+   * Catálogo) e desfaz o estoque que a classificação tinha aplicado no
+   * produto. É o caminho de volta quando o usuário vincula no produto
+   * errado. Tudo numa transação.
+   */
+  async unlinkAlias(aliasId: string): Promise<{ unlinkedItems: number }> {
+    const alias = await this.db.getFirstAsync<ProductAliasRow>(
+      'SELECT * FROM product_aliases WHERE id = ?',
+      [aliasId]
+    );
+    if (!alias) return { unlinkedItems: 0 };
+    const digits = (s: string | null) => (s ?? '').replace(/\D/g, '');
+    let unlinkedItems = 0;
+    await this.db.transactionAsync(async () => {
+      const candidates = await this.db.getAllAsync<{
+        id: string;
+        stock_applied: number;
+        doc_cnpj: string | null;
+        doc_store: string | null;
+      }>(
+        `SELECT ni.id, ni.stock_applied, d.cnpj AS doc_cnpj, d.store_name AS doc_store
+           FROM nfce_items ni
+           JOIN nfce_documents d ON d.access_key = ni.access_key
+          WHERE ni.product_id = ? AND ni.store_product_code IS ?`,
+        [alias.product_id, alias.store_product_code] as never
+      );
+      // CNPJ do documento vem formatado e o do alias só com dígitos:
+      // compara normalizado. Alias legado sem CNPJ casa pelo nome da loja.
+      const items = candidates.filter((c) =>
+        alias.cnpj
+          ? digits(c.doc_cnpj) === digits(alias.cnpj)
+          : (c.doc_store ?? '') === (alias.store_name ?? '')
+      );
+      for (const item of items) {
+        if (item.stock_applied) {
+          const ledger = await this.db.getFirstAsync<{ total: number }>(
+            'SELECT COALESCE(SUM(delta_base), 0) AS total FROM pantry_ledger WHERE product_id = ? AND nfce_item_id = ?',
+            [alias.product_id, item.id]
+          );
+          const total = ledger?.total ?? 0;
+          if (total !== 0) {
+            const stock = await this.db.getFirstAsync<{
+              quantity_base: number;
+              low_threshold_base: number | null;
+            }>('SELECT quantity_base, low_threshold_base FROM pantry_stock WHERE product_id = ?', [
+              alias.product_id,
+            ]);
+            if (stock) {
+              await this.db.runAsync(
+                'UPDATE pantry_stock SET quantity_base = ? WHERE product_id = ?',
+                [Math.max(0, stock.quantity_base - total), alias.product_id]
+              );
+            }
+          }
+          await this.db.runAsync(
+            'DELETE FROM pantry_ledger WHERE product_id = ? AND nfce_item_id = ?',
+            [alias.product_id, item.id]
+          );
+        }
+        await this.db.runAsync(
+          'UPDATE nfce_items SET product_id = NULL, match_type = NULL, match_score = NULL, stock_applied = 0 WHERE id = ?',
+          [item.id]
+        );
+        unlinkedItems++;
+      }
+      await this.db.runAsync('DELETE FROM product_aliases WHERE id = ?', [aliasId]);
+    });
+    return { unlinkedItems };
+  }
+
   /** Compat: legacy gravar decisão manualmente (alias + textual). */
   async recordDecision(productId: string, input: {
     cnpj?: string | null;
