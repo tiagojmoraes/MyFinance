@@ -1,7 +1,7 @@
 /** Tela de bloqueio por digital — o app só abre depois da digital (ou do PIN do aparelho). */
 
 import React from 'react';
-import { View, Text, ActivityIndicator, Pressable } from 'react-native';
+import { View, Text, ActivityIndicator, Pressable, AppState } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as LocalAuthentication from 'expo-local-authentication';
 
@@ -10,8 +10,11 @@ export function BiometricLock({ onUnlocked, onNotAvailable }: {
   onNotAvailable: () => void;
 }) {
   const [failed, setFailed] = React.useState(false);
+  const busyRef = React.useRef(false);
 
   const authenticate = React.useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setFailed(false);
     try {
       const hasHardware = await LocalAuthentication.hasHardwareAsync();
@@ -33,11 +36,29 @@ export function BiometricLock({ onUnlocked, onNotAvailable }: {
       else setFailed(true);
     } catch {
       setFailed(true);
+    } finally {
+      busyRef.current = false;
     }
   }, [onUnlocked, onNotAvailable]);
 
+  // Só pede a digital com o app em primeiro plano. Ao sair do app, esta tela
+  // monta ainda em segundo plano — pedir a digital ali faz o sistema recusar
+  // na hora e a tela fica travada no "Tentar de novo" ao voltar. Então: se
+  // já está em primeiro plano, pede agora; senão, espera voltar para pedir.
+  // Depois da primeira tentativa automática, só o botão pede de novo (para
+  // cancelar não virar um laço de pedidos).
   React.useEffect(() => {
-    void authenticate();
+    if (AppState.currentState === 'active') {
+      void authenticate();
+      return;
+    }
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        sub.remove();
+        void authenticate();
+      }
+    });
+    return () => sub.remove();
   }, [authenticate]);
 
   return (

@@ -66,9 +66,11 @@ export default function RootLayout() {
   }, [ready, services]);
 
   // v201.1: ao sair do app, tranca de novo — ao voltar, pede a digital outra vez.
+  // Só 'background': 'inactive' também dispara com a cortina de notificações e
+  // com diálogos do sistema (inclusive o do PIN), e trancava à toa.
   React.useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if ((state === 'background' || state === 'inactive') && lockEnabledRef.current) {
+      if (state === 'background' && lockEnabledRef.current) {
         setLock((cur) => (cur === 'open' ? 'locked' : cur));
       }
     });
