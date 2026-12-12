@@ -96,7 +96,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     >
       <Card
         muted={a.settled}
-        className={`!py-3 overflow-hidden ${a.dashed ? 'ml-3 border-dashed' : ''} ${a.accentClass ? '!pl-5' : ''}`}
+        className={`!py-2 overflow-hidden ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? '!pl-5' : ''}`}
       >
         {a.accentClass ? (
           <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.accentClass}`} />
@@ -139,7 +139,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
               </View>
             </View>
             {a.subtitle || a.subLeading || a.statusText ? (
-              <View className="flex-row items-center justify-between gap-2 mt-1 pr-2">
+              <View className="flex-row items-center justify-between gap-2 mt-0.5 pr-2">
                 <View className="flex-row items-center gap-1.5 flex-1">
                   {a.subLeading}
                   <Pressable onPress={bodyPress} disabled={!bodyPress} className="flex-1">
