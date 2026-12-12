@@ -254,6 +254,7 @@ export default function FaturaScreen() {
         )}
         headerArea={
           <MonthScroller
+            key={minMonth}
             value={mes}
             onChange={(m) => router.setParams({ mes: m })}
             minMonth={minMonth}
@@ -405,6 +406,7 @@ export default function FaturaScreen() {
       hero={hero}
       headerArea={
         <MonthScroller
+          key={minMonth}
           value={mes}
           onChange={(m) => router.setParams({ mes: m })}
           minMonth={minMonth}

@@ -1879,7 +1879,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
     <View className="gap-2">
       {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
           tocar em um mês ANIMA o chip até o CENTRO da barra */}
-      <MonthScroller value={month} onChange={setMonth} minMonth={minMonth} />
+      <MonthScroller key={minMonth ?? 'sem-minimo'} value={month} onChange={setMonth} minMonth={minMonth} />
       {searchOpen ? null : resumoMes}
     </View>
   );

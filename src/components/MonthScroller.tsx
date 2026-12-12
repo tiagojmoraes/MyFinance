@@ -30,7 +30,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, ScrollView, Dimensions, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, ScrollView, type ScrollViewInstance } from 'react-native';
 import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
 import { ICONS } from '../theme/icons';
 
@@ -95,10 +95,15 @@ export function MonthScroller({ value, onChange, minMonth }: {
    * de 6px (12) = janela − 132. Vale para o Fluxo e para a Fatura — os dois
    * usam o carrossel dentro do headerArea do Screen.
    */
+  // v201.1 — respiro nas pontas para o PRIMEIRO e o ÚLTIMO mês também
+  // centralizarem na pílula (antes quem dava esse espaço eram os 18 meses
+  // passados; com o carrossel começando no mês atual, dez ficava colado
+  // na esquerda, fora do centro). Com esse respiro, o deslocamento que
+  // centraliza o chip idx é simplesmente idx * PITCH.
+  const padX = viewW > 0 ? Math.max(PAD_X, viewW / 2 - CHIP_W / 2) : PAD_X;
   const initialOffset = React.useMemo(() => {
     if (selectedIndex < 0) return 0;
-    const estViewW = Dimensions.get('window').width - 132;
-    return Math.max(0, Math.round(PAD_X + selectedIndex * PITCH + CHIP_W / 2 - estViewW / 2));
+    return selectedIndex * PITCH;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -107,7 +112,7 @@ export function MonthScroller({ value, onChange, minMonth }: {
    * centro do chip (PAD_X + idx*PITCH + CHIP_W/2) menos metade da largura visível.
    */
   const centerOffset = (idx: number) =>
-    Math.max(0, Math.round(PAD_X + idx * PITCH + CHIP_W / 2 - viewW / 2));
+    Math.max(0, Math.round(padX + idx * PITCH + CHIP_W / 2 - viewW / 2));
 
   React.useEffect(() => {
     if (selectedIndex < 0 || viewW === 0) return;
@@ -145,7 +150,7 @@ export function MonthScroller({ value, onChange, minMonth }: {
     if (viewW === 0) return -1;
     const centerX = scrollX.current + viewW / 2;
     return Math.min(
-      Math.max(0, Math.round((centerX - PAD_X - CHIP_W / 2) / PITCH)),
+      Math.max(0, Math.round((centerX - padX - CHIP_W / 2) / PITCH)),
       months.length - 1
     );
   };
@@ -198,7 +203,7 @@ export function MonthScroller({ value, onChange, minMonth }: {
           ref={scrollerRef}
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: PAD_X }}
+          contentContainerStyle={{ paddingHorizontal: padX }}
           contentOffset={{ x: initialOffset, y: 0 }}
           className="flex-1"
           onLayout={(e) => setViewW(e.nativeEvent.layout.width)}
