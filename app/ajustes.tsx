@@ -141,6 +141,7 @@ export default function AjustesScreen() {
   /** v158: atalho "Sincronizar banco" na tela inicial — LIGADO por padrão
    *  (exceção ao v88, pedido do usuário). */
   const [sincronizarBancoOn, setSincronizarBancoOn] = React.useState(true);
+  const [biometricOn, setBiometricOn] = React.useState(true);
   /** v86: confirmação do "Começar do zero agora". */
   const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
   /** v139 (item 56): diálogo "Backup criado" — Guardar ou Compartilhar
@@ -166,6 +167,8 @@ export default function AjustesScreen() {
     setWishlistOn(await services.settings.getBool(SETTING_KEYS.wishlistNaHome, false));
     // v158: atalho "Sincronizar banco" (padrão = ligado, pedido do usuário)
     setSincronizarBancoOn(await services.settings.getBool(SETTING_KEYS.sincronizarBancoNaHome, true));
+    // v201.1: bloqueio por digital (padrão = ligado, pedido do usuário)
+    setBiometricOn(await services.settings.getBool(SETTING_KEYS.biometricLock, true));
     // v88: a preferência "Começar do zero a cada abertura" foi REMOVIDA — os
     // dados nunca são apagados sozinhos ao abrir o app.
   }, [services]);
@@ -346,6 +349,12 @@ export default function AjustesScreen() {
     await services.settings.setBool(SETTING_KEYS.sincronizarBancoNaHome, value);
     bump();
   };
+  /** v201.1: grava o bloqueio por digital (persistido no banco). */
+  const setBiometricOnPref = async (value: boolean) => {
+    setBiometricOn(value);
+    await services.settings.setBool(SETTING_KEYS.biometricLock, value);
+    bump();
+  };
 
   /** v86: "Começar do zero AGORA" — apaga os dados do usuário (sem esperar o
    *  próximo boot). v88: NÃO recria as categorias padrão (o app não cria mais
@@ -385,7 +394,7 @@ export default function AjustesScreen() {
     }
   };
 
-  const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, mensagensOn, wishlistOn, sincronizarBancoOn].filter(Boolean).length;
+  const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn].filter(Boolean).length;
   const lastBackup = latestBackupName(backups);
 
   // Hero verde-escuro do esboço aprovado (mesmo do Catálogo/Cadastro).
@@ -409,7 +418,7 @@ export default function AjustesScreen() {
       <Group
         icon={ICONS.ajustes}
         title="Preferências"
-        summary={`${totalToggles} de 8 opções ativadas`}
+        summary={`${totalToggles} de 9 opções ativadas`}
       >
         {/* 1) ATALHOS NA TELA INICIAL — seção AÇÕES RÁPIDAS da tela inicial. */}
         <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400">
@@ -482,6 +491,19 @@ export default function AjustesScreen() {
           description="Itens para comprar por Prioridade, Necessário e Desejo."
           value={wishlistOn}
           onChange={setWishlistOnPref}
+        />
+
+        <View className="border-t border-dashed border-slate-100" />
+
+        {/* 3) SEGURANÇA — bloqueio por digital na abertura do app. */}
+        <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400 -mt-0">
+          Segurança
+        </Text>
+        <ToggleRow
+          label="Pedir digital para entrar"
+          description="O app só abre com a sua digital (ou o PIN do aparelho, se a digital falhar)."
+          value={biometricOn}
+          onChange={setBiometricOnPref}
         />
       </Group>
 

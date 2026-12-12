@@ -1,7 +1,7 @@
 /** Layout raiz — bootstrap do banco, migrações e navegação (expo-router). */
 
 import React from 'react';
-import { View, ActivityIndicator, Text } from 'react-native';
+import { View, ActivityIndicator, Text, AppState } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Updates from 'expo-updates';
@@ -10,6 +10,10 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import '../global.css';
 import { getServices } from '../src/services';
 import { theme } from '../src/theme';
+import { SETTING_KEYS } from '../src/services/SettingsService';
+import { showToast } from '../src/lib/toast';
+// v201.1: tela de bloqueio por digital na abertura do app.
+import { BiometricLock } from '../src/components/BiometricLock';
 // v19 (zero popups): host único dos avisos não-bloqueantes (substitui Alert.alert)
 import { ToastHost } from '../src/components/Toast';
 // v35: WebView OCULTA (1×1 px) que executa o 1º degrau da leitura NFC-e com
@@ -24,6 +28,10 @@ export default function RootLayout() {
   const services = getServices();
   const [ready, setReady] = React.useState(false);
   const [bootstrapError, setBootstrapError] = React.useState<string | null>(null);
+  // v201.1: bloqueio por digital — 'checking' enquanto lê a preferência,
+  // 'locked' atrás da digital, 'open' liberado.
+  const [lock, setLock] = React.useState<'checking' | 'locked' | 'open'>('checking');
+  const lockEnabledRef = React.useRef(false);
 
   React.useEffect(() => {
     // v81 (DESEMPENHO): as rotinas do arranque (recorrências vencidas, previsão
@@ -35,6 +43,43 @@ export default function RootLayout() {
       setBootstrapError(err instanceof Error ? err.message : String(err));
     });
   }, [services]);
+
+  // v201.1: lê a preferência do bloqueio quando o banco está pronto — a tela
+  // de carga fica até decidir, para o conteúdo nunca piscar antes da digital.
+  React.useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    void services.settings
+      .getBool(SETTING_KEYS.biometricLock, true)
+      .then((on) => {
+        if (cancelled) return;
+        lockEnabledRef.current = on;
+        setLock(on ? 'locked' : 'open');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLock('open');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, services]);
+
+  // v201.1: ao sair do app, tranca de novo — ao voltar, pede a digital outra vez.
+  React.useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if ((state === 'background' || state === 'inactive') && lockEnabledRef.current) {
+        setLock((cur) => (cur === 'open' ? 'locked' : cur));
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  const handleUnlocked = React.useCallback(() => setLock('open'), []);
+  const handleBioNotAvailable = React.useCallback(() => {
+    setLock('open');
+    showToast('Nenhuma digital cadastrada — cadastre uma nas configurações do celular para o bloqueio valer');
+  }, []);
 
   // Atualização automática do preview (2026-12-08, a pedido de Tiago):
   // ao abrir o app, se houver update novo publicado, baixa e recarrega
@@ -95,7 +140,9 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <StatusBar style="dark" />
         <GlobalErrorBoundary>
-        {!ready ? carga : (
+        {!ready || lock === 'checking' ? carga : lock === 'locked' ? (
+          <BiometricLock onUnlocked={handleUnlocked} onNotAvailable={handleBioNotAvailable} />
+        ) : (
           <>
             <Stack
               screenOptions={{

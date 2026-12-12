@@ -133,6 +133,8 @@ export const SETTING_KEYS = {
   atalhosOrdem: 'atalhos_ordem',
   /** v158: atalho "Sincronizar banco" na tela inicial (Ações rápidas) — ligado por padrão. */
   sincronizarBancoNaHome: 'sincronizar_banco_na_home',
+  /** v201.1: bloqueio por digital na abertura do app (ligado por padrão). */
+  biometricLock: 'biometric_lock',
   /** v69: atalho Programação de Compra na tela inicial (Ações rápidas). */
   wishlistNaHome: 'wishlist_na_home',
   /** v72: carrinho da LISTA DE COMPRA da Despensa (JSON array de product_id). */

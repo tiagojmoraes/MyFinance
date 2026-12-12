@@ -110,7 +110,8 @@ export default function HomeScreen() {
   // do atalho Mensagens; zero = sem bolinha.
   const [msgCount, setMsgCount] = React.useState(0);
   // Olho do hero (esboço): mostra/oculta o saldo geral e o previsto.
-  const [showBalance, setShowBalance] = React.useState(true);
+  // v201.1: começa escondido — o usuário toca no olho para mostrar.
+  const [showBalance, setShowBalance] = React.useState(false);
 
   // v173 — sincronização automática (syncAll unificado da v170), em segundo
   // plano: atualiza o saldo guardado dos investimentos e conta os pendentes.
