@@ -528,7 +528,7 @@ export interface ShortcutItem {
  *  sombra, sem transparência) e os vizinhos deslizam com mola para abrir
  *  espaço — cedo, quando o arrastado já andou 30% do lugar, para não
  *  empilhar por cima do vizinho. */
-function ShortcutsRow({ items, onReorder }: {
+const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
   items: ShortcutItem[];
   onReorder: (nextVisible: ShortcutId[]) => void;
 }) {
@@ -829,7 +829,7 @@ function ShortcutsRow({ items, onReorder }: {
   // Com menos de 2 atalhos não há o que reordenar: fileira normal.
   if (layoutOrder.length < 2) {
     return (
-      <View className="bg-surface rounded-row px-2 py-3 flex-row gap-1">
+      <View className="bg-surface rounded-row px-2 py-3 flex-row gap-1" style={{ minHeight: 104 }}>
         {layoutOrder.map((id) => {
           const it = byId.get(id);
           if (!it) return null;
@@ -845,6 +845,9 @@ function ShortcutsRow({ items, onReorder }: {
   return (
     <View
       className="bg-surface rounded-row px-2 py-3 flex-row gap-1"
+      // v201.1 — altura mínima fixa: expandir a poupança abaixo fazia a
+      // fileira colapsar (ícones deslocados, rótulos sumidos).
+      style={{ minHeight: 104 }}
       onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
     >
       {layoutOrder.map((id) => {
@@ -853,8 +856,10 @@ function ShortcutsRow({ items, onReorder }: {
         return (
           <Animated.View
             key={it.id}
-            className="flex-1"
             style={{
+              // flex no style, não no className: Animated.View + className
+              // perdia o flex quando a tela redesenhava (poupança expandida).
+              flex: 1,
               transform: [{ translateX: offsets[it.id] }],
               // O arrastado SÓ muda de lugar: sem crescer, sem sombra, sem
               // transparência. O zIndex só decide quem pinta por cima no
@@ -869,7 +874,7 @@ function ShortcutsRow({ items, onReorder }: {
       })}
     </View>
   );
-}
+});
 
 /** v196 — atalho em QUADRADO da Início (esboço): quadrado de cantos
  *  arredondados (52px, fundo verde-claro) com o ícone de linha e o rótulo
