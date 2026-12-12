@@ -1018,7 +1018,9 @@ export default function FluxoScreen() {
           await services.transactions.setPaymentStatus(t.id, next);
         }
         for (const i of insts) {
-          await services.installments.setPaymentStatus(i.installmentId, next);
+          // Parcela do grupo cai na data do grupo (15/12), igual às linhas —
+          // não hoje (senão o saldo cai antes da hora, Tiago 2026-12-12).
+          await services.installments.setPaymentStatus(i.installmentId, next, grp.header.occurred_on);
         }
       });
       bump();

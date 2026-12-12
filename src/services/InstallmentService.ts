@@ -907,7 +907,7 @@ export class InstallmentService {
    *  Aplica-se a parcelas de planos em CONTA. Parcelas de cartão são pagas
    *  pela fatura e não passam por aqui.
    */
-  async setPaymentStatus(installmentId: string, paid: boolean): Promise<void> {
+  async setPaymentStatus(installmentId: string, paid: boolean, effectiveDate?: string): Promise<void> {
     const inst = await this.installments.getById(installmentId);
     if (!inst) throw new Error('Parcela não encontrada');
     if (inst.status === 'CANCELED') throw new Error('Parcela excluída — status indisponível');
@@ -916,7 +916,7 @@ export class InstallmentService {
       const moves = await this.moves.getByInstallment(installmentId);
       for (const m of moves) {
         if (m.status !== 'CONFIRMED') continue;
-        await this.moves.updateMove(m.id, { effective_date: paid ? todaySP() : inst.due_date });
+        await this.moves.updateMove(m.id, { effective_date: paid ? (effectiveDate ?? todaySP()) : inst.due_date });
       }
     });
   }
