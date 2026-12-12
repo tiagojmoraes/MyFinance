@@ -1367,6 +1367,13 @@ export default function FluxoScreen() {
         : []),
       { label: 'Excluir', bgClass: 'bg-rose-600', onPress: () => setConfirm({ kind: 'group', tx }) },
     ];
+    // Parcela atual/total na cabeça do parcelamento puro (pedido dele em
+    // 2026-12-12): o selo 103/360 dos componentes de despesa — o de maior
+    // total manda quando os componentes diferem.
+    const expenseInsts = grp.installments.filter((i) => i.type !== 'INCOME');
+    const headInst = pureInstallmentGroup && expenseInsts.length > 0
+      ? expenseInsts.reduce((a, b) => (b.totalInstallments > a.totalInstallments ? b : a))
+      : null;
     return (
       <View key={tx.id} className="gap-1.5">
         {renderFlowRow({
@@ -1381,6 +1388,9 @@ export default function FluxoScreen() {
           settled,
           title: tx.description,
           subtitle: `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
+          subLeading: headInst ? (
+            <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} />
+          ) : null,
           // v116 — grupo também mostra status: pelo sinal do saldo.
           statusText: settled
             ? (groupSaldo > 0 ? 'Recebido' : groupSaldo < 0 ? 'Pago' : 'Efetivado')
