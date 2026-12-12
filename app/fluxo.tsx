@@ -1452,12 +1452,12 @@ export default function FluxoScreen() {
           // Tiago, 2026-12-12): grossa, ponta no meio. Cor pelo padrão do
           // app: efetivado verde escuro, não efetivado vermelho.
           <View className="relative ml-1 pl-7">
-            <View pointerEvents="none" className="absolute left-1 top-1 bottom-1 w-4">
-              <View className="absolute right-0 top-0 h-[5px] w-3 rounded-full" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
-              <View className="absolute left-[6px] top-0 bottom-1/2 w-[5px] rounded-full" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
+            <View pointerEvents="none" className="absolute left-0 top-1 bottom-1 w-6">
+              <View className="absolute left-[10px] right-0 top-0 h-[5px] rounded-full" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
+              <View className="absolute left-[10px] top-0 bottom-1/2 w-[5px] rounded-full" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
               <View className="absolute left-0 top-1/2 -mt-[7px] h-[14px] w-[14px] rotate-45 rounded-[3px]" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
-              <View className="absolute left-[6px] top-1/2 bottom-0 w-[5px] rounded-full" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
-              <View className="absolute right-0 bottom-0 h-[5px] w-3 rounded-full" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
+              <View className="absolute left-[10px] top-1/2 bottom-0 w-[5px] rounded-full" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
+              <View className="absolute left-[10px] right-0 bottom-0 h-[5px] rounded-full" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
             </View>
             <View className="gap-1.5">
               {items.map((item) => item.kind === 'tx'
