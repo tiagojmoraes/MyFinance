@@ -195,8 +195,11 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
     <Pressable
       onPress={onPress}
       disabled={disabled || loading}
-      // v138 (item 64): altura mínima de 48 px e feedback de toque.
-      className={`rounded-xl px-4 py-3 min-h-[48px] items-center justify-center active:opacity-70 ${styles[variant]} ${disabled ? 'opacity-50' : ''}`}
+      // v138 (item 64): altura mínima de 48 px. v201.1: sinal de toque
+      // forte (opacidade 0.55 ao apertar, igual ao ConfirmDialog) — o
+      // active:opacity-70 não era percebido no aparelho.
+      style={({ pressed }) => ({ opacity: pressed ? 0.55 : disabled ? 0.5 : 1 })}
+      className={`rounded-xl px-4 py-3 min-h-[48px] items-center justify-center ${styles[variant]}`}
     >
       {loading ? (
         // v138 (item 64): spinner visível — branco só sobre fundo escuro
@@ -314,7 +317,8 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
             <View className="px-4 pt-2">
               <Pressable
                 onPress={() => setOpen(false)}
-                className="rounded-xl px-4 py-3 min-h-[48px] items-center justify-center bg-slate-100 active:opacity-70"
+                style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}
+                className="rounded-xl px-4 py-3 min-h-[48px] items-center justify-center bg-slate-100"
                 accessibilityRole="button"
                 accessibilityLabel="Fechar lista"
               >
@@ -700,7 +704,8 @@ export function ListRow({ avatar, title, subtitle, value, chevron = false, onPre
         onPress={onPress}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel ?? title}
-        className={`${wrapClass} active:opacity-70`}
+        style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}
+        className={wrapClass}
       >
         {content}
       </Pressable>
@@ -740,7 +745,8 @@ export function HeaderAction({ children, onPress, accessibilityLabel }: {
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       hitSlop={8}
-      className="min-w-[44px] min-h-[44px] rounded-full bg-white/15 items-center justify-center px-2 active:opacity-70"
+      style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}
+      className="min-w-[44px] min-h-[44px] rounded-full bg-white/15 items-center justify-center px-2"
     >
       {children}
     </Pressable>

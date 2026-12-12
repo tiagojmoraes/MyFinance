@@ -27,7 +27,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, StyleSheet, TextInput, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
@@ -43,6 +43,7 @@ import { formatBRL } from '../../../../../src/lib/money';
 import { loadAccounts } from '../../../../../src/lib/formOptions';
 import { ymdToBr, monthLabel, todaySP, monthAdd } from '../../../../../src/lib/dates';
 import { ICONS } from '../../../../../src/theme/icons';
+import { normalizeText } from '../../../../../src/lib/text';
 
 interface Detail {
   liveStatus: string;
@@ -114,6 +115,9 @@ export default function FaturaScreen() {
   const [loaded, setLoaded] = React.useState(false);
   /** "Outras faturas deste cartão" (esboço): faturas do cartão com status ao vivo. */
   const [otherInvoices, setOtherInvoices] = React.useState<Awaited<ReturnType<Services['invoices']['listInvoicesByCard']>>>([]);
+  /** v201.1 — busca nos itens da fatura (mesma lupa do Fluxo). */
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [query, setQuery] = React.useState('');
 
   /** A lista não pode voltar sozinha ao topo quando a fatura recarrega
    *  (ex.: sincronização em segundo plano enquanto o usuário rola os itens).
@@ -334,20 +338,56 @@ export default function FaturaScreen() {
 
   // Hero no formato do esboço (mesmo da Início): voltar + "Fatura" + estado,
   // nome do cartão abaixo; o seletor de mês continua fixo logo abaixo do hero.
+  // v201.1: lupa abre a busca nos itens (mesmo padrão do Fluxo).
+  const closeSearch = () => { setSearchOpen(false); setQuery(''); };
   const hero = (
     <View className="gap-1">
-      <View className="flex-row items-center justify-between">
-        <View className="flex-row items-center gap-2">
-          <HeaderAction onPress={goBack} accessibilityLabel="Voltar">
-            <Ionicons name="chevron-back" size={22} color="#ffffff" />
-          </HeaderAction>
-          <Text className="text-2xl font-bold text-white">Fatura</Text>
+      {searchOpen ? (
+        <View className="flex-row items-center bg-white rounded-xl px-3 min-h-[44px]">
+          <Text className="text-base mr-2">{ICONS.busca}</Text>
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Buscar na fatura"
+            placeholderTextColor="#94a3b8"
+            className="flex-1 text-base text-slate-900 py-2"
+            autoFocus
+            returnKeyType="search"
+            accessibilityLabel="Buscar itens na fatura"
+          />
+          <Pressable
+            onPress={closeSearch}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Fechar busca"
+            className="w-8 h-8 items-center justify-center"
+          >
+            <Text className="text-lg font-bold text-slate-500">{ICONS.fechar}</Text>
+          </Pressable>
         </View>
-        <Badge status={detail.liveStatus} />
-      </View>
+      ) : (
+        <View className="flex-row items-center justify-between">
+          <View className="flex-row items-center gap-2">
+            <HeaderAction onPress={goBack} accessibilityLabel="Voltar">
+              <Ionicons name="chevron-back" size={22} color="#ffffff" />
+            </HeaderAction>
+            <Text className="text-2xl font-bold text-white">Fatura</Text>
+          </View>
+          <View className="flex-row items-center gap-2">
+            <HeaderAction onPress={() => setSearchOpen(true)} accessibilityLabel="Buscar itens na fatura">
+              <Text className="text-lg">{ICONS.busca}</Text>
+            </HeaderAction>
+            <Badge status={detail.liveStatus} />
+          </View>
+        </View>
+      )}
       <Text className="text-sm font-semibold text-brand-200 mt-2">{detail.card?.name ?? 'Cartão'}</Text>
     </View>
   );
+
+  const filteredItems = query.trim()
+    ? detail.items.filter((i) => normalizeText(i.description).includes(normalizeText(query)))
+    : detail.items;
 
   // "Outras faturas" sem o mês visto, da mais recente.
   const otherMonths = otherInvoices
@@ -426,10 +466,10 @@ export default function FaturaScreen() {
       />
 
       <SectionTitle>Itens</SectionTitle>
-      {detail.items.length === 0 ? (
-        <Card><Text className="text-slate-500 text-sm">Nenhum item nesta fatura.</Text></Card>
+      {filteredItems.length === 0 ? (
+        <Card><Text className="text-slate-500 text-sm">{query.trim() ? `Nada encontrado para "${query.trim()}".` : 'Nenhum item nesta fatura.'}</Text></Card>
       ) : (
-        groupItemsByDate(detail.items).map((g) => (
+        groupItemsByDate(filteredItems).map((g) => (
           <View key={g.key}>
             <Text className="text-xs font-bold uppercase tracking-wide text-slate-500 mt-1 mb-1">{g.label}</Text>
             {g.items.map((item) => {
