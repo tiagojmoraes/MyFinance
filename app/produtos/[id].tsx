@@ -560,6 +560,7 @@ export default function ProdutoEditScreen() {
                 {linked.map((l) => (
                   <FlowSwipeRow
                     key={l.id}
+                    actionWidth={92}
                     actions={[{
                       label: 'Desvincular',
                       bgClass: 'bg-rose-600',
@@ -567,8 +568,8 @@ export default function ProdutoEditScreen() {
                       onPress: () => setUnlinkTarget(l),
                     }]}
                   >
-                    <View className="flex-row items-center gap-3">
-                      <View className="w-11 h-11 rounded-xl bg-slate-100 items-center justify-center">
+                    <View className="flex-row items-center gap-3 bg-slate-50 rounded-xl px-3 py-2.5">
+                      <View className="w-11 h-11 rounded-xl bg-white items-center justify-center">
                         <Ionicons name="barcode-outline" size={24} color="#475569" />
                       </View>
                       <View className="flex-1 min-w-0">

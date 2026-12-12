@@ -69,6 +69,7 @@ export function FlowSwipeRow({
   children,
   primary = null,
   actions = [],
+  actionWidth = ACTION_W,
   enabled = true,
   demo = false,
   onDemoDone,
@@ -78,6 +79,8 @@ export function FlowSwipeRow({
   primary?: SwipeAction | null;
   /** Ações reveladas ao deslizar para a ESQUERDA (Alterar/Excluir). */
   actions?: SwipeAction[];
+  /** Largura de cada ação da esquerda (rótulo comprido, ex.: Desvincular). */
+  actionWidth?: number;
   enabled?: boolean;
   /** Primeira abertura do Fluxo no mês: desliza sozinha e volta (1× por mês, v131). */
   demo?: boolean;
@@ -162,11 +165,11 @@ export function FlowSwipeRow({
           // v70: acompanha o dedo até o botão; além dele, resiste (0,35) e
           // para com 12px de folga — não vai mais até o meio da tela.
           const maxL = hasPrimary ? PRIMARY_W + 12 : 0;
-          const maxR = actionCount > 0 ? actionCount * ACTION_W + 12 : 0;
+          const maxR = actionCount > 0 ? actionCount * actionWidth + 12 : 0;
           let v = e.translationX;
           if (v > PRIMARY_W) v = PRIMARY_W + (v - PRIMARY_W) * 0.35;
-          else if (v < 0 && -v > actionCount * ACTION_W) {
-            const total = actionCount * ACTION_W;
+          else if (v < 0 && -v > actionCount * actionWidth) {
+            const total = actionCount * actionWidth;
             v = -(total + (-v - total) * 0.35);
           }
           translateX.value = Math.max(-maxR, Math.min(maxL, v));
@@ -191,7 +194,7 @@ export function FlowSwipeRow({
             return;
           }
           if (e.translationX < 0 && actionCount > 0) {
-            const total = actionCount * ACTION_W;
+            const total = actionCount * actionWidth;
             // v113 — com 1 ação só, arrastar até o fim dispara direto
             // (espelho da direita); com 2+ ações, abre para toque.
             const fullLeft = -e.translationX > w * 0.5 || (e.velocityX < -1100 && -e.translationX > total);
@@ -211,7 +214,7 @@ export function FlowSwipeRow({
           translateX.value = withSpring(0, SPRING);
           runOnJS(setOpenSide)(0);
         }),
-    [enabled, hasPrimary, actionCount, firePrimary, fireSingleAction, translateX, rowWidth, clearAutoClose]
+    [enabled, hasPrimary, actionCount, actionWidth, firePrimary, fireSingleAction, translateX, rowWidth, clearAutoClose]
   );
 
   const rowStyle = useAnimatedStyle(() => ({
@@ -227,7 +230,7 @@ export function FlowSwipeRow({
       onDemoDoneRef.current?.();
       return;
     }
-    const target = dir > 0 ? PRIMARY_W * 0.82 : -ACTION_W * 0.82;
+    const target = dir > 0 ? PRIMARY_W * 0.82 : -actionWidth * 0.82;
     translateX.value = withSequence(
       withTiming(target, { duration: 420 }),
       withDelay(220, withTiming(target, { duration: 0 })),
@@ -265,7 +268,7 @@ export function FlowSwipeRow({
               onPress={() => fire(i)}
               accessibilityRole="button"
               accessibilityLabel={a.label}
-              style={{ width: ACTION_W }}
+              style={{ width: actionWidth }}
               className={`h-full items-center justify-center gap-0.5 px-1 ${a.bgClass}`}
             >
               {(a.icon ?? iconForLabel(a.label)) ? (
