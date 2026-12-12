@@ -236,8 +236,8 @@ export default function AjustarParcelasScreen() {
     } else if (pendingCount < 1) {
       return 'Não há parcelas em aberto para quitar.';
     }
-    if (antCents <= 0) return 'Informe o valor que você está pagando.';
-    if (!antAccountId) return 'Escolha a conta do pagamento.';
+    // Valor zero: movimento feito antes — só deduz as parcelas, sem lançar pagamento.
+    if (antCents > 0 && !antAccountId) return 'Escolha a conta do pagamento.';
     return null;
   };
 
@@ -544,7 +544,7 @@ export default function AjustarParcelasScreen() {
                       }`}
                     >
                       {antCents <= 0
-                        ? `Nominal: ${formatBRL(antTarget.nominal)}`
+                        ? `Nominal: ${formatBRL(antTarget.nominal)} · valor zero: só deduz as parcelas, sem lançar pagamento`
                         : antTarget.nominal - antCents >= 0
                           ? `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · desconto ${formatBRL(antTarget.nominal - antCents)}${antTarget.nominal > 0 ? ` (${Math.round(((antTarget.nominal - antCents) / antTarget.nominal) * 100)}%)` : ''}`
                           : `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ACRÉSCIMO ${formatBRL(antCents - antTarget.nominal)} (juros/multa?)`}
@@ -633,7 +633,7 @@ export default function AjustarParcelasScreen() {
         title={antType === 'VINCENDAS' ? 'Pagar estas vincendas?' : antType === 'QUITACAO' ? 'Quitar o financiamento?' : 'Antecipar estas parcelas?'}
         message={
           antTarget.count > 0
-            ? `Sai do plano: ${antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} (${antTarget.count} parcela(s)) — total ${totalInstOriginal} → ${totalInstOriginal - antTarget.count}${antType === 'VINCENDAS' ? ' (as que sobram são renumeradas; o prazo final não muda)' : antType === 'QUITACAO' ? ' (o plano será encerrado)' : ''}. Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ${antTarget.nominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(antTarget.nominal - antCents))}. O pagamento entra como despesa na conta escolhida.`
+            ? `Sai do plano: ${antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} (${antTarget.count} parcela(s)) — total ${totalInstOriginal} → ${totalInstOriginal - antTarget.count}${antType === 'VINCENDAS' ? ' (as que sobram são renumeradas; o prazo final não muda)' : antType === 'QUITACAO' ? ' (o plano será encerrado)' : ''}. ${antCents > 0 ? `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ${antTarget.nominal - antCents >= 0 ? 'desconto' : 'acréscimo'} ${formatBRL(Math.abs(antTarget.nominal - antCents))}. O pagamento entra como despesa na conta escolhida.` : `Nominal ${formatBRL(antTarget.nominal)} · valor zero: só deduz as parcelas, sem lançar pagamento.`}`
             : undefined
         }
         buttons={[

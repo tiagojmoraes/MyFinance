@@ -1037,8 +1037,10 @@ export class InstallmentService {
   }, direction: 'START' | 'END'): Promise<{ nominalCents: number; discountCents: number; remainingCount: number; newTotalInstallments: number }> {
     const label = direction === 'START' ? 'Vincendas' : 'Antecipação';
     if (!Number.isInteger(input.quantity) || input.quantity < 1) throw new Error('Informe a quantidade de parcelas');
-    if (!input.paidCents || input.paidCents <= 0) throw new Error('Informe o valor que você está pagando');
-    if (!input.accountId) throw new Error('Escolha a conta do pagamento');
+    // Valor zero é válido: movimento feito antes (ex.: amortização antiga)
+    // que o usuário só quer refletir nas parcelas, sem lançar pagamento.
+    if (input.paidCents < 0) throw new Error('Informe o valor que você está pagando');
+    if (input.paidCents > 0 && !input.accountId) throw new Error('Escolha a conta do pagamento');
     const plan = await this.plans.getById(planId);
     if (!plan) throw new Error('Plano não encontrado');
     if ((await this.planTypeOf(plan)) === 'INCOME') throw new Error(`${label} vale para plano de despesa`);
@@ -1056,19 +1058,21 @@ export class InstallmentService {
     return this.db.transactionAsync(async () => {
       // despesa do pagamento (data futura segue a regra geral: nasce previsão)
       const anchor = plan.original_transaction_id ? await this.transactions.getById(plan.original_transaction_id) : null;
-      await this.txService.createAccountExpense({
-        description: `Antecipação de ${targets.length} parcela(s)`,
-        amountCents: input.paidCents,
-        date: input.date,
-        categoryId: anchor?.category_id ?? null,
-        accountId: input.accountId,
-        // MANUAL (e não INSTALLMENT): este é um pagamento real em conta e
-        // precisa aparecer no Fluxo/orçamento — o app esconde da raiz tudo
-        // com source INSTALLMENT (é a âncora interna do plano).
-        source: 'MANUAL',
-        anticipatedInstallments: targets.length,
-        anticipatedDiscountCents: discount,
-      });
+      if (input.paidCents > 0) {
+        await this.txService.createAccountExpense({
+          description: `Antecipação de ${targets.length} parcela(s)`,
+          amountCents: input.paidCents,
+          date: input.date,
+          categoryId: anchor?.category_id ?? null,
+          accountId: input.accountId,
+          // MANUAL (e não INSTALLMENT): este é um pagamento real em conta e
+          // precisa aparecer no Fluxo/orçamento — o app esconde da raiz tudo
+          // com source INSTALLMENT (é a âncora interna do plano).
+          source: 'MANUAL',
+          anticipatedInstallments: targets.length,
+          anticipatedDiscountCents: discount,
+        });
+      }
       const r = await this.settleTargetsTx(plan, all, targets, direction, input.paidCents);
       return { nominalCents: nominal, discountCents: discount, ...r };
     });
@@ -1090,8 +1094,8 @@ export class InstallmentService {
     if (direction !== 'ALL' && (!Number.isInteger(input.quantity) || input.quantity < 1)) {
       throw new Error('Informe a quantidade de parcelas');
     }
-    if (!input.paidCents || input.paidCents <= 0) throw new Error('Informe o valor que você está pagando');
-    if (!input.accountId) throw new Error('Escolha a conta do pagamento');
+    if (input.paidCents < 0) throw new Error('Informe o valor que você está pagando');
+    if (input.paidCents > 0 && !input.accountId) throw new Error('Escolha a conta do pagamento');
     if (planIds.length === 0) throw new Error('Nenhum parcelamento no grupo');
 
     type Prepared = {
@@ -1129,16 +1133,18 @@ export class InstallmentService {
     return this.db.transactionAsync(async () => {
       const first = prepared[0].plan;
       const anchor = first.original_transaction_id ? await this.transactions.getById(first.original_transaction_id) : null;
-      await this.txService.createAccountExpense({
-        description: `Antecipação de ${labelQty} parcela(s)`,
-        amountCents: input.paidCents,
-        date: input.date,
-        categoryId: anchor?.category_id ?? null,
-        accountId: input.accountId,
-        source: 'MANUAL',
-        anticipatedInstallments: labelQty,
-        anticipatedDiscountCents: discount,
-      });
+      if (input.paidCents > 0) {
+        await this.txService.createAccountExpense({
+          description: `Antecipação de ${labelQty} parcela(s)`,
+          amountCents: input.paidCents,
+          date: input.date,
+          categoryId: anchor?.category_id ?? null,
+          accountId: input.accountId,
+          source: 'MANUAL',
+          anticipatedInstallments: labelQty,
+          anticipatedDiscountCents: discount,
+        });
+      }
       let allocated = 0;
       for (let idx = 0; idx < prepared.length; idx++) {
         const p = prepared[idx];
