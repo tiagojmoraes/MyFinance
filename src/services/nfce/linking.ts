@@ -177,6 +177,17 @@ export async function learnEan(ctx: NfceContext, productId: string, eanRaw: stri
     // v124: só grava EAN de verdade (dígito verificador válido) — número que
     // é código da loja preso em item antigo não vira "código de barras".
     if (!ean || !isValidEan(ean)) return;
+    // v201.1 — o EAN segue o item na decisão final: se ficou preso em outro
+    // produto (vínculo provisório ao tocar num parecido), move para cá.
+    // Produto alvo que já tem OUTRO EAN não é sobrescrito nem rouba o dele.
+    const target = await ctx.db.getFirstAsync<{ ean: string | null }>(
+      'SELECT ean FROM products_catalog WHERE id = ?', [productId]
+    );
+    if (target?.ean && target.ean !== ean) return;
+    await ctx.db.runAsync(
+      'UPDATE products_catalog SET ean = NULL WHERE ean = ? AND id <> ?',
+      [ean, productId]
+    );
     await ctx.db.runAsync(
       "UPDATE products_catalog SET ean = ? WHERE id = ? AND (ean IS NULL OR ean = '')",
       [ean, productId]
@@ -368,7 +379,7 @@ async function adjustPantryStock(ctx: NfceContext, productId: string, delta: num
    * (chave da verdade), aplica estoque nos itens Com controle + dimensão ok,
    * e atualiza `needs_review` em cada nota afetada.
    */
-export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: string | null; storeProductCode: string | null; productId: string; fromProductId?: string | null }): Promise<{ linked: number; applied: number }> {
+export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: string | null; storeProductCode: string | null; productId: string; fromProductId?: string | null; learnEan?: boolean }): Promise<{ linked: number; applied: number }> {
     const product = await ctx.productService.getProduct(input.productId);
     if (!product) throw new Error('Produto não encontrado');
     // v101: 1 toque no Catálogo = DECISÃO do usuário. Se o produto alvo era
@@ -399,7 +410,9 @@ export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: stri
       for (const r of matched) {
         await ctx.items.setProductId(r.id, input.productId);
         await ctx.items.setMatch(r.id, 'MANUAL', 1);
-        await learnEan(ctx, input.productId, r.ean_extracted);
+        // v201.1 — vínculo provisório (tocar num parecido para preencher o
+        // formulário) não carimba o EAN: ele só entra na decisão final.
+        if (input.learnEan !== false) await learnEan(ctx, input.productId, r.ean_extracted);
         linked++;
         affectedDocs.add(r.access_key);
       }

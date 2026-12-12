@@ -276,6 +276,9 @@ export default function ProdutoEditScreen() {
           storeProductCode: pending.storeProductCode,
           productId,
           fromProductId: linkedProductId,
+          // v201.1 — provisório: o EAN só carimba na decisão final (salvar),
+          // senão fica preso neste parecido se o nome mudar para outro produto.
+          learnEan: false,
         });
         setLinkedProductId(productId);
         setLinkedProductName(row.name ?? '');
@@ -315,6 +318,7 @@ export default function ProdutoEditScreen() {
   };
 
   const save = async () => {
+    if (saving) return; // v201.1 — toque duplo não salva duas vezes
     if (!name.trim()) { showToast('Informe o nome do produto', 'err'); return; }
     setSaving(true);
     try {
@@ -332,14 +336,22 @@ export default function ProdutoEditScreen() {
             baseUnit, categoryId: finalCategoryId, stockControl, status,
           });
           await services.pantry.setLowThreshold(linkedProductId, thValid ? th : null);
+          // v201.1 — decisão final: agora sim o EAN carimba (e move, se
+          // estava preso em outro produto).
+          if (pending?.itemId && pending?.cnpj && pending?.storeProductCode) {
+            await services.nfce.classifyPendingBatch({
+              cnpj: pending.cnpj, storeProductCode: pending.storeProductCode,
+              productId: linkedProductId, fromProductId: linkedProductId,
+            });
+          }
           productId = linkedProductId;
         } else {
           // mudou o nome: é outro produto — cria e reaponta o lote para ele.
           const created = await services.products.createManualProduct({
             name: normalizeForSave(name.trim()),
-            // v103: EAN do item pendente (pré-preenchido) OU null; o usuário não digita.
-            // v124: só se for EAN de verdade (dígito verificador válido).
-            ean: pendingEan && isValidEan(pendingEan) ? pendingEan : null,
+            // v201.1 — nasce sem EAN: o reapontamento abaixo move o EAN da
+            // nota para cá (ele pode estar preso no parecido tocado antes).
+            ean: null,
             baseUnit, categoryId: finalCategoryId,
             pantryPolicy: stockControl ? 'ALWAYS' : 'NEVER',
             stockControl,
@@ -347,12 +359,10 @@ export default function ProdutoEditScreen() {
           productId = created.id;
           if (pending?.itemId && pending?.cnpj && pending?.storeProductCode) {
             // Cria a amarração do item pendente (1 toque depois de criar o produto)
-            try {
-              await services.nfce.classifyPendingBatch({
-                cnpj: pending.cnpj, storeProductCode: pending.storeProductCode,
-                productId, fromProductId: linkedProductId,
-              });
-            } catch {}
+            await services.nfce.classifyPendingBatch({
+              cnpj: pending.cnpj, storeProductCode: pending.storeProductCode,
+              productId, fromProductId: linkedProductId,
+            });
           }
         }
       } else if (isNew) {
@@ -368,11 +378,9 @@ export default function ProdutoEditScreen() {
         productId = created.id;
         if (pending?.itemId && pending?.cnpj && pending?.storeProductCode) {
           // Cria a amarração do item pendente (1 toque depois de criar o produto)
-          try {
-            await services.nfce.classifyPendingBatch({
-              cnpj: pending.cnpj, storeProductCode: pending.storeProductCode, productId,
-            });
-          } catch {}
+          await services.nfce.classifyPendingBatch({
+            cnpj: pending.cnpj, storeProductCode: pending.storeProductCode, productId,
+          });
         }
       } else {
         await services.products.updateProduct(params.id!, {

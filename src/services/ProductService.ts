@@ -134,6 +134,13 @@ export class ProductService {
     // não nascem de novo — quem chama oferece vincular ao existente.
     const dup = await this.findDuplicate(input.name, input.baseUnit ?? null);
     if (dup) throw new DuplicateProductError(dup.id, dup.name);
+    // v201.1 — EAN já é de outro produto (ex.: toque duplo no salvar, ou
+    // produto criado numa tentativa anterior): mesmo caminho do duplicado,
+    // em vez de estourar o UNIQUE do banco na cara do usuário.
+    if (input.ean) {
+      const byEan = await this.products.getByEan(input.ean);
+      if (byEan) throw new DuplicateProductError(byEan.id, byEan.name);
+    }
     const row: ProductRow = {
       id: genId(),
       ean: input.ean ?? null,
@@ -175,6 +182,11 @@ export class ProductService {
     subcategoryId?: string | null;
     stockControl?: 0 | 1;
   }): Promise<{ product: ProductRow; applied: number }> {
+    // v201.1 — EAN já cadastrado: reaproveita o produto dono dele.
+    if (input.ean) {
+      const byEan = await this.products.getByEan(input.ean);
+      if (byEan) return { product: byEan, applied: 0 };
+    }
     const row: ProductRow = {
       id: genId(),
       ean: input.ean ?? null,
