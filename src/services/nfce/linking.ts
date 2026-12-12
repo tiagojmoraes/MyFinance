@@ -365,7 +365,7 @@ async function adjustPantryStock(ctx: NfceContext, productId: string, delta: num
    * (chave da verdade), aplica estoque nos itens Com controle + dimensão ok,
    * e atualiza `needs_review` em cada nota afetada.
    */
-export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: string | null; storeProductCode: string | null; productId: string; fromProductId?: string | null }): Promise<{ linked: number; applied: number }> {
+export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: string | null; storeProductCode: string | null; productId: string; fromProductId?: string | null; itemIds?: string[] }): Promise<{ linked: number; applied: number }> {
     const product = await ctx.productService.getProduct(input.productId);
     if (!product) throw new Error('Produto não encontrado');
     // v101: 1 toque no Catálogo = DECISÃO do usuário. Se o produto alvo era
@@ -383,14 +383,29 @@ export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: stri
       // v122: `fromProductId` reaponta o lote que já estava vinculado a outro
       // produto (o usuário tocou num segundo parecido ou mudou o nome ao
       // salvar) — sem ele, só itens ainda sem produto entram no lote.
+      // v123: `itemIds` — item sem código na nota (o parser nem sempre acha
+      // o código): casa só esses itens pelo id, em vez de exigir o grupo
+      // (cnpj, código). Sem isso o vínculo falhava em silêncio e o pendente
+      // nunca saía da lista — o usuário cadastrava o mesmo produto várias vezes.
+      const byIds = input.itemIds && input.itemIds.length > 0;
+      const marks = byIds ? input.itemIds!.map(() => '?').join(',') : '';
       const matched = await ctx.db.getAllAsync<{ id: string; access_key: string; qty: number | null; unit_original: string | null; ean_extracted: string | null }>(
-        `SELECT ni.id, ni.access_key, ni.qty, ni.unit_original, ni.ean_extracted
-           FROM nfce_items ni
-           JOIN nfce_documents d ON d.access_key = ni.access_key
-          WHERE ni.status = 'PARSED'
-            AND (ni.product_id IS NULL OR ni.product_id IS ?)
-            AND d.cnpj IS ? AND ni.store_product_code IS ?`,
-        [input.fromProductId ?? null, input.cnpj, input.storeProductCode] as never
+        byIds
+          ? `SELECT ni.id, ni.access_key, ni.qty, ni.unit_original, ni.ean_extracted
+               FROM nfce_items ni
+               JOIN nfce_documents d ON d.access_key = ni.access_key
+              WHERE ni.status = 'PARSED'
+                AND (ni.product_id IS NULL OR ni.product_id IS ?)
+                AND ni.id IN (${marks})`
+          : `SELECT ni.id, ni.access_key, ni.qty, ni.unit_original, ni.ean_extracted
+               FROM nfce_items ni
+               JOIN nfce_documents d ON d.access_key = ni.access_key
+              WHERE ni.status = 'PARSED'
+                AND (ni.product_id IS NULL OR ni.product_id IS ?)
+                AND d.cnpj IS ? AND ni.store_product_code IS ?`,
+        (byIds
+          ? [input.fromProductId ?? null, ...input.itemIds!]
+          : [input.fromProductId ?? null, input.cnpj, input.storeProductCode]) as never
       );
       // Atualiza items
       for (const r of matched) {
