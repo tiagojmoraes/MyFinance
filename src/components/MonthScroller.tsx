@@ -60,14 +60,21 @@ export function shortMonthLabel(ym: Ym): string {
   return ym.slice(0, 4) === currentYear ? name : `${name}/${ym.slice(0, 4)}`;
 }
 
-export function MonthScroller({ value, onChange }: {
+export function MonthScroller({ value, onChange, minMonth }: {
   value: Ym;
   onChange: (ym: Ym) => void;
+  /** v201.1 — mês mais antigo navegável (ex.: primeiro mês com lançamento
+   *  no Fluxo). Sem ele, volta 18 meses como antes. */
+  minMonth?: Ym;
 }) {
   const current = monthOf(todaySP());
   const currentYear = current.slice(0, 4);
   const months: Ym[] = [];
-  for (let i = -PAST_MONTHS; i <= FUTURE_MONTHS; i++) months.push(monthAdd(current, i));
+  for (let i = -PAST_MONTHS; i <= FUTURE_MONTHS; i++) {
+    const ym = monthAdd(current, i);
+    if (minMonth && ym < minMonth) continue;
+    months.push(ym);
+  }
   const selectedIndex = months.indexOf(value);
 
   const scrollerRef = React.useRef<ScrollViewInstance | null>(null);
@@ -167,7 +174,7 @@ export function MonthScroller({ value, onChange }: {
         onPress={() => nudge(-1)}
         accessibilityLabel="Mês anterior"
         className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
-        style={{ elevation: 2 }}
+        style={{ elevation: 2, opacity: selectedIndex <= 0 ? 0.35 : 1 }}
       >
         <Text className="text-xl font-bold text-slate-600">{ICONS.voltar}</Text>
       </Pressable>

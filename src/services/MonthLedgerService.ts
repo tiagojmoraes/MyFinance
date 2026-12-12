@@ -388,6 +388,22 @@ export class MonthLedgerService {
   }
 
   /**
+   * v201.1 — primeiro mês com lançamento de CONTA (o que o Fluxo mostra).
+   * O carrossel de meses do Fluxo começa nele: meses anteriores vazios
+   * (antes de o usuário começar a usar) não aparecem para rolar.
+   * Sem lançamento de conta, começa no mês atual.
+   */
+  async firstFlowMonth(): Promise<Ym> {
+    const current = monthOf(todaySP());
+    const row = await this.db.getFirstAsync<{ v: string | null }>(
+      `SELECT MIN(occurred_on) AS v FROM transactions
+        WHERE status != 'VOIDED' AND account_id IS NOT NULL`
+    );
+    const m = safeMonthOf(row?.v ?? null);
+    return m && m < current ? m : current;
+  }
+
+  /**
    * v17 — Primeiro mês com alguma "atividade de ledger": primeira
    * transação, primeiro orçamento ativo, primeiro plano de poupança
    * ativo, primeiro item aberto OU 24 meses atrás do mês atual (o que

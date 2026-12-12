@@ -236,6 +236,18 @@ export default function FluxoScreen() {
     if (/^\d{4}-\d{2}$/.test(m)) setMonth(m);
   }, [params.month]);
   const [filter, setFilter] = React.useState<Filter>('ALL');
+  // v201.1 — carrossel começa no primeiro mês com lançamento de conta:
+  // meses vazios de antes de começar a usar não aparecem para rolar.
+  const [minMonth, setMinMonth] = React.useState<string | undefined>(undefined);
+  React.useEffect(() => {
+    let alive = true;
+    void services.monthLedger.firstFlowMonth().then((m) => {
+      if (!alive) return;
+      setMinMonth(m);
+      setMonth((cur) => (cur < m ? m : cur));
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [services, dataVersion]);
   // v51: filtros (Tudo/Entradas/Saídas) saíram da tela e moraram no menu ⋮ do cabeçalho
   const [filterOpen, setFilterOpen] = React.useState(false);
   const [txs, setTxs] = React.useState<FlowTx[]>([]);
@@ -1867,7 +1879,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
     <View className="gap-2">
       {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
           tocar em um mês ANIMA o chip até o CENTRO da barra */}
-      <MonthScroller value={month} onChange={setMonth} />
+      <MonthScroller value={month} onChange={setMonth} minMonth={minMonth} />
       {searchOpen ? null : resumoMes}
     </View>
   );

@@ -117,6 +117,11 @@ export default function FaturaScreen() {
   const [otherInvoices, setOtherInvoices] = React.useState<Awaited<ReturnType<Services['invoices']['listInvoicesByCard']>>>([]);
   /** v201.1 — busca nos itens da fatura (mesma lupa do Fluxo). */
   const [searchOpen, setSearchOpen] = React.useState(false);
+  // v201.1 — carrossel começa na fatura mais antiga do cartão.
+  const minMonth = otherInvoices.reduce<string>(
+    (min, o) => (o.invoice.reference_month < min ? o.invoice.reference_month : min),
+    mes
+  );
   const [query, setQuery] = React.useState('');
 
   /** A lista não pode voltar sozinha ao topo quando a fatura recarrega
@@ -251,6 +256,7 @@ export default function FaturaScreen() {
           <MonthScroller
             value={mes}
             onChange={(m) => router.setParams({ mes: m })}
+            minMonth={minMonth}
           />
         }
         scrollRef={scrollRef}
@@ -401,6 +407,7 @@ export default function FaturaScreen() {
         <MonthScroller
           value={mes}
           onChange={(m) => router.setParams({ mes: m })}
+          minMonth={minMonth}
         />
       }
       scrollRef={scrollRef}
