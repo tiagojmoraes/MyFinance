@@ -18,6 +18,38 @@ export interface DialogButton {
   onPress: () => void | Promise<void>;
 }
 
+/** Botão da caixa com sinal de toque: ao apertar, a cor realça (fundo
+ *  mais forte) — estado próprio, sem depender do style-função. */
+function DialogButtonView({ button }: { button: DialogButton }) {
+  const [pressed, setPressed] = React.useState(false);
+  const pressedBg = button.color === 'red' ? '#FECDD3' : button.color === 'gray' ? '#CBD5E1' : '#A7F3D0';
+  return (
+    <Pressable
+      onPress={button.onPress}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+      style={pressed ? { backgroundColor: pressedBg } : undefined}
+      className={`rounded-xl border px-3 py-3 ${
+        button.color === 'red'
+          ? 'border-rose-100 bg-rose-50'
+          : button.color === 'gray'
+            ? 'border-slate-200 bg-slate-50'
+            : 'border-emerald-100 bg-emerald-50'
+      }`}
+      accessibilityRole="button"
+      accessibilityLabel={button.label}
+    >
+      <Text
+        className={`text-center text-[13px] font-bold leading-5 ${
+          button.color === 'red' ? 'text-rose-600' : button.color === 'gray' ? 'text-slate-700' : 'text-emerald-600'
+        }`}
+      >
+        {button.label}
+      </Text>
+    </Pressable>
+  );
+}
+
 export function ConfirmDialog(props: {
   visible: boolean;
   title: string;
@@ -43,30 +75,7 @@ export function ConfirmDialog(props: {
             <Text className="text-xs text-slate-500 leading-4">{props.message}</Text>
           ) : null}
           {props.buttons.map((b) => (
-            <Pressable
-              key={b.label}
-              onPress={b.onPress}
-              // Sinal de toque: ao apertar, o botão escurece (opacidade) para
-              // o usuário ver que o toque foi registrado — não é pop-up.
-              style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}
-              className={`rounded-xl border px-3 py-3 ${
-                b.color === 'red'
-                  ? 'border-rose-100 bg-rose-50'
-                  : b.color === 'gray'
-                    ? 'border-slate-200 bg-slate-50'
-                    : 'border-emerald-100 bg-emerald-50'
-              }`}
-              accessibilityRole="button"
-              accessibilityLabel={b.label}
-            >
-              <Text
-                className={`text-center text-[13px] font-bold leading-5 ${
-                  b.color === 'red' ? 'text-rose-600' : b.color === 'gray' ? 'text-slate-700' : 'text-emerald-600'
-                }`}
-              >
-                {b.label}
-              </Text>
-            </Pressable>
+            <DialogButtonView key={b.label} button={b} />
           ))}
           {props.hint === null ? null : (
             <Text className="text-xs text-slate-600 text-center">
