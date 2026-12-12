@@ -1419,7 +1419,10 @@ export default function FluxoScreen() {
           longPress: () => setRowMenu({ title: tx.description, dupId: tx.id }),
         })}
         {isOpen ? (
-          <View className="gap-1.5">
+          // Filhos DENTRO do grupo: recuo + linha de ligação, igual ao
+          // catálogo — sem isso parecem lançamentos soltos do mesmo tamanho
+          // (vídeo de Tiago, 2026-12-12).
+          <View className="ml-3.5 border-l-[3px] border-emerald-200 pl-3 gap-1.5">
             {items.map((item) => item.kind === 'tx'
               ? renderTxCard(item.node as FlowTx, { child: true })
               : renderInstallmentRow(item.node as InstAgg, { child: true }))}
