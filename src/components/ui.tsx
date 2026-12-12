@@ -191,14 +191,26 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
     danger: 'text-white',
     ghost: theme.primaryText,
   };
+  // v201.1 — sinal de toque: ao apertar, o botão escurece (pedido dele:
+  // "um verdinho mais escuro, que teve uma interação"). Estado próprio,
+  // sem depender do style-função do Pressable com className.
+  const [pressed, setPressed] = React.useState(false);
+  // Verde padrão (ou o verde-escuro explícito do Salvar) escurece; botão
+  // de outra cor (vermelho da despesa etc.) só clareia pela opacidade.
+  const darkens = variant === 'primary' && (!bg || bg.includes('064E3B'));
   return (
     <Pressable
       onPress={onPress}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
       disabled={disabled || loading}
-      // v138 (item 64): altura mínima de 48 px. v201.1: sinal de toque
-      // forte (opacidade 0.55 ao apertar, igual ao ConfirmDialog) — o
-      // active:opacity-70 não era percebido no aparelho.
-      style={({ pressed }) => ({ opacity: pressed ? 0.55 : disabled ? 0.5 : 1 })}
+      // v138 (item 64): altura mínima de 48 px.
+      style={{
+        opacity: disabled ? 0.5 : pressed && !darkens ? 0.6 : 1,
+        ...(pressed && !disabled && !loading && darkens
+          ? { backgroundColor: '#022C22' }
+          : null),
+      }}
       className={`rounded-xl px-4 py-3 min-h-[48px] items-center justify-center ${styles[variant]}`}
     >
       {loading ? (
@@ -683,6 +695,7 @@ export function ListRow({ avatar, title, subtitle, value, chevron = false, onPre
   last?: boolean;
   accessibilityLabel?: string;
 }) {
+  const [pressed, setPressed] = React.useState(false);
   const content = (
     <>
       <View className="flex-row items-center gap-3 px-4 py-3 min-h-[56px]">
@@ -702,9 +715,11 @@ export function ListRow({ avatar, title, subtitle, value, chevron = false, onPre
     return (
       <Pressable
         onPress={onPress}
+        onPressIn={() => setPressed(true)}
+        onPressOut={() => setPressed(false)}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel ?? title}
-        style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}
+        style={{ opacity: pressed ? 0.55 : 1 }}
         className={wrapClass}
       >
         {content}
@@ -739,13 +754,16 @@ export function HeaderAction({ children, onPress, accessibilityLabel }: {
   onPress: () => void;
   accessibilityLabel: string;
 }) {
+  const [pressed, setPressed] = React.useState(false);
   return (
     <Pressable
       onPress={onPress}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       hitSlop={8}
-      style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}
+      style={{ opacity: pressed ? 0.55 : 1 }}
       className="min-w-[44px] min-h-[44px] rounded-full bg-white/15 items-center justify-center px-2"
     >
       {children}
