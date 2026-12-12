@@ -412,9 +412,6 @@ const ProductCard = React.memo(function ProductCard({ product, nested, icon }: {
         ) : (
           <Card className={inactive ? '!py-3 opacity-60' : '!py-3'}>
             <View className="flex-row items-center gap-3">
-              <View className="w-12 h-12 rounded-xl bg-emerald-50 items-center justify-center">
-                <Text className="text-2xl">{icon ?? ICONS.produtos}</Text>
-              </View>
               <Text className="flex-1 min-w-0 font-semibold text-slate-900" numberOfLines={1}>{displayProductName(product.name)}</Text>
               <Text className="text-2xl text-slate-400">›</Text>
             </View>
