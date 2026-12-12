@@ -253,31 +253,6 @@ export default function ProdutoEditScreen() {
     router.replace(`/produtos/${productId}`);
   };
 
-  /** v123 — vincula o pendente a um produto. Com (cnpj, código) vincula o
-   *  lote inteiro; sem código na nota (o parser nem sempre acha o código),
-   *  vincula só o item pelo id — antes, a exigência dos três campos fazia o
-   *  vínculo falhar em silêncio e o pendente nunca saía da lista. */
-  const linkPendingTo = async (productId: string, fromProductId?: string | null): Promise<boolean> => {
-    if (!pending?.itemId) return false;
-    if (pending.cnpj && pending.storeProductCode) {
-      await services.nfce.classifyPendingBatch({
-        cnpj: pending.cnpj,
-        storeProductCode: pending.storeProductCode,
-        productId,
-        fromProductId: fromProductId ?? null,
-      });
-    } else {
-      await services.nfce.classifyPendingBatch({
-        cnpj: pending.cnpj ?? null,
-        storeProductCode: pending.storeProductCode ?? null,
-        productId,
-        fromProductId: fromProductId ?? null,
-        itemIds: [pending.itemId],
-      });
-    }
-    return true;
-  };
-
   /** v121 — tocar num parecido: preenche o formulário com os dados dele
    *  (nome, categoria, unidade, controle, mínimo). O usuário ajusta o que
    *  for diferente e salva como produto novo. O EAN nunca é copiado.
@@ -288,13 +263,19 @@ export default function ProdutoEditScreen() {
     try {
       const row = await services.products.getProduct(productId);
       if (!row) return;
+      let linkedNow = false;
       // v122: classificar = vincular. O toque vincula o lote pendente a esse
       // produto (ou reaponta, se já tinha vinculado a outro parecido).
-      // v123: sem código na nota, vincula só o item pelo id.
-      const linkedNow = await linkPendingTo(productId, linkedProductId);
-      if (linkedNow) {
+      if (pending?.itemId && pending?.cnpj && pending?.storeProductCode) {
+        await services.nfce.classifyPendingBatch({
+          cnpj: pending.cnpj,
+          storeProductCode: pending.storeProductCode,
+          productId,
+          fromProductId: linkedProductId,
+        });
         setLinkedProductId(productId);
         setLinkedProductName(row.name ?? '');
+        linkedNow = true;
         bump();
       }
       setName(displayProductName(row.name ?? ''));
@@ -359,11 +340,13 @@ export default function ProdutoEditScreen() {
             stockControl,
           });
           productId = created.id;
-          if (pending?.itemId) {
+          if (pending?.itemId && pending?.cnpj && pending?.storeProductCode) {
             // Cria a amarração do item pendente (1 toque depois de criar o produto)
-            // v123: sem código na nota, vincula só o item pelo id.
             try {
-              await linkPendingTo(productId, linkedProductId);
+              await services.nfce.classifyPendingBatch({
+                cnpj: pending.cnpj, storeProductCode: pending.storeProductCode,
+                productId, fromProductId: linkedProductId,
+              });
             } catch {}
           }
         }
@@ -377,11 +360,12 @@ export default function ProdutoEditScreen() {
           stockControl,
         });
         productId = created.id;
-        if (pending?.itemId) {
+        if (pending?.itemId && pending?.cnpj && pending?.storeProductCode) {
           // Cria a amarração do item pendente (1 toque depois de criar o produto)
-          // v123: sem código na nota, vincula só o item pelo id.
           try {
-            await linkPendingTo(productId);
+            await services.nfce.classifyPendingBatch({
+              cnpj: pending.cnpj, storeProductCode: pending.storeProductCode, productId,
+            });
           } catch {}
         }
       } else {
@@ -413,14 +397,15 @@ export default function ProdutoEditScreen() {
   };
 
   /** v122 — "Vincular ao existente" da trava anti-duplicado: o pendente (se
-   *  houver) vai para o produto existente; sem pendente, só abre ele.
-   *  v123: sem código na nota, vincula só o item pelo id — antes, a trava
-   *  dos três campos fazia o botão fechar sem vincular nada. */
+   *  houver) vai para o produto existente; sem pendente, só abre ele. */
   const linkToDuplicate = async () => {
     if (!duplicate) return;
     try {
-      if (pending?.itemId) {
-        await linkPendingTo(duplicate.id, linkedProductId);
+      if (pending?.itemId && pending?.cnpj && pending?.storeProductCode) {
+        await services.nfce.classifyPendingBatch({
+          cnpj: pending.cnpj, storeProductCode: pending.storeProductCode,
+          productId: duplicate.id, fromProductId: linkedProductId,
+        });
         showToast('Vinculado ao produto existente');
       }
       setDuplicate(null);
