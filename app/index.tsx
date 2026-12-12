@@ -106,6 +106,9 @@ export default function HomeScreen() {
   // v173 — pendentes da revisão (novos + ambíguos) para a bolinha do botão
   // "Sincronizar banco"; zero = sem bolinha.
   const [pendingCount, setPendingCount] = React.useState(0);
+  // v201.1 — contas/cartões/investimentos encontrados sem decisão
+  // (nem vinculados, nem "não quero vincular"): somam na bolinha.
+  const [undecidedCount, setUndecidedCount] = React.useState(0);
   // Mensagens sem classificar (status NEW, esperando decisão) para a bolinha
   // do atalho Mensagens; zero = sem bolinha.
   const [msgCount, setMsgCount] = React.useState(0);
@@ -137,6 +140,7 @@ export default function HomeScreen() {
         return next;
       });
       setPendingCount(countPending(synced.review.items));
+      setUndecidedCount(await svc.pluggy.countUndecided().catch(() => 0));
     } catch {
       // v173 — sem internet ou com erro: abre normal com os últimos valores.
     }
@@ -151,6 +155,7 @@ export default function HomeScreen() {
       const dateTo = todaySP();
       const review = await svc.pluggy.fetchReview(addDays(dateTo, -30), dateTo, cats);
       setPendingCount(countPending(review.items));
+      setUndecidedCount(await svc.pluggy.countUndecided().catch(() => 0));
     } catch {
       // v173 — sem internet ou com erro: mantém a última contagem.
     }
@@ -232,6 +237,7 @@ export default function HomeScreen() {
   useFocusEffect(
     React.useCallback(() => {
       void refreshPendingCount(services);
+      void services.pluggy.countUndecided().then(setUndecidedCount).catch(() => {});
       const run = ++badgeRefreshRun.current;
       // v201 — a bolinha do Mensagens tem que mostrar quantas mensagens
       // ele ainda não resolveu, mesmo antes de abrir a tela: importa
@@ -306,9 +312,9 @@ export default function HomeScreen() {
               <Ionicons name="refresh" size={22} color="#ffffff" />
             </HeaderAction>
             {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}
-            {pendingCount > 0 ? (
+            {pendingCount + undecidedCount > 0 ? (
               <View className="absolute -top-1.5 -right-1.5 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
-                <Text className="text-white text-xs font-bold">{pendingCount > 99 ? '99+' : String(pendingCount)}</Text>
+                <Text className="text-white text-xs font-bold">{pendingCount + undecidedCount > 99 ? '99+' : String(pendingCount + undecidedCount)}</Text>
               </View>
             ) : null}
           </View>

@@ -274,6 +274,17 @@ export default function BancosConectarScreen() {
   /** Desvincula um item do banco (conta, cartão ou investimento): apaga o
    *  vínculo guardado e o item volta a não ter destino — a sincronização
    *  passa a ignorá-lo. No investimento, o saldo guardado some junto. */
+  /** v201.1 — "Não quero vincular": decisão explícita, diferente de
+   *  ainda não ter decidido (que acende a bolinha vermelha). */
+  const decline = async (pluggyAccountId: string) => {
+    const next = {
+      ...links,
+      [pluggyAccountId]: { kind: 'declined' as const, localId: '', label: 'Não quero vincular' },
+    };
+    setLinks(next);
+    await services.pluggy.saveAccountLinks(next);
+  };
+
   const unlink = async (pluggyAccountId: string) => {
     const next = { ...links };
     delete next[pluggyAccountId];
@@ -301,7 +312,12 @@ export default function BancosConectarScreen() {
 
   const itemIdsCount = bankItemIds().length + extraItemIds.length;
   const configured = proxyUrl !== '' && proxyKey !== '' && itemIdsCount > 0;
-  const linkedCount = [...accounts, ...investments].filter((a) => links[a.id]).length;
+  const linkedCount = [...accounts, ...investments].filter(
+    (a) => links[a.id] && links[a.id].kind !== 'declined'
+  ).length;
+  const undecidedCount = tested
+    ? [...accounts.filter((a) => mapPluggyAccountType(a.type)), ...investments].filter((a) => !links[a.id]).length
+    : 0;
   const hasUnlinked =
     tested &&
     (accounts.some((a) => mapPluggyAccountType(a.type) && !links[a.id]) ||
@@ -390,7 +406,7 @@ export default function BancosConectarScreen() {
               ? 'Carregando…'
               : accounts.length === 0
                 ? 'Nenhuma conta encontrada'
-                : `${accounts.length} conta(s) · ${linkedCount} vinculada(s)`
+                : `${accounts.length} conta(s) · ${linkedCount} vinculada(s)${undecidedCount > 0 ? ` · ${undecidedCount} sem decisão` : ''}`
           }
           defaultOpen={!tested || hasUnlinked}
         >
@@ -406,7 +422,14 @@ export default function BancosConectarScreen() {
               return (
                 <Card key={acc.id} className="gap-3 mb-2">
                   <View>
-                    <Text className="font-semibold text-slate-900">{acc.name}</Text>
+                    <View className="flex-row items-center gap-2">
+                      <Text className="font-semibold text-slate-900">{acc.name}</Text>
+                      {!link && mapped ? (
+                        <View className="rounded-full bg-rose-600 px-2 py-0.5">
+                          <Text className="text-[11px] font-bold text-white">Nova — sem decisão</Text>
+                        </View>
+                      ) : null}
+                    </View>
                     <Text className="text-xs text-slate-500">
                       {typeLabel(acc.type)}
                       {acc.balance != null ? ` · saldo ${formatBRL(Math.round(acc.balance * 100))}` : ''}
@@ -415,12 +438,13 @@ export default function BancosConectarScreen() {
                   {mapped === 'CREDIT' ? (
                     <Select
                       label="Cartão no MyFinance"
-                      items={localCards}
-                      selectedId={link?.kind === 'card' ? link.localId : null}
+                      items={[...localCards, { id: '__declined__', label: 'Não quero vincular' }]}
+                      selectedId={link?.kind === 'declined' ? '__declined__' : link?.kind === 'card' ? link.localId : null}
                       allowEmpty
-                      emptyLabel="Nenhum cartão"
+                      emptyLabel="Nova — sem decisão"
                       onSelect={(id) => {
                         if (id == null) { void unlink(acc.id); return; }
+                        if (id === '__declined__') { void decline(acc.id); return; }
                         const card = localCards.find((c) => c.id === id);
                         if (card) void setLink(acc.id, 'card', card.id, card.label);
                       }}
@@ -428,12 +452,13 @@ export default function BancosConectarScreen() {
                   ) : mapped ? (
                     <Select
                       label="Conta no MyFinance"
-                      items={localAccounts}
-                      selectedId={link?.kind === 'account' ? link.localId : null}
+                      items={[...localAccounts, { id: '__declined__', label: 'Não quero vincular' }]}
+                      selectedId={link?.kind === 'declined' ? '__declined__' : link?.kind === 'account' ? link.localId : null}
                       allowEmpty
-                      emptyLabel="Nenhuma conta"
+                      emptyLabel="Nova — sem decisão"
                       onSelect={(id) => {
                         if (id == null) { void unlink(acc.id); return; }
+                        if (id === '__declined__') { void decline(acc.id); return; }
                         const account = localAccounts.find((a) => a.id === id);
                         if (account) void setLink(acc.id, 'account', account.id, account.label);
                       }}
@@ -457,7 +482,14 @@ export default function BancosConectarScreen() {
               return (
                 <Card key={inv.id} className="gap-3 mb-2">
                   <View>
-                    <Text className="font-semibold text-slate-900">{inv.name}</Text>
+                    <View className="flex-row items-center gap-2">
+                      <Text className="font-semibold text-slate-900">{inv.name}</Text>
+                      {!link ? (
+                        <View className="rounded-full bg-rose-600 px-2 py-0.5">
+                          <Text className="text-[11px] font-bold text-white">Novo — sem decisão</Text>
+                        </View>
+                      ) : null}
+                    </View>
                     <Text className="text-xs text-slate-500">
                       Investimento{inv.subtype ? ` · ${inv.subtype}` : inv.type ? ` · ${inv.type}` : ''}
                       {inv.balance != null ? ` · saldo ${formatBRL(Math.round(inv.balance * 100))}` : ''}
@@ -467,12 +499,13 @@ export default function BancosConectarScreen() {
                   </View>
                   <Select
                     label="Poupança no MyFinance"
-                    items={localSavings}
-                    selectedId={link?.kind === 'investment' ? link.localId : null}
+                    items={[...localSavings, { id: '__declined__', label: 'Não quero vincular' }]}
+                    selectedId={link?.kind === 'declined' ? '__declined__' : link?.kind === 'investment' ? link.localId : null}
                     allowEmpty
-                    emptyLabel="Nenhuma poupança"
+                    emptyLabel="Novo — sem decisão"
                     onSelect={(id) => {
                       if (id == null) { void unlink(inv.id); return; }
+                      if (id === '__declined__') { void decline(inv.id); return; }
                       void setInvestmentLink(inv, id);
                     }}
                   />

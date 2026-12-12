@@ -114,7 +114,7 @@ export interface PluggyBill {
 }
 
 export type PluggyAccountLink = {
-  kind: 'account' | 'card' | 'investment';
+  kind: 'account' | 'card' | 'investment' | 'declined';
   localId: string;
   label: string;
   /** v168 — último saldo buscado na Pluggy do investimento vinculado
@@ -176,6 +176,7 @@ const KEY_PROXY_KEY = 'pluggy.proxyKey';
 const KEY_ITEM_IDS = 'pluggy.itemIds';
 const KEY_ACCOUNT_LINKS = 'pluggy.accountLinks';
 const KEY_LAST_SYNC_AT = 'pluggy.lastSyncAt';
+const KEY_FOUND_IDS = 'pluggy.foundIds';
 
 const PLUGGY_API = 'https://api.pluggy.ai';
 
@@ -267,6 +268,34 @@ export class PluggyService {
 
   async saveAccountLinks(links: Record<string, PluggyAccountLink>): Promise<void> {
     await secureStore().setItemAsync(KEY_ACCOUNT_LINKS, JSON.stringify(links));
+  }
+
+  /** v201.1 — ids de tudo que a sincronização já encontrou (contas,
+   *  cartões, investimentos). Junto dos vínculos, separa três estados:
+   *  vinculado, "não quero vincular" (kind 'declined') e NOVO sem
+   *  decisão (encontrado e sem vínculo nenhum) — este último acende a
+   *  bolinha vermelha até o usuário decidir. */
+  async saveFoundIds(ids: string[], merge: boolean): Promise<void> {
+    let next = ids;
+    if (merge) {
+      const raw = await secureStore().getItemAsync(KEY_FOUND_IDS);
+      const prev: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+      next = [...new Set([...prev, ...ids])];
+    }
+    await secureStore().setItemAsync(KEY_FOUND_IDS, JSON.stringify(next));
+  }
+
+  /** Quantos itens encontrados ainda estão sem decisão do usuário. */
+  async countUndecided(): Promise<number> {
+    const raw = await secureStore().getItemAsync(KEY_FOUND_IDS);
+    if (!raw) return 0;
+    try {
+      const found = JSON.parse(raw) as string[];
+      const links = await this.getAccountLinks();
+      return found.filter((id) => !links[id]).length;
+    } catch {
+      return 0;
+    }
   }
 
   /** v168 — vincula um investimento a uma poupança guardando junto o
@@ -625,9 +654,15 @@ export class PluggyService {
     }
     const investments = await this.listAllInvestments().catch(() => [] as PluggyInvestment[]);
     await this.updateInvestmentBalances(investments);
+    // Banco que falhou: mantém os ids antigos dele (merge) para a bolinha
+    // de "sem decisão" não piscar por erro de busca.
+    await this.saveFoundIds(
+      [...accounts.map((a) => a.id), ...investments.map((i) => i.id)],
+      failedItemIds.length > 0
+    ).catch(() => {});
     const links = await this.getAccountLinks();
     let review: PluggyReview = { items: [], bills: [] };
-    if (Object.keys(links).length > 0 || opts.requireLinks) {
+    if (Object.values(links).some((l) => l.kind !== 'declined') || opts.requireLinks) {
       review = await this.fetchReview(dateFrom, dateTo, categories);
     }
     return { accounts, failedItemIds, investments, review };
@@ -667,6 +702,7 @@ export class PluggyService {
     for (const pluggyAccountId of linkedIds) {
       const link = links[pluggyAccountId];
       if (!link) continue;
+      if (link.kind === 'declined') continue; // "não quero vincular" — decisão do usuário
       if (link.kind === 'investment') continue; // investimento não tem lançamentos para importar
       const txs = await this.fetchAllTransactions(pluggyAccountId, { dateFrom, dateTo });
       if (link.kind === 'card') {
