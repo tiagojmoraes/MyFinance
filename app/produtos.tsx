@@ -405,10 +405,7 @@ const ProductCard = React.memo(function ProductCard({ product, nested, icon }: {
         accessibilityLabel={`Editar ${product.name}`}
       >
         {nested ? (
-          <View className={`flex-row items-center gap-2.5 border-t border-slate-100 py-2 pr-1 ${inactive ? 'opacity-60' : ''}`}>
-            <View className="w-9 h-9 rounded-lg bg-white items-center justify-center">
-              <Text className="text-lg">{icon ?? ICONS.produtos}</Text>
-            </View>
+          <View className={`flex-row items-center gap-2.5 border-t border-slate-100 py-2.5 pr-1 ${inactive ? 'opacity-60' : ''}`}>
             <Text className="flex-1 min-w-0 font-semibold text-slate-900" numberOfLines={1}>{displayProductName(product.name)}</Text>
             <Text className="text-2xl text-slate-400">›</Text>
           </View>
