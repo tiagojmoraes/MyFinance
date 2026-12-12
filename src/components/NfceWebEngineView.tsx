@@ -38,6 +38,36 @@ const INJECT_UA_SNAPSHOT = `(function(){
   true;
 })();`;
 
+/** v124 — abre a "Consulta Completa" ("Visualizar em Abas"): só ela traz o
+ *  EAN no detalhamento do item. Avisa se achou e clicou ou não. */
+const INJECT_OPEN_ABAS = `(function(){
+  try {
+    var el = null;
+    var cands = document.querySelectorAll('a, button, input[type=button], input[type=submit]');
+    for (var i = 0; i < cands.length; i++) {
+      var t = ((cands[i].textContent || cands[i].value || '') + '').trim();
+      if (/Visualizar em Abas/i.test(t)) { el = cands[i]; break; }
+    }
+    if (!el) {
+      var all = document.querySelectorAll('*');
+      for (var j = 0; j < all.length; j++) {
+        var t2 = (all[j].textContent || '').trim();
+        if (/^Visualizar em Abas\\s*$/i.test(t2)) { el = all[j]; break; }
+      }
+    }
+    if (el) {
+      el.click();
+      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ t: 'abas', clicked: true }));
+    } else {
+      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ t: 'abas', clicked: false }));
+    }
+  } catch (e) {}
+  true;
+})();`;
+
+/** v124 — a página JÁ é a consulta completa? Só ela traz "Código EAN". */
+const hasFullConsultation = (html: string): boolean => /C[oó]digo\s+EAN/i.test(html);
+
 interface ActiveJob {
   url: string;
   resolve: (result: NfceWebEngineResult | null) => void;
@@ -47,6 +77,8 @@ interface ActiveJob {
   /** v98 — quantas recapturas já foram para esperar os itens renderizarem. */
   itemsWaits: number;
   renderGone: number;
+  /** v124 — já tentou abrir "Visualizar em Abas" neste trabalho (só 1 vez). */
+  abasTried: boolean;
 }
 
 export function NfceWebEngineView() {
@@ -124,6 +156,16 @@ export function NfceWebEngineView() {
       job.itemsWaits = (job.itemsWaits ?? 0) + 1;
       return;
     }
+    // v124: a resumida não traz o EAN (só a completa, no detalhamento) —
+    // tenta abrir "Visualizar em Abas" UMA vez antes de entregar. Sem a aba,
+    // entrega a resumida como antes (o código da loja já vem certo).
+    if (decision.action === 'deliver' && !hasFullConsultation(html) && !job.abasTried) {
+      job.abasTried = true;
+      nfceLog('motor: resumida sem EAN — abrindo "Visualizar em Abas" para ler a consulta completa…');
+      webRef.current?.injectJavaScript(INJECT_OPEN_ABAS);
+      scheduleCapture(3000, 'consulta completa (abas)');
+      return;
+    }
     if (decision.action === 'deliver' || decision.action === 'hand-over') {
       finishJob({ html, url: job.url });
       return;
@@ -171,7 +213,7 @@ export function NfceWebEngineView() {
           canalTimerRef.current = null;
           finishJob(null);
         }, timeoutMs);
-        jobRef.current = { url, resolve, timer, challengeWaits: 0, unknownWaits: 0, itemsWaits: 0, renderGone: 0 };
+        jobRef.current = { url, resolve, timer, challengeWaits: 0, unknownWaits: 0, itemsWaits: 0, renderGone: 0, abasTried: false };
         uaSentRef.current = false;
         bufferRef.current = { total: 0, parts: new Map() };
         setJobUrl(url);
@@ -233,6 +275,9 @@ export function NfceWebEngineView() {
                 } else {
                   nfceLog(`motor: identidade Chrome Mobile (APK) enviada: ${msg.ua}`);
                 }
+              } else if (msg?.t === 'abas') {
+                // v124 — só diagnóstico: a recaptura agendada decide a entrega.
+                nfceLog(`motor: "Visualizar em Abas" ${msg.clicked ? 'aberto — aguardando a consulta completa' : 'não achado — entregando a resumida'}`);
               }
             } catch {}
           }}

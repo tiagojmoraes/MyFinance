@@ -115,6 +115,7 @@ export default function NfceReviewScreen() {
    *  está sem itens. Sem botões — a lista aparece sozinha. */
   const autoProcessedRef = React.useRef(false);
   const [autoProcessing, setAutoProcessing] = React.useState(false);
+  const [reReading, setReReading] = React.useState(false);
 
   const load = React.useCallback(async () => {
     const detail = await services.nfce.getDocument(key);
@@ -152,6 +153,24 @@ export default function NfceReviewScreen() {
   }, [services, key]);
 
   useDataEffect(load, [key]);
+
+  /** v124 — "Ler a nota de novo": relê a nota e completa o código da loja e
+   *  o EAN dos itens antigos (e limpa o EAN errado) — para as notas já
+   *  escaneadas antes da correção do leitor. */
+  const reread = async () => {
+    if (reReading) return;
+    setReReading(true);
+    try {
+      const res = await services.nfce.processItems(key);
+      showToast(`${res.items} item(ns) relidos — código e EAN atualizados`);
+      bump();
+      await load();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setReReading(false);
+    }
+  };
 
   /** v99 — se ainda não há itens, tenta extrair da página capturada ou
    *  reler do motor do aparelho uma única vez por tela (sem botões). */
@@ -327,6 +346,12 @@ export default function NfceReviewScreen() {
             <Badge status={doc.parse_status} />
             {doc.needs_review ? <Badge status="REVIEW" /> : null}
           </View>
+          <Button
+            label={reReading ? 'Lendo a nota de novo…' : 'Ler a nota de novo'}
+            variant="outline"
+            loading={reReading}
+            onPress={reread}
+          />
         </Card>
       ) : null}
 

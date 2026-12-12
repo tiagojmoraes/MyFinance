@@ -60,6 +60,18 @@ export interface NfceRawItem {
   discountCents: number | null;
 }
 
+/** v124 — dígito verificador EAN/GTIN (módulo 10, alternando ×3 e ×1 da direita). */
+export function isValidEan(code: string): boolean {
+  if (!/^(?:\d{8}|\d{12,14})$/.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < code.length - 1; i++) {
+    const d = code.charCodeAt(i) - 48;
+    const fromRight = code.length - 1 - i;
+    sum += d * (fromRight % 2 === 1 ? 3 : 1);
+  }
+  return (10 - (sum % 10)) % 10 === code.charCodeAt(code.length - 1) - 48;
+}
+
 const CHAVE_RE = /\d{44}/;
 
 export function parseNfceItemsProdutosServicos(html: string): NfceRawItem[] {
@@ -223,8 +235,13 @@ export function parseNfceItemsByClass(html: string): NfceRawItem[] {
     const cod = row.match(/<span[^>]*class="[^"]*\b(?:RCod|txtCod)\b[^"]*"[^>]*>([\s\S]*?)<\/span>/i);
     if (cod) {
       const m = textOf(cod[1]).match(/C[oó]digo[^:]{0,40}:\s*([A-Za-z0-9][A-Za-z0-9-]{0,24})/i);
+      // v124: "(Código:)" da resumida é o código DA LOJA (cProd) — SALVO
+      // quando o número é um EAN/GTIN de verdade (dígito verificador válido).
+      // O código do Jau Serve (20166370, 8 dígitos) NÃO passa no dígito
+      // verificador de EAN-8 — é código interno, e o EAN de verdade
+      // (07894900701517) só vem no detalhamento da consulta completa.
       if (m) {
-        if (/^\d{8}$|^\d{12,14}$/.test(m[1])) ean = m[1];
+        if (isValidEan(m[1])) ean = m[1];
         else storeCode = m[1];
       }
     }
@@ -314,8 +331,10 @@ export function parseNfceItemsAxure(html: string): NfceRawItem[] {
     let ean: string | null = null;
     let storeCode: string | null = null;
     const codM = first.match(/C[oó]digo\s*:\s*([A-Za-z0-9][A-Za-z0-9-]{0,24})/i);
+    // v124: "(Código:)" é o código DA LOJA — salvo quando é um EAN/GTIN de
+    // verdade (dígito verificador válido, idem resumida).
     if (codM) {
-      if (/^\d{8}$|^\d{12,14}$/.test(codM[1])) ean = codM[1];
+      if (isValidEan(codM[1])) ean = codM[1];
       else storeCode = codM[1];
     }
 
@@ -511,19 +530,18 @@ export function parseNfceItems(html: string): NfceRawItem[] {
     }
 
     // ---- Código do produto (GTIN/EAN com 8/12–14 dígitos OU código da loja)
-    // v25: 6–14 aceitava código de loja de 6/7 dígitos como se fosse EAN.
+    // v124: EAN só de campo ROTULADO ("Código EAN" ou "GTIN/EAN"). O "Código
+    // do produto" sem rótulo é o código DA LOJA — salvo quando é um EAN/GTIN
+    // de verdade (dígito verificador válido, idem resumida/Axure).
     const eanMatch =
-      joined.match(/C[oó]digo\s*(?:\(\s*GTIN\/EAN\s*\))?[^§:]{0,40}:?\s*§?\s*(\d{8}|\d{12,14})\b/i) ??
+      joined.match(/C[oó]digo\s+EAN[^§:]{0,40}:?\s*§?\s*(\d{8}|\d{12,14})\b/i) ??
       joined.match(/GTIN\/EAN[^§:]{0,40}:?\s*§?\s*(\d{8}|\d{12,14})\b/i);
     if (eanMatch) {
       current.eanExtracted = eanMatch[1];
     } else {
       const codeMatch = joined.match(/C[oó]digo\s+do\s+produto[^§:]{0,40}:?\s*§?\s*([A-Z0-9][A-Z0-9-]{1,19})/i);
       if (codeMatch) {
-        // v25: EAN/GTIN tem 8, 12, 13 ou 14 dígitos — códigos numéricos de loja
-        // com outra quantidade (5, 6, 7, 9–11) NÃO são EAN (antes um código de
-        // loja de 6 dígitos virava "EAN" e sujava a resolução de produto).
-        if (/^\d{8}$|^\d{12,14}$/.test(codeMatch[1])) current.eanExtracted = codeMatch[1];
+        if (isValidEan(codeMatch[1])) current.eanExtracted = codeMatch[1];
         else current.storeProductCode = codeMatch[1];
       }
     }
