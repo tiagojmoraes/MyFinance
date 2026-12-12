@@ -1069,6 +1069,108 @@ export class InstallmentService {
         anticipatedInstallments: targets.length,
         anticipatedDiscountCents: discount,
       });
+      const r = await this.settleTargetsTx(plan, all, targets, direction, input.paidCents);
+      return { nominalCents: nominal, discountCents: discount, ...r };
+    });
+  }
+
+  /**
+   * v201.1 — PARCELAMENTO PURO: baixa em lote nos componentes do grupo
+   * (ex.: Financiamento = Juros + Amortização + Seguro). A mesma
+   * quantidade sai de cada plano de despesa, numa transação só, com UM
+   * lançamento de antecipação pelo valor total. O valor pago é rateado
+   * entre os componentes na proporção do nominal de cada um.
+   */
+  async settleGroupPlans(planIds: string[], input: {
+    quantity: number;
+    paidCents: number;
+    date: string;
+    accountId: string;
+  }, direction: 'START' | 'END' | 'ALL'): Promise<{ nominalCents: number; discountCents: number }> {
+    if (direction !== 'ALL' && (!Number.isInteger(input.quantity) || input.quantity < 1)) {
+      throw new Error('Informe a quantidade de parcelas');
+    }
+    if (!input.paidCents || input.paidCents <= 0) throw new Error('Informe o valor que você está pagando');
+    if (!input.accountId) throw new Error('Escolha a conta do pagamento');
+    if (planIds.length === 0) throw new Error('Nenhum parcelamento no grupo');
+
+    type Prepared = {
+      plan: InstallmentPlanRow;
+      all: Awaited<ReturnType<InstallmentRepo['getByPlan']>>;
+      targets: Awaited<ReturnType<InstallmentRepo['getByPlan']>>;
+      nominal: number;
+    };
+    const prepared: Prepared[] = [];
+    for (const planId of planIds) {
+      const plan = await this.plans.getById(planId);
+      if (!plan) throw new Error('Plano não encontrado');
+      if ((await this.planTypeOf(plan)) === 'INCOME') continue; // receita fica fora
+      const all = await this.installments.getByPlan(planId);
+      const pendings = all.filter((i) => i.status === 'PENDING').sort((a, b) => a.sequence_number - b.sequence_number);
+      if (pendings.length === 0) continue;
+      if (direction !== 'ALL' && input.quantity > pendings.length) {
+        const anchor = plan.original_transaction_id ? await this.transactions.getById(plan.original_transaction_id) : null;
+        throw new Error(`"${anchor?.description ?? 'Componente'}" só tem ${pendings.length} parcela(s) em aberto`);
+      }
+      const targets = direction === 'ALL'
+        ? pendings
+        : direction === 'START'
+          ? pendings.slice(0, input.quantity)
+          : pendings.slice(-input.quantity);
+      prepared.push({ plan, all, targets, nominal: targets.reduce((a, b) => a + b.amount_cents, 0) });
+    }
+    if (prepared.length === 0) throw new Error('Não há parcelas em aberto para baixar');
+    const nominalTotal = prepared.reduce((a, b) => a + b.nominal, 0);
+    const discount = nominalTotal - input.paidCents;
+    const labelQty = direction === 'ALL'
+      ? Math.max(...prepared.map((p) => p.targets.length))
+      : input.quantity;
+
+    return this.db.transactionAsync(async () => {
+      const first = prepared[0].plan;
+      const anchor = first.original_transaction_id ? await this.transactions.getById(first.original_transaction_id) : null;
+      await this.txService.createAccountExpense({
+        description: `Antecipação de ${labelQty} parcela(s)`,
+        amountCents: input.paidCents,
+        date: input.date,
+        categoryId: anchor?.category_id ?? null,
+        accountId: input.accountId,
+        source: 'MANUAL',
+        anticipatedInstallments: labelQty,
+        anticipatedDiscountCents: discount,
+      });
+      let allocated = 0;
+      for (let idx = 0; idx < prepared.length; idx++) {
+        const p = prepared[idx];
+        const share = idx === prepared.length - 1
+          ? input.paidCents - allocated
+          : nominalTotal > 0
+            ? Math.round((input.paidCents * p.nominal) / nominalTotal)
+            : 0;
+        allocated += share;
+        await this.settleTargetsTx(
+          p.plan, p.all, p.targets,
+          direction === 'START' ? 'START' : 'END',
+          share
+        );
+      }
+      return { nominalCents: nominalTotal, discountCents: discount };
+    });
+  }
+
+  /** Baixa as parcelas alvo de UM plano (dentro da transação aberta):
+   *  cancela, tira de fatura, renumera nas vincendas e atualiza total/âncora. */
+  private async settleTargetsTx(
+    plan: InstallmentPlanRow,
+    all: Awaited<ReturnType<InstallmentRepo['getByPlan']>>,
+    targets: Awaited<ReturnType<InstallmentRepo['getByPlan']>>,
+    direction: 'START' | 'END',
+    paidShareCents: number
+  ): Promise<{ remainingCount: number; newTotalInstallments: number }> {
+      const planId = plan.id;
+      const nominal = targets.reduce((a, b) => a + b.amount_cents, 0);
+      const targetIds = targets.map((i) => i.id);
+      const anchor = plan.original_transaction_id ? await this.transactions.getById(plan.original_transaction_id) : null;
 
       // parcelas saem de vez — moves apagados e itens de fatura removidos
       for (const inst of targets) {
@@ -1085,29 +1187,22 @@ export class InstallmentService {
       }
 
       if (direction === 'START') {
-        // Renumeração: as em aberto que sobraram descem N posições (ex.:
-        // pagou 5 de 10 → as que eram 6-10 viram 1-5; total 10 → 5).
-        // As pagas não mudam; o prazo final (mês da última) fica o mesmo.
         const maxTargetSeq = targets[targets.length - 1].sequence_number;
         await this.db.runAsync(
           "UPDATE installments SET sequence_number = sequence_number - ? WHERE plan_id = ? AND status = 'PENDING' AND sequence_number > ?",
-          [input.quantity, planId, maxTargetSeq]
+          [targets.length, planId, maxTargetSeq]
         );
       }
 
       const restantes = all.filter((i) => i.status !== 'CANCELED' && !targetIds.includes(i.id));
-      // total do plano: na antecipação é a maior sequência que sobrou (360 → 330);
-      // nas vincendas as que sobraram foram renumeradas, então o total cai N
-      // (360 → 228) e a próxima vira a 1ª.
       const novoTotal = direction === 'START'
-        ? Math.max(0, plan.total_installments - input.quantity)
+        ? Math.max(0, plan.total_installments - targets.length)
         : restantes.reduce((m, i) => Math.max(m, i.sequence_number), 0);
       await this.db.runAsync('UPDATE installment_plans SET total_installments = ? WHERE id = ?', [novoTotal, planId]);
 
       const paidSum = restantes.filter((i) => i.status === 'PAID').reduce((a, b) => a + b.amount_cents, 0);
       const pendingSum = restantes.filter((i) => i.status === 'PENDING').reduce((a, b) => a + b.amount_cents, 0);
       if (restantes.length === 0) {
-        // quitação sem NENHUMA paga: plano e cabeçalho da compra saem de vez
         for (const inst of await this.installments.getByPlan(planId)) {
           if (inst.status !== 'PAID') await this.installments.delete(inst.id);
         }
@@ -1116,11 +1211,7 @@ export class InstallmentService {
           await this.transactions.delete(plan.original_transaction_id);
         }
       } else {
-        // Custo total: parte do valor ATUAL da âncora (que já inclui eventuais
-        // antecipações anteriores), tira o nominal das parcelas que saíram e
-        // soma o que foi efetivamente PAGO agora. Sem o último termo o relatório
-        // perderia o desembolso; o desconto não entra porque não é custo.
-        const grand = (anchor?.amount_cents ?? paidSum + pendingSum + nominal) - nominal + input.paidCents;
+        const grand = (anchor?.amount_cents ?? paidSum + pendingSum + nominal) - nominal + paidShareCents;
         await this.plans.updateAmounts(
           planId,
           plan.mode === 'DIVIDE_TOTAL' ? grand : null,
@@ -1131,12 +1222,9 @@ export class InstallmentService {
         }
       }
       return {
-        nominalCents: nominal,
-        discountCents: discount,
         remainingCount: restantes.filter((i) => i.status === 'PENDING').length,
         newTotalInstallments: novoTotal,
       };
-    });
   }
 
   /** Quitação (amortização): quita TODAS as parcelas em aberto de uma vez. */

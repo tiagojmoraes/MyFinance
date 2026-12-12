@@ -1333,31 +1333,35 @@ export default function FluxoScreen() {
             : groupSaldo < 0
               ? { label: 'Pagar saldo', bgClass: 'bg-rose-600', onPress: () => toggleGroupPayment(grp) }
               : { label: 'Efetivar', bgClass: 'bg-slate-600', onPress: () => toggleGroupPayment(grp) };
-    // Ajuste de parcelas na cabeça do card: só quando o grupo é UM parcelamento
-    // ("tudo consolidado") — todas as parcelas do mês são do mesmo plano, de
-    // despesa, e não há linha fixa nem à vista. Grupo misto (fixo + parcelado)
-    // não tem Ajuste no cabeçalho; o Ajuste fica só na linha parcelada.
-    const groupPlanIds = new Set(grp.installments.map((i) => i.planId));
+    // Ajuste de parcelas na cabeça do card — duas situações (decisão dele
+    // em 2026-12-12):
+    //  · PARCELAMENTO PURO: grupo só de parcelas (sem fixa nem à vista) —
+    //    Ajuste no cabeçalho, e o ajuste reflete para todos os componentes
+    //    de despesa (ex.: Financiamento = Juros + Amortização + Seguro).
+    //  · CONSOLIDADO FIXO COM PARCELAMENTO (grupo misto): sem Ajuste no
+    //    cabeçalho; o Ajuste fica só na linha parcelada (individual).
     const headerChildren = grp.isHeaderMonth ? children : [];
-    const singleExpensePlan =
+    const pureInstallmentGroup =
       grp.installments.length > 0 &&
-      groupPlanIds.size === 1 &&
       grp.occurrences.length === 0 &&
       headerChildren.length === 0 &&
-      grp.installments.every((i) => i.type !== 'INCOME');
+      grp.installments.some((i) => i.type !== 'INCOME');
     const actions: SwipeAction[] = [
       {
         label: 'Alterar',
         bgClass: 'bg-slate-700',
         onPress: () => router.push({ pathname: '/lancamento', params: { edit: tx.id, month } }),
       },
-      ...(singleExpensePlan
+      ...(pureInstallmentGroup
         ? [
             {
               label: 'Ajuste',
               bgClass: 'bg-violet-600',
               onPress: () =>
-                router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: grp.installments[0].planId } }),
+                router.push({
+                  pathname: '/ajustar-parcelas/[id]',
+                  params: { id: tx.id, grupo: '1', nome: tx.description },
+                }),
             } as SwipeAction,
           ]
         : []),

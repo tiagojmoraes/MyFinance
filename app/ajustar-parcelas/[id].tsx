@@ -36,8 +36,26 @@ import { todaySP } from '../../src/lib/dates';
 import { ICONS } from '../../src/theme/icons';
 import { loadAccounts } from '../../src/lib/formOptions';
 
+interface Componente {
+  planId: string;
+  description: string;
+  mode: 'DIVIDE_TOTAL' | 'FIXED_PER_MONTH';
+  totalOriginal: number;
+  paidCount: number;
+  pendingCount: number;
+  pendings: Array<{ sequence: number; amountCents: number }>;
+  divideCents: number;
+  divideOriginal: number;
+  fixedCents: number;
+  fixedOriginal: number;
+}
+
 export default function AjustarParcelasScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, grupo, nome } = useLocalSearchParams<{ id: string; grupo?: string; nome?: string }>();
+  // v201.1 — PARCELAMENTO PURO: aberto pelo cabeçalho do grupo, o ajuste
+  // vale para todos os componentes de despesa de uma vez.
+  const isGroup = grupo === '1';
+  const [componentes, setComponentes] = React.useState<Componente[]>([]);
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
 
@@ -75,6 +93,53 @@ export default function AjustarParcelasScreen() {
 
   /** Carrega (ou recarrega) os dados do plano; retorna null se o plano sumiu. */
   const loadData = React.useCallback(async (svc: typeof services) => {
+    if (isGroup) {
+      const plans = (await svc.installments.listPlansByGroup(id)).filter((p) => p.type !== 'INCOME');
+      if (plans.length === 0) return null;
+      const comps: Componente[] = [];
+      for (const p of plans) {
+        const d = await svc.installments.getPlanEditData(p.plan_id);
+        if (!d) continue;
+        const restante = d.installments.filter((i) => i.status === 'PENDING').reduce((a, b) => a + b.amountCents, 0);
+        const firstSeq = d.installments.reduce((m, i) => Math.min(m, i.sequence), Infinity);
+        comps.push({
+          planId: p.plan_id,
+          description: d.anchor?.description ?? p.description,
+          mode: d.plan.mode,
+          totalOriginal: d.plan.total_installments,
+          paidCount: d.paidCount + (Number.isFinite(firstSeq) ? firstSeq - 1 : 0),
+          pendingCount: d.pendingCount,
+          pendings: d.installments
+            .filter((i) => i.status === 'PENDING')
+            .map((i) => ({ sequence: i.sequence, amountCents: i.amountCents }))
+            .sort((a, b) => a.sequence - b.sequence),
+          divideCents: restante,
+          divideOriginal: restante,
+          fixedCents: d.plan.fixed_amount_cents ?? 0,
+          fixedOriginal: d.plan.fixed_amount_cents ?? 0,
+        });
+      }
+      if (comps.length === 0) return null;
+      setComponentes(comps);
+      setType('EXPENSE');
+      setDescription(nome ?? 'Parcelamento');
+      setMode(comps[0].mode);
+      setDivideCents(comps.reduce((a, c) => a + c.divideCents, 0));
+      setDivideOriginal(comps.reduce((a, c) => a + c.divideOriginal, 0));
+      setFixedCents(comps.reduce((a, c) => a + c.fixedCents, 0));
+      setFixedOriginal(comps.reduce((a, c) => a + c.fixedOriginal, 0));
+      setPaidCount(Math.max(...comps.map((c) => c.paidCount)));
+      setPendingCount(Math.min(...comps.map((c) => c.pendingCount)));
+      const totalMax = Math.max(...comps.map((c) => c.totalOriginal));
+      setTotalInst(String(totalMax));
+      setTotalInstOriginal(totalMax);
+      setPendings(comps[0].pendings);
+      const first = await svc.installments.getPlanEditData(comps[0].planId);
+      setAntAccountId(first?.plan.account_id ?? null);
+      setAntAccounts(await loadAccounts(svc.db, { checkingOnly: true }));
+      setLoading(false);
+      return { pendingCount: Math.min(...comps.map((c) => c.pendingCount)) };
+    }
     const data = await svc.installments.getPlanEditData(id);
     if (!data) return null;
     setType(data.anchor?.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
@@ -108,7 +173,7 @@ export default function AjustarParcelasScreen() {
     setAntAccounts(antAccs);
     setLoading(false);
     return data;
-  }, [id]);
+  }, [id, isGroup, nome]);
 
   useDataEffect(async (svc) => {
     const data = await loadData(svc);
@@ -144,13 +209,24 @@ export default function AjustarParcelasScreen() {
   const antTarget = React.useMemo(() => {
     const n = antType === 'QUITACAO' ? pendings.length : Math.min(Math.max(antQtdNum, 0), pendings.length);
     const targets = n > 0 ? (antType === 'ANTECIPAR' ? pendings.slice(-n) : pendings.slice(0, n)) : [];
+    // No grupo, o nominal soma os componentes (mesma quantidade em cada um).
+    const nominal = isGroup
+      ? componentes.reduce((sum, c) => {
+          const t = antType === 'QUITACAO'
+            ? c.pendings
+            : antType === 'ANTECIPAR'
+              ? c.pendings.slice(-Math.min(n, c.pendings.length))
+              : c.pendings.slice(0, n);
+          return sum + t.reduce((a, b) => a + b.amountCents, 0);
+        }, 0)
+      : targets.reduce((a, b) => a + b.amountCents, 0);
     return {
       from: targets[0]?.sequence ?? 0,
       to: targets[targets.length - 1]?.sequence ?? 0,
       count: targets.length,
-      nominal: targets.reduce((a, b) => a + b.amountCents, 0),
+      nominal,
     };
-  }, [pendings, antQtdNum, antType]);
+  }, [pendings, antQtdNum, antType, isGroup, componentes]);
 
   /** Erro de validação (ou null) antes de abrir a confirmação. */
   const validateBaixa = (): string | null => {
@@ -174,7 +250,13 @@ export default function AjustarParcelasScreen() {
     }
     setAntBusy(true);
     try {
-      if (antType === 'VINCENDAS') {
+      if (isGroup) {
+        await services.installments.settleGroupPlans(
+          componentes.map((c) => c.planId),
+          { quantity: antQtdNum, paidCents: antCents, date: antDate, accountId: antAccountId! },
+          antType === 'VINCENDAS' ? 'START' : antType === 'QUITACAO' ? 'ALL' : 'END'
+        );
+      } else if (antType === 'VINCENDAS') {
         await services.installments.amortizeFromStart(id, {
           quantity: antQtdNum,
           paidCents: antCents,
@@ -233,6 +315,18 @@ export default function AjustarParcelasScreen() {
     if (direcao === 'AUMENTAR' && adjCount <= totalInstOriginal) {
       return `Para aumentar, o novo número de parcelas tem que ser maior que ${totalInstOriginal}.`;
     }
+    if (isGroup) {
+      for (const c of componentes) {
+        if (c.mode === 'FIXED_PER_MONTH' ? c.fixedCents <= 0 : c.divideCents <= 0) {
+          return `Informe o valor de "${c.description}".`;
+        }
+      }
+      const algumValor = componentes.some((c) =>
+        c.mode === 'FIXED_PER_MONTH' ? c.fixedCents !== c.fixedOriginal : c.divideCents !== c.divideOriginal
+      );
+      if (!adjCountChanged && !algumValor) return 'Nenhuma alteração para salvar.';
+      return null;
+    }
     if (mode === 'FIXED_PER_MONTH') {
       if (fixedCents <= 0) return 'Informe o valor da parcela.';
     } else if (divideTotalCents <= 0) {
@@ -260,6 +354,29 @@ export default function AjustarParcelasScreen() {
     }
     setAdjSaving(true);
     try {
+      if (isGroup) {
+        for (const c of componentes) {
+          const patch: Parameters<typeof services.installments.updatePlanFields>[1] = {};
+          if (adjCountChanged) patch.totalInstallments = adjCount;
+          if (c.mode === 'FIXED_PER_MONTH') {
+            if (c.fixedCents !== c.fixedOriginal || adjCountChanged) patch.fixedAmountCents = c.fixedCents;
+          } else if (c.divideCents !== c.divideOriginal || adjCountChanged) {
+            patch.divideTotalCents = c.divideCents;
+          }
+          if (Object.keys(patch).length > 0) {
+            await services.installments.updatePlanFields(c.planId, patch);
+          }
+        }
+        setAdjConfirmOpen(false);
+        const fresh = await loadData(services);
+        if (!fresh) {
+          router.back();
+          return;
+        }
+        bump();
+        showToast('Ajuste salvo');
+        return;
+      }
       const patch: Parameters<typeof services.installments.updatePlanFields>[1] = {};
       if (adjCountChanged) patch.totalInstallments = adjCount;
       // Envia o valor digitado sempre que a quantidade mudou, para o serviço
@@ -314,6 +431,20 @@ export default function AjustarParcelasScreen() {
         <Card><Text className="text-slate-500">Carregando...</Text></Card>
       ) : (
         <>
+          {isGroup ? (
+            <Card className="gap-1">
+              <Text className="font-bold text-slate-900">{description}</Text>
+              {componentes.map((c) => (
+                <View key={c.planId} className="flex-row justify-between">
+                  <Text className="text-sm text-slate-600">{c.description}</Text>
+                  <Text className="text-sm font-medium text-slate-900">
+                    {c.paidCount}/{c.totalOriginal} · {formatBRL(c.pendings[0]?.amountCents ?? 0)}/mês
+                  </Text>
+                </View>
+              ))}
+            </Card>
+          ) : null}
+
           {/* Decisão de direção no topo (só despesa): diminuir ou aumentar. */}
           {!isIncome && pendingCount > 0 ? (
             <>
@@ -439,12 +570,33 @@ export default function AjustarParcelasScreen() {
               <SectionTitle large>Ajustar o parcelamento</SectionTitle>
               <Card className="gap-3">
                 <TextField label="Número de parcelas" value={totalInst} onChangeText={setTotalInst} keyboardType="numeric" placeholder="Ex.: 12" />
-                {mode === 'FIXED_PER_MONTH' ? (
+                {isGroup ? (
+                  componentes.map((c) => (
+                    <MoneyInput
+                      key={c.planId}
+                      label={`${c.description} — ${c.mode === 'FIXED_PER_MONTH' ? 'valor da parcela' : 'total restante'} (R$)`}
+                      cents={c.mode === 'FIXED_PER_MONTH' ? c.fixedCents : c.divideCents}
+                      onChangeCents={(v) =>
+                        setComponentes((cur) =>
+                          cur.map((x) =>
+                            x.planId === c.planId
+                              ? { ...x, ...(x.mode === 'FIXED_PER_MONTH' ? { fixedCents: v } : { divideCents: v }) }
+                              : x
+                          )
+                        )
+                      }
+                    />
+                  ))
+                ) : mode === 'FIXED_PER_MONTH' ? (
                   <MoneyInput label="Valor da parcela (R$)" cents={fixedCents} onChangeCents={setFixedCents} />
                 ) : (
                   <MoneyInput label="Total restante (R$)" cents={divideTotalCents} onChangeCents={setDivideCents} />
                 )}
-                {mode === 'FIXED_PER_MONTH' ? (
+                {isGroup ? (
+                  <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">
+                    {`Serão ${Math.max(pendCountPreview, 0)} parcela(s) em aberto em cada componente — as pagas ficam intactas.`}
+                  </Text>
+                ) : mode === 'FIXED_PER_MONTH' ? (
                   previewParcelas ? (
                     <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">{previewParcelas}</Text>
                   ) : null
