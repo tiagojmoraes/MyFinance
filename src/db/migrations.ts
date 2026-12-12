@@ -1345,6 +1345,12 @@ UPDATE categories SET icon = '🥫' WHERE name = 'Enlatado';
 UPDATE categories SET icon = '🧊' WHERE name = 'Refrigerado';
 `,
     },
+    // v201.1 — Lazer sem joystick (Tiago, 2026-12-12: "escala zero").
+    {
+      version: 75,
+      name: 'v201_lazer_sem_joystick',
+      sql: `UPDATE categories SET icon = '🎡' WHERE name = 'Lazer' AND icon = '🎮';`,
+    },
 ];
 
 /**
