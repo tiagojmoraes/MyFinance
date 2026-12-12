@@ -24,6 +24,8 @@ import { displayProductName, productKey } from '../src/lib/productName';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { showToast } from '../src/lib/toast';
 import { isValidEan } from '../src/parsers/nfce';
+import { formatBRL } from '../src/lib/money';
+import { spDateOfIso, ymdToBr } from '../src/lib/dates';
 
 interface PendingGroup {
   groupKey: string;
@@ -33,6 +35,14 @@ interface PendingGroup {
   sampleDescription: string;
   n: number;
   sampleItemId: string;
+  /** v201.1 — capturado da nota, para o detalhe ao tocar no cartão. */
+  ean: string | null;
+  qty: number | null;
+  unitOriginal: string | null;
+  unitPriceCents: number | null;
+  totalCents: number | null;
+  discountCents: number | null;
+  issuedAt: string | null;
 }
 interface ProductRow {
   id: string;
@@ -357,17 +367,45 @@ const PendingRow = React.memo(function PendingRow({ group, onCreateNew, onIgnore
   onIgnore: () => void;
 }) {
   const sampleName = displayProductName(group.sampleDescription) || group.sampleDescription || '(sem descrição)';
+  // v201.1 — tocar no cartão abre tudo que foi capturado da nota (conferir
+  // o EAN antes de classificar); tocar de novo fecha.
+  const [open, setOpen] = React.useState(false);
+  const eanText = group.ean
+    ? (isValidEan(group.ean) ? group.ean : `${group.ean} (não é código de barras válido)`)
+    : 'não veio na leitura';
+  const rows: Array<[string, string]> = [
+    ['Descrição na nota', group.sampleDescription || '—'],
+    ['Loja', group.storeName ?? '—'],
+    ['CNPJ', group.cnpj ?? '—'],
+    ['Código da loja', group.storeProductCode ?? 'não veio na leitura'],
+    ['EAN (código de barras)', eanText],
+    ['Quantidade', group.qty != null ? `${String(group.qty).replace('.', ',')}${group.unitOriginal ? ` ${group.unitOriginal}` : ''}` : '—'],
+    ['Preço unitário', group.unitPriceCents != null ? formatBRL(group.unitPriceCents) : '—'],
+    ...(group.discountCents ? [['Desconto', formatBRL(group.discountCents)] as [string, string]] : []),
+    ['Total do item', group.totalCents != null ? formatBRL(group.totalCents) : '—'],
+    ['Data da nota', group.issuedAt ? ymdToBr(spDateOfIso(group.issuedAt)) : '—'],
+  ];
   return (
     <FlowSwipeRow
       primary={{ label: 'Cadastrar', bgClass: 'bg-emerald-600', onPress: onCreateNew }}
       actions={[{ label: 'Não é produto', bgClass: 'bg-rose-600', onPress: onIgnore }]}
     >
-      <View className="border border-slate-200 rounded-lg p-3 bg-white">
+      <Pressable onPress={() => setOpen((v) => !v)} className="border border-slate-200 rounded-lg p-3 bg-white">
         <Text className="font-medium text-slate-900">{sampleName}</Text>
         <Text className="text-xs text-slate-500 mt-0.5">
           {group.storeName ?? 'Loja'}{group.storeProductCode ? ` · código ${group.storeProductCode}` : ''} · {group.n} item(ns) desta nota
         </Text>
-      </View>
+        {open ? (
+          <View className="mt-2 pt-2 border-t border-slate-100 gap-1">
+            {rows.map(([k, v]) => (
+              <View key={k} className="flex-row justify-between gap-3">
+                <Text className="text-xs text-slate-500">{k}</Text>
+                <Text className="text-xs font-medium text-slate-900 flex-1 text-right">{v}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </Pressable>
     </FlowSwipeRow>
   );
 });

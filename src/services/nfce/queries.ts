@@ -140,14 +140,29 @@ export async function listPendingItems(ctx: NfceContext): Promise<Array<{
     sampleDescription: string;
     n: number;
     sampleItemId: string;
+    /** v201.1 — tudo que foi capturado do item, para o detalhe do pendente
+     *  (conferir o EAN antes de classificar). */
+    ean: string | null;
+    qty: number | null;
+    unitOriginal: string | null;
+    unitPriceCents: number | null;
+    totalCents: number | null;
+    discountCents: number | null;
+    issuedAt: string | null;
   }>> {
     const rows = await ctx.db.getAllAsync<{
       id: string; access_key: string; description: string | null;
       store_product_code: string | null;
       cnpj: string | null; store_name: string | null;
+      ean_extracted: string | null; qty: number | null;
+      unit_original: string | null; unit_price_cents: number | null;
+      total_cents: number | null; discount_cents: number | null;
+      issued_at: string | null;
     }>(
       `SELECT ni.id, ni.access_key, ni.description, ni.store_product_code,
-              d.cnpj, d.store_name
+              ni.ean_extracted, ni.qty, ni.unit_original,
+              ni.unit_price_cents, ni.total_cents, ni.discount_cents,
+              d.cnpj, d.store_name, d.issued_at
          FROM nfce_items ni
          JOIN nfce_documents d ON d.access_key = ni.access_key
         WHERE ni.status = 'PARSED' AND ni.product_id IS NULL
@@ -164,12 +179,18 @@ export async function listPendingItems(ctx: NfceContext): Promise<Array<{
       groupKey: string; cnpj: string | null; storeName: string | null;
       storeProductCode: string | null;
       sampleDescription: string; n: number; sampleItemId: string;
+      ean: string | null; qty: number | null; unitOriginal: string | null;
+      unitPriceCents: number | null; totalCents: number | null;
+      discountCents: number | null; issuedAt: string | null;
     }> = [];
     for (const g of groups.values()) {
       out.push({
         groupKey: g.cnpj ? `${g.cnpj}::${g.store_product_code ?? ''}` : `loja::${g.store_product_code ?? ''}`,
         cnpj: g.cnpj, storeName: g.store_name, storeProductCode: g.store_product_code,
         sampleDescription: g.description ?? '', n: g.count, sampleItemId: g.id,
+        ean: g.ean_extracted, qty: g.qty, unitOriginal: g.unit_original,
+        unitPriceCents: g.unit_price_cents, totalCents: g.total_cents,
+        discountCents: g.discount_cents, issuedAt: g.issued_at,
       });
     }
     return out;
