@@ -68,6 +68,31 @@ const INJECT_OPEN_ABAS = `(function(){
 /** v124 — a página JÁ é a consulta completa? Só ela traz "Código EAN". */
 const hasFullConsultation = (html: string): boolean => /C[oó]digo\s+EAN/i.test(html);
 
+/** v201.1 — na consulta completa, o EAN só aparece com o item expandido na
+ *  aba "Produtos / Serviços": clica na aba, espera assentar e clica em
+ *  todos os [+] de detalhe. */
+const INJECT_EXPAND_ITEMS = `(function(){
+  try {
+    var cands = document.querySelectorAll('a, button, li, span, div');
+    for (var i = 0; i < cands.length; i++) {
+      var t = (cands[i].textContent || '').trim();
+      if (/^Produtos\\s*\\/\\s*Servi/i.test(t) && t.length < 30) { cands[i].click(); break; }
+    }
+    setTimeout(function() {
+      var clicked = 0;
+      var all = document.querySelectorAll('a, button, img, span, td');
+      for (var j = 0; j < all.length; j++) {
+        var el = all[j];
+        var txt = (el.textContent || '').trim();
+        var alt = (el.getAttribute && (el.getAttribute('alt') || el.getAttribute('title') || '')) || '';
+        if (txt === '+' || /expandir|detalhe/i.test(alt)) { el.click(); clicked++; }
+      }
+      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ t: 'expandir', clicked: clicked }));
+    }, 900);
+  } catch (e) {}
+  true;
+})();`;
+
 interface ActiveJob {
   url: string;
   resolve: (result: NfceWebEngineResult | null) => void;
@@ -79,6 +104,12 @@ interface ActiveJob {
   renderGone: number;
   /** v124 — já tentou abrir "Visualizar em Abas" neste trabalho (só 1 vez). */
   abasTried: boolean;
+  /** v201.1 — fase da busca pela consulta completa (EAN). */
+  phase: 'normal' | 'abas' | 'expandir';
+  /** v201.1 — recapturas extras esperando a completa assentar. */
+  phaseWaits: number;
+  /** v201.1 — resumida guardada: se a completa falhar, entrega ela. */
+  fallbackHtml: string | null;
 }
 
 export function NfceWebEngineView() {
@@ -156,14 +187,60 @@ export function NfceWebEngineView() {
       job.itemsWaits = (job.itemsWaits ?? 0) + 1;
       return;
     }
-    // v124: a resumida não traz o EAN (só a completa, no detalhamento) —
-    // tenta abrir "Visualizar em Abas" UMA vez antes de entregar. Sem a aba,
-    // entrega a resumida como antes (o código da loja já vem certo).
+    // v201.1 — busca pela consulta completa (EAN): a resumida de celular
+    // nem tem o botão "Visualizar em Abas"; com a WebView larga o portal
+    // entrega o layout de computador, que tem. A resumida fica guardada:
+    // se a completa não trouxer EAN, entrega a resumida (nunca piora).
+    if (job.phase === 'abas') {
+      if (hasFullConsultation(html)) {
+        finishJob({ html, url: job.url });
+        return;
+      }
+      if (/Produtos\s*\/\s*Servi/i.test(html)) {
+        job.phase = 'expandir';
+        job.phaseWaits = 0;
+        nfceLog('motor: consulta completa aberta — expandindo itens para revelar o EAN…');
+        webRef.current?.injectJavaScript(INJECT_EXPAND_ITEMS);
+        scheduleCapture(3500, 'itens expandidos (EAN)');
+        return;
+      }
+      if (job.phaseWaits < 2) {
+        // Postback ainda assentando: a captura pode ser a resumida velha.
+        job.phaseWaits += 1;
+        scheduleCapture(2500, `aguardando a consulta completa (${job.phaseWaits}/2)`);
+        return;
+      }
+      nfceLog('motor: consulta completa não abriu — entregando a resumida guardada');
+      finishJob({ html: job.fallbackHtml ?? html, url: job.url });
+      return;
+    }
+    if (job.phase === 'expandir') {
+      if (hasFullConsultation(html) && decision.action === 'deliver') {
+        nfceLog('motor: EAN capturado na consulta completa');
+        finishJob({ html, url: job.url });
+      } else if (job.phaseWaits < 2) {
+        job.phaseWaits += 1;
+        scheduleCapture(2500, `aguardando o EAN nos itens (${job.phaseWaits}/2)`);
+      } else {
+        nfceLog('motor: EAN não apareceu nos itens expandidos — entregando a resumida guardada');
+        finishJob({ html: job.fallbackHtml ?? html, url: job.url });
+      }
+      return;
+    }
     if (decision.action === 'deliver' && !hasFullConsultation(html) && !job.abasTried) {
       job.abasTried = true;
+      job.phase = 'abas';
+      job.fallbackHtml = html;
+      // A completa leva mais duas capturas: estica o prazo do trabalho e,
+      // se estourar, entrega a resumida guardada em vez de falhar.
+      clearTimeout(job.timer);
+      job.timer = setTimeout(() => {
+        nfceLog('motor: tempo esgotado na consulta completa — entregando a resumida guardada');
+        finishJob(job.fallbackHtml ? { html: job.fallbackHtml, url: job.url } : null);
+      }, 18000);
       nfceLog('motor: resumida sem EAN — abrindo "Visualizar em Abas" para ler a consulta completa…');
       webRef.current?.injectJavaScript(INJECT_OPEN_ABAS);
-      scheduleCapture(3000, 'consulta completa (abas)');
+      scheduleCapture(3500, 'consulta completa (abas)');
       return;
     }
     if (decision.action === 'deliver' || decision.action === 'hand-over') {
@@ -213,7 +290,7 @@ export function NfceWebEngineView() {
           canalTimerRef.current = null;
           finishJob(null);
         }, timeoutMs);
-        jobRef.current = { url, resolve, timer, challengeWaits: 0, unknownWaits: 0, itemsWaits: 0, renderGone: 0, abasTried: false };
+        jobRef.current = { url, resolve, timer, challengeWaits: 0, unknownWaits: 0, itemsWaits: 0, renderGone: 0, abasTried: false, phase: 'normal', phaseWaits: 0, fallbackHtml: null };
         uaSentRef.current = false;
         bufferRef.current = { total: 0, parts: new Map() };
         setJobUrl(url);
@@ -249,7 +326,12 @@ export function NfceWebEngineView() {
         <WebView
           ref={webRef}
           source={{ uri: jobUrl }}
-          style={{ width: 1, height: 1 }}
+          // v201.1 — viewport largo (layout de computador): no layout de
+          // celular a resumida da SEFAZ-SP nem traz o botão "Visualizar em
+          // Abas", e sem ele não há consulta completa nem EAN. O contêiner
+          // de 1×1 com overflow hidden recorta a exibição; a página se
+          // renderiza larga por dentro.
+          style={{ width: 1280, height: 800 }}
           javaScriptEnabled
           domStorageEnabled
           thirdPartyCookiesEnabled
@@ -278,6 +360,8 @@ export function NfceWebEngineView() {
               } else if (msg?.t === 'abas') {
                 // v124 — só diagnóstico: a recaptura agendada decide a entrega.
                 nfceLog(`motor: "Visualizar em Abas" ${msg.clicked ? 'aberto — aguardando a consulta completa' : 'não achado — entregando a resumida'}`);
+              } else if (msg?.t === 'expandir') {
+                nfceLog(`motor: itens expandidos na consulta completa (${msg.clicked ?? 0} clique(s))`);
               }
             } catch {}
           }}
