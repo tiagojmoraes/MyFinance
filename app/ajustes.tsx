@@ -31,6 +31,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { BackupService } from '../src/services/BackupService';
+import { CleanupService, cleanupReportText, type CleanupReport } from '../src/services/CleanupService';
 import { SETTING_KEYS } from '../src/services/SettingsService';
 import { clearLancamentos } from '../src/db/seed';
 import { ICONS } from '../src/theme/icons';
@@ -148,6 +149,12 @@ export default function AjustesScreen() {
    *  (antes abria o compartilhar sozinho, sem dizer que o backup foi criado). */
   const [backupCreatedOpen, setBackupCreatedOpen] = React.useState(false);
   const [createdBackupPath, setCreatedBackupPath] = React.useState<string | null>(null);
+  /** v201.1 TEMPORÁRIO: limpeza da base (manutenção pontual; remover depois). */
+  const [cleaning, setCleaning] = React.useState(false);
+  const [cleanupPreview, setCleanupPreview] = React.useState<CleanupReport | null>(null);
+  const [cleanupConfirmOpen, setCleanupConfirmOpen] = React.useState(false);
+  const [cleanupResult, setCleanupResult] = React.useState<CleanupReport | null>(null);
+  const [cleanupResultOpen, setCleanupResultOpen] = React.useState(false);
 
   const load = React.useCallback(async () => {
     const row = await services.db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -279,6 +286,41 @@ export default function AjustesScreen() {
       await Sharing.shareAsync(createdBackupPath, { mimeType: 'application/x-sqlite3', dialogTitle: 'Backup do MyFinance' });
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  /** v201.1 TEMPORÁRIO: prévia da limpeza da base (contagens reais, sem
+   *  mexer em nada). Base já limpa = só avisa. */
+  const openCleanup = async () => {
+    try {
+      const preview = await new CleanupService(services.db).preview();
+      if (preview.total === 0) {
+        showToast('Base já limpa — nada para limpar');
+        return;
+      }
+      setCleanupPreview(preview);
+      setCleanupConfirmOpen(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  /** v201.1 TEMPORÁRIO: backup automático ANTES; se o backup falhar, não
+   *  limpa nada. Depois mostra o relatório do que saiu. */
+  const runCleanup = async () => {
+    setCleanupConfirmOpen(false);
+    setCleaning(true);
+    try {
+      await makeBackupService(services).createBackup();
+      const result = await new CleanupService(services.db).run();
+      bump();
+      await load();
+      setCleanupResult(result);
+      setCleanupResultOpen(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setCleaning(false);
     }
   };
 
@@ -555,8 +597,14 @@ export default function AjustesScreen() {
       <Group
         icon="🗂️"
         title="Dados"
-        summary="Limpar lançamentos · começar do zero"
+        summary="Limpeza da base · limpar lançamentos · começar do zero"
       >
+        {/* v201.1 TEMPORÁRIO: manutenção pontual da base (remover depois). */}
+        <Button label="🧹 Limpeza da base" variant="outline" onPress={openCleanup} loading={cleaning} />
+        <Text className="text-xs text-slate-500">
+          Remove só o lixo acumulado (páginas das notas guardadas, movimentos anulados, categorias nunca usadas) e repara itens de nota. Mostra a prévia antes e faz backup automático. Seus lançamentos, contas e produtos não são tocados.
+        </Text>
+
         <Button label={`${ICONS.excluir} Limpar lançamento e movimentações`} variant="outline" onPress={() => setClearConfirmOpen(true)} loading={resetting} />
         <Text className="text-xs text-slate-500">
           Apaga TODOS os lançamentos e movimentações (inclusive as NFC-e salvas). Cartões, Contas e Categorias continuam guardados. Não dá para desfazer — crie um backup antes.
@@ -588,6 +636,36 @@ export default function AjustesScreen() {
           { label: 'Compartilhar', color: 'green', onPress: shareCreatedBackup },
         ]}
         onClose={() => setBackupCreatedOpen(false)}
+        hint={null}
+      />
+
+      {/* v201.1 TEMPORÁRIO: prévia da limpeza da base */}
+      <ConfirmDialog
+        visible={cleanupConfirmOpen}
+        title="Limpeza da base"
+        message={
+          cleanupPreview
+            ? `Vai limpar:\n${cleanupReportText(cleanupPreview)}\n\nUm backup automático é criado antes. Seus lançamentos, contas e produtos não são tocados.`
+            : ''
+        }
+        buttons={[
+          { label: 'Limpar', color: 'green', onPress: runCleanup },
+          { label: 'Cancelar', color: 'gray', onPress: () => setCleanupConfirmOpen(false) },
+        ]}
+        onClose={() => setCleanupConfirmOpen(false)}
+      />
+
+      {/* v201.1 TEMPORÁRIO: relatório da limpeza da base */}
+      <ConfirmDialog
+        visible={cleanupResultOpen}
+        title="Base limpa"
+        message={
+          cleanupResult
+            ? `Saiu da base:\n${cleanupReportText(cleanupResult)}\n\nO backup de antes da limpeza ficou guardado no aparelho.`
+            : ''
+        }
+        buttons={[{ label: 'Entendi', color: 'green', onPress: () => setCleanupResultOpen(false) }]}
+        onClose={() => setCleanupResultOpen(false)}
         hint={null}
       />
 
