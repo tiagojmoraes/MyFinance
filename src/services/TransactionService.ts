@@ -1030,7 +1030,11 @@ export class TransactionService {
    * cartão, transferências e grupos consolidados têm ciclo próprio (fatura/moves)
    * e não passam por aqui.
    */
-  async setPaymentStatus(transactionId: string, paid: boolean): Promise<void> {
+  async setPaymentStatus(
+    transactionId: string,
+    paid: boolean,
+    opts: { effectiveDate?: string } = {}
+  ): Promise<void> {
     await this.db.transactionAsync(async () => {
       const tx = await this.transactions.getById(transactionId);
       if (!tx) throw new Error('Transação não encontrada');
@@ -1042,7 +1046,8 @@ export class TransactionService {
 
       if (paid) {
         const moves = await this.moves.getByTransaction(transactionId);
-        if (!moves.some((m) => m.status === 'CONFIRMED')) {
+        const confirmed = moves.find((m) => m.status === 'CONFIRMED');
+        if (!confirmed) {
           await this.moves.insert({
             id: genId(),
             transaction_id: transactionId,
@@ -1051,9 +1056,14 @@ export class TransactionService {
             account_id: tx.account_id,
             direction: tx.type === 'INCOME' ? 'CREDIT' : 'DEBIT',
             amount_cents: tx.amount_cents,
-            effective_date: tx.occurred_on,
+            // Sem data informada, vale o vencimento (comportamento de
+            // sempre). A linha filha do grupo informa HOJE: o dinheiro
+            // já entrou/saiu, o saldo acompanha na hora.
+            effective_date: opts.effectiveDate ?? tx.occurred_on,
             status: 'CONFIRMED',
           });
+        } else if (opts.effectiveDate && confirmed.effective_date !== opts.effectiveDate) {
+          await this.moves.updateMove(confirmed.id, { effective_date: opts.effectiveDate });
         }
         await this.transactions.setStatus(transactionId, 'CONFIRMED');
         // v87: "Pago" limpa a marcação de "Não pago escolhido pelo usuário".

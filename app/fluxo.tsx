@@ -1028,10 +1028,17 @@ export default function FluxoScreen() {
   };
 
   /** v9: alternar Pago/Não pago (despesa) e Recebido/Não recebido (receita). */
-  const togglePayment = async (tx: FlowTx) => {
+  const togglePayment = async (tx: FlowTx, child = false) => {
     const nowPaid = tx.status !== 'PENDING';
     try {
-      await services.transactions.setPaymentStatus(tx.id, !nowPaid);
+      // Linha filha do grupo efetivada sozinha (ex.: reembolso da Água que
+      // entra antes do boleto): o dinheiro já mexeu hoje, então a baixa
+      // vale hoje e o saldo da conta acompanha. Fora do grupo, nada muda.
+      await services.transactions.setPaymentStatus(
+        tx.id,
+        !nowPaid,
+        child && !nowPaid ? { effectiveDate: todaySP() } : {}
+      );
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
@@ -1079,7 +1086,7 @@ export default function FluxoScreen() {
   };
 
   // ---------- v68: ações de swipe (direita = efetivar/desfazer) ----------
-  const primaryForTx = (tx: FlowTx): SwipeAction | null => {
+  const primaryForTx = (tx: FlowTx, child = false): SwipeAction | null => {
     if (tx.status === 'VOIDED' || tx.card_id) return null;
     const done = tx.status === 'CONFIRMED';
     if (tx.type === 'TRANSFER') {
@@ -1094,14 +1101,14 @@ export default function FluxoScreen() {
       return {
         label: done ? 'Desfazer' : 'Receber',
         bgClass: done ? 'bg-slate-400' : 'bg-emerald-600',
-        onPress: () => togglePayment(tx),
+        onPress: () => togglePayment(tx, child),
       };
     }
     if (tx.type === 'EXPENSE') {
       return {
         label: done ? 'Desfazer' : 'Pagar',
         bgClass: done ? 'bg-slate-400' : 'bg-rose-600',
-        onPress: () => togglePayment(tx),
+        onPress: () => togglePayment(tx, child),
       };
     }
     return null;
@@ -1280,7 +1287,13 @@ export default function FluxoScreen() {
       amount: `${tx.type === 'INCOME' ? '+' : tx.type === 'TRANSFER' ? '⇄ ' : '−'}${formatBRL(tx.amount_cents)}`,
       amountClass: `${amountColor(tx)} ${tx.status === 'VOIDED' ? 'line-through opacity-50' : ''}`,
       accentClass: txAccent(tx, settled),
-      primary: opts.child ? null : primaryForTx(tx),
+      // v201.1 — linha filha simples efetiva sozinha no swipe para a
+      // direita (Receber/Pagar/Desfazer); esquerda continua sem nada e
+      // Alterar/Excluir seguem só no cabeçalho do grupo.
+      primary:
+        opts.child && (tx.kind !== 'SIMPLE' || tx.type === 'TRANSFER')
+          ? null
+          : primaryForTx(tx, !!opts.child),
       actions: opts.child ? [] : leftActionsForTx(tx, !!opts.child),
       demo: opts.demo,
     });
