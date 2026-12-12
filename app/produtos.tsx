@@ -127,18 +127,6 @@ export default function ProdutosScreen() {
     setPendingLoaded(true);
   });
 
-  /** v123 — swipe do card: inativa (ou reativa) o produto. Com saldo > 0
-   *  o serviço bloqueia e o erro aparece no aviso. */
-  const toggleProductStatus = React.useCallback(async (p: ProductRow) => {
-    const inactive = (p.status ?? 'ATIVO') === 'INATIVO';
-    try {
-      await services.products.setStatus(p.id, inactive ? 'ATIVO' : 'INATIVO');
-      bump();
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : String(e), 'err');
-    }
-  }, [services, bump]);
-
   // Catálogo é só informação do produto — NÃO envolve estoque: Classificados
   // é uma lista única (sem o Com/Sem Estoque da v106); o estoque mora na
   // Despensa e na Lista de Compra.
@@ -205,7 +193,7 @@ export default function ProdutosScreen() {
         const row = prod.category_id ? categories.find((c) => c.id === prod.category_id) : undefined;
         const parent = row?.parent_id ? categories.find((c) => c.id === row.parent_id) : undefined;
         return (
-          <ProductCard key={prod.id} product={prod} icon={row?.icon ?? parent?.icon ?? null} onToggleStatus={toggleProductStatus} />
+          <ProductCard key={prod.id} product={prod} icon={row?.icon ?? parent?.icon ?? null} />
         );
       });
     }
@@ -233,7 +221,7 @@ export default function ProdutosScreen() {
                   return (
                     <View key={sub.key} className="bg-slate-50 rounded-2xl px-3 py-1">
                       {sub.items.map((prod) => (
-                        <ProductCard key={prod.id} product={prod} nested icon={sub.icon} onToggleStatus={toggleProductStatus} />
+                        <ProductCard key={prod.id} product={prod} nested icon={sub.icon} />
                       ))}
                     </View>
                   );
@@ -258,7 +246,7 @@ export default function ProdutosScreen() {
                     {subOpen ? (
                       <View className="ml-3 border-l-[3px] border-slate-200 pl-3 pb-2">
                         {sub.items.map((prod) => (
-                          <ProductCard key={prod.id} product={prod} nested icon={sub.icon} onToggleStatus={toggleProductStatus} />
+                          <ProductCard key={prod.id} product={prod} nested icon={sub.icon} />
                         ))}
                       </View>
                     ) : null}
@@ -399,7 +387,7 @@ export default function ProdutosScreen() {
   );
 }
 
-const ProductCard = React.memo(function ProductCard({ product, nested, icon, onToggleStatus }: {
+const ProductCard = React.memo(function ProductCard({ product, nested, icon }: {
   product: ProductRow;
   /** v201.1 — dentro do grupo categoria › subcategoria: linha compacta,
    *  sem cartão próprio e sem a linha de EAN/categoria (a categoria já é o
@@ -407,21 +395,10 @@ const ProductCard = React.memo(function ProductCard({ product, nested, icon, onT
   nested?: boolean;
   /** Pictograma da (sub)categoria do produto (sem a cestinha genérica). */
   icon?: string | null;
-  /** v123 — swipe para a esquerda: inativa (ou reativa) o produto.
-   *  v155: recebe o produto e usa o callback estável da tela — antes cada
-   *  render criava uma função nova e o `React.memo` nunca valia, então
-   *  cada tecla da busca redesenhava todos os cartões com o gesto. */
-  onToggleStatus: (p: ProductRow) => void;
+  // Sem swipe: inativar/reativar só dentro da tela do produto (Tiago, 2026-12-12).
 }) {
   const inactive = (product.status ?? 'ATIVO') === 'INATIVO';
   return (
-    <FlowSwipeRow
-      actions={[{
-        label: inactive ? 'Reativar' : 'Inativar',
-        bgClass: inactive ? 'bg-emerald-600' : 'bg-rose-600',
-        onPress: () => void onToggleStatus(product),
-      }]}
-    >
       <Pressable
         onPress={() => router.push(`/produtos/${product.id}`)}
         accessibilityRole="button"
@@ -447,7 +424,6 @@ const ProductCard = React.memo(function ProductCard({ product, nested, icon, onT
           </Card>
         )}
       </Pressable>
-    </FlowSwipeRow>
   );
 });
 
