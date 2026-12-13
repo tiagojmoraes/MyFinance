@@ -68,7 +68,7 @@ export default function RelatoriosScreen() {
   const [drill, setDrill] = React.useState<string | null>(null);
   const [selMonth, setSelMonth] = React.useState(todaySP().slice(0, 7));
   const [previstoOpen, setPrevistoOpen] = React.useState(true);
-  const [pizzaMode, setPizzaMode] = React.useState<'SALDO' | 'BRUTA'>('BRUTA');
+  const [pizzaMode, setPizzaMode] = React.useState<'SALDO' | 'BRUTA'>('SALDO');
   const [kpi, setKpi] = React.useState({ entrou: 0, saiu: 0 });
   const [slices, setSlices] = React.useState<Slice[]>([]);
   const [series, setSeries] = React.useState<Array<{ previsto: number; efetivado: number }>>([]);
