@@ -26,6 +26,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as SQLite from 'expo-sqlite';
 import { router } from 'expo-router';
 import { Screen, Card, Button, KeyValue, ToggleRow } from '../src/components/ui';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
@@ -451,7 +452,8 @@ export default function AjustesScreen() {
           onChange={setDespensaOnPref}
         />
         <ToggleRow
-          label="◔ Relatórios"
+          label="Relatórios"
+          icon={<MaterialCommunityIcons name="chart-pie" size={18} color="#047857" />}
           description="Visão gerencial: período, pizza por categoria e onde atacar."
           value={relatoriosOn}
           onChange={setRelatoriosOnPref}

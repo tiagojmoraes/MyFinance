@@ -624,8 +624,9 @@ export function DateField({ label, value, onChange }: { label: string; value: st
 }
 
 /** Interruptor com rótulo (v8) — ex.: "Aparece no saldo do Fluxo" em Contas. */
-export function ToggleRow({ label, description, value, onChange, hidden }: {
+export function ToggleRow({ label, description, value, onChange, hidden, icon }: {
   label: string;
+  icon?: React.ReactNode;
   description?: string;
   value: boolean;
   onChange: (v: boolean) => void;
@@ -636,7 +637,10 @@ export function ToggleRow({ label, description, value, onChange, hidden }: {
   return (
     <View className="flex-row items-center justify-between gap-3 py-1">
       <View className="flex-1">
-        <Text className={`text-sm font-medium ${theme.text}`}>{label}</Text>
+        <View className="flex-row items-center gap-1.5">
+          {icon}
+          <Text className={`text-sm font-medium ${theme.text}`}>{label}</Text>
+        </View>
         {description ? <Text className="text-xs text-slate-500 leading-4 mt-0.5">{description}</Text> : null}
       </View>
       <Switch
