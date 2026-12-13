@@ -65,17 +65,19 @@ export default function RelatoriosScreen() {
   const services = useDataEffect();
   const [period, setPeriod] = React.useState<Period>('MES');
   const [drill, setDrill] = React.useState<string | null>(null);
+  const [selMonth, setSelMonth] = React.useState(todaySP().slice(0, 7));
+  const [previstoOpen, setPrevistoOpen] = React.useState(true);
   const [kpi, setKpi] = React.useState({ entrou: 0, saiu: 0 });
   const [slices, setSlices] = React.useState<Slice[]>([]);
   const [series, setSeries] = React.useState<Array<{ previsto: number; efetivado: number }>>([]);
 
   const today = todaySP();
-  const from = period === 'MES' ? `${today.slice(0, 7)}-01`
-    : period === 'ANO' ? `${today.slice(0, 4)}-01-01`
-    : `${monthAdd(today.slice(0, 7), -11)}-01`;
-  const to = period === 'MES' ? `${monthAdd(today.slice(0, 7), 1)}-01`
-    : period === 'ANO' ? `${Number(today.slice(0, 4)) + 1}-01-01`
-    : `${monthAdd(today.slice(0, 7), 1)}-01`;
+  const from = period === 'MES' ? `${selMonth}-01`
+    : period === 'ANO' ? `${selMonth.slice(0, 4)}-01-01`
+    : `${monthAdd(selMonth, -11)}-01`;
+  const to = period === 'MES' ? `${monthAdd(selMonth, 1)}-01`
+    : period === 'ANO' ? `${Number(selMonth.slice(0, 4)) + 1}-01-01`
+    : `${monthAdd(selMonth, 1)}-01`;
 
   useDataEffect(async (svc) => {
     const catJoin = `
@@ -139,7 +141,7 @@ export default function RelatoriosScreen() {
       acc += d.cents;
       return { previsto: acc, efetivado: d.d <= today ? acc : Number.NaN };
     }));
-  }, [period, drill]);
+  }, [period, drill, selMonth]);
 
   const totalSlices = slices.reduce((s, x) => s + x.cents, 0);
   const maxAbs = Math.max(1, ...series.map((s) => Math.abs(s.previsto)));
@@ -163,6 +165,17 @@ export default function RelatoriosScreen() {
         ]}
         activeBg="bg-emerald-800"
       />
+      <View className="flex-row items-center justify-between mt-3 px-1">
+        <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? -12 : -1)); setDrill(null); }} hitSlop={10}>
+          <Text className="text-xl font-bold text-emerald-800">‹</Text>
+        </Pressable>
+        <Text className="text-sm font-bold text-slate-700">
+          {period === 'ANO' ? selMonth.slice(0, 4) : `${selMonth.slice(5, 7)}/${selMonth.slice(0, 4)}`}
+        </Text>
+        <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? 12 : 1)); setDrill(null); }} hitSlop={10}>
+          <Text className="text-xl font-bold text-emerald-800">›</Text>
+        </Pressable>
+      </View>
       <View className="flex-row gap-2 mt-3">
         {[
           { label: 'Entrou', cents: kpi.entrou, cls: 'text-emerald-600' },
@@ -177,7 +190,11 @@ export default function RelatoriosScreen() {
       </View>
 
       <Card className="mt-3">
-        <Text className="text-[11px] font-bold uppercase text-slate-500">Saldo previsto × efetivado</Text>
+        <Pressable onPress={() => setPrevistoOpen((v) => !v)} className="flex-row justify-between items-center">
+          <Text className="text-[11px] font-bold uppercase text-slate-500">Saldo previsto × efetivado</Text>
+          <Text className="text-slate-400 font-bold">{previstoOpen ? '▾' : '▸'}</Text>
+        </Pressable>
+        {previstoOpen ? (<>
         <View className="flex-row items-end gap-[3px] h-[90px] mt-3">
           {bars.map((b, idx) => (
             <View key={idx} className="flex-1 items-center justify-end h-full">
@@ -194,6 +211,7 @@ export default function RelatoriosScreen() {
             {formatBRL(series.length ? series[series.length - 1].previsto : 0)}
           </Text>
         </View>
+        </>) : null}
       </Card>
 
       <Card className="mt-3">
