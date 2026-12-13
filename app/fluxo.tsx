@@ -1480,7 +1480,7 @@ export default function FluxoScreen() {
           // Tiago, 2026-12-12): grossa, ponta no meio. Cor pelo padrão do
           // app: efetivado verde escuro, não efetivado vermelho.
           <View className="relative ml-1 pl-7">
-            <GroupBrace color={settled ? '#047857' : '#e11d48'} />
+            <GroupBrace color={settled ? '#94a3b8' : '#475569'} />
             <View className="gap-1.5">
               {items.map((item) => item.kind === 'tx'
                 ? renderTxCard(item.node as FlowTx, { child: true })
