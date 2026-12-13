@@ -235,11 +235,11 @@ function GroupBrace({ color }: { color: string }) {
       {h > 0 ? (
         <Text
           style={{
-            fontSize: h * 1.02,
-            lineHeight: h * 1.02,
+            fontSize: h * 0.98,
+            lineHeight: h * 0.98,
             color,
-            fontWeight: '300',
-            transform: [{ scaleX: 0.6 }],
+            fontWeight: '200',
+            transform: [{ scaleX: 0.5 }],
           }}
         >
           {'{'}
