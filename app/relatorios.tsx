@@ -145,16 +145,23 @@ export default function RelatoriosScreen() {
     // KPI na MESMA conta do Fluxo: cada card do mês entra pelo saldo
     // líquido do grupo (salário líquido, não bruto+descontos separados).
     let entrou = 0; let saiu = 0;
+    const catRowsDb = await svc.db.getAllAsync<{ name: string; parent: string | null }>(
+      `SELECT c.name AS name, cp.name AS parent FROM categories c
+         LEFT JOIN categories cp ON cp.id = c.parent_id`);
+    const parentOf = new Map(catRowsDb.map((c) => [c.name, c.parent]));
     const saldoCats = new Map<string, number>();
     const saldoParts = new Map<string, Map<string, number>>();
     const monthNets: number[] = [];
-    const addSaldo = (name: string, cents: number, part?: string) => {
+    // Pizza por categoria, clique expande subcategoria — sempre saldo
+    // do consolidado, nunca despesa aberta.
+    const addSaldo = (catName: string, cents: number, part?: string) => {
+      const parent = parentOf.get(catName);
+      const name = parent ?? catName;
+      const sub = parent ? catName : (part ?? catName);
       saldoCats.set(name, (saldoCats.get(name) ?? 0) + cents);
-      if (part) {
-        const m = saldoParts.get(name) ?? new Map<string, number>();
-        m.set(part, (m.get(part) ?? 0) + cents);
-        saldoParts.set(name, m);
-      }
+      const m = saldoParts.get(name) ?? new Map<string, number>();
+      m.set(sub, (m.get(sub) ?? 0) + cents);
+      saldoParts.set(name, m);
     };
     const months: string[] = [];
     for (let m = from.slice(0, 7); m < to.slice(0, 7); m = monthAdd(m, 1)) months.push(m);
