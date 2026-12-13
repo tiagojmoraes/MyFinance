@@ -68,7 +68,7 @@ export default function RelatoriosScreen() {
   const [drill, setDrill] = React.useState<string | null>(null);
   const [selMonth, setSelMonth] = React.useState(todaySP().slice(0, 7));
   const [previstoOpen, setPrevistoOpen] = React.useState(true);
-  const [pizzaMode, setPizzaMode] = React.useState<'SALDO' | 'BRUTA'>('SALDO');
+  const [pizzaMode, setPizzaMode] = React.useState<'SALDO' | 'BRUTA'>('BRUTA');
   const [kpi, setKpi] = React.useState({ entrou: 0, saiu: 0 });
   const [slices, setSlices] = React.useState<Slice[]>([]);
   const [series, setSeries] = React.useState<Array<{ previsto: number; efetivado: number }>>([]);
@@ -292,17 +292,6 @@ export default function RelatoriosScreen() {
         ) : (
           <>
             <Text className="text-[11px] font-bold uppercase text-slate-500">Para onde foi o dinheiro</Text>
-            <View className="mt-2">
-              <Segmented<'SALDO' | 'BRUTA'>
-                value={pizzaMode}
-                onChange={(v) => { setPizzaMode(v); setDrill(null); }}
-                options={[
-                  { value: 'SALDO', label: 'Saldo dos grupos' },
-                  { value: 'BRUTA', label: 'Despesa bruta' },
-                ]}
-                activeBg="bg-emerald-800"
-              />
-            </View>
           </>
         )}
         <View className="mt-3">
