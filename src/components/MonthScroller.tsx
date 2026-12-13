@@ -35,6 +35,8 @@ import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
 import { ICONS } from '../theme/icons';
 
 const PAST_MONTHS = 18;
+// Sem teto fixo para o futuro (Tiago, 2026-12-13): a barra sempre tem
+// 12 meses além do mês selecionado — foi indo para frente, tem data lá.
 const FUTURE_MONTHS = 18;
 const CHIP_W = 96; // px — largura fixa do chip (v160: menor que os 120px da v156)
 const CHIP_GAP = 8; // px — mr-2 entre chips (passo real = 104)
@@ -70,7 +72,12 @@ export function MonthScroller({ value, onChange, minMonth }: {
   const current = monthOf(todaySP());
   const currentYear = current.slice(0, 4);
   const months: Ym[] = [];
-  for (let i = -PAST_MONTHS; i <= FUTURE_MONTHS; i++) {
+  const aheadOfValue = (() => {
+    const [vy, vm] = value.split('-').map(Number);
+    const [cy, cm] = current.split('-').map(Number);
+    return (vy - cy) * 12 + (vm - cm) + 12;
+  })();
+  for (let i = -PAST_MONTHS; i <= Math.max(FUTURE_MONTHS, aheadOfValue); i++) {
     const ym = monthAdd(current, i);
     if (minMonth && ym < minMonth) continue;
     months.push(ym);
