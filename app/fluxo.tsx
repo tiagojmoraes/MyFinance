@@ -224,37 +224,13 @@ function weekdayOf(ymd: string): string {
 /** Chave { abraçando os filhos do grupo (escolha de Tiago, 2026-12-12).
  *  Glifo da fonte esticado na altura medida — desenhar com Views saiu
  *  torto duas vezes; a fonte já tem a curva certa. */
-function GroupBrace({ color, count }: { color: string; count: number }) {
-  const [h, setH] = React.useState(0);
-  // Grupo grande: chave esticada fica feia — trilho limpo com marca no
-  // início e no fim (Tiago, 2026-12-12). Grupo pequeno: chave { da fonte.
-  if (count > 4) {
-    return (
-      <View pointerEvents="none" className="absolute left-[8px] top-1.5 bottom-1.5 w-[5px] rounded-full" style={{ backgroundColor: color }}>
-        <View className="absolute left-0 top-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
-        <View className="absolute left-0 bottom-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
-      </View>
-    );
-  }
+function GroupBrace({ color }: { color: string }) {
+  // Mesmo desenho para grupo de 1 ou de 10 itens (Tiago, 2026-12-12):
+  // trilho com marca no início e no fim, cor neutra pelo status.
   return (
-    <View
-      pointerEvents="none"
-      className="absolute left-0 top-0 bottom-0 w-7 items-center justify-center"
-      onLayout={(e) => setH(e.nativeEvent.layout.height)}
-    >
-      {h > 0 ? (
-        <Text
-          style={{
-            fontSize: h * 0.98,
-            lineHeight: h * 0.98,
-            color,
-            fontWeight: '200',
-            transform: [{ scaleX: 0.5 }],
-          }}
-        >
-          {'{'}
-        </Text>
-      ) : null}
+    <View pointerEvents="none" className="absolute left-[8px] top-1.5 bottom-1.5 w-[5px] rounded-full" style={{ backgroundColor: color }}>
+      <View className="absolute left-0 top-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
+      <View className="absolute left-0 bottom-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
     </View>
   );
 }
@@ -1501,7 +1477,7 @@ export default function FluxoScreen() {
           // Tiago, 2026-12-12): grossa, ponta no meio. Cor pelo padrão do
           // app: efetivado verde escuro, não efetivado vermelho.
           <View className="relative ml-1 pl-7">
-            <GroupBrace color={settled ? '#94a3b8' : '#475569'} count={items.length} />
+            <GroupBrace color={settled ? '#94a3b8' : '#475569'} />
             <View className="gap-1.5">
               {items.map((item) => item.kind === 'tx'
                 ? renderTxCard(item.node as FlowTx, { child: true })
