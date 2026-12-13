@@ -202,7 +202,7 @@ export default function RelatoriosScreen() {
         }
       }
       for (const r of allRows) {
-        if (r.kind === 'CONSOLIDATED' || grouped.has(r.id)) continue;
+        if (r.kind === 'CONSOLIDATED' || grouped.has(r.id) || r.card_id) continue; // cartão entra pela fatura
         if (r.type === 'INCOME') entrou += r.amount_cents;
         else if (r.type === 'EXPENSE') { saiu += r.amount_cents; addSaldo(r.category_name ?? 'Sem categoria', r.amount_cents, r.description); }
       }
@@ -243,7 +243,13 @@ export default function RelatoriosScreen() {
            JOIN categories c ON c.id = p.category_id
           WHERE substr(d.issued_at, 1, 10) >= ? AND substr(d.issued_at, 1, 10) < ?
           GROUP BY c.name ORDER BY cents DESC`, [from, to]);
-      if (sub.length > 0) catRows = sub;
+      if (sub.length > 0) {
+        const fatia = saldoCats.get('Compra Mensal') ?? 0;
+        const somaSub = sub.reduce((a, b) => a + b.cents, 0);
+        catRows = fatia > somaSub
+          ? [...sub, { name: 'Não classificado', cents: fatia - somaSub }]
+          : sub;
+      }
     }
     const top = catRows.slice(0, 4);
     const rest = catRows.slice(4).reduce((s, c) => s + c.cents, 0);
