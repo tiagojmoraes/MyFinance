@@ -206,7 +206,21 @@ export default function RelatoriosScreen() {
         if (r.type === 'INCOME') entrou += r.amount_cents;
         else if (r.type === 'EXPENSE') { saiu += r.amount_cents; addSaldo(r.category_name ?? 'Sem categoria', r.amount_cents, r.description); }
       }
-      for (const inv of invRows) { saiu += inv.dueCents; addSaldo('Cartão de crédito', inv.dueCents, inv.cardName); }
+      for (const inv of invRows) saiu += inv.dueCents;
+      if (invRows.length > 0) {
+        const invCats = await svc.db.getAllAsync<{ name: string | null; cents: number }>(
+          `SELECT c.name AS name, SUM(ii.amount_cents) AS cents
+             FROM invoice_items ii
+             JOIN invoices inv ON inv.id = ii.invoice_id
+             LEFT JOIN transactions t ON t.id = ii.transaction_id
+             LEFT JOIN installments i ON i.id = ii.installment_id
+             LEFT JOIN installment_plans p ON p.id = i.plan_id
+             LEFT JOIN transactions a ON a.id = p.original_transaction_id
+             LEFT JOIN categories c ON c.id = COALESCE(t.category_id, a.category_id)
+            WHERE substr(inv.due_date, 1, 7) = ?
+            GROUP BY c.name`, [month]);
+        for (const r of invCats) if (r.cents > 0) addSaldo(r.name ?? 'Sem categoria', r.cents);
+      }
       for (const inst of instRows) {
         if (grouped.has(inst.installmentId)) continue;
         if (inst.type === 'INCOME') entrou += inst.amountCents;
