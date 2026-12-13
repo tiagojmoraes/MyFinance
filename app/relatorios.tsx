@@ -110,6 +110,8 @@ export default function RelatoriosScreen() {
            FROM installments i JOIN installment_plans p ON p.id = i.plan_id
            LEFT JOIN transactions a ON a.id = p.original_transaction_id
           WHERE i.status = 'PENDING' AND i.due_date >= ? AND i.due_date < ?
+            AND i.id NOT IN (SELECT installment_id FROM financial_moves
+                              WHERE installment_id IS NOT NULL AND status = 'CONFIRMED')
        ) GROUP BY direction`, [from, to, from, to]);
     const [totals, cats, daily] = await Promise.all([
       svc.db.getAllAsync<{ direction: string; cents: number }>(
