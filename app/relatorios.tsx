@@ -269,7 +269,10 @@ export default function RelatoriosScreen() {
     const top = catRows.slice(0, 4);
     const rest = catRows.slice(4).reduce((s, c) => s + c.cents, 0);
     const all = rest > 0 ? [...top, { name: 'Outros', cents: rest }] : top;
-    setSlices(all.map((c, idx) => ({ ...c, color: COLORS[idx] })));
+    setSlices(all.map((c, idx) => ({
+      ...c,
+      color: !kind ? (c.name === 'Receita' ? '#059669' : '#e11d48') : COLORS[idx],
+    })));
     if (period === 'MES') {
       const dual = await svc.balance.getDailyBalancesDual(selMonth);
       const days = Object.keys(dual.previsto).sort();
