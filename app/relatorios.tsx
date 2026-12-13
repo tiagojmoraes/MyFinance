@@ -80,6 +80,10 @@ export default function RelatoriosScreen() {
     : `${monthAdd(selMonth, 1)}-01`;
 
   useDataEffect(async (svc) => {
+    // Futuro: projeta fixas e ciclos anuais até o mês olhado, igual ao
+    // Fluxo — sem isso a receita futura some e o sobrou fica negativo.
+    await svc.recurrences.ensureForecastThrough(to.slice(0, 7)).catch(() => undefined);
+    await svc.installments.ensureYearlyCycles(to.slice(0, 7)).catch(() => undefined);
     const catJoin = `
       LEFT JOIN transactions t ON t.id = m.transaction_id
       LEFT JOIN recurrence_rules r ON r.id = t.recurrence_rule_id
