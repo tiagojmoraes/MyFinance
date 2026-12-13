@@ -226,25 +226,30 @@ function weekdayOf(ymd: string): string {
  *  torto duas vezes; a fonte já tem a curva certa. */
 function GroupBrace({ color }: { color: string }) {
   const [h, setH] = React.useState(0);
+  const seg = h / 3;
   return (
     <View
       pointerEvents="none"
-      className="absolute left-0 top-0 bottom-0 w-7 items-center justify-center"
+      className="absolute left-0 top-0 bottom-0 w-7"
       onLayout={(e) => setH(e.nativeEvent.layout.height)}
     >
-      {h > 0 ? (
-        <Text
-          style={{
-            fontSize: h * 0.98,
-            lineHeight: h * 0.98,
-            color,
-            fontWeight: '200',
-            transform: [{ scaleX: 0.5 }],
-          }}
-        >
-          {'{'}
-        </Text>
-      ) : null}
+      {h > 0
+        ? ['⎧', '⎨', '⎩'].map((g) => (
+            <View key={g} className="flex-1 items-center justify-center">
+              <Text
+                style={{
+                  fontSize: seg * 1.05,
+                  lineHeight: seg * 1.05,
+                  color,
+                  fontWeight: '200',
+                  transform: [{ scaleX: 0.5 }],
+                }}
+              >
+                {g}
+              </Text>
+            </View>
+          ))
+        : null}
     </View>
   );
 }
@@ -1025,8 +1030,19 @@ export default function FluxoScreen() {
    *  carregadas junto com o mês (childrenByGroup); expandir é só estado visual.
    *  BUG 1.B resolvido: a expansão NÃO refaz busca nem acumula linhas — o que
    *  aparece é exatamente o conteúdo real do mês do grupo. */
+  const groupTimers = React.useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const toggleGroup = (grp: GroupMonth) => {
     const tx = grp.header;
+    const willOpen = !expanded[tx.id];
+    if (groupTimers.current[tx.id]) clearTimeout(groupTimers.current[tx.id]);
+    if (willOpen) {
+      // Grupo aberto recolhe sozinho depois de um tempo (igual à linha
+      // deslizada, que fecha em 3s) — pedido de Tiago, 2026-12-12.
+      groupTimers.current[tx.id] = setTimeout(() => {
+        setExpanded((cur) => ({ ...cur, [tx.id]: false }));
+        setExpansaoTick((t) => t + 1);
+      }, 20000);
+    }
     setExpanded((cur) => ({ ...cur, [tx.id]: !cur[tx.id] }));
     // v87: avisa o FlashList que o desenho mudou (a lista é virtualizada)
     setExpansaoTick((t) => t + 1);
