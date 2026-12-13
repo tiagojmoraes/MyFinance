@@ -1362,6 +1362,68 @@ ALTER TABLE installment_plans ADD COLUMN repeat_yearly INTEGER NOT NULL DEFAULT 
 ALTER TABLE installment_plans ADD COLUMN repeat_root_id TEXT;
 `,
     },
+    // v201.1 — quebra do Restante (Tiago, 2026-12-13): 47 produtos
+    // realocados em subcategorias de verdade da Compra Mensal.
+    {
+      version: 77,
+      name: 'v201_quebra_restante',
+      sql: `
+INSERT INTO categories (id, name, parent_id, icon, direction) SELECT 'cat-' || lower(replace(replace('Mercearia seca',' ', '-'),'ç','c')), 'Mercearia seca', id, '🌾', 'EXPENSE' FROM categories WHERE name='Compra Mensal' AND NOT EXISTS (SELECT 1 FROM categories WHERE name='Mercearia seca');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='ACUÇAR • ORGÂNICO' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='AÇUCAR • DEMERARA • 1KG' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='AMIDO • MILHO' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='FARINHA TRIGO • PREMIUM • 1KG' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='FARINHA • AVEIA' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='FARINHA • MANDIOCA' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='FLOCOS • MILHO' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='MILHO • PIPOCA' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='OLEO • SOJA • 900ML' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='FERMENTO • 100G' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='CAFE • 500G' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='MASSA' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Mercearia seca') WHERE name='RAVIOLI' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+INSERT INTO categories (id, name, parent_id, icon, direction) SELECT 'cat-' || lower(replace(replace('Molhos e temperos',' ', '-'),'ç','c')), 'Molhos e temperos', id, '🧂', 'EXPENSE' FROM categories WHERE name='Compra Mensal' AND NOT EXISTS (SELECT 1 FROM categories WHERE name='Molhos e temperos');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Molhos e temperos') WHERE name='CATCHUP' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Molhos e temperos') WHERE name='MAIONESE' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Molhos e temperos') WHERE name='MOLHO TOMATE • PASSATA' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Molhos e temperos') WHERE name='MOLHO • MOSTARDA' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Molhos e temperos') WHERE name='VINAGRE' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Molhos e temperos') WHERE name='TEMPERO • CHIMICHU' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Molhos e temperos') WHERE name='TEMPERO • FOLHA LOURO' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Molhos e temperos') WHERE name='AROMA • BAUNILHA' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Molhos e temperos') WHERE name='CAMOMILA' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+INSERT INTO categories (id, name, parent_id, icon, direction) SELECT 'cat-' || lower(replace(replace('Doces e biscoitos',' ', '-'),'ç','c')), 'Doces e biscoitos', id, '🍫', 'EXPENSE' FROM categories WHERE name='Compra Mensal' AND NOT EXISTS (SELECT 1 FROM categories WHERE name='Doces e biscoitos');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Doces e biscoitos') WHERE name='BISCOITO' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Doces e biscoitos') WHERE name='BISCOITO • WAFER' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Doces e biscoitos') WHERE name='BOLINHO • CHOCOLATE • 70G' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Doces e biscoitos') WHERE name='CHOCOLATE • GRANULADO' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Doces e biscoitos') WHERE name='CHOCOLATE • TAB • 85G' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Doces e biscoitos') WHERE name='LEITE CONDENSADO • 395G' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Doces e biscoitos') WHERE name='CREME DE LEITE - 200G' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Doces e biscoitos') WHERE name='LEITE • COCO' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Doces e biscoitos') WHERE name='PANETONE • CHOCOLATE' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Doces e biscoitos') WHERE name='SEQUILHOS' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+INSERT INTO categories (id, name, parent_id, icon, direction) SELECT 'cat-' || lower(replace(replace('Conservas',' ', '-'),'ç','c')), 'Conservas', id, '🫒', 'EXPENSE' FROM categories WHERE name='Compra Mensal' AND NOT EXISTS (SELECT 1 FROM categories WHERE name='Conservas');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Conservas') WHERE name='AZEITONA • SEM CAROÇO • FATIADA' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Conservas') WHERE name='CHAMPIGNON • 100G' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Conservas') WHERE name='PALMITO' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Conservas') WHERE name='UVA • BJD' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+INSERT INTO categories (id, name, parent_id, icon, direction) SELECT 'cat-' || lower(replace(replace('Bebidas',' ', '-'),'ç','c')), 'Bebidas', id, '🥤', 'EXPENSE' FROM categories WHERE name='Compra Mensal' AND NOT EXISTS (SELECT 1 FROM categories WHERE name='Bebidas');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Bebidas') WHERE name='REFRIGERANTE • ZERO • 1.5L' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Bebidas') WHERE name='REFRIGERANTE • ZERO • 2L' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Bebidas') WHERE name='SUCO - LARANJA - 900ML' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+INSERT INTO categories (id, name, parent_id, icon, direction) SELECT 'cat-' || lower(replace(replace('Padaria',' ', '-'),'ç','c')), 'Padaria', id, '🍞', 'EXPENSE' FROM categories WHERE name='Compra Mensal' AND NOT EXISTS (SELECT 1 FROM categories WHERE name='Padaria');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Padaria') WHERE name='PAO • FRANCES • KG' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Padaria') WHERE name='BISNAQUINHA - KG' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+INSERT INTO categories (id, name, parent_id, icon, direction) SELECT 'cat-' || lower(replace(replace('Descartáveis',' ', '-'),'ç','c')), 'Descartáveis', id, '🧻', 'EXPENSE' FROM categories WHERE name='Compra Mensal' AND NOT EXISTS (SELECT 1 FROM categories WHERE name='Descartáveis');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Descartáveis') WHERE name='FILME • PVC' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Descartáveis') WHERE name='FILTRO PAPEL - N° 103' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Descartáveis') WHERE name='FOLHA • ALUMINIO • 30X4,0' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Descartáveis') WHERE name='LENCO PAPEL • BOX • 60UNI' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Descartáveis') WHERE name='PAPEL TOALHA - 2UN' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name='Descartáveis') WHERE name='SACO • FREEZER' AND category_id = (SELECT id FROM categories WHERE name='Restante');
+`,
+    },
 ];
 
 /**
