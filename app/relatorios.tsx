@@ -62,7 +62,7 @@ export default function RelatoriosScreen() {
   const [drill, setDrill] = React.useState<string | null>(null);
   const [selMonth, setSelMonth] = React.useState(todaySP().slice(0, 7));
   const [previstoOpen, setPrevistoOpen] = React.useState(true);
-  const [kind, setKind] = React.useState<'DESPESA' | 'RECEITA'>('DESPESA');
+  const [kind, setKind] = React.useState<'DESPESA' | 'RECEITA' | null>(null);
   const [kpi, setKpi] = React.useState({ entrou: 0, saiu: 0 });
   const [slices, setSlices] = React.useState<Slice[]>([]);
   const [series, setSeries] = React.useState<Array<{ previsto: number; efetivado: number }>>([]);
@@ -239,9 +239,14 @@ export default function RelatoriosScreen() {
     setKpi({ entrou, saiu });
     const activeCats = kind === 'RECEITA' ? receitaCats : saldoCats;
     const activeParts = kind === 'RECEITA' ? receitaParts : saldoParts;
-    let catRows = drill && activeParts.has(drill)
-      ? Array.from(activeParts.get(drill)!, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents)
-      : Array.from(activeCats, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents);
+    let catRows = !kind
+      ? [
+          { name: 'Receita', cents: entrou },
+          { name: 'Despesa', cents: saiu },
+        ]
+      : drill && activeParts.has(drill)
+        ? Array.from(activeParts.get(drill)!, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents)
+        : Array.from(activeCats, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents);
     if (drill === 'Compra Mensal') {
       // Subcategorias da Compra Mensal moram no produto (FVL, Proteína…),
       // não no lançamento: o drill lê os itens das notas do período.
@@ -325,32 +330,25 @@ export default function RelatoriosScreen() {
       </View>
 
       <Card className="mt-3">
-        {drill ? (
-          <Pressable onPress={() => setDrill(null)}>
-            <Text className="text-sm font-bold text-emerald-800">‹ Categorias <Text className="text-slate-400">› {drill}</Text></Text>
+        {kind ? (
+          <Pressable onPress={() => { if (drill) setDrill(null); else setKind(null); }}>
+            <Text className="text-sm font-bold text-emerald-800">
+              ‹ {kind === 'RECEITA' ? 'Receita' : 'Despesa'}
+              {drill ? <Text className="text-slate-400"> › {drill}</Text> : null}
+            </Text>
           </Pressable>
         ) : (
-          <>
-            <Text className="text-[11px] font-bold uppercase text-slate-500">{kind === 'RECEITA' ? 'De onde veio o dinheiro' : 'Para onde foi o dinheiro'}</Text>
-            <View className="mt-2">
-              <Segmented<'DESPESA' | 'RECEITA'>
-                value={kind}
-                onChange={(v) => { setKind(v); setDrill(null); }}
-                options={[
-                  { value: 'DESPESA', label: 'Despesa' },
-                  { value: 'RECEITA', label: 'Receita' },
-                ]}
-                activeBg={kind === 'RECEITA' ? 'bg-emerald-800' : 'bg-rose-700'}
-              />
-            </View>
-          </>
+          <Text className="text-[11px] font-bold uppercase text-slate-500">Receita × Despesa</Text>
         )}
         <View className="mt-3">
           <Donut
             slices={slices}
             total={totalSlices}
-            centerLabel={drill ?? 'Total'}
-            onSlice={(s) => { if (!drill && s.name !== 'Outros') setDrill(s.name); }}
+            centerLabel={drill ?? (kind === 'RECEITA' ? 'Receita' : kind === 'DESPESA' ? 'Despesa' : 'Total')}
+            onSlice={(s) => {
+              if (!kind) setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA');
+              else if (!drill && s.name !== 'Outros') setDrill(s.name);
+            }}
           />
         </View>
       </Card>
