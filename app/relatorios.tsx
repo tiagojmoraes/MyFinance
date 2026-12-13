@@ -1,6 +1,6 @@
 /** Relatórios — visão gerencial (Tiago, 2026-12-13): período, entrou/saiu/
  *  sobrou, saldo previsto × efetivado, pizza por categoria com drill-down
- *  para subcategoria e "onde atacar" (−10%). */
+ *  para subcategoria. */
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { Screen, Card, Segmented } from '../src/components/ui';
@@ -98,12 +98,12 @@ export default function RelatoriosScreen() {
               WHERE m.direction = 'DEBIT' AND m.status = 'CONFIRMED'
                 AND m.effective_date >= ? AND m.effective_date < ?
                 AND COALESCE(cp.name, c.name, 'Sem categoria') = ?
-              GROUP BY name ORDER BY cents DESC`
+              GROUP BY 1 ORDER BY cents DESC`
           : `SELECT COALESCE(cp.name, c.name, 'Sem categoria') AS name, SUM(m.amount_cents) AS cents
                FROM financial_moves m ${catJoin}
               WHERE m.direction = 'DEBIT' AND m.status = 'CONFIRMED'
                 AND m.effective_date >= ? AND m.effective_date < ?
-              GROUP BY name ORDER BY cents DESC`,
+              GROUP BY 1 ORDER BY cents DESC`,
         drill ? [from, to, drill] : [from, to]),
       svc.db.getAllAsync<{ d: string; cents: number }>(
         `SELECT effective_date AS d,
@@ -200,17 +200,6 @@ export default function RelatoriosScreen() {
         </View>
       </Card>
 
-      <Card className="mt-3">
-        <Text className="text-[11px] font-bold uppercase text-slate-500">Onde atacar</Text>
-        {slices.slice(0, 3).map((s) => (
-          <View key={s.name} className="flex-row justify-between mt-2.5">
-            <Text className="text-sm text-slate-700">{s.name}</Text>
-            <Text className="text-sm font-bold text-slate-900">
-              {formatBRL(s.cents)} · −10% = −{formatBRL(Math.round(s.cents / 10))}
-            </Text>
-          </View>
-        ))}
-      </Card>
     </Screen>
   );
 }
