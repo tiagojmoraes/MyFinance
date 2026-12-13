@@ -289,7 +289,7 @@ export default function PlanoEditScreen() {
               onChange={(v) => setRepeatYearly(v === 'SIM')}
               options={[
                 { value: 'NAO', label: 'Não repete' },
-                { value: 'SIM', label: 'Repetir todo ano' },
+                { value: 'SIM', label: 'Repetir o ciclo todo ano' },
               ]}
               activeBg={isIncome ? 'bg-emerald-600' : 'bg-rose-600'}
             />

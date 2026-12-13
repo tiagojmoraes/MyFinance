@@ -157,8 +157,8 @@ export class InstallmentService {
       const planId = genId();
       // v68 "Repetir": cadência das parcelas — semanal (7 em 7 dias) ou a cada
       // N meses (bimestral/trimestral/semestral/anual). Padrão: mensal.
-      const stepMonths = input.stepDays && input.stepDays > 0 ? 1 : Math.max(1, input.stepMonths ?? 1);
-      const stepDays = input.stepDays && input.stepDays > 0 ? Math.trunc(input.stepDays) : null;
+      const stepMonths = input.repeatYearly ? 1 : input.stepDays && input.stepDays > 0 ? 1 : Math.max(1, input.stepMonths ?? 1);
+      const stepDays = !input.repeatYearly && input.stepDays && input.stepDays > 0 ? Math.trunc(input.stepDays) : null;
       const dueOf = (i: number): string =>
         nextBusinessDay(stepDays ? addDays(input.firstDueDate, i * stepDays) : addMonths(input.firstDueDate, i * stepMonths));
       await this.plans.insert({

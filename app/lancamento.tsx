@@ -1006,7 +1006,7 @@ export default function LancamentoScreen() {
                   crédito emerald): Semanal → Anual, clique direto. */}
               {modality !== 'AVISTA' ? (
                 <>
-                  <Text className={`text-sm font-medium ${theme.textMuted}`}>Repetir</Text>
+                  <Text className={`text-sm font-medium ${theme.textMuted}`}>Intervalo entre parcelas</Text>
                   <RepeatButtons value={repeat} onChange={(v) => setRepeat(v)} tone={kind === 'INCOME' ? 'emerald' : 'rose'} />
                 </>
               ) : null}
@@ -1018,7 +1018,7 @@ export default function LancamentoScreen() {
                     onChange={(v) => setRepeatYearly(v === 'SIM')}
                     options={[
                       { value: 'NAO', label: 'Não repete' },
-                      { value: 'SIM', label: 'Repetir todo ano' },
+                      { value: 'SIM', label: 'Repetir o ciclo todo ano' },
                     ]}
                     activeBg={ks.solid}
                   />
@@ -1299,9 +1299,9 @@ export default function LancamentoScreen() {
                       esquema de cores da direção (débito rose / crédito emerald).
                       v165: linha já salva não mostra mais o texto só de leitura;
                       os botões continuam só para linhas novas. */}
-                  {l.modality !== 'AVISTA' && !l.persistedKind ? (
+                  {l.modality !== 'AVISTA' && (!l.persistedKind || l.persistedKind === 'PARCELADO') ? (
                     <>
-                      <Text className={`text-sm font-medium ${theme.textMuted}`}>Repetir</Text>
+                      <Text className={`text-sm font-medium ${theme.textMuted}`}>Intervalo entre parcelas</Text>
                       <RepeatButtons
                         value={l.repeat}
                         onChange={(v) => updateLine(l.key, { repeat: v })}
@@ -1316,7 +1316,7 @@ export default function LancamentoScreen() {
                         onChange={(v) => updateLine(l.key, { repeatYearly: v === 'SIM' })}
                         options={[
                           { value: 'NAO', label: 'Não repete' },
-                          { value: 'SIM', label: 'Repetir todo ano' },
+                          { value: 'SIM', label: 'Repetir o ciclo todo ano' },
                         ]}
                         activeBg="bg-violet-600"
                       />
