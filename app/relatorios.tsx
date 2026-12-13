@@ -149,6 +149,11 @@ export default function RelatoriosScreen() {
       `SELECT c.name AS name, cp.name AS parent FROM categories c
          LEFT JOIN categories cp ON cp.id = c.parent_id`);
     const parentOf = new Map(catRowsDb.map((c) => [c.name, c.parent]));
+    const planCats = await svc.db.getAllAsync<{ planId: string; name: string | null }>(
+      `SELECT p.id AS planId, c.name AS name FROM installment_plans p
+         LEFT JOIN transactions a ON a.id = p.original_transaction_id
+         LEFT JOIN categories c ON c.id = a.category_id`);
+    const planCat = new Map(planCats.map((r) => [r.planId, r.name]));
     const saldoCats = new Map<string, number>();
     const saldoParts = new Map<string, Map<string, number>>();
     const monthNets: number[] = [];
@@ -179,7 +184,22 @@ export default function RelatoriosScreen() {
         const t = groupMonthTotals(grp);
         const net = t.credits - t.debits;
         if (net >= 0) entrou += net;
-        else { saiu += -net; addSaldo(grp.header.category_name ?? grp.header.description, -net, grp.header.description); }
+        else {
+          saiu += -net;
+          // Saldo do grupo distribuído pelas categorias dos componentes.
+          const byCat = new Map<string, number>();
+          const addPart = (cat: string | null, signed: number) =>
+            byCat.set(cat ?? 'Sem categoria', (byCat.get(cat ?? 'Sem categoria') ?? 0) + signed);
+          for (const o of grp.occurrences) addPart(o.category_name, o.type === 'INCOME' ? -o.amount_cents : o.amount_cents);
+          for (const i of grp.installments) addPart(planCat.get(i.planId) ?? null, i.type === 'INCOME' ? -i.amountCents : i.amountCents);
+          if (grp.isHeaderMonth) {
+            const hd = (grp.header.group_debits_cents ?? 0) - (grp.header.group_credits_cents ?? 0);
+            if (hd !== 0) addPart(grp.header.category_name, hd);
+          }
+          let distributed = 0;
+          for (const [cat, cents] of byCat) if (cents > 0) { addSaldo(cat, cents); distributed += cents; }
+          if (distributed !== -net) addSaldo(grp.header.category_name ?? 'Sem categoria', -net - distributed, grp.header.description);
+        }
       }
       for (const r of allRows) {
         if (r.kind === 'CONSOLIDATED' || grouped.has(r.id)) continue;
@@ -190,7 +210,7 @@ export default function RelatoriosScreen() {
       for (const inst of instRows) {
         if (grouped.has(inst.installmentId)) continue;
         if (inst.type === 'INCOME') entrou += inst.amountCents;
-        else { saiu += inst.amountCents; addSaldo(inst.description, inst.amountCents, inst.description); }
+        else { saiu += inst.amountCents; addSaldo(planCat.get(inst.planId) ?? 'Sem categoria', inst.amountCents, inst.description); }
       }
       monthNets.push((entrou - mEntrou0) - (saiu - mSaiu0));
     }
