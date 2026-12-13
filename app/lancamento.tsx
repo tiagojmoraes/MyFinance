@@ -177,6 +177,7 @@ export default function LancamentoScreen() {
   /** Mês de onde o usuário veio no Fluxo (params.month, senão o mês do
    *  lançamento) — para voltar sem recarregar a página depois de salvar. */
   const cameFromMonthRef = React.useRef<string | null>(null);
+  const editGroupOriginalDateRef = React.useRef<string | null>(null);
   /** v10: tipo do lançamento em edição (grupo consolidado tem edição própria). */
   const [editKind, setEditKind] = React.useState<'SIMPLE' | 'CONSOLIDATED' | null>(null);
   const [cents, setCents] = React.useState(0);
@@ -420,7 +421,7 @@ export default function LancamentoScreen() {
           // out/2027, onde o Fluxo não mostra nada). Sem valores do mês
           // carregados, mantém todas para não esconder por falha.
           ...plans
-            .filter((plan) => !monthLineValues || monthLineValues.byPlanId[plan.plan_id] != null)
+            .filter((plan) => !monthLineValues || monthLineValues.monthPlanIds.includes(plan.plan_id))
             .map((plan) => {
             // v167: a linha parcelada mostra a PARCELA DO MÊS (o mesmo que
             // soma no Fluxo); sem parcela no mês, a 1ª em aberto; sem em
@@ -476,7 +477,11 @@ export default function LancamentoScreen() {
         setEditKind('CONSOLIDATED');
         setKind('CONSOLIDATED');
         setGroupDescription(row.description ?? '');
-        setDate(row.occurred_on);
+        // A data mostrada é a do mês que o Fluxo mostrava (Tiago,
+        // 2026-12-13): editando em fev/2027, vencimento 01/02/2027, não
+        // a data original do cabeçalho. O salvar traduz de volta.
+        editGroupOriginalDateRef.current = row.occurred_on;
+        setDate(params.month ? `${String(params.month)}-${row.occurred_on.slice(8, 10)}` : row.occurred_on);
         setLoadingEdit(false);
         return;
       }
@@ -748,7 +753,10 @@ export default function LancamentoScreen() {
         target,
         editId,
         editKind,
-        date,
+        date:
+          editKind === 'CONSOLIDATED' && editGroupOriginalDateRef.current
+            ? `${editGroupOriginalDateRef.current.slice(0, 8)}${date.slice(8, 10)}`
+            : date,
         description,
         cents,
         categoryId,

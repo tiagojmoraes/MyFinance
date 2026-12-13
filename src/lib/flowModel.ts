@@ -490,6 +490,8 @@ export interface GroupMonthLineValues {
   /** Soma das parcelas do mês por id do plano (em conta; sem parcela no
    *  mês, a 1ª em aberto). */
   byPlanId: Record<string, number>;
+  /** Planos com parcela DE VERDADE no mês (sem o fallback da 1ª em aberto). */
+  monthPlanIds: string[];
 }
 
 export async function getGroupMonthLineValues(
@@ -507,6 +509,7 @@ export async function getGroupMonthLineValues(
   for (const i of content.installments) {
     byPlanId[i.planId] = (byPlanId[i.planId] ?? 0) + i.amountCents;
   }
+  const monthPlanIds = Object.keys(byPlanId);
   // Planos sem parcela no mês: a 1ª em aberto (próxima parcela), em lote.
   const planRows = await db.getAllAsync<{ id: string }>(
     'SELECT id FROM installment_plans WHERE group_transaction_id = ?',
@@ -528,7 +531,7 @@ export async function getGroupMonthLineValues(
       byPlanId[r.plan_id] = r.amount_cents;
     }
   }
-  return { byRuleId, byPlanId };
+  return { byRuleId, byPlanId, monthPlanIds };
 }
 
 /** Conteúdo REAL de um grupo num mês (cabeçalho + ocorrências + parcelas em
