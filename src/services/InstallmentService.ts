@@ -242,7 +242,7 @@ export class InstallmentService {
    * ciclo atual antes de ele acabar já reflete no próximo. Idempotente:
    * só gera se ainda não existe ciclo começando 12 meses depois.
    */
-  async ensureYearlyCycles(): Promise<number> {
+  async ensureYearlyCycles(throughMonth?: string): Promise<number> {
     const roots = await this.db.getAllAsync<{ root: string }>(
       `SELECT DISTINCT COALESCE(repeat_root_id, id) AS root FROM installment_plans WHERE repeat_yearly = 1`
     );
@@ -252,15 +252,14 @@ export class InstallmentService {
         'SELECT * FROM installment_plans WHERE repeat_yearly = 1 AND (id = ? OR repeat_root_id = ?) ORDER BY first_due_date',
         [root, root]
       );
-      const last = cycles[cycles.length - 1];
-      if (!last) continue;
-      const stats = await this.db.getFirstAsync<{ pending: number; paid: number }>(
-        `SELECT SUM(status = 'PENDING') AS pending, SUM(status = 'PAID') AS paid
-           FROM installments WHERE plan_id = ?`,
-        [last.id]
-      );
-      if (!stats || (stats.pending ?? 0) > 0 || (stats.paid ?? 0) === 0) continue;
+      // Projeção: ciclos futuros nascem adiantados até o mês navegado
+      // (ou 3 anos à frente), para o Fluxo futuro mostrar a repetição —
+      // não só depois que o ciclo atual termina (Tiago, 2026-12-13).
+      const horizon = throughMonth ?? addMonths(todaySP(), 36).slice(0, 7);
+      let last = cycles[cycles.length - 1];
+      for (let guard = 0; guard < 120 && last; guard++) {
       const nextFirst = addMonths(last.first_due_date, 12);
+      if (nextFirst.slice(0, 7) > horizon) break;
       if (cycles.some((c) => c.first_due_date.slice(0, 7) === nextFirst.slice(0, 7))) continue;
       const anchor = last.original_transaction_id
         ? await this.transactions.getById(last.original_transaction_id)
@@ -284,6 +283,12 @@ export class InstallmentService {
         repeatRootId: root,
       });
       created++;
+      const refreshed = await this.db.getAllAsync<InstallmentPlanRow>(
+        'SELECT * FROM installment_plans WHERE repeat_yearly = 1 AND (id = ? OR repeat_root_id = ?) ORDER BY first_due_date',
+        [root, root]
+      );
+      last = refreshed[refreshed.length - 1];
+      }
     }
     return created;
   }
