@@ -56,6 +56,8 @@ export interface InstallmentPlanRow {
   step_months?: number;
   /** v68 "Repetir": cadência em dias (7=semanal). NULL = usa step_months. */
   step_days?: number | null;
+  repeat_yearly?: number;
+  repeat_root_id?: string | null;
 }
 
 export interface InstallmentRow {
@@ -385,12 +387,13 @@ export class InstallmentPlanRepo {
   insert(row: InstallmentPlanRow): Promise<unknown> {
     return this.db.runAsync(
       `INSERT INTO installment_plans
-        (id, original_transaction_id, total_installments, mode, total_cents, fixed_amount_cents, first_due_date, card_id, account_id, group_transaction_id, step_months, step_days)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (id, original_transaction_id, total_installments, mode, total_cents, fixed_amount_cents, first_due_date, card_id, account_id, group_transaction_id, step_months, step_days, repeat_yearly, repeat_root_id)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         row.id, row.original_transaction_id, row.total_installments, row.mode,
         row.total_cents, row.fixed_amount_cents, row.first_due_date, row.card_id, row.account_id,
         row.group_transaction_id ?? null, row.step_months ?? 1, row.step_days ?? null,
+        row.repeat_yearly ?? 0, row.repeat_root_id ?? null,
       ]
     );
   }

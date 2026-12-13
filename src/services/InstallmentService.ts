@@ -50,6 +50,9 @@ export interface CreatePlanInput {
    *  parcela atual. Em DIVIDE_TOTAL, `totalCents` é o valor RESTANTE, dividido
    *  entre as parcelas que faltam. Padrão: 1. */
   startSequence?: number;
+  /** Parcelado que se repete todo ano: ciclo novo nasce sozinho. */
+  repeatYearly?: boolean;
+  repeatRootId?: string | null;
 }
 
 /** Campos editáveis de um plano de parcelamento (tela "Alterar parcelamento"). */
@@ -170,6 +173,8 @@ export class InstallmentService {
         group_transaction_id: input.groupTransactionId ?? null,
         step_months: stepMonths,
         step_days: stepDays,
+        repeat_yearly: input.repeatYearly ? 1 : 0,
+        repeat_root_id: input.repeatYearly ? (input.repeatRootId ?? planId) : null,
       });
 
       for (let i = 0; i < count; i++) {
@@ -215,6 +220,71 @@ export class InstallmentService {
       }
       return { planId, transactionId: txId };
     });
+  }
+
+  /** Liga/desliga a repetição anual do plano (e dos ciclos dele). */
+  async setRepeatYearly(planId: string, on: boolean): Promise<void> {
+    const plan = await this.plans.getById(planId);
+    if (!plan) throw new Error('Parcelamento não encontrado');
+    const root = plan.repeat_root_id ?? plan.id;
+    await this.db.runAsync(
+      'UPDATE installment_plans SET repeat_yearly = ?, repeat_root_id = ? WHERE id = ? OR repeat_root_id = ?',
+      [on ? 1 : 0, on ? root : null, planId, root]
+    );
+    if (on) await this.ensureYearlyCycles();
+  }
+
+  /**
+   * Ciclo novo do parcelado anual: quando o ciclo mais recente terminou
+   * (nenhuma parcela em aberto e pelo menos uma paga), nasce o ciclo do
+   * ano seguinte com os mesmos valores do ciclo anterior — alterar o
+   * ciclo atual antes de ele acabar já reflete no próximo. Idempotente:
+   * só gera se ainda não existe ciclo começando 12 meses depois.
+   */
+  async ensureYearlyCycles(): Promise<number> {
+    const roots = await this.db.getAllAsync<{ root: string }>(
+      `SELECT DISTINCT COALESCE(repeat_root_id, id) AS root FROM installment_plans WHERE repeat_yearly = 1`
+    );
+    let created = 0;
+    for (const { root } of roots) {
+      const cycles = await this.db.getAllAsync<InstallmentPlanRow>(
+        'SELECT * FROM installment_plans WHERE repeat_yearly = 1 AND (id = ? OR repeat_root_id = ?) ORDER BY first_due_date',
+        [root, root]
+      );
+      const last = cycles[cycles.length - 1];
+      if (!last) continue;
+      const stats = await this.db.getFirstAsync<{ pending: number; paid: number }>(
+        `SELECT SUM(status = 'PENDING') AS pending, SUM(status = 'PAID') AS paid
+           FROM installments WHERE plan_id = ?`,
+        [last.id]
+      );
+      if (!stats || (stats.pending ?? 0) > 0 || (stats.paid ?? 0) === 0) continue;
+      const nextFirst = addMonths(last.first_due_date, 12);
+      if (cycles.some((c) => c.first_due_date.slice(0, 7) === nextFirst.slice(0, 7))) continue;
+      const anchor = last.original_transaction_id
+        ? await this.transactions.getById(last.original_transaction_id)
+        : null;
+      await this.createPlan({
+        description: anchor?.description ?? 'Parcelamento',
+        mode: last.mode,
+        totalCents: last.total_cents ?? undefined,
+        fixedAmountCents: last.fixed_amount_cents ?? undefined,
+        totalInstallments: last.total_installments,
+        firstDueDate: nextFirst,
+        purchaseDate: nextFirst,
+        cardId: last.card_id,
+        accountId: last.account_id,
+        categoryId: anchor?.category_id ?? null,
+        groupTransactionId: last.group_transaction_id ?? null,
+        type: anchor?.type === 'INCOME' ? 'INCOME' : 'EXPENSE',
+        stepMonths: last.step_months ?? 1,
+        stepDays: last.step_days ?? null,
+        repeatYearly: true,
+        repeatRootId: root,
+      });
+      created++;
+    }
+    return created;
   }
 
   /** v14: tipo do plano (EXPENSE/INCOME) — derivado do lançamento de origem

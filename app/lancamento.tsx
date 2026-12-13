@@ -189,6 +189,7 @@ export default function LancamentoScreen() {
   const [moreOpen, setMoreOpen] = React.useState(false);
   // v68 "Repetir": cadência do Fixo/Parcelado (padrão Mensal = como sempre foi)
   const [repeat, setRepeat] = React.useState<Repeat>('MENSAL');
+  const [repeatYearly, setRepeatYearly] = React.useState(false);
   const [installments, setInstallments] = React.useState('2');
   // v29 "Parcela atual": parcelamento que já está andando (ex.: 125 de 360). Vazio = 1.
   const [parcelaAtual, setParcelaAtual] = React.useState('');
@@ -746,6 +747,7 @@ export default function LancamentoScreen() {
         cardId,
         invoiceMonth,
         repeat,
+        repeatYearly,
         installments,
         atualParc,
         atualOk,
@@ -994,6 +996,15 @@ export default function LancamentoScreen() {
               {modality === 'PARCELADO' ? (
                 <>
                   {/* v11 (Req 4): modos migrados da tela Parcelamentos ("Novo plano" extinto) */}
+                  <Segmented<'NAO' | 'SIM'>
+                    value={repeatYearly ? 'SIM' : 'NAO'}
+                    onChange={(v) => setRepeatYearly(v === 'SIM')}
+                    options={[
+                      { value: 'NAO', label: 'Não repete' },
+                      { value: 'SIM', label: 'Repetir todo ano' },
+                    ]}
+                    activeBg={ks.solid}
+                  />
                   <Segmented<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>
                     value={planMode}
                     onChange={setPlanMode}

@@ -205,6 +205,7 @@ export interface SaveLancamentoInput {
   cardId: string | null;
   invoiceMonth: string | null;
   repeat: Repeat;
+  repeatYearly?: boolean;
   installments: string;
   atualParc: number;
   atualOk: boolean;
@@ -314,7 +315,7 @@ async function createGroupLines(
 export async function saveLancamento(services: Services, input: SaveLancamentoInput): Promise<void> {
   const {
     kind, modality, target, editId, editKind, date, description, cents, categoryId,
-    accountId, cardId, invoiceMonth, repeat, installments, atualParc, atualOk, planMode,
+    accountId, cardId, invoiceMonth, repeat, repeatYearly, installments, atualParc, atualOk, planMode,
     fromId, toId, msgId, wishId, groupDescription, lines, deletedGroupLines,
     groupScope, viewMonth, attachNfceNote, onSaved,
     editRuleId, recurrenceScope,
@@ -731,9 +732,9 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
       if (target === 'CARD') {
         // v26: "mês da fatura" da 1ª parcela (as demais seguem mês a mês)
         // v68 "Repetir": cadência escolhida (mensal múltiplo salta a fatura N a N)
-        await services.installments.createPlan({ ...base, cardId: cardId!, firstInvoiceMonth: invoiceMonth ?? undefined, ...repeatToStep(repeat) });
+        await services.installments.createPlan({ ...base, cardId: cardId!, firstInvoiceMonth: invoiceMonth ?? undefined, repeatYearly, ...repeatToStep(repeat) });
       } else {
-        await services.installments.createPlan({ ...base, accountId: accountId!, ...repeatToStep(repeat) });
+        await services.installments.createPlan({ ...base, accountId: accountId!, repeatYearly, ...repeatToStep(repeat) });
       }
       onSaved();
       return;

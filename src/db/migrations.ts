@@ -1351,6 +1351,17 @@ UPDATE categories SET icon = '🧊' WHERE name = 'Refrigerado';
       name: 'v201_lazer_sem_joystick',
       sql: `UPDATE categories SET icon = '🎡' WHERE name = 'Lazer' AND icon = '🎮';`,
     },
+    // v201.1 — parcelado que se repete todo ano (acordo sindical: R$ 400
+    // em 3 parcelas todo ano). Cada ciclo é um plano; repeat_root_id liga
+    // os ciclos e repeat_yearly marca a repetição ativa.
+    {
+      version: 76,
+      name: 'v201_parcelado_anual_repetido',
+      sql: `
+ALTER TABLE installment_plans ADD COLUMN repeat_yearly INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE installment_plans ADD COLUMN repeat_root_id TEXT;
+`,
+    },
 ];
 
 /**

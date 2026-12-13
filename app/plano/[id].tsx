@@ -76,6 +76,8 @@ export default function PlanoEditScreen() {
   // v63 — frequência do parcelamento (Repetir): agora pode ser mudada numa parcelamento já salvo
   const [repeat, setRepeat] = React.useState<Repeat>('MENSAL');
   const [repeatOrig, setRepeatOrig] = React.useState<Repeat>('MENSAL');
+  const [repeatYearly, setRepeatYearly] = React.useState(false);
+  const [repeatYearlyOrig, setRepeatYearlyOrig] = React.useState(false);
 
   // v21 (bug 4): confirmação antes de salvar
   const [confirmOpen, setConfirmOpen] = React.useState(false);
@@ -97,6 +99,8 @@ export default function PlanoEditScreen() {
       const rp = repeatFromStep(data.plan.step_months, data.plan.step_days);
       setRepeat(rp);
       setRepeatOrig(rp);
+      setRepeatYearly(!!data.plan.repeat_yearly);
+      setRepeatYearlyOrig(!!data.plan.repeat_yearly);
     }
     // v87 (BUG ALTA): o campo é "TOTAL RESTANTE" — o total do plano (plan.total_cents)
     // inclui as parcelas JÁ PAGAS. Pré-preencher com ele fazia o Salvar
@@ -228,6 +232,9 @@ export default function PlanoEditScreen() {
         await services.installments.updateCadence(id, repeatToStep(repeat));
       }
       await services.installments.updatePlanFields(id, patch);
+      if (repeatYearly !== repeatYearlyOrig) {
+        await services.installments.setRepeatYearly(id, repeatYearly);
+      }
       if (porParcela && (valueChanged || dueChanged)) {
         await services.installments.updateParcel(id, parcelSeq as number, {
           amountCents: valueChanged ? fixedCents : undefined,
@@ -277,6 +284,15 @@ export default function PlanoEditScreen() {
           <Card className="gap-2 mb-3">
             <Text className="text-sm font-semibold text-slate-900">Repetir</Text>
             <RepeatButtons value={repeat} onChange={setRepeat} tone={isIncome ? 'emerald' : 'rose'} />
+            <Segmented<'NAO' | 'SIM'>
+              value={repeatYearly ? 'SIM' : 'NAO'}
+              onChange={(v) => setRepeatYearly(v === 'SIM')}
+              options={[
+                { value: 'NAO', label: 'Não repete' },
+                { value: 'SIM', label: 'Repetir todo ano' },
+              ]}
+              activeBg={isIncome ? 'bg-emerald-600' : 'bg-rose-600'}
+            />
             {repeat !== repeatOrig ? (
               <Text className="text-xs text-slate-500">
                 A frequência nova recalibra os vencimentos das parcelas em aberto, a partir da primeira delas.

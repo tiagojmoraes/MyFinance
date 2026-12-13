@@ -180,7 +180,7 @@ let singleton: Services | null = null;
  * try/catch (a 1ª que falhasse pulava as demais); cada uma tem captura própria.
  */
 export async function runStartupRoutines(
-  svc: Pick<Services, 'recurrences' | 'transactions' | 'savings'>
+  svc: Pick<Services, 'recurrences' | 'transactions' | 'savings' | 'installments'>
 ): Promise<void> {
   const rotinas: Array<[string, () => Promise<unknown>]> = [
     // efetiva pendências vencidas (idempotente; guard v47 evita 2x no mesmo dia)
@@ -192,6 +192,8 @@ export async function runStartupRoutines(
     ['promoção de pendências', () => svc.transactions.promoteDuePendings()],
     // v42: gera/atualiza as PREVISÕES da poupança mensal (idempotente por plano/mês)
     ['previsão da poupança', () => svc.savings.generateForecast()],
+    // parcelado anual: ciclo novo quando o anterior terminou (idempotente)
+    ['ciclo anual do parcelado', () => svc.installments.ensureYearlyCycles()],
   ];
   for (const [nome, rodar] of rotinas) {
     const t0 = Date.now();
