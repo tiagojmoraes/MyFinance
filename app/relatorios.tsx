@@ -116,8 +116,22 @@ export default function RelatoriosScreen() {
       entrou: totals.find((t) => t.direction === 'CREDIT')?.cents ?? 0,
       saiu: totals.find((t) => t.direction === 'DEBIT')?.cents ?? 0,
     });
-    const top = cats.slice(0, 4);
-    const rest = cats.slice(4).reduce((s, c) => s + c.cents, 0);
+    let catRows = cats;
+    if (drill === 'Compra Mensal') {
+      // Subcategorias da Compra Mensal moram no produto (FVL, Proteína…),
+      // não no lançamento: o drill lê os itens das notas do período.
+      const sub = await svc.db.getAllAsync<{ name: string; cents: number }>(
+        `SELECT c.name AS name, SUM(i.total_cents) AS cents
+           FROM nfce_items i
+           JOIN nfce_documents d ON d.access_key = i.access_key
+           JOIN products_catalog p ON p.id = i.product_id
+           JOIN categories c ON c.id = p.category_id
+          WHERE substr(d.issued_at, 1, 10) >= ? AND substr(d.issued_at, 1, 10) < ?
+          GROUP BY c.name ORDER BY cents DESC`, [from, to]);
+      if (sub.length > 0) catRows = sub;
+    }
+    const top = catRows.slice(0, 4);
+    const rest = catRows.slice(4).reduce((s, c) => s + c.cents, 0);
     const all = rest > 0 ? [...top, { name: 'Outros', cents: rest }] : top;
     setSlices(all.map((c, idx) => ({ ...c, color: COLORS[idx] })));
     let acc = 0;
@@ -134,7 +148,7 @@ export default function RelatoriosScreen() {
   const hero = (
     <View>
       <Text className="text-2xl font-bold text-white">Relatórios</Text>
-      <Text className="text-sm text-white/70 mt-0.5">Visão gerencial</Text>
+      <Text className="text-sm text-white/70 mt-0.5">Visão gerencial · {period === 'MES' ? 'este mês' : period === 'ANO' ? 'este ano' : 'últimos 12 meses'}</Text>
     </View>
   );
   return (
@@ -157,7 +171,7 @@ export default function RelatoriosScreen() {
         ].map((k) => (
           <Card key={k.label} className="flex-1 !p-3">
             <Text className="text-[11px] font-bold uppercase text-slate-500">{k.label}</Text>
-            <Text className={`text-base font-black mt-0.5 ${k.cls}`}>{formatBRL(k.cents)}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit className={`text-base font-black mt-0.5 ${k.cls}`}>{formatBRL(k.cents)}</Text>
           </Card>
         ))}
       </View>
