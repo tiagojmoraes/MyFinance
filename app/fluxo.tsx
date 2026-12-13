@@ -1746,7 +1746,18 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                       amountClass={remaining < 0 ? 'text-rose-600' : 'text-slate-700'}
                       footer={<ProgressBar pct={amount > 0 ? Math.round(((amount - remaining) / amount) * 100) : 0} />}
                     />
-                    {open ? items.map((it) => (
+                    {open ? items.filter((i) => i.subBreakdown).flatMap((it) => (it.subBreakdown ?? []).map((sub) => (
+                      <View key={`${it.budgetId}-${sub.categoryId}`} className="ml-4">
+                        <LancamentoRow
+                          dashed
+                          title={sub.name}
+                          subtitle={sub.budgetCents ? orcadoGastoLinha(sub.budgetCents, sub.spentCents) : `Gasto ${formatBRL(sub.spentCents)} · resto`}
+                          amount={sub.budgetCents ? `falta ${formatBRL(sub.budgetCents - sub.spentCents)}` : formatBRL(sub.spentCents)}
+                          amountClass="text-slate-700"
+                        />
+                      </View>
+                    ))) : null}
+                    {open && !items.some((i) => i.subBreakdown) ? items.map((it) => (
                       <View key={it.budgetId} className="ml-4">
                         <LancamentoRow
                           dashed
