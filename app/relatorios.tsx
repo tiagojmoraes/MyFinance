@@ -107,12 +107,34 @@ export default function RelatoriosScreen() {
                 AND m.effective_date >= ? AND m.effective_date < ?
                 AND COALESCE(cp.name, c.name, 'Sem categoria') = ?
               GROUP BY 1 ORDER BY cents DESC`
-          : `SELECT COALESCE(cp.name, c.name, 'Sem categoria') AS name, SUM(m.amount_cents) AS cents
-               FROM financial_moves m ${catJoin}
-              WHERE m.direction = 'DEBIT' AND m.status = 'CONFIRMED'
-                AND m.effective_date >= ? AND m.effective_date < ?
-              GROUP BY 1 ORDER BY cents DESC`,
-        drill ? [from, to, drill] : [from, to]),
+          : `SELECT name, SUM(cents) AS cents FROM (
+               SELECT COALESCE(cp.name, c.name, 'Sem categoria') AS name, m.amount_cents AS cents
+                 FROM financial_moves m ${catJoin}
+                WHERE m.direction = 'DEBIT' AND m.status = 'CONFIRMED'
+                  AND m.effective_date >= ? AND m.effective_date < ?
+               UNION ALL
+               SELECT COALESCE(cp2.name, c2.name, 'Sem categoria'), t.amount_cents
+                 FROM transactions t
+                 LEFT JOIN recurrence_rules r2 ON r2.id = t.recurrence_rule_id
+                 LEFT JOIN categories c2 ON c2.id = COALESCE(t.category_id, r2.category_id)
+                 LEFT JOIN categories cp2 ON cp2.id = c2.parent_id
+                WHERE t.status = 'PENDING' AND t.type = 'EXPENSE'
+                  AND t.occurred_on >= ? AND t.occurred_on < ?
+                  AND t.id NOT IN (SELECT transaction_id FROM financial_moves
+                                    WHERE transaction_id IS NOT NULL AND status = 'CONFIRMED')
+               UNION ALL
+               SELECT COALESCE(cp3.name, c3.name, 'Sem categoria'), i.amount_cents
+                 FROM installments i
+                 JOIN installment_plans p ON p.id = i.plan_id
+                 LEFT JOIN transactions a ON a.id = p.original_transaction_id
+                 LEFT JOIN categories c3 ON c3.id = a.category_id
+                 LEFT JOIN categories cp3 ON cp3.id = c3.parent_id
+                WHERE i.status = 'PENDING' AND COALESCE(a.type, 'EXPENSE') = 'EXPENSE'
+                  AND i.due_date >= ? AND i.due_date < ?
+                  AND i.id NOT IN (SELECT installment_id FROM financial_moves
+                                    WHERE installment_id IS NOT NULL AND status = 'CONFIRMED')
+             ) GROUP BY name ORDER BY cents DESC`,
+        drill ? [from, to, drill] : [from, to, from, to, from, to]),
       svc.db.getAllAsync<{ d: string; cents: number }>(
         `SELECT effective_date AS d,
                 SUM(CASE WHEN direction = 'CREDIT' THEN amount_cents ELSE -amount_cents END) AS cents
