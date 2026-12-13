@@ -42,6 +42,8 @@ export interface ConsolidatedLine {
   invoiceMonth: string | null;
   /** v69: cadência "Repetir" da linha (Fixo/Parcelado). */
   repeat: Repeat;
+  repeatYearly?: boolean;
+  persistedRepeatYearly?: boolean;
   persistedId?: string;
   persistedKind?: 'AVISTA' | 'FIXO' | 'PARCELADO';
   persistedPlanId?: string;
@@ -442,6 +444,9 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
               if (l.repeat !== l.persistedRepeat) {
                 await services.installments.updateCadence(l.persistedPlanId, repeatToStep(l.repeat));
               }
+              if (!!l.repeatYearly !== !!l.persistedRepeatYearly) {
+                await services.installments.setRepeatYearly(l.persistedPlanId, !!l.repeatYearly);
+              }
               if (l.persistedAnchorId) {
                 await services.db.runAsync('UPDATE transactions SET category_id = ? WHERE id = ?', [l.categoryId, l.persistedAnchorId]);
               }
@@ -633,6 +638,7 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
             cardId: l.cardId!,
             type: planType,
             groupTransactionId: grupo?.id ?? null,
+            repeatYearly: l.repeatYearly,
             firstInvoiceMonth: l.invoiceMonth ?? undefined,
             // v69 "Repetir" da linha: cadência Semanal → Anual
             ...repeatToStep(l.repeat),
@@ -648,6 +654,7 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
             categoryId: l.categoryId,
             type: planType,
             groupTransactionId: grupo?.id ?? null,
+            repeatYearly: l.repeatYearly,
             // v69 "Repetir" da linha: cadência Semanal → Anual
             ...repeatToStep(l.repeat),
           });

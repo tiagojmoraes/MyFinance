@@ -87,6 +87,7 @@ export interface GroupPlanRow {
   step_days: number | null;
   pending_count: number;
   paid_cents: number;
+  repeat_yearly: number;
 }
 
 export class InstallmentService {
@@ -527,7 +528,7 @@ export class InstallmentService {
     return this.db.getAllAsync<GroupPlanRow>(
       `SELECT p.id AS plan_id, t.id AS anchor_id, t.type, t.amount_cents, t.description,
               t.category_id, p.account_id, p.card_id, p.total_installments, p.mode,
-              p.total_cents, p.fixed_amount_cents, p.step_months, p.step_days,
+              p.total_cents, p.fixed_amount_cents, p.step_months, p.step_days, p.repeat_yearly,
               (SELECT COUNT(*) FROM installments i WHERE i.plan_id = p.id AND i.status = 'PENDING') AS pending_count,
               COALESCE((SELECT SUM(i.amount_cents) FROM installments i WHERE i.plan_id = p.id AND i.status = 'PAID'), 0) AS paid_cents
          FROM installment_plans p

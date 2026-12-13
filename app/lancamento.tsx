@@ -445,6 +445,8 @@ export default function LancamentoScreen() {
               persistedPlanMode: plan.mode,
               persistedParcelas: String(plan.total_installments),
               persistedRepeat: repeatFromStep(plan.step_months, plan.step_days),
+              repeatYearly: !!plan.repeat_yearly,
+              persistedRepeatYearly: !!plan.repeat_yearly,
               persistedMonthCents: monthCents,
               pendingInstallments: plan.pending_count,
               paidCents: plan.paid_cents,
@@ -1290,6 +1292,24 @@ export default function LancamentoScreen() {
                         onChange={(v) => updateLine(l.key, { repeat: v })}
                         tone={l.dir === 'CREDIT' ? 'emerald' : 'rose'}
                       />
+                    </>
+                  ) : null}
+                  {l.modality === 'PARCELADO' ? (
+                    <>
+                      <Segmented<'NAO' | 'SIM'>
+                        value={l.repeatYearly ? 'SIM' : 'NAO'}
+                        onChange={(v) => updateLine(l.key, { repeatYearly: v === 'SIM' })}
+                        options={[
+                          { value: 'NAO', label: 'Não repete' },
+                          { value: 'SIM', label: 'Repetir todo ano' },
+                        ]}
+                        activeBg="bg-violet-600"
+                      />
+                      {l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0 && !l.repeatYearly ? (
+                        <Text className="text-xs text-slate-500">
+                          Este parcelamento já terminou — por isso não aparece no Fluxo. Ligue “Repetir todo ano” para ele voltar no próximo ciclo.
+                        </Text>
+                      ) : null}
                     </>
                   ) : null}
                   {/* v13 (bug 1.C): DESTINO da linha Fixo/Parcelado — conta do grupo
