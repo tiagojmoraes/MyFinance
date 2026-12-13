@@ -221,6 +221,34 @@ function weekdayOf(ymd: string): string {
   return WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—';
 }
 
+/** Chave { abraçando os filhos do grupo (escolha de Tiago, 2026-12-12).
+ *  Glifo da fonte esticado na altura medida — desenhar com Views saiu
+ *  torto duas vezes; a fonte já tem a curva certa. */
+function GroupBrace({ color }: { color: string }) {
+  const [h, setH] = React.useState(0);
+  return (
+    <View
+      pointerEvents="none"
+      className="absolute left-0 top-0 bottom-0 w-7 items-center justify-center"
+      onLayout={(e) => setH(e.nativeEvent.layout.height)}
+    >
+      {h > 0 ? (
+        <Text
+          style={{
+            fontSize: h * 1.02,
+            lineHeight: h * 1.02,
+            color,
+            fontWeight: '300',
+            transform: [{ scaleX: 0.6 }],
+          }}
+        >
+          {'{'}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 export default function FluxoScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
@@ -1452,13 +1480,7 @@ export default function FluxoScreen() {
           // Tiago, 2026-12-12): grossa, ponta no meio. Cor pelo padrão do
           // app: efetivado verde escuro, não efetivado vermelho.
           <View className="relative ml-1 pl-7">
-            <View pointerEvents="none" className="absolute left-0 top-1 bottom-1 w-6">
-              <View className="absolute left-[10px] top-0 h-[32%] w-[14px] rounded-tl-[14px] border-l-[5px] border-t-[5px]" style={{ borderColor: settled ? '#047857' : '#e11d48' }} />
-              <View className="absolute left-[10px] top-[32%] bottom-1/2 w-[5px]" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
-              <View className="absolute left-0 top-1/2 -mt-[7px] h-[14px] w-[14px] rotate-45 rounded-[3px]" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
-              <View className="absolute left-[10px] top-1/2 bottom-[32%] w-[5px]" style={{ backgroundColor: settled ? '#047857' : '#e11d48' }} />
-              <View className="absolute left-[10px] bottom-0 h-[32%] w-[14px] rounded-bl-[14px] border-b-[5px] border-l-[5px]" style={{ borderColor: settled ? '#047857' : '#e11d48' }} />
-            </View>
+            <GroupBrace color={settled ? '#047857' : '#e11d48'} />
             <View className="gap-1.5">
               {items.map((item) => item.kind === 'tx'
                 ? renderTxCard(item.node as FlowTx, { child: true })
