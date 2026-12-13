@@ -146,8 +146,16 @@ export default function RelatoriosScreen() {
     // líquido do grupo (salário líquido, não bruto+descontos separados).
     let entrou = 0; let saiu = 0;
     const saldoCats = new Map<string, number>();
+    const saldoParts = new Map<string, Map<string, number>>();
     const monthNets: number[] = [];
-    const addSaldo = (name: string, cents: number) => saldoCats.set(name, (saldoCats.get(name) ?? 0) + cents);
+    const addSaldo = (name: string, cents: number, part?: string) => {
+      saldoCats.set(name, (saldoCats.get(name) ?? 0) + cents);
+      if (part) {
+        const m = saldoParts.get(name) ?? new Map<string, number>();
+        m.set(part, (m.get(part) ?? 0) + cents);
+        saldoParts.set(name, m);
+      }
+    };
     const months: string[] = [];
     for (let m = from.slice(0, 7); m < to.slice(0, 7); m = monthAdd(m, 1)) months.push(m);
     for (const month of months) {
@@ -164,25 +172,25 @@ export default function RelatoriosScreen() {
         const t = groupMonthTotals(grp);
         const net = t.credits - t.debits;
         if (net >= 0) entrou += net;
-        else { saiu += -net; addSaldo(grp.header.category_name ?? grp.header.description, -net); }
+        else { saiu += -net; addSaldo(grp.header.category_name ?? grp.header.description, -net, grp.header.description); }
       }
       for (const r of allRows) {
         if (r.kind === 'CONSOLIDATED' || grouped.has(r.id)) continue;
         if (r.type === 'INCOME') entrou += r.amount_cents;
-        else if (r.type === 'EXPENSE') { saiu += r.amount_cents; addSaldo(r.category_name ?? 'Sem categoria', r.amount_cents); }
+        else if (r.type === 'EXPENSE') { saiu += r.amount_cents; addSaldo(r.category_name ?? 'Sem categoria', r.amount_cents, r.description); }
       }
-      for (const inv of invRows) { saiu += inv.dueCents; addSaldo('Cartão de crédito', inv.dueCents); }
+      for (const inv of invRows) { saiu += inv.dueCents; addSaldo('Cartão de crédito', inv.dueCents, inv.cardName); }
       for (const inst of instRows) {
         if (grouped.has(inst.installmentId)) continue;
         if (inst.type === 'INCOME') entrou += inst.amountCents;
-        else { saiu += inst.amountCents; addSaldo(inst.description, inst.amountCents); }
+        else { saiu += inst.amountCents; addSaldo(inst.description, inst.amountCents, inst.description); }
       }
       monthNets.push((entrou - mEntrou0) - (saiu - mSaiu0));
     }
     setKpi({ entrou, saiu });
-    let catRows = pizzaMode === 'SALDO' && !drill
-      ? Array.from(saldoCats, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents)
-      : cats;
+    let catRows = drill && saldoParts.has(drill)
+      ? Array.from(saldoParts.get(drill)!, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents)
+      : Array.from(saldoCats, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents);
     if (drill === 'Compra Mensal') {
       // Subcategorias da Compra Mensal moram no produto (FVL, Proteína…),
       // não no lançamento: o drill lê os itens das notas do período.
