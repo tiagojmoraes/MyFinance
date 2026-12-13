@@ -418,6 +418,21 @@ export function InstallmentPill({ current, total, className = '' }: {
  * pct 0-100+ (o excesso não passa da barra); tom por situação:
  *  ok (verde, até 75%) · warn (âmbar, 75-100%) · over (vermelho, estourou).
  */
+/** Selo X/N + barrinha + quantas faltam (modelo 2 de Tiago, 2026-12-12). */
+export function InstallmentProgress({ current, total }: { current: number; total: number }) {
+  const seq = Math.min(Math.max(1, current), Math.max(1, total));
+  const faltam = Math.max(0, total - seq);
+  return (
+    <View className="flex-row items-center gap-1.5 flex-1 min-w-[120px]">
+      <InstallmentPill current={seq} total={total} />
+      <View className="flex-1 h-[7px] bg-slate-200 rounded-full overflow-hidden">
+        <View className="h-full rounded-full bg-emerald-600" style={{ width: `${(seq / Math.max(1, total)) * 100}%` }} />
+      </View>
+      <Text className="text-xs text-slate-500">{faltam === 1 ? 'falta 1' : `faltam ${faltam}`}</Text>
+    </View>
+  );
+}
+
 export function ProgressBar({ pct, className = '', barClass }: { pct: number; className?: string; barClass?: string }) {
   const w = Math.max(0, Math.min(100, pct));
   const tone = barClass ?? (pct > 100 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500');

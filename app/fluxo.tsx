@@ -116,7 +116,7 @@ import React from 'react';
 import { View, Text, Pressable, TextInput, Keyboard } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
-import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
+import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, InstallmentProgress, ProgressBar } from '../src/components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { LancamentoRow } from '../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
@@ -1319,7 +1319,7 @@ export default function FluxoScreen() {
       tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id || hasPill ? (
         <>
           {tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id ? <FixedDot size={14} /> : null}
-          {hasPill ? <InstallmentPill current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} /> : null}
+          {hasPill ? <InstallmentProgress current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} /> : null}
         </>
       ) : null;
     const settled = isTxSettled(tx);
@@ -1455,7 +1455,9 @@ export default function FluxoScreen() {
           voided: tx.status === 'VOIDED',
           settled,
           title: tx.description,
-          subtitle: `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
+          subtitle: headInst
+            ? `${headInst.totalInstallments - headInst.sequenceNumber === 1 ? 'falta 1' : `faltam ${headInst.totalInstallments - headInst.sequenceNumber}`} · Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`
+            : `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
           subLeading: headInst ? (
             <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} />
           ) : null,
@@ -1470,6 +1472,9 @@ export default function FluxoScreen() {
           primary,
           actions,
           demo: opts.demo,
+          footer: headInst ? (
+            <ProgressBar pct={(headInst.sequenceNumber / Math.max(1, headInst.totalInstallments)) * 100} barClass="bg-emerald-600" />
+          ) : null,
           longPress: () => setRowMenu({ title: tx.description, dupId: tx.id }),
         })}
         {isOpen ? (
@@ -1597,7 +1602,7 @@ export default function FluxoScreen() {
   const renderInstallmentRow = (inst: InstAgg, opts: { child?: boolean; demo?: boolean } = {}) => {
     const paid = inst.status === 'PAID';
     const isIncome = inst.type === 'INCOME';
-    const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} />;
+    const pill = <InstallmentProgress current={inst.sequenceNumber} total={inst.totalInstallments} />;
     const late = !paid && !isIncome && inst.dueDate < today;
     const statusText = paid ? (isIncome ? 'Recebido' : 'Pago') : late ? `Venceu ${ymdToBr(inst.dueDate).slice(0, 5)}` : (isIncome ? 'Não recebido' : 'Não pago');
     const primary: SwipeAction | null = opts.child
