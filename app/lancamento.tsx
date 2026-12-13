@@ -414,7 +414,11 @@ export default function LancamentoScreen() {
             persistedRepeat: repeatFromStep(rule.step_months, rule.step_days),
             persistedMonthCents: monthLineValues?.byRuleId[rule.id] ?? rule.amount_cents,
           })),
-          ...plans.map((plan) => {
+          // Parcelamento que já terminou não volta na edição do grupo
+          // (consistência: liquidou no ano passado, não reflete nos
+          // próximos — Tiago, 2026-12-13). Só fica quem tem parcela em
+          // aberto ou repete todo ano.
+          ...plans.filter((plan) => plan.pending_count > 0 || plan.repeat_yearly).map((plan) => {
             // v167: a linha parcelada mostra a PARCELA DO MÊS (o mesmo que
             // soma no Fluxo); sem parcela no mês, a 1ª em aberto; sem em
             // aberto, o esquema (total / valor fixo, como antes).
