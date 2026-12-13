@@ -1,0 +1,216 @@
+/** Relatórios — visão gerencial (Tiago, 2026-12-13): período, entrou/saiu/
+ *  sobrou, saldo previsto × efetivado, pizza por categoria com drill-down
+ *  para subcategoria e "onde atacar" (−10%). */
+import React from 'react';
+import { View, Text, Pressable } from 'react-native';
+import { Screen, Card, Segmented } from '../src/components/ui';
+import { useDataEffect } from '../src/components/useDataEffect';
+import { formatBRL } from '../src/lib/money';
+import { todaySP, monthAdd } from '../src/lib/dates';
+
+type Period = 'MES' | 'ANO' | '12M';
+interface Slice { name: string; cents: number; color: string }
+const COLORS = ['#e11d48', '#f59e0b', '#0ea5e9', '#8b5cf6', '#94a3b8'];
+
+function Donut({ slices, total, centerLabel, onSlice }: {
+  slices: Slice[]; total: number; centerLabel: string; onSlice: (s: Slice) => void;
+}) {
+  // Fatias como semicírculos girados dentro de um círculo recortado.
+  let acc = 0;
+  const wedges = slices.map((s) => {
+    const start = total > 0 ? (acc / total) * 360 : 0;
+    acc += s.cents;
+    const sweep = total > 0 ? (s.cents / total) * 360 : 0;
+    return { ...s, start, sweep };
+  });
+  return (
+    <View className="flex-row items-center gap-4">
+      <View className="w-[128px] h-[128px] rounded-full overflow-hidden bg-slate-100">
+        {wedges.map((w) => (
+          <React.Fragment key={w.name}>
+            {[0, 1].map((half) => {
+              const rot = w.start + Math.min(w.sweep, 180) * half;
+              if (half === 1 && w.sweep <= 180) return null;
+              return (
+                <View
+                  key={half}
+                  className="absolute left-1/2 top-0 w-1/2 h-full"
+                  style={{ backgroundColor: w.color, transform: [{ translateX: -32 }, { rotate: `${rot}deg` }, { translateX: 32 }] }}
+                />
+              );
+            })}
+          </React.Fragment>
+        ))}
+        <View className="absolute inset-[22px] rounded-full bg-white items-center justify-center">
+          <Text className="text-[11px] text-slate-500">{centerLabel}</Text>
+          <Text className="text-sm font-black text-slate-900">{formatBRL(total)}</Text>
+        </View>
+      </View>
+      <View className="flex-1 gap-1.5">
+        {wedges.map((w) => (
+          <Pressable key={w.name} onPress={() => onSlice(w)} className="flex-row items-center gap-2 py-0.5">
+            <View className="w-[11px] h-[11px] rounded-[3px]" style={{ backgroundColor: w.color }} />
+            <Text className="text-sm text-slate-700 flex-1">{w.name}</Text>
+            <Text className="text-sm font-bold text-slate-900">
+              {total > 0 ? Math.round((w.cents / total) * 100) : 0}%
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+export default function RelatoriosScreen() {
+  const services = useDataEffect();
+  const [period, setPeriod] = React.useState<Period>('MES');
+  const [drill, setDrill] = React.useState<string | null>(null);
+  const [kpi, setKpi] = React.useState({ entrou: 0, saiu: 0 });
+  const [slices, setSlices] = React.useState<Slice[]>([]);
+  const [series, setSeries] = React.useState<Array<{ previsto: number; efetivado: number }>>([]);
+
+  const today = todaySP();
+  const from = period === 'MES' ? `${today.slice(0, 7)}-01`
+    : period === 'ANO' ? `${today.slice(0, 4)}-01-01`
+    : `${monthAdd(today.slice(0, 7), -11)}-01`;
+  const to = period === 'MES' ? `${monthAdd(today.slice(0, 7), 1)}-01`
+    : period === 'ANO' ? `${Number(today.slice(0, 4)) + 1}-01-01`
+    : `${monthAdd(today.slice(0, 7), 1)}-01`;
+
+  useDataEffect(async (svc) => {
+    const catJoin = `
+      LEFT JOIN transactions t ON t.id = m.transaction_id
+      LEFT JOIN recurrence_rules r ON r.id = t.recurrence_rule_id
+      LEFT JOIN installments i ON i.id = m.installment_id
+      LEFT JOIN installment_plans p ON p.id = i.plan_id
+      LEFT JOIN transactions a ON a.id = p.original_transaction_id
+      LEFT JOIN categories c ON c.id = COALESCE(t.category_id, r.category_id, a.category_id)
+      LEFT JOIN categories cp ON cp.id = c.parent_id`;
+    const [totals, cats, daily] = await Promise.all([
+      svc.db.getAllAsync<{ direction: string; cents: number }>(
+        `SELECT direction, SUM(amount_cents) AS cents FROM financial_moves
+          WHERE status = 'CONFIRMED' AND effective_date >= ? AND effective_date < ?
+          GROUP BY direction`, [from, to]),
+      svc.db.getAllAsync<{ name: string; cents: number }>(
+        drill
+          ? `SELECT COALESCE(c.name, 'Sem subcategoria') AS name, SUM(m.amount_cents) AS cents
+               FROM financial_moves m ${catJoin}
+              WHERE m.direction = 'DEBIT' AND m.status = 'CONFIRMED'
+                AND m.effective_date >= ? AND m.effective_date < ?
+                AND COALESCE(cp.name, c.name, 'Sem categoria') = ?
+              GROUP BY name ORDER BY cents DESC`
+          : `SELECT COALESCE(cp.name, c.name, 'Sem categoria') AS name, SUM(m.amount_cents) AS cents
+               FROM financial_moves m ${catJoin}
+              WHERE m.direction = 'DEBIT' AND m.status = 'CONFIRMED'
+                AND m.effective_date >= ? AND m.effective_date < ?
+              GROUP BY name ORDER BY cents DESC`,
+        drill ? [from, to, drill] : [from, to]),
+      svc.db.getAllAsync<{ d: string; cents: number }>(
+        `SELECT effective_date AS d,
+                SUM(CASE WHEN direction = 'CREDIT' THEN amount_cents ELSE -amount_cents END) AS cents
+           FROM financial_moves
+          WHERE status = 'CONFIRMED' AND effective_date >= ? AND effective_date < ?
+          GROUP BY effective_date ORDER BY effective_date`, [from, to]),
+    ]);
+    setKpi({
+      entrou: totals.find((t) => t.direction === 'CREDIT')?.cents ?? 0,
+      saiu: totals.find((t) => t.direction === 'DEBIT')?.cents ?? 0,
+    });
+    const top = cats.slice(0, 4);
+    const rest = cats.slice(4).reduce((s, c) => s + c.cents, 0);
+    const all = rest > 0 ? [...top, { name: 'Outros', cents: rest }] : top;
+    setSlices(all.map((c, idx) => ({ ...c, color: COLORS[idx] })));
+    let acc = 0;
+    setSeries(daily.map((d) => {
+      acc += d.cents;
+      return { previsto: acc, efetivado: d.d <= today ? acc : Number.NaN };
+    }));
+  }, [period, drill]);
+
+  const totalSlices = slices.reduce((s, x) => s + x.cents, 0);
+  const maxAbs = Math.max(1, ...series.map((s) => Math.abs(s.previsto)));
+  const bars = series.filter((_, idx) => idx % Math.max(1, Math.floor(series.length / 24)) === 0).slice(-24);
+
+  const hero = (
+    <View>
+      <Text className="text-2xl font-bold text-white">Relatórios</Text>
+      <Text className="text-sm text-white/70 mt-0.5">Visão gerencial</Text>
+    </View>
+  );
+  return (
+    <Screen hero={hero}>
+      <Segmented<Period>
+        value={period}
+        onChange={(v) => { setPeriod(v); setDrill(null); }}
+        options={[
+          { value: 'MES', label: 'Mês' },
+          { value: 'ANO', label: 'Ano' },
+          { value: '12M', label: '12 meses' },
+        ]}
+        activeBg="bg-emerald-800"
+      />
+      <View className="flex-row gap-2 mt-3">
+        {[
+          { label: 'Entrou', cents: kpi.entrou, cls: 'text-emerald-600' },
+          { label: 'Saiu', cents: kpi.saiu, cls: 'text-rose-600' },
+          { label: 'Sobrou', cents: kpi.entrou - kpi.saiu, cls: 'text-slate-900' },
+        ].map((k) => (
+          <Card key={k.label} className="flex-1 !p-3">
+            <Text className="text-[11px] font-bold uppercase text-slate-500">{k.label}</Text>
+            <Text className={`text-base font-black mt-0.5 ${k.cls}`}>{formatBRL(k.cents)}</Text>
+          </Card>
+        ))}
+      </View>
+
+      <Card className="mt-3">
+        <Text className="text-[11px] font-bold uppercase text-slate-500">Saldo previsto × efetivado</Text>
+        <View className="flex-row items-end gap-[3px] h-[90px] mt-3">
+          {bars.map((b, idx) => (
+            <View key={idx} className="flex-1 items-center justify-end h-full">
+              <View className="w-full rounded-t bg-slate-300" style={{ height: `${Math.max(4, (Math.abs(b.previsto) / maxAbs) * 100)}%` }} />
+              {!Number.isNaN(b.efetivado) ? (
+                <View className="w-full rounded-t bg-emerald-800 -mt-1" style={{ height: 4 }} />
+              ) : null}
+            </View>
+          ))}
+        </View>
+        <View className="flex-row justify-between mt-2">
+          <Text className="text-xs text-slate-500">■ Efetivado · ■ Previsto</Text>
+          <Text className="text-xs font-bold text-emerald-800">
+            {formatBRL(series.length ? series[series.length - 1].previsto : 0)}
+          </Text>
+        </View>
+      </Card>
+
+      <Card className="mt-3">
+        {drill ? (
+          <Pressable onPress={() => setDrill(null)}>
+            <Text className="text-sm font-bold text-emerald-800">‹ Categorias <Text className="text-slate-400">› {drill}</Text></Text>
+          </Pressable>
+        ) : (
+          <Text className="text-[11px] font-bold uppercase text-slate-500">Para onde foi o dinheiro</Text>
+        )}
+        <View className="mt-3">
+          <Donut
+            slices={slices}
+            total={totalSlices}
+            centerLabel={drill ?? 'Total'}
+            onSlice={(s) => { if (!drill && s.name !== 'Outros') setDrill(s.name); }}
+          />
+        </View>
+      </Card>
+
+      <Card className="mt-3">
+        <Text className="text-[11px] font-bold uppercase text-slate-500">Onde atacar</Text>
+        {slices.slice(0, 3).map((s) => (
+          <View key={s.name} className="flex-row justify-between mt-2.5">
+            <Text className="text-sm text-slate-700">{s.name}</Text>
+            <Text className="text-sm font-bold text-slate-900">
+              {formatBRL(s.cents)} · −10% = −{formatBRL(Math.round(s.cents / 10))}
+            </Text>
+          </View>
+        ))}
+      </Card>
+    </Screen>
+  );
+}

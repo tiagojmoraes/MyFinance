@@ -126,6 +126,7 @@ export const SETTING_KEYS = {
   ofxNaHome: 'ofx_na_home',
   /** v68: atalho Despensa na tela inicial (Ações rápidas) — ligado por padrão. */
   despensaNaHome: 'despensa_na_home',
+  relatoriosNaHome: 'relatorios_na_home',
   /** v69: atalho Mensagens bancárias na tela inicial (Ações rápidas). */
   mensagensNaHome: 'mensagens_na_home',
   /** Ordem dos atalhos da tela inicial (OFX · Despensa · Mensagens), definida

@@ -135,6 +135,7 @@ export default function AjustesScreen() {
    *  vem ligado; quem quiser, liga aqui (e a escolha fica salva). */
   const [ofxOn, setOfxOn] = React.useState(false);
   const [despensaOn, setDespensaOn] = React.useState(false);
+  const [relatoriosOn, setRelatoriosOn] = React.useState(true);
   /** v69: atalhos Mensagens bancárias / Programação de Compra na tela inicial. */
   const [mensagensOn, setMensagensOn] = React.useState(false);
   const [wishlistOn, setWishlistOn] = React.useState(false);
@@ -162,6 +163,7 @@ export default function AjustesScreen() {
     // ligado na primeira abertura; a escolha do usuário fica salva).
     setOfxOn(await services.settings.getBool(SETTING_KEYS.ofxNaHome, false));
     setDespensaOn(await services.settings.getBool(SETTING_KEYS.despensaNaHome, false));
+    setRelatoriosOn(await services.settings.getBool(SETTING_KEYS.relatoriosNaHome, true));
     // v69: novos atalhos (padrão = desligado, o usuário liga em Ajustes)
     setMensagensOn(await services.settings.getBool(SETTING_KEYS.mensagensNaHome, false));
     setWishlistOn(await services.settings.getBool(SETTING_KEYS.wishlistNaHome, false));
@@ -332,6 +334,11 @@ export default function AjustesScreen() {
     await services.settings.setBool(SETTING_KEYS.despensaNaHome, value);
     bump();
   };
+  const setRelatoriosOnPref = async (value: boolean) => {
+    setRelatoriosOn(value);
+    await services.settings.setBool(SETTING_KEYS.relatoriosNaHome, value);
+    bump();
+  };
   /** v69: grava os novos atalhos da tela inicial. */
   const setMensagensOnPref = async (value: boolean) => {
     setMensagensOn(value);
@@ -432,25 +439,31 @@ export default function AjustesScreen() {
             v158, ligado por padrão a pedido do usuário). v90: nesta seção ficam
             só os atalhos que a tela inicial expõe REALMENTE. */}
         <ToggleRow
-          label="Importar extrato (OFX)"
+          label="🧾 Importar extrato (OFX)"
           description="Importar o extrato do banco e conciliar por data + valor."
           value={ofxOn}
           onChange={setOfxOnPref}
         />
         <ToggleRow
-          label="Despensa"
+          label="🧺 Despensa"
           description="Estoque de produtos comprados nas NFC-e."
           value={despensaOn}
           onChange={setDespensaOnPref}
         />
         <ToggleRow
-          label="Notificações do banco"
+          label="◔ Relatórios"
+          description="Visão gerencial: período, pizza por categoria e onde atacar."
+          value={relatoriosOn}
+          onChange={setRelatoriosOnPref}
+        />
+        <ToggleRow
+          label="🔔 Notificações do banco"
           description="Captura as notificações do banco: você decide Lançar ou Excluir."
           value={mensagensOn}
           onChange={setMensagensOnPref}
         />
         <ToggleRow
-          label="Sincronizar banco"
+          label="🏦 Sincronizar banco"
           description="Abre a Revisão para classificar os lançamentos novos do banco."
           value={sincronizarBancoOn}
           onChange={setSincronizarBancoOnPref}

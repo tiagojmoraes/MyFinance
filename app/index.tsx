@@ -47,15 +47,15 @@ function countPending(items: PluggyReviewItem[]): number {
 }
 
 /** Atalhos da fileira da Início — ordem definida pelo usuário arrastando. */
-type ShortcutId = 'ofx' | 'despensa' | 'mensagens';
-const DEFAULT_SHORTCUT_ORDER: ShortcutId[] = ['ofx', 'despensa', 'mensagens'];
+type ShortcutId = 'ofx' | 'despensa' | 'mensagens' | 'relatorios';
+const DEFAULT_SHORTCUT_ORDER: ShortcutId[] = ['ofx', 'despensa', 'relatorios', 'mensagens'];
 /** Valida a ordem salva: só ids conhecidos, sem repetição; o que faltar
  *  volta no fim, na ordem padrão (ex.: atalho novo no futuro). */
 function parseShortcutOrder(raw: string | null): ShortcutId[] {
   const ids = (raw ?? '')
     .split(',')
     .map((s) => s.trim())
-    .filter((s): s is ShortcutId => s === 'ofx' || s === 'despensa' || s === 'mensagens');
+    .filter((s): s is ShortcutId => s === 'ofx' || s === 'despensa' || s === 'mensagens' || s === 'relatorios');
   const seen = new Set(ids);
   return [...ids, ...DEFAULT_SHORTCUT_ORDER.filter((id) => !seen.has(id))];
 }
@@ -92,6 +92,7 @@ export default function HomeScreen() {
   const [showDespensa, setShowDespensa] = React.useState(false);
   // v69: atalho Mensagens bancárias + reservas por conta
   const [showMensagens, setShowMensagens] = React.useState(false);
+  const [showRelatorios, setShowRelatorios] = React.useState(true);
   const [showSincronizarBanco, setShowSincronizarBanco] = React.useState(false);
   // Ordem dos atalhos da fileira (OFX · Despensa · Mensagens), definida pelo
   // usuário arrastando — carregada da chave atalhosOrdem, salva a cada troca.
@@ -170,12 +171,13 @@ export default function HomeScreen() {
   const savingsTotal = React.useMemo(() => savingsAccounts.reduce((s, a) => s + a.balanceCents, 0), [savingsAccounts]);
 
   useDataEffect(async (svc) => {
-    const [list, cards, oFlag, dFlag, mFlag, sbFlag, ordemRaw, reservasMap, invBalances, msgPending] = await Promise.all([
+    const [list, cards, oFlag, dFlag, mFlag, rFlag, sbFlag, ordemRaw, reservasMap, invBalances, msgPending] = await Promise.all([
       svc.balance.listAccountBalances(),
       svc.invoices.listCardsWithCurrentInvoice(),
       svc.settings.getBool(SETTING_KEYS.ofxNaHome, false),
       svc.settings.getBool(SETTING_KEYS.despensaNaHome, false),
       svc.settings.getBool(SETTING_KEYS.mensagensNaHome, false),
+      svc.settings.getBool(SETTING_KEYS.relatoriosNaHome, true),
       svc.settings.getBool(SETTING_KEYS.sincronizarBancoNaHome, true),
       svc.settings.get(SETTING_KEYS.atalhosOrdem),
       svc.wishlist.reservesByAccount(),
@@ -207,6 +209,7 @@ export default function HomeScreen() {
     setShowOfx(oFlag);
     setShowDespensa(dFlag);
     setShowMensagens(mFlag);
+    setShowRelatorios(rFlag);
     setMsgCount(msgPending);
     setShowSincronizarBanco(sbFlag);
     setShortcutOrder(parseShortcutOrder(ordemRaw));
@@ -274,7 +277,7 @@ export default function HomeScreen() {
   // Notificações do banco. Orçamento, Poupança e Programação de Compra
   // continuam nos cards do FLUXO (ligados nos toggles de Ajustes), mas saem
   // da tela inicial.
-  const anyQuickAction = showOfx || showDespensa || showMensagens;
+  const anyQuickAction = showOfx || showDespensa || showMensagens || showRelatorios;
   // Atalhos do esboço — numa linha só, dentro de um cartão branco, logo
   // abaixo do hero; "Sincronizar banco" foi para o botão do hero.
   // Orçamento saiu da fileira a pedido de Tiago (2026-12-08): a fileira
@@ -286,11 +289,12 @@ export default function HomeScreen() {
       despensa: { icon: <MaterialCommunityIcons name="basket-outline" size={26} color="#047857" />, label: 'Despensa', onPress: () => router.push('/despensa') },
       // v69→v70: Mensagens do banco (toggle em Ajustes) — com a bolinha de
       // sem classificar (mesmo estilo da do botão sincronizar).
+      relatorios: { icon: <MaterialCommunityIcons name="chart-pie" size={26} color="#047857" />, label: 'Relatórios', onPress: () => router.push('/relatorios') },
       mensagens: { icon: <Ionicons name="chatbubble-ellipses-outline" size={24} color="#047857" />, label: 'Mensagens', onPress: () => router.push('/mensagens'), badge: msgCount },
     };
-    const isOn = (id: ShortcutId) => (id === 'ofx' ? showOfx : id === 'despensa' ? showDespensa : showMensagens);
+    const isOn = (id: ShortcutId) => (id === 'ofx' ? showOfx : id === 'despensa' ? showDespensa : id === 'relatorios' ? showRelatorios : showMensagens);
     return shortcutOrder.filter(isOn).map((id) => ({ id, ...defs[id] }));
-  }, [shortcutOrder, showOfx, showDespensa, showMensagens, msgCount]);
+  }, [shortcutOrder, showOfx, showDespensa, showMensagens, showRelatorios, msgCount]);
 
   // Nova ordem vinda do arrastar: os desligados ficam no fim, na ordem
   // anterior — quando religar, voltam ao fim da fileira.
@@ -554,13 +558,14 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
     ofx: new Animated.Value(0),
     despensa: new Animated.Value(0),
     mensagens: new Animated.Value(0),
+    relatorios: new Animated.Value(0),
   }), []);
   // Estado do arrastar, tudo em refs — os callbacks do PanResponder leem
   // daqui, então não precisam recriar o responder nem re-renderizar.
   const centersRef = React.useRef<number[]>([]);
   const orderRef = React.useRef<ShortcutId[]>(layoutOrder);
-  const homeOfRef = React.useRef<Record<ShortcutId, number>>({ ofx: 0, despensa: 1, mensagens: 2 });
-  const targetsRef = React.useRef<Record<ShortcutId, number>>({ ofx: 0, despensa: 0, mensagens: 0 });
+  const homeOfRef = React.useRef<Record<ShortcutId, number>>({ ofx: 0, despensa: 1, mensagens: 2, relatorios: 3 });
+  const targetsRef = React.useRef<Record<ShortcutId, number>>({ ofx: 0, despensa: 0, mensagens: 0, relatorios: 0 });
   const draggingRef = React.useRef<ShortcutId | null>(null);
   const fromRef = React.useRef(-1);
   const toRef = React.useRef(-1);
@@ -591,7 +596,7 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
   // arrasta — quem muda ela é o gesto, ao soltar.
   React.useEffect(() => {
     orderRef.current = layoutOrder;
-    const homes = { ofx: 0, despensa: 0, mensagens: 0 } as Record<ShortcutId, number>;
+    const homes = { ofx: 0, despensa: 0, mensagens: 0, relatorios: 0 } as Record<ShortcutId, number>;
     layoutOrder.forEach((id, i) => { homes[id] = i; });
     homeOfRef.current = homes;
   }, [layoutOrder]);
@@ -605,7 +610,7 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
     if (ids.length === layoutOrder.length && ids.every((id) => layoutOrder.includes(id))) return;
     setLayoutOrder(ids);
     (Object.keys(offsets) as ShortcutId[]).forEach((id) => offsets[id].setValue(0));
-    targetsRef.current = { ofx: 0, despensa: 0, mensagens: 0 };
+    targetsRef.current = { ofx: 0, despensa: 0, mensagens: 0, relatorios: 0 };
   }, [setKey]); // intencional: só o conjunto dispara
 
   const clearLongPress = React.useCallback(() => {
