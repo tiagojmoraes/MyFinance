@@ -411,6 +411,40 @@ export class BudgetService {
         restBudgetCents: composed ? amountCents - subs.reduce((a, s) => a + s.amount_cents, 0) : undefined,
       };
     });
+    // Categoria sem orçamento-pai mas com subcategorias orçadas: cabeçalho
+    // sintético somando o gasto de TODAS as subcategorias (resto automático).
+    for (const [pid, subs] of subBudgetsByParent) {
+      if (budgetByCat.has(pid)) continue;
+      const subtree = subtreeOf(pid);
+      const spentCents = subtree.reduce((a, c) => a + (spentByCat.get(c) ?? 0), 0) + (spentByCat.get(pid) ?? 0);
+      const amountCents = subs.reduce((a, x) => a + x.amount_cents, 0);
+      const catNameOf = new Map(catRows.map((c) => [c.id, c.name]));
+      items.push({
+        budgetId: `cat-${pid}`,
+        categoryId: pid,
+        label: catNameOf.get(pid) ?? '',
+        amountCents,
+        spentCents,
+        remainingCents: amountCents - spentCents,
+        pct: amountCents > 0 ? Math.round((spentCents / amountCents) * 100) : 0,
+        active: true,
+        previstoCents: subtree.reduce((a, c) => a + (prevByCat.get(c) ?? 0), 0),
+        efetivadoCents: subtree.reduce((a, c) => a + (efetByCat.get(c) ?? 0), 0),
+        composedFromSubs: true,
+        createdMonth: '',
+        subBreakdown: subtree
+          .map((cid) => ({ categoryId: cid, name: catNameOf.get(cid) ?? '', spentCents: spentByCat.get(cid) ?? 0, budgetCents: budgetByCat.get(cid)?.amount_cents }))
+          .filter((x) => x.spentCents > 0 || x.budgetCents)
+          .sort((a, b) => b.spentCents - a.spentCents),
+        restBudgetCents: 0,
+      });
+      // subitens viram parte do cabeçalho sintético
+      for (const it of items) {
+        if (subs.some((x) => x.id === it.budgetId)) { it.partOfParent = true; it.parentBudgetId = `cat-${pid}`; }
+      }
+      budgeted += 0; // já contado pelos subitens
+      spent += spentCents - subs.reduce((a, x) => a + (spentByCat.get(x.category_id) ?? 0), 0);
+    }
     return {
       items,
       budgetedCents: budgeted,
