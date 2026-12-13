@@ -27,21 +27,15 @@ function Donut({ slices, total, centerLabel, onSlice }: {
   return (
     <View className="flex-row items-center gap-4">
       <View className="w-[128px] h-[128px] rounded-full overflow-hidden bg-slate-100">
-        {wedges.map((w) => (
-          <React.Fragment key={w.name}>
-            {[0, 1].map((half) => {
-              const rot = w.start + Math.min(w.sweep, 180) * half;
-              if (half === 1 && w.sweep <= 180) return null;
-              return (
-                <View
-                  key={half}
-                  className="absolute left-1/2 top-0 w-1/2 h-full"
-                  style={{ backgroundColor: w.color, transform: [{ translateX: -32 }, { rotate: `${rot}deg` }, { translateX: 32 }] }}
-                />
-              );
-            })}
-          </React.Fragment>
-        ))}
+        {Array.from({ length: 72 }, (_, k) => {
+          const mid = ((k + 0.5) / 72) * total;
+          let a = 0; let color = '#e2e8f0';
+          for (const w of wedges) { if (mid < a + w.cents) { color = w.color; break; } a += w.cents; }
+          return (
+            <View key={k} className="absolute left-1/2 top-1/2 w-[64px] h-[6px]"
+              style={{ backgroundColor: color, transform: [{ translateX: -32 }, { translateY: -3 }, { rotate: `${k * 5}deg` }, { translateX: 32 }] }} />
+          );
+        })}
         <View className="absolute inset-[22px] rounded-full bg-white items-center justify-center">
           <Text className="text-[11px] text-slate-500">{centerLabel}</Text>
           <Text className="text-sm font-black text-slate-900">{formatBRL(total)}</Text>
@@ -68,7 +62,7 @@ export default function RelatoriosScreen() {
   const [drill, setDrill] = React.useState<string | null>(null);
   const [selMonth, setSelMonth] = React.useState(todaySP().slice(0, 7));
   const [previstoOpen, setPrevistoOpen] = React.useState(true);
-  const [pizzaMode, setPizzaMode] = React.useState<'SALDO' | 'BRUTA'>('SALDO');
+  const [kind, setKind] = React.useState<'DESPESA' | 'RECEITA'>('DESPESA');
   const [kpi, setKpi] = React.useState({ entrou: 0, saiu: 0 });
   const [slices, setSlices] = React.useState<Slice[]>([]);
   const [series, setSeries] = React.useState<Array<{ previsto: number; efetivado: number }>>([]);
@@ -155,19 +149,23 @@ export default function RelatoriosScreen() {
          LEFT JOIN categories c ON c.id = a.category_id`);
     const planCat = new Map(planCats.map((r) => [r.planId, r.name]));
     const saldoCats = new Map<string, number>();
+    const receitaCats = new Map<string, number>();
+    const receitaParts = new Map<string, Map<string, number>>();
     const saldoParts = new Map<string, Map<string, number>>();
     const monthNets: number[] = [];
     // Pizza por categoria, clique expande subcategoria — sempre saldo
     // do consolidado, nunca despesa aberta.
-    const addSaldo = (catName: string, cents: number, part?: string) => {
+    const addTo = (cats: Map<string, number>, parts: Map<string, Map<string, number>>, catName: string, cents: number, part?: string) => {
       const parent = parentOf.get(catName);
       const name = parent ?? catName;
       const sub = parent ? catName : (part ?? catName);
-      saldoCats.set(name, (saldoCats.get(name) ?? 0) + cents);
-      const m = saldoParts.get(name) ?? new Map<string, number>();
+      cats.set(name, (cats.get(name) ?? 0) + cents);
+      const m = parts.get(name) ?? new Map<string, number>();
       m.set(sub, (m.get(sub) ?? 0) + cents);
-      saldoParts.set(name, m);
+      parts.set(name, m);
     };
+    const addSaldo = (catName: string, cents: number, part?: string) => addTo(saldoCats, saldoParts, catName, cents, part);
+    const addReceita = (catName: string, cents: number, part?: string) => addTo(receitaCats, receitaParts, catName, cents, part);
     const months: string[] = [];
     for (let m = from.slice(0, 7); m < to.slice(0, 7); m = monthAdd(m, 1)) months.push(m);
     for (const month of months) {
@@ -183,7 +181,17 @@ export default function RelatoriosScreen() {
       for (const grp of Object.values(built.gm)) {
         const t = groupMonthTotals(grp);
         const net = t.credits - t.debits;
-        if (net >= 0) entrou += net;
+        if (net >= 0) {
+          entrou += net;
+          const byCat = new Map<string, number>();
+          const addPart = (cat: string | null, signed: number) =>
+            byCat.set(cat ?? 'Sem categoria', (byCat.get(cat ?? 'Sem categoria') ?? 0) + signed);
+          for (const o of grp.occurrences) addPart(o.category_name, o.type === 'INCOME' ? o.amount_cents : -o.amount_cents);
+          for (const i of grp.installments) addPart(planCat.get(i.planId) ?? null, i.type === 'INCOME' ? i.amountCents : -i.amountCents);
+          let distributed = 0;
+          for (const [cat, cents] of byCat) if (cents > 0) { addReceita(cat, cents); distributed += cents; }
+          if (distributed !== net) addReceita(grp.header.category_name ?? 'Sem categoria', net - distributed, grp.header.description);
+        }
         else {
           saiu += -net;
           // Saldo do grupo distribuído pelas categorias dos componentes.
@@ -203,7 +211,7 @@ export default function RelatoriosScreen() {
       }
       for (const r of allRows) {
         if (r.kind === 'CONSOLIDATED' || grouped.has(r.id) || r.card_id) continue; // cartão entra pela fatura
-        if (r.type === 'INCOME') entrou += r.amount_cents;
+        if (r.type === 'INCOME') { entrou += r.amount_cents; addReceita(r.category_name ?? 'Sem categoria', r.amount_cents, r.description); }
         else if (r.type === 'EXPENSE') { saiu += r.amount_cents; addSaldo(r.category_name ?? 'Sem categoria', r.amount_cents, r.description); }
       }
       for (const inv of invRows) saiu += inv.dueCents;
@@ -223,15 +231,17 @@ export default function RelatoriosScreen() {
       }
       for (const inst of instRows) {
         if (grouped.has(inst.installmentId)) continue;
-        if (inst.type === 'INCOME') entrou += inst.amountCents;
+        if (inst.type === 'INCOME') { entrou += inst.amountCents; addReceita(planCat.get(inst.planId) ?? 'Sem categoria', inst.amountCents, inst.description); }
         else { saiu += inst.amountCents; addSaldo(planCat.get(inst.planId) ?? 'Sem categoria', inst.amountCents, inst.description); }
       }
       monthNets.push((entrou - mEntrou0) - (saiu - mSaiu0));
     }
     setKpi({ entrou, saiu });
-    let catRows = drill && saldoParts.has(drill)
-      ? Array.from(saldoParts.get(drill)!, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents)
-      : Array.from(saldoCats, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents);
+    const activeCats = kind === 'RECEITA' ? receitaCats : saldoCats;
+    const activeParts = kind === 'RECEITA' ? receitaParts : saldoParts;
+    let catRows = drill && activeParts.has(drill)
+      ? Array.from(activeParts.get(drill)!, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents)
+      : Array.from(activeCats, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents);
     if (drill === 'Compra Mensal') {
       // Subcategorias da Compra Mensal moram no produto (FVL, Proteína…),
       // não no lançamento: o drill lê os itens das notas do período.
@@ -266,7 +276,7 @@ export default function RelatoriosScreen() {
       let acc = 0;
       setSeries(monthNets.map((n) => { acc += n; return { previsto: acc, efetivado: Number.NaN }; }));
     }
-  }, [period, drill, selMonth, pizzaMode]);
+  }, [period, drill, selMonth, kind]);
 
   const totalSlices = slices.reduce((s, x) => s + x.cents, 0);
   const maxAbs = Math.max(1, ...series.map((s) => Math.abs(s.previsto)));
@@ -315,38 +325,24 @@ export default function RelatoriosScreen() {
       </View>
 
       <Card className="mt-3">
-        <Pressable onPress={() => setPrevistoOpen((v) => !v)} className="flex-row justify-between items-center">
-          <Text className="text-[11px] font-bold uppercase text-slate-500">Saldo previsto × efetivado</Text>
-          <Text className="text-slate-400 font-bold">{previstoOpen ? '▾' : '▸'}</Text>
-        </Pressable>
-        {previstoOpen ? (<>
-        <View className="flex-row items-end gap-[3px] h-[90px] mt-3">
-          {bars.map((b, idx) => (
-            <View key={idx} className="flex-1 items-center justify-end h-full">
-              <View className="w-full rounded-t bg-slate-300" style={{ height: `${Math.max(4, (Math.abs(b.previsto) / maxAbs) * 100)}%` }} />
-              {!Number.isNaN(b.efetivado) ? (
-                <View className="w-full rounded-t bg-emerald-800 -mt-1" style={{ height: 4 }} />
-              ) : null}
-            </View>
-          ))}
-        </View>
-        <View className="flex-row justify-between mt-2">
-          <Text className="text-xs text-slate-500">■ Efetivado · ■ Previsto</Text>
-          <Text className="text-xs font-bold text-emerald-800">
-            {formatBRL(series.length ? series[series.length - 1].previsto : 0)}
-          </Text>
-        </View>
-        </>) : null}
-      </Card>
-
-      <Card className="mt-3">
         {drill ? (
           <Pressable onPress={() => setDrill(null)}>
             <Text className="text-sm font-bold text-emerald-800">‹ Categorias <Text className="text-slate-400">› {drill}</Text></Text>
           </Pressable>
         ) : (
           <>
-            <Text className="text-[11px] font-bold uppercase text-slate-500">Para onde foi o dinheiro</Text>
+            <Text className="text-[11px] font-bold uppercase text-slate-500">{kind === 'RECEITA' ? 'De onde veio o dinheiro' : 'Para onde foi o dinheiro'}</Text>
+            <View className="mt-2">
+              <Segmented<'DESPESA' | 'RECEITA'>
+                value={kind}
+                onChange={(v) => { setKind(v); setDrill(null); }}
+                options={[
+                  { value: 'DESPESA', label: 'Despesa' },
+                  { value: 'RECEITA', label: 'Receita' },
+                ]}
+                activeBg={kind === 'RECEITA' ? 'bg-emerald-800' : 'bg-rose-700'}
+              />
+            </View>
           </>
         )}
         <View className="mt-3">
