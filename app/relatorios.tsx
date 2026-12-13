@@ -92,6 +92,25 @@ export default function RelatoriosScreen() {
       LEFT JOIN transactions a ON a.id = p.original_transaction_id
       LEFT JOIN categories c ON c.id = COALESCE(t.category_id, r.category_id, a.category_id)
       LEFT JOIN categories cp ON cp.id = c.parent_id`;
+    // Previsto = efetivado (moves confirmados) + pendente (lançamentos e
+    // parcelas em aberto), mesma lógica do Fluxo. Sem o pendente, mês
+    // futuro mostrava só parcela e sobrou negativo.
+    const pending = await svc.db.getAllAsync<{ direction: string; cents: number }>(
+      `SELECT direction, SUM(cents) AS cents FROM (
+         SELECT CASE WHEN type = 'INCOME' THEN 'CREDIT' ELSE 'DEBIT' END AS direction,
+                amount_cents AS cents
+           FROM transactions
+          WHERE status = 'PENDING' AND type IN ('INCOME','EXPENSE')
+            AND occurred_on >= ? AND occurred_on < ?
+            AND id NOT IN (SELECT transaction_id FROM financial_moves
+                            WHERE transaction_id IS NOT NULL AND status = 'CONFIRMED')
+         UNION ALL
+         SELECT CASE WHEN a.type = 'INCOME' THEN 'CREDIT' ELSE 'DEBIT' END,
+                i.amount_cents
+           FROM installments i JOIN installment_plans p ON p.id = i.plan_id
+           LEFT JOIN transactions a ON a.id = p.original_transaction_id
+          WHERE i.status = 'PENDING' AND i.due_date >= ? AND i.due_date < ?
+       ) GROUP BY direction`, [from, to, from, to]);
     const [totals, cats, daily] = await Promise.all([
       svc.db.getAllAsync<{ direction: string; cents: number }>(
         `SELECT direction, SUM(amount_cents) AS cents FROM financial_moves
@@ -118,9 +137,11 @@ export default function RelatoriosScreen() {
           WHERE status = 'CONFIRMED' AND effective_date >= ? AND effective_date < ?
           GROUP BY effective_date ORDER BY effective_date`, [from, to]),
     ]);
+    const sumDir = (rows: Array<{ direction: string; cents: number }>, d: string) =>
+      rows.find((t) => t.direction === d)?.cents ?? 0;
     setKpi({
-      entrou: totals.find((t) => t.direction === 'CREDIT')?.cents ?? 0,
-      saiu: totals.find((t) => t.direction === 'DEBIT')?.cents ?? 0,
+      entrou: sumDir(totals, 'CREDIT') + sumDir(pending, 'CREDIT'),
+      saiu: sumDir(totals, 'DEBIT') + sumDir(pending, 'DEBIT'),
     });
     let catRows = cats;
     if (drill === 'Compra Mensal') {
