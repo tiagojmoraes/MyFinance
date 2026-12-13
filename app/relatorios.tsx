@@ -7,6 +7,7 @@ import { Screen, Card, Segmented } from '../src/components/ui';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { todaySP, monthAdd } from '../src/lib/dates';
+import { buildGroupMonths, groupMonthTotals, type FlowTx } from '../src/lib/flowModel';
 
 type Period = 'MES' | 'ANO' | '12M';
 interface Slice { name: string; cents: number; color: string }
@@ -92,27 +93,6 @@ export default function RelatoriosScreen() {
       LEFT JOIN transactions a ON a.id = p.original_transaction_id
       LEFT JOIN categories c ON c.id = COALESCE(t.category_id, r.category_id, a.category_id)
       LEFT JOIN categories cp ON cp.id = c.parent_id`;
-    // Previsto = efetivado (moves confirmados) + pendente (lançamentos e
-    // parcelas em aberto), mesma lógica do Fluxo. Sem o pendente, mês
-    // futuro mostrava só parcela e sobrou negativo.
-    const pending = await svc.db.getAllAsync<{ direction: string; cents: number }>(
-      `SELECT direction, SUM(cents) AS cents FROM (
-         SELECT CASE WHEN type = 'INCOME' THEN 'CREDIT' ELSE 'DEBIT' END AS direction,
-                amount_cents AS cents
-           FROM transactions
-          WHERE status = 'PENDING' AND type IN ('INCOME','EXPENSE')
-            AND occurred_on >= ? AND occurred_on < ?
-            AND id NOT IN (SELECT transaction_id FROM financial_moves
-                            WHERE transaction_id IS NOT NULL AND status = 'CONFIRMED')
-         UNION ALL
-         SELECT CASE WHEN a.type = 'INCOME' THEN 'CREDIT' ELSE 'DEBIT' END,
-                i.amount_cents
-           FROM installments i JOIN installment_plans p ON p.id = i.plan_id
-           LEFT JOIN transactions a ON a.id = p.original_transaction_id
-          WHERE i.status = 'PENDING' AND i.due_date >= ? AND i.due_date < ?
-            AND i.id NOT IN (SELECT installment_id FROM financial_moves
-                              WHERE installment_id IS NOT NULL AND status = 'CONFIRMED')
-       ) GROUP BY direction`, [from, to, from, to]);
     const [totals, cats, daily] = await Promise.all([
       svc.db.getAllAsync<{ direction: string; cents: number }>(
         `SELECT direction, SUM(amount_cents) AS cents FROM financial_moves
@@ -139,12 +119,37 @@ export default function RelatoriosScreen() {
           WHERE status = 'CONFIRMED' AND effective_date >= ? AND effective_date < ?
           GROUP BY effective_date ORDER BY effective_date`, [from, to]),
     ]);
-    const sumDir = (rows: Array<{ direction: string; cents: number }>, d: string) =>
-      rows.find((t) => t.direction === d)?.cents ?? 0;
-    setKpi({
-      entrou: sumDir(totals, 'CREDIT') + sumDir(pending, 'CREDIT'),
-      saiu: sumDir(totals, 'DEBIT') + sumDir(pending, 'DEBIT'),
-    });
+    // KPI na MESMA conta do Fluxo: cada card do mês entra pelo saldo
+    // líquido do grupo (salário líquido, não bruto+descontos separados).
+    let entrou = 0; let saiu = 0;
+    const months: string[] = [];
+    for (let m = from.slice(0, 7); m < to.slice(0, 7); m = monthAdd(m, 1)) months.push(m);
+    for (const month of months) {
+      const [rows, invRows, instRows] = await Promise.all([
+        svc.transactions.listFlow(month),
+        svc.invoices.listInvoicesDueInMonth(month),
+        svc.installments.listAccountInstallmentsDueInMonth(month),
+      ]);
+      const allRows = rows as unknown as FlowTx[];
+      const built = await buildGroupMonths(svc.db, month, allRows);
+      const grouped = new Set<string>([...built.occIds, ...built.instIds]);
+      for (const grp of Object.values(built.gm)) {
+        const t = groupMonthTotals(grp);
+        const net = t.credits - t.debits;
+        if (net >= 0) entrou += net; else saiu += -net;
+      }
+      for (const r of allRows) {
+        if (r.kind === 'CONSOLIDATED' || grouped.has(r.id)) continue;
+        if (r.type === 'INCOME') entrou += r.amount_cents;
+        else if (r.type === 'EXPENSE') saiu += r.amount_cents;
+      }
+      for (const inv of invRows) saiu += inv.dueCents;
+      for (const inst of instRows) {
+        if (grouped.has(inst.installmentId)) continue;
+        if (inst.type === 'INCOME') entrou += inst.amountCents; else saiu += inst.amountCents;
+      }
+    }
+    setKpi({ entrou, saiu });
     let catRows = cats;
     if (drill === 'Compra Mensal') {
       // Subcategorias da Compra Mensal moram no produto (FVL, Proteína…),
