@@ -325,6 +325,17 @@ export default function OrcamentoScreen() {
                         ? `estourou ${formatBRL(-it.remainingCents)}`
                         : `ainda dá para gastar ${formatBRL(it.remainingCents)}`}
                     </Text>
+                    {it.subBreakdown?.map((sub) => (
+                      <Text key={sub.categoryId} className="text-xs text-slate-500 mt-0.5 ml-3">
+                        {sub.name}: {formatBRL(sub.spentCents)}
+                        {sub.budgetCents ? ` de ${formatBRL(sub.budgetCents)}` : ''}
+                      </Text>
+                    ))}
+                    {it.restBudgetCents !== undefined ? (
+                      <Text className="text-xs text-slate-500 mt-0.5 ml-3">
+                        Resto da categoria: teto de {formatBRL(it.restBudgetCents)}
+                      </Text>
+                    ) : null}
                   </>
                 ) : null}
               </Card>

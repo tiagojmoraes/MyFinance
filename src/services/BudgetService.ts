@@ -72,6 +72,10 @@ export interface BudgetSummaryItem {
    *  à criação (era fonte de confusão: o usuário via o card com "0 ativo(s)"
    *  em meses passados). */
   createdMonth: string;
+  /** Gasto por subcategoria dentro da categoria orçada (informação). */
+  subBreakdown?: Array<{ categoryId: string; name: string; spentCents: number; budgetCents?: number }>;
+  /** Teto que sobra para o resto da categoria após subcategorias com teto próprio. */
+  restBudgetCents?: number;
 }
 
 export interface BudgetMonthSummary {
@@ -313,8 +317,8 @@ export class BudgetService {
     // v67 (BUG 4): mapa categoria-pai → orçamentos ativos dos SUBITENS
     // v72: mapa pai → filhos e SUBÁRVORE de cada categoria (todos os
     // descendentes, com ou sem orçamento — o pai cobre tudo o que está nele).
-    const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
-      'SELECT id, parent_id FROM categories'
+    const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
+      'SELECT id, parent_id, name FROM categories'
     );
     const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
     const childrenOf = new Map<string, string[]>();
@@ -365,7 +369,7 @@ export class BudgetService {
       const subPrev = subtree.reduce((a, c) => a + (prevByCat.get(c) ?? 0), 0);
       const subEfet = subtree.reduce((a, c) => a + (efetByCat.get(c) ?? 0), 0);
       // PAI COMPOSTO: valor = soma dos subitens orçados (pai R$ 100 = 60 + 40)
-      const amountCents = composed ? subs.reduce((a, s) => a + s.amount_cents, 0) : b.amount_cents;
+      const amountCents = b.amount_cents > 0 ? b.amount_cents : subs.reduce((a, s) => a + s.amount_cents, 0);
       // Gasto do pai = próprio + gasto de toda a subárvore (os lançamentos
       // moram nas categorias — com ou sem orçamento próprio)
       const spentCents = ownSpent + subSpent;
@@ -377,6 +381,16 @@ export class BudgetService {
         previsto += previstoCents;
         efetivado += efetivadoCents;
       }
+      const catNameOf = new Map(catRows.map((c) => [c.id, (c as { name?: string }).name ?? '']));
+      const subBreakdown = subtree
+        .map((cid) => ({
+          categoryId: cid,
+          name: catNameOf.get(cid) ?? '',
+          spentCents: spentByCat.get(cid) ?? 0,
+          budgetCents: budgetByCat.get(cid)?.amount_cents,
+        }))
+        .filter((x) => x.spentCents > 0 || x.budgetCents)
+        .sort((a, b2) => b2.spentCents - a.spentCents);
       return {
         budgetId: b.id,
         categoryId: b.category_id,
@@ -393,6 +407,8 @@ export class BudgetService {
         parentBudgetId: parentId,
         // v90 — mês de criação do orçamento (esconde o card em meses anteriores).
         createdMonth: (b.created_at ?? '').slice(0, 7),
+        subBreakdown: subBreakdown.length ? subBreakdown : undefined,
+        restBudgetCents: composed ? amountCents - subs.reduce((a, s) => a + s.amount_cents, 0) : undefined,
       };
     });
     return {
