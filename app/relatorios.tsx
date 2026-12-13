@@ -68,6 +68,7 @@ export default function RelatoriosScreen() {
   const [drill, setDrill] = React.useState<string | null>(null);
   const [selMonth, setSelMonth] = React.useState(todaySP().slice(0, 7));
   const [previstoOpen, setPrevistoOpen] = React.useState(true);
+  const [pizzaMode, setPizzaMode] = React.useState<'SALDO' | 'BRUTA'>('SALDO');
   const [kpi, setKpi] = React.useState({ entrou: 0, saiu: 0 });
   const [slices, setSlices] = React.useState<Slice[]>([]);
   const [series, setSeries] = React.useState<Array<{ previsto: number; efetivado: number }>>([]);
@@ -122,6 +123,9 @@ export default function RelatoriosScreen() {
     // KPI na MESMA conta do Fluxo: cada card do mês entra pelo saldo
     // líquido do grupo (salário líquido, não bruto+descontos separados).
     let entrou = 0; let saiu = 0;
+    const saldoCats = new Map<string, number>();
+    const monthNets: number[] = [];
+    const addSaldo = (name: string, cents: number) => saldoCats.set(name, (saldoCats.get(name) ?? 0) + cents);
     const months: string[] = [];
     for (let m = from.slice(0, 7); m < to.slice(0, 7); m = monthAdd(m, 1)) months.push(m);
     for (const month of months) {
@@ -133,24 +137,30 @@ export default function RelatoriosScreen() {
       const allRows = rows as unknown as FlowTx[];
       const built = await buildGroupMonths(svc.db, month, allRows);
       const grouped = new Set<string>([...built.occIds, ...built.instIds]);
+      const mEntrou0 = entrou; const mSaiu0 = saiu;
       for (const grp of Object.values(built.gm)) {
         const t = groupMonthTotals(grp);
         const net = t.credits - t.debits;
-        if (net >= 0) entrou += net; else saiu += -net;
+        if (net >= 0) entrou += net;
+        else { saiu += -net; addSaldo(grp.header.category_name ?? grp.header.description, -net); }
       }
       for (const r of allRows) {
         if (r.kind === 'CONSOLIDATED' || grouped.has(r.id)) continue;
         if (r.type === 'INCOME') entrou += r.amount_cents;
-        else if (r.type === 'EXPENSE') saiu += r.amount_cents;
+        else if (r.type === 'EXPENSE') { saiu += r.amount_cents; addSaldo(r.category_name ?? 'Sem categoria', r.amount_cents); }
       }
-      for (const inv of invRows) saiu += inv.dueCents;
+      for (const inv of invRows) { saiu += inv.dueCents; addSaldo('Cartão de crédito', inv.dueCents); }
       for (const inst of instRows) {
         if (grouped.has(inst.installmentId)) continue;
-        if (inst.type === 'INCOME') entrou += inst.amountCents; else saiu += inst.amountCents;
+        if (inst.type === 'INCOME') entrou += inst.amountCents;
+        else { saiu += inst.amountCents; addSaldo(inst.description, inst.amountCents); }
       }
+      monthNets.push((entrou - mEntrou0) - (saiu - mSaiu0));
     }
     setKpi({ entrou, saiu });
-    let catRows = cats;
+    let catRows = pizzaMode === 'SALDO' && !drill
+      ? Array.from(saldoCats, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents)
+      : cats;
     if (drill === 'Compra Mensal') {
       // Subcategorias da Compra Mensal moram no produto (FVL, Proteína…),
       // não no lançamento: o drill lê os itens das notas do período.
@@ -168,12 +178,18 @@ export default function RelatoriosScreen() {
     const rest = catRows.slice(4).reduce((s, c) => s + c.cents, 0);
     const all = rest > 0 ? [...top, { name: 'Outros', cents: rest }] : top;
     setSlices(all.map((c, idx) => ({ ...c, color: COLORS[idx] })));
-    let acc = 0;
-    setSeries(daily.map((d) => {
-      acc += d.cents;
-      return { previsto: acc, efetivado: d.d <= today ? acc : Number.NaN };
-    }));
-  }, [period, drill, selMonth]);
+    if (period === 'MES') {
+      const dual = await svc.balance.getDailyBalancesDual(selMonth);
+      const days = Object.keys(dual.previsto).sort();
+      setSeries(days.map((d) => ({
+        previsto: dual.previsto[d] - dual.openingPrevisto,
+        efetivado: d <= today ? dual.efetivado[d] - dual.openingEfetivado : Number.NaN,
+      })));
+    } else {
+      let acc = 0;
+      setSeries(monthNets.map((n) => { acc += n; return { previsto: acc, efetivado: Number.NaN }; }));
+    }
+  }, [period, drill, selMonth, pizzaMode]);
 
   const totalSlices = slices.reduce((s, x) => s + x.cents, 0);
   const maxAbs = Math.max(1, ...series.map((s) => Math.abs(s.previsto)));
@@ -252,7 +268,20 @@ export default function RelatoriosScreen() {
             <Text className="text-sm font-bold text-emerald-800">‹ Categorias <Text className="text-slate-400">› {drill}</Text></Text>
           </Pressable>
         ) : (
-          <Text className="text-[11px] font-bold uppercase text-slate-500">Para onde foi o dinheiro</Text>
+          <>
+            <Text className="text-[11px] font-bold uppercase text-slate-500">Para onde foi o dinheiro</Text>
+            <View className="mt-2">
+              <Segmented<'SALDO' | 'BRUTA'>
+                value={pizzaMode}
+                onChange={(v) => { setPizzaMode(v); setDrill(null); }}
+                options={[
+                  { value: 'SALDO', label: 'Saldo dos grupos' },
+                  { value: 'BRUTA', label: 'Despesa bruta' },
+                ]}
+                activeBg="bg-emerald-800"
+              />
+            </View>
+          </>
         )}
         <View className="mt-3">
           <Donut
