@@ -324,6 +324,7 @@ export default function FluxoScreen() {
   const [budAdj, setBudAdj] = React.useState<DayAdjust | null>(null);
   const [savAdj, setSavAdj] = React.useState<DayAdjust | null>(null);
   const [budgetOpen, setBudgetOpen] = React.useState(false);
+  const [budgetCatOpen, setBudgetCatOpen] = React.useState<Record<string, boolean>>({});
   const [resumoOpen, setResumoOpen] = React.useState(false);
   const [savingsOpen, setSavingsOpen] = React.useState(false);
   // v86 (DESEMPENHO): o foco só força recarga quando o DIA virou (o app pode
@@ -1723,17 +1724,44 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             <Text className="text-xs text-slate-500">
               {orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.efetivadoCents)} · falta {formatBRL(budgetSum.remainingCents)}
             </Text>
-            {budgetSum.items.map((it) => (
-              <LancamentoRow
-                key={it.budgetId}
-                dashed
-                title={it.label}
-                subtitle={orcadoGastoLinha(it.amountCents, it.efetivadoCents)}
-                amount={`falta ${formatBRL(it.remainingCents)}`}
-                amountClass={it.remainingCents < 0 ? 'text-rose-600' : 'text-slate-700'}
-                footer={<ProgressBar pct={it.pct} />}
-              />
-            ))}
+            {(() => {
+              const groups = new Map<string, typeof budgetSum.items>();
+              for (const it of budgetSum.items) {
+                const cat = it.label.includes(' ▸ ') ? it.label.split(' ▸ ')[0] : it.label;
+                groups.set(cat, [...(groups.get(cat) ?? []), it]);
+              }
+              return Array.from(groups.entries()).map(([cat, items]) => {
+                const amount = items.filter((i) => !i.partOfParent).reduce((a, i) => a + i.amountCents, 0);
+                const efet = items.filter((i) => !i.partOfParent).reduce((a, i) => a + i.efetivadoCents, 0);
+                const remaining = items.filter((i) => !i.partOfParent).reduce((a, i) => a + i.remainingCents, 0);
+                const open = budgetCatOpen[cat] ?? false;
+                return (
+                  <View key={cat} className="gap-1.5">
+                    <LancamentoRow
+                      dashed
+                      arrow={{ open, onPress: () => setBudgetCatOpen((v) => ({ ...v, [cat]: !open })), label: cat }}
+                      title={cat}
+                      subtitle={orcadoGastoLinha(amount, efet)}
+                      amount={`falta ${formatBRL(remaining)}`}
+                      amountClass={remaining < 0 ? 'text-rose-600' : 'text-slate-700'}
+                      footer={<ProgressBar pct={amount > 0 ? Math.round(((amount - remaining) / amount) * 100) : 0} />}
+                    />
+                    {open ? items.map((it) => (
+                      <View key={it.budgetId} className="ml-4">
+                        <LancamentoRow
+                          dashed
+                          title={it.label.includes(' ▸ ') ? it.label.split(' ▸ ')[1] : it.label}
+                          subtitle={orcadoGastoLinha(it.amountCents, it.efetivadoCents)}
+                          amount={`falta ${formatBRL(it.remainingCents)}`}
+                          amountClass={it.remainingCents < 0 ? 'text-rose-600' : 'text-slate-700'}
+                          footer={<ProgressBar pct={it.pct} />}
+                        />
+                      </View>
+                    )) : null}
+                  </View>
+                );
+              });
+            })()}
             {/* v98: botão "Cadastrar / alterar" (o link verde do
                 LancamentoRow saiu — regra geral dos cards aqui). Vai para a
                 tela de configuração do plano do orçamento (cadastro/altera os
