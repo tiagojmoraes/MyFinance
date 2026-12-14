@@ -760,7 +760,7 @@ export class BudgetService {
     // Reserva do que ainda falta gastar do orçamento: mexeu na meta,
     // o saldo previsto mexe junto.
     const summary = await this.getMonthSummary(month);
-    const reserva = includeReserve && month >= monthOf(todaySP()) ? Math.max(0, summary.remainingCents) : 0;
+    const reserva = 0; // meta reflete no fechamento (último dia), não no saldo diário
     for (let day = 1; day <= lastDay; day++) {
       const ymd = `${month}-${String(day).padStart(2, '0')}`;
       out.previsto[ymd] = at(prevIv, ymd) - reserva;
