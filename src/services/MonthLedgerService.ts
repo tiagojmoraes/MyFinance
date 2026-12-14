@@ -625,11 +625,10 @@ export class MonthLedgerService {
       (budgetAdjust?.efetivado[targetDate] ?? 0) +
       (savingsAdjust?.previsto[targetDate] ?? 0) +
       (savingsAdjust?.efetivado[targetDate] ?? 0);
+    // Efetivado é fato: sem ajuste de orçamento/poupança devolvendo transitória.
     const balanceEfet =
       ctx.openingEfet +
-      ((dual.efetivado[targetDate] ?? 0) - dualOpeningEfet) +
-      (budgetAdjust?.efetivado[targetDate] ?? 0) +
-      (savingsAdjust?.efetivado[targetDate] ?? 0);
+      ((dual.efetivado[targetDate] ?? 0) - dualOpeningEfet);
 
     // 5) v17 — capacidade da cascata calculada DEPOIS do orçamento e do
     // saldo. O orçamento é subtraído POR INTEIRO do saldo previsto; a
