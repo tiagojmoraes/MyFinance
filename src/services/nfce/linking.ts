@@ -82,7 +82,7 @@ export async function attachToTransaction(ctx: NfceContext,
    *  do lançamento; se nula, fora). Reescrito em cada classificação tardia. */
 export async function computeBudgetSplit(ctx: NfceContext, accessKey: string, _txId: string, defaultCategoryId: string | null): Promise<Array<{ categoryId: string; cents: number }>> {
     const items = await ctx.db.getAllAsync<{ total_cents: number | null; product_id: string | null; category_id: string | null }>(
-      `SELECT ni.total_cents, ni.product_id, pc.category_id
+      `SELECT ni.total_cents - COALESCE(ni.discount_cents, 0) AS total_cents, ni.product_id, pc.category_id
          FROM nfce_items ni
          LEFT JOIN products_catalog pc ON pc.id = ni.product_id
         WHERE ni.access_key = ? AND ni.status = 'PARSED' AND ni.total_cents IS NOT NULL`,

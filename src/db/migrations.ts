@@ -1499,6 +1499,46 @@ UPDATE budgets SET is_active=1
       name: 'v201_subcategorias_compra_mensal_debito',
       sql: `UPDATE categories SET direction='DEBIT' WHERE direction='EXPENSE';`,
     },
+    {
+      version: 82,
+      name: 'v201_split_liquido',
+      sql: '',
+      fn: async (driver) => {
+        const docs = await driver.getAllAsync<{ access_key: string; transaction_id: string | null }>(
+          'SELECT access_key, transaction_id FROM nfce_documents WHERE budget_split_json IS NOT NULL'
+        );
+        for (const doc of docs) {
+          const rows = await driver.getAllAsync<{ category_id: string | null; cents: number }>(
+            `SELECT p.category_id AS category_id, SUM(i.total_cents - COALESCE(i.discount_cents, 0)) AS cents
+               FROM nfce_items i
+               LEFT JOIN products_catalog p ON p.id = i.product_id
+              WHERE i.access_key = ?
+              GROUP BY p.category_id`,
+            [doc.access_key] as never
+          );
+          const tx = doc.transaction_id
+            ? await driver.getFirstAsync<{ category_id: string | null; amount_cents: number }>(
+                'SELECT category_id, amount_cents FROM transactions WHERE id = ?',
+                [doc.transaction_id] as never
+              )
+            : null;
+          const parts = rows
+            .filter((r) => r.category_id && r.cents > 0)
+            .map((r) => ({ categoryId: r.category_id as string, cents: r.cents }));
+          const classified = parts.reduce((a, b) => a + b.cents, 0);
+          const rest = (tx?.amount_cents ?? classified) - classified;
+          if (rest > 0 && tx?.category_id) {
+            const existing = parts.find((x) => x.categoryId === tx.category_id);
+            if (existing) existing.cents += rest;
+            else parts.push({ categoryId: tx.category_id, cents: rest });
+          }
+          await driver.runAsync(
+            'UPDATE nfce_documents SET budget_split_json = ? WHERE access_key = ?',
+            [JSON.stringify(parts), doc.access_key] as never
+          );
+        }
+      },
+    },
 ];
 
 /**
