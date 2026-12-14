@@ -1746,7 +1746,12 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                       amountClass={remaining < 0 ? 'text-rose-600' : 'text-slate-700'}
                       footer={<ProgressBar pct={amount > 0 ? Math.round(((amount - remaining) / amount) * 100) : 0} />}
                     />
-                    {open ? items.filter((i) => i.subBreakdown).flatMap((it) => (it.subBreakdown ?? []).map((sub) => (
+                    {open ? items.filter((i) => i.subBreakdown).flatMap((it) => {
+                      const subs = it.subBreakdown ?? [];
+                      const budgeted = subs.filter((x) => x.budgetCents);
+                      const resto = subs.filter((x) => !x.budgetCents).reduce((a, x) => a + x.spentCents, 0);
+                      const rows = [...budgeted, ...(resto > 0 ? [{ categoryId: 'resto', name: 'Resto', spentCents: resto, budgetCents: undefined }] : [])];
+                      return rows.map((sub) => (
                       <View key={`${it.budgetId}-${sub.categoryId}`} className="ml-4">
                         <LancamentoRow
                           dashed
@@ -1756,7 +1761,8 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                           amountClass="text-slate-700"
                         />
                       </View>
-                    ))) : null}
+                      ));
+                    }) : null}
                     {open && !items.some((i) => i.subBreakdown) ? items.map((it) => (
                       <View key={it.budgetId} className="ml-4">
                         <LancamentoRow
