@@ -1494,6 +1494,11 @@ UPDATE budgets SET is_active=1
  WHERE category_id=(SELECT id FROM categories WHERE name='Restante');
 `,
     },
+    {
+      version: 81,
+      name: 'v201_subcategorias_compra_mensal_debito',
+      sql: `UPDATE categories SET direction='DEBIT' WHERE direction='EXPENSE';`,
+    },
 ];
 
 /**
