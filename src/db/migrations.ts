@@ -1466,6 +1466,24 @@ UPDATE products_catalog SET category_id = (SELECT id FROM categories WHERE name=
         }
       },
     },
+    // v201.1 — Restante vira resto automático: orçamento-pai Compra
+    // Mensal com a soma dos subitens, Restante desativado.
+    {
+      version: 79,
+      name: 'v201_restante_vira_resto',
+      sql: `
+INSERT INTO budgets (id, category_id, amount_cents, is_active, created_at)
+SELECT 'budget-compra-mensal', cm.id,
+       (SELECT COALESCE(SUM(b.amount_cents),0) FROM budgets b JOIN categories c ON c.id=b.category_id WHERE c.parent_id=cm.id AND b.is_active=1),
+       1, datetime('now')
+  FROM categories cm
+ WHERE cm.name='Compra Mensal'
+   AND NOT EXISTS (SELECT 1 FROM budgets WHERE category_id=cm.id)
+   AND EXISTS (SELECT 1 FROM budgets b JOIN categories c ON c.id=b.category_id WHERE c.name='Restante' AND b.is_active=1);
+UPDATE budgets SET is_active=0
+ WHERE category_id=(SELECT id FROM categories WHERE name='Restante');
+`,
+    },
 ];
 
 /**
