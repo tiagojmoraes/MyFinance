@@ -105,6 +105,148 @@ export class InstallmentService {
     this.invoiceItems = new InvoiceItemRepo(db);
   }
 
+
+  /** Janela física da unificação: mês atual + 2. Fora dela só a regra. */
+  static horizonMonth(today = todaySP()): string { return monthAdd(today.slice(0, 7), 2); }
+
+  private dueForSequence(plan: InstallmentPlanRow, sequence: number): string {
+    const anchorSeq = plan.anchor_sequence ?? sequence;
+    const anchorDate = plan.anchor_due_date ?? plan.first_due_date;
+    const offset = sequence - anchorSeq;
+    const stepDays = plan.step_days && plan.step_days > 0 ? Math.trunc(plan.step_days) : null;
+    return nextBusinessDay(stepDays
+      ? addDays(anchorDate, offset * stepDays)
+      : addMonths(anchorDate, offset * Math.max(1, plan.step_months ?? 1)));
+  }
+
+  private amountForSequence(plan: InstallmentPlanRow, sequence: number): number {
+    if (sequence === plan.total_installments && plan.last_amount_cents != null) return plan.last_amount_cents;
+    return plan.anchor_amount_cents ?? plan.fixed_amount_cents ?? 0;
+  }
+
+  /** Materializa as parcelas da regra até o mês pedido (inclusive). Idempotente,
+   * sem teto histórico: navegar para 2050 nasce lá; voltar poda na rotina. */
+  async ensureThrough(throughMonth: string): Promise<number> {
+    const plans = await this.db.getAllAsync<InstallmentPlanRow>('SELECT * FROM installment_plans');
+    let created = 0;
+    for (const plan of plans) created += await this.materializePlanThrough(plan, throughMonth);
+    return created;
+  }
+
+  async ensurePlanAll(planId: string): Promise<number> {
+    const plan = await this.plans.getById(planId);
+    if (!plan) return 0;
+    return this.materializePlanThrough(plan, '9999-12');
+  }
+
+  private async materializePlanThrough(plan: InstallmentPlanRow, throughMonth: string): Promise<number> {
+    if (plan.anchor_sequence == null || !plan.anchor_due_date) return 0;
+    const existing = new Set((await this.installments.getByPlan(plan.id)).map((i) => i.sequence_number));
+    const income = (await this.planTypeOf(plan)) === 'INCOME';
+    let created = 0;
+    await this.db.transactionAsync(async () => {
+      for (let seq = plan.anchor_sequence!; seq <= plan.total_installments; seq++) {
+        const dueDate = this.dueForSequence(plan, seq);
+        if (dueDate.slice(0, 7) > throughMonth) break;
+        if (existing.has(seq)) continue;
+        const amount = this.amountForSequence(plan, seq);
+        if (amount <= 0) continue;
+        const instId = genId();
+        await this.installments.insert({
+          id: instId, plan_id: plan.id, sequence_number: seq,
+          amount_cents: amount, due_date: dueDate, invoice_id: null, status: 'PENDING',
+        });
+        if (plan.card_id) {
+          const refMonth = plan.anchor_invoice_month && !(plan.step_days && plan.step_days > 0)
+            ? monthAdd(plan.anchor_invoice_month, (seq - plan.anchor_sequence!) * Math.max(1, plan.step_months ?? 1))
+            : undefined;
+          await this.invoiceService.registerInstallment(plan.card_id, instId, income ? -amount : amount, dueDate, refMonth);
+        } else if (plan.account_id) {
+          await this.moves.insert({
+            id: genId(), transaction_id: null, installment_id: instId, invoice_payment_id: null,
+            account_id: plan.account_id, direction: income ? 'CREDIT' : 'DEBIT',
+            amount_cents: amount, effective_date: dueDate, status: 'CONFIRMED',
+          });
+        }
+        created++;
+      }
+      if (throughMonth !== '9999-12') {
+        await this.db.runAsync('UPDATE installment_plans SET materialized_through = ? WHERE id = ?', [throughMonth, plan.id]);
+      }
+    });
+    return created;
+  }
+
+  /** Reancora a regra na primeira pendência após edição/baixa. */
+  private async syncRuleAnchor(planId: string): Promise<void> {
+    const plan = await this.plans.getById(planId);
+    if (!plan) return;
+    const all = await this.installments.getByPlan(planId);
+    const anchor = all.find((i) => i.status === 'PENDING') ?? [...all].reverse().find((i) => i.status === 'PAID');
+    if (!anchor) return;
+    const last = all.find((i) => i.sequence_number === plan.total_installments);
+    let invoiceMonth: string | null = plan.anchor_invoice_month ?? null;
+    if (anchor.invoice_id) {
+      const inv = await this.db.getFirstAsync<{ reference_month: string }>(
+        'SELECT reference_month FROM invoices WHERE id = ?', [anchor.invoice_id]);
+      invoiceMonth = inv?.reference_month ?? invoiceMonth;
+    }
+    await this.db.runAsync(
+      `UPDATE installment_plans SET anchor_sequence = ?, anchor_due_date = ?,
+              anchor_amount_cents = ?, last_amount_cents = ?, anchor_invoice_month = ? WHERE id = ?`,
+      [anchor.sequence_number, anchor.due_date, anchor.amount_cents,
+       last?.amount_cents ?? anchor.amount_cents, invoiceMonth, planId]);
+  }
+
+  /** Poda a janela física: pendência regenerável além do horizonte sai;
+   * exceção personalizada (valor/data fora da regra), paga e fatura paga ficam. */
+  async pruneMaterialized(today = todaySP()): Promise<number> {
+    const horizon = InstallmentService.horizonMonth(today);
+    const plans = await this.db.getAllAsync<InstallmentPlanRow>('SELECT * FROM installment_plans');
+    let removed = 0;
+    for (const plan of plans) {
+      const all = await this.installments.getByPlan(plan.id);
+      const targets = all.filter((i) => i.status === 'PENDING' && i.due_date.slice(0, 7) > horizon
+        && i.amount_cents === this.amountForSequence(plan, i.sequence_number)
+        && i.due_date === this.dueForSequence(plan, i.sequence_number));
+      if (!targets.length) continue;
+      const ids = targets.map((i) => i.id);
+      await this.db.transactionAsync(async () => {
+        if (plan.card_id) {
+          const affected = await this.db.getAllAsync<{ invoice_id: string }>(
+            `SELECT DISTINCT invoice_id FROM invoice_items WHERE installment_id IN (${ids.map(() => '?').join(',')})`, ids as never);
+          await this.invoiceItems.deleteByInstallments(ids);
+          await this.invoiceService.rebuildTotalsMany(affected.map((x) => x.invoice_id));
+        }
+        for (const inst of targets) {
+          await this.moves.deleteByInstallment(inst.id);
+          await this.installments.delete(inst.id);
+          removed++;
+        }
+      });
+    }
+    // Ciclos anuais futuros sem nenhuma paga são só projeção da regra-mãe:
+    // saem e renascem quando o mês deles chegar (ensureYearlyCycles).
+    const futureCycles = await this.db.getAllAsync<InstallmentPlanRow>(
+      `SELECT * FROM installment_plans WHERE repeat_yearly = 1 AND substr(first_due_date,1,7) > ?
+         AND id != COALESCE(repeat_root_id, id)
+         AND NOT EXISTS (SELECT 1 FROM installments i WHERE i.plan_id = installment_plans.id AND i.status = 'PAID')`,
+      [horizon]);
+    for (const plan of futureCycles) {
+      await this.db.transactionAsync(async () => {
+        for (const inst of await this.installments.getByPlan(plan.id)) {
+          await this.moves.deleteByInstallment(inst.id);
+          await this.invoiceItems.deleteByInstallments([inst.id]);
+          await this.installments.delete(inst.id);
+        }
+        await this.plans.deletePlan(plan.id);
+        if (plan.original_transaction_id) await this.transactions.delete(plan.original_transaction_id);
+      });
+    }
+    await this.db.runAsync('UPDATE installment_plans SET materialized_through = ?', [horizon]);
+    return removed;
+  }
+
   /** Cria plano + transação consolidada + parcelas (tudo em uma transação — ARQ-004).
    *  v14 (bug 2): planos do tipo INCOME (receita parcelada) — em CONTA as
    *  parcelas geram movimentos de CRÉDITO; no CARTÃO os itens entram NEGATIVOS
@@ -176,10 +318,18 @@ export class InstallmentService {
         step_days: stepDays,
         repeat_yearly: input.repeatYearly ? 1 : 0,
         repeat_root_id: input.repeatYearly ? (input.repeatRootId ?? planId) : null,
+        anchor_sequence: start,
+        anchor_due_date: dueOf(0),
+        anchor_amount_cents: amounts[0],
+        last_amount_cents: amounts[amounts.length - 1],
+        anchor_invoice_month: input.firstInvoiceMonth ?? null,
+        materialized_through: InstallmentService.horizonMonth(),
       });
 
+      const horizon = InstallmentService.horizonMonth();
       for (let i = 0; i < count; i++) {
         const dueDate = dueOf(i);
+        if (dueDate.slice(0, 7) > horizon) break; // unificação: futuro é só regra
         const instId = genId();
         await this.installments.insert({
           id: instId,
@@ -255,7 +405,7 @@ export class InstallmentService {
       // Projeção: ciclos futuros nascem adiantados até o mês navegado
       // (ou 3 anos à frente), para o Fluxo futuro mostrar a repetição —
       // não só depois que o ciclo atual termina (Tiago, 2026-12-13).
-      const horizon = throughMonth ?? addMonths(todaySP(), 36).slice(0, 7);
+      const horizon = throughMonth ?? InstallmentService.horizonMonth();
       let last = cycles[cycles.length - 1];
       for (let guard = 0; guard < 120 && last; guard++) {
       const nextFirst = addMonths(last.first_due_date, 12);
@@ -323,6 +473,7 @@ export class InstallmentService {
     remainingTotalCents?: number; // modo DIVIDE_TOTAL
     fromSequence?: number;        // default: primeira parcela em aberto
   }): Promise<{ fromSequence: number; updatedCount: number; newTotalCents: number; mode: 'DIVIDE_TOTAL' | 'FIXED_PER_MONTH' }> {
+    await this.ensurePlanAll(planId);
     const plan = await this.plans.getById(planId);
     if (!plan) throw new Error('Plano não encontrado');
     const all = await this.installments.getByPlan(planId);
@@ -378,6 +529,7 @@ export class InstallmentService {
       }
     });
 
+    await this.syncRuleAnchor(planId);
     return { fromSequence: from, updatedCount: pending.length, newTotalCents: newGrandTotal, mode };
   }
 
@@ -394,7 +546,8 @@ export class InstallmentService {
     sequence: number,
     input: { amountCents?: number; dueDate?: string; scope: 'ONE' | 'FROM_HERE'; /** v63: recalcula as datas mesmo sem mudar a da parcela-alvo (mudança de frequência) */ recalibrate?: boolean }
   ): Promise<{ updatedCount: number }> {
-    return this.db.transactionAsync(async () => {
+    await this.ensurePlanAll(planId);
+    const r = await this.db.transactionAsync(async () => {
       const plan = await this.plans.getById(planId);
       if (!plan) throw new Error('Plano não encontrado');
       const income = (await this.planTypeOf(plan)) === 'INCOME';
@@ -463,6 +616,8 @@ export class InstallmentService {
       }
       return { updatedCount: Math.max(moved, input.amountCents != null ? pickGroup().length : 0) };
     });
+    await this.syncRuleAnchor(planId);
+    return r;
   }
 
   /**
@@ -471,6 +626,7 @@ export class InstallmentService {
    * sequência, a partir do vencimento da primeira delas (fatura e conta acompanham).
    */
   async updateCadence(planId: string, cadence: { stepMonths: number; stepDays: number | null }): Promise<void> {
+    await this.ensurePlanAll(planId);
     const plan = await this.plans.getById(planId);
     if (!plan) throw new Error('Plano não encontrado');
     const newDays = cadence.stepDays && cadence.stepDays > 0 ? Math.trunc(cadence.stepDays) : null;
@@ -534,7 +690,8 @@ export class InstallmentService {
       `SELECT p.id AS plan_id, t.id AS anchor_id, t.type, t.amount_cents, t.description,
               t.category_id, p.account_id, p.card_id, p.total_installments, p.mode,
               p.total_cents, p.fixed_amount_cents, p.step_months, p.step_days, p.repeat_yearly,
-              (SELECT COUNT(*) FROM installments i WHERE i.plan_id = p.id AND i.status = 'PENDING') AS pending_count,
+              MAX(0, p.total_installments - (COALESCE(p.anchor_sequence,1)-1)
+                - (SELECT COUNT(*) FROM installments i WHERE i.plan_id = p.id AND i.status IN ('PAID','CANCELED') AND i.sequence_number >= COALESCE(p.anchor_sequence,1))) AS pending_count,
               COALESCE((SELECT SUM(i.amount_cents) FROM installments i WHERE i.plan_id = p.id AND i.status = 'PAID'), 0) AS paid_cents
          FROM installment_plans p
          LEFT JOIN transactions t ON t.id = p.original_transaction_id
@@ -553,7 +710,10 @@ export class InstallmentService {
    * tivesse sido salvo. Agora ou entra tudo, ou nada muda.
    */
   async updatePlanFields(planId: string, patch: PlanFieldsPatch): Promise<{ updatedCount: number; newTotalCents: number }> {
-    return this.db.transactionAsync(() => this.updatePlanFieldsTx(planId, patch));
+    await this.ensurePlanAll(planId);
+    const r = await this.db.transactionAsync(() => this.updatePlanFieldsTx(planId, patch));
+    await this.syncRuleAnchor(planId);
+    return r;
   }
 
   /** Corpo da edição do plano — roda dentro da transação aberta por updatePlanFields. */
@@ -863,6 +1023,7 @@ export class InstallmentService {
     remainingCount: number;
     newTotalCents: number;
   }> {
+    await this.ensurePlanAll(planId);
     const plan = await this.plans.getById(planId);
     if (!plan) throw new Error('Plano não encontrado');
     const all = await this.installments.getByPlan(planId);
@@ -939,6 +1100,7 @@ export class InstallmentService {
    * O total do relatório de custo continua verdadeiro (pagas + restantes).
    */
   async getDualView(planId: string) {
+    await this.ensurePlanAll(planId);
     const plan = await this.plans.getById(planId);
     if (!plan) return null;
     const all = await this.installments.getByPlan(planId);
@@ -1010,6 +1172,7 @@ export class InstallmentService {
     remainingCount: number;
     newTotalCents: number;
   }> {
+    await this.ensurePlanAll(planId);
     const all = await this.installments.getByPlan(planId);
     const firstPending = all.find((i) => i.status === 'PENDING');
     if (!firstPending) throw new Error('Não há parcelas em aberto para excluir');
@@ -1117,6 +1280,7 @@ export class InstallmentService {
     // que o usuário só quer refletir nas parcelas, sem lançar pagamento.
     if (input.paidCents < 0) throw new Error('Informe o valor que você está pagando');
     if (input.paidCents > 0 && !input.accountId) throw new Error('Escolha a conta do pagamento');
+    await this.ensurePlanAll(planId);
     const plan = await this.plans.getById(planId);
     if (!plan) throw new Error('Plano não encontrado');
     if ((await this.planTypeOf(plan)) === 'INCOME') throw new Error(`${label} vale para plano de despesa`);
@@ -1182,6 +1346,7 @@ export class InstallmentService {
     };
     const prepared: Prepared[] = [];
     for (const planId of planIds) {
+      await this.ensurePlanAll(planId);
       const plan = await this.plans.getById(planId);
       if (!plan) throw new Error('Plano não encontrado');
       if ((await this.planTypeOf(plan)) === 'INCOME') continue; // receita fica fora
@@ -1303,6 +1468,7 @@ export class InstallmentService {
           await this.transactions.updateAmount(plan.original_transaction_id, grand);
         }
       }
+      await this.syncRuleAnchor(planId);
       return {
         remainingCount: restantes.filter((i) => i.status === 'PENDING').length,
         newTotalInstallments: novoTotal,
@@ -1315,6 +1481,7 @@ export class InstallmentService {
     date: string;
     accountId: string;
   }): Promise<{ nominalCents: number; discountCents: number; remainingCount: number; newTotalInstallments: number }> {
+    await this.ensurePlanAll(planId);
     const all = await this.installments.getByPlan(planId);
     const pendingCount = all.filter((i) => i.status === 'PENDING').length;
     if (pendingCount === 0) throw new Error('Não há parcelas em aberto para quitar');
@@ -1331,6 +1498,7 @@ export class InstallmentService {
    *  (descrição, categoria, data da compra) + parcelas + destino.
    */
   async getPlanEditData(planId: string) {
+    await this.ensurePlanAll(planId);
     const plan = await this.plans.getById(planId);
     if (!plan) return null;
     const anchor = plan.original_transaction_id
@@ -1395,7 +1563,7 @@ export class InstallmentService {
               p.first_due_date AS firstDueDate,
               p.step_months AS stepMonths,
               p.step_days AS stepDays,
-              (SELECT MIN(sequence_number) FROM installments WHERE plan_id = p.id) AS startSequence
+              COALESCE(p.anchor_sequence, (SELECT MIN(sequence_number) FROM installments WHERE plan_id = p.id)) AS startSequence
          FROM installments ins
          JOIN installment_plans p ON p.id = ins.plan_id
          LEFT JOIN transactions t ON t.id = p.original_transaction_id

@@ -246,7 +246,7 @@ export class RecurrenceService {
    *  ~720 linhas PENDING). Meses além disso nascem SOB DEMANDA quando o
    *  usuário navega no Fluxo (ensureForecastThrough — idempotente, até 36).
    */
-  async runForecast(monthsAhead = 3, today?: string): Promise<RunForecastResult> {
+  async runForecast(monthsAhead = 2, today?: string): Promise<RunForecastResult> {
     const todayYmd = today ?? todaySP();
     const result: RunForecastResult = { processedRules: 0, createdForecast: 0 };
     const active = await this.rules.getActive();
@@ -266,7 +266,7 @@ export class RecurrenceService {
         // ---------- SEMANAL: previsões de 7 em 7 dias até o horizonte ----------
         let ymd = rule.start_date;
         let guard = 0;
-        while (ymd <= horizon && !(rule.end_date && ymd > rule.end_date) && guard < 600) {
+        while (ymd <= `${horizon}-31` && !(rule.end_date && ymd > rule.end_date) && guard < 20000) {
           guard++;
           if (ymd > todayYmd) {
             const month = monthOf(ymd);
@@ -950,6 +950,43 @@ export class RecurrenceService {
    * PREVISÃO das contas fixas cubra o mês que o usuário está vendo no Fluxo.
    * Idempotente (mesma chave REC:{ruleId}:{YYYY-MM}) — criar de novo não duplica.
    */
+
+  /** Unificação: poda previsão canônica além da janela (atual+2). Exceção
+   * do usuário (valor/data/descrição fora da regra, vínculo, hold) fica. */
+  async pruneForecast(today = todaySP()): Promise<number> {
+    const horizon = monthAdd(monthOf(today), 2);
+    const rows = await this.db.getAllAsync<any>(
+      `SELECT t.*, r.amount_cents AS r_amount, r.description AS r_desc, r.type AS r_type,
+              r.category_id AS r_cat, r.account_id AS r_account, r.card_id AS r_card,
+              r.day_of_month, r.start_date, r.end_date, r.is_active
+         FROM transactions t JOIN recurrence_rules r ON r.id = t.recurrence_rule_id
+        WHERE t.source_system = 'RECURRENCE' AND t.status = 'PENDING'
+          AND substr(t.occurred_on,1,7) > ?`, [horizon]);
+    let removed = 0;
+    await this.db.transactionAsync(async () => {
+      for (const t of rows) {
+        const refMonth = /REC:[^:]+:(\d{4}-\d{2})$/.exec(t.external_ref_id ?? '')?.[1];
+        if (!refMonth || refMonth <= horizon) continue;
+        if (!t.is_active || t.card_id || t.parent_transaction_id || t.transfer_account_id) continue;
+        if (t.amount_cents !== t.r_amount || t.description !== t.r_desc || t.type !== t.r_type) continue;
+        if ((t.category_id ?? null) !== (t.r_cat ?? null) || (t.account_id ?? null) !== (t.r_account ?? null)) continue;
+        if (t.payment_hold) continue;
+        const day = Math.min(t.day_of_month, lastDayNumberOf(refMonth));
+        const nominal = dayInMonth(refMonth, day);
+        if (t.occurred_on !== nextBusinessDay(nominal)) continue;
+        if (nominal < t.start_date || (t.end_date && nominal > t.end_date)) continue;
+        const links = await this.db.getFirstAsync<{ n: number }>(
+          `SELECT (SELECT COUNT(*) FROM financial_moves WHERE transaction_id = ?)
+                + (SELECT COUNT(*) FROM invoice_items WHERE transaction_id = ?)
+                + (SELECT COUNT(*) FROM transactions WHERE parent_transaction_id = ?) AS n`, [t.id, t.id, t.id]);
+        if ((links?.n ?? 0) > 0) continue;
+        await this.db.runAsync('DELETE FROM transactions WHERE id = ?', [t.id]);
+        removed++;
+      }
+    });
+    return removed;
+  }
+
   async ensureForecastThrough(targetMonth: string, today?: string): Promise<RunForecastResult> {
     const current = monthOf(today ?? todaySP());
     // v16 (bugs 1 e 2): targetMonth == current TAMBÉM propaga — a previsão do
@@ -957,7 +994,7 @@ export class RecurrenceService {
     // Fluxo, não só a dos meses seguintes.
     if (targetMonth < current) return { processedRules: 0, createdForecast: 0 };
     const toIdx = (ym: string) => parseInt(ym.slice(0, 4), 10) * 12 + parseInt(ym.slice(5, 7), 10);
-    const diff = Math.min(Math.max(toIdx(targetMonth) - toIdx(current), 1), 36);
+    const diff = Math.max(toIdx(targetMonth) - toIdx(current), 1); // sem teto histórico
     return this.runForecast(diff, today);
   }
 }

@@ -58,6 +58,15 @@ export interface InstallmentPlanRow {
   step_days?: number | null;
   repeat_yearly?: number;
   repeat_root_id?: string | null;
+  /** v85 unificação: regra do parcelamento. A parcela física nasce sob
+   * demanda a partir desta âncora; anchor_amount é o valor da sequência
+   * âncora e last_amount preserva o resto da divisão na última. */
+  anchor_sequence?: number | null;
+  anchor_due_date?: string | null;
+  anchor_amount_cents?: number | null;
+  last_amount_cents?: number | null;
+  anchor_invoice_month?: string | null;
+  materialized_through?: string | null;
 }
 
 export interface InstallmentRow {
@@ -392,13 +401,16 @@ export class InstallmentPlanRepo {
   insert(row: InstallmentPlanRow): Promise<unknown> {
     return this.db.runAsync(
       `INSERT INTO installment_plans
-        (id, original_transaction_id, total_installments, mode, total_cents, fixed_amount_cents, first_due_date, card_id, account_id, group_transaction_id, step_months, step_days, repeat_yearly, repeat_root_id)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (id, original_transaction_id, total_installments, mode, total_cents, fixed_amount_cents, first_due_date, card_id, account_id, group_transaction_id, step_months, step_days, repeat_yearly, repeat_root_id, anchor_sequence, anchor_due_date, anchor_amount_cents, last_amount_cents, anchor_invoice_month, materialized_through)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         row.id, row.original_transaction_id, row.total_installments, row.mode,
         row.total_cents, row.fixed_amount_cents, row.first_due_date, row.card_id, row.account_id,
         row.group_transaction_id ?? null, row.step_months ?? 1, row.step_days ?? null,
         row.repeat_yearly ?? 0, row.repeat_root_id ?? null,
+        row.anchor_sequence ?? null, row.anchor_due_date ?? null,
+        row.anchor_amount_cents ?? null, row.last_amount_cents ?? null,
+        row.anchor_invoice_month ?? null, row.materialized_through ?? null,
       ]
     );
   }

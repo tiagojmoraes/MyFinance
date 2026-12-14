@@ -135,6 +135,8 @@ export class MonthLedgerService {
    * fallback legado exatamente para esse null.
    */
   private recalcEmAndamento = false;
+  /** Unificação: materializa regra até o mês antes de recalcular futuro. */
+  ensureMaterialized: ((month: Ym) => Promise<void>) | null = null;
 
   constructor(
     private db: DbDriver,
@@ -232,7 +234,11 @@ export class MonthLedgerService {
     // recálculo de fora está produzindo). Devolve a linha persistida, se houver.
     if (this.recalcEmAndamento) return this.readRow(target);
     await this.syncDirty();
-    const dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+    let dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+    if (this.ensureMaterialized && dirtyFrom <= target) {
+      await this.ensureMaterialized(target).catch(() => undefined);
+      dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+    }
     const todayMonth = monthOf(todaySP());
     const m0 = await this.computeM0(todayMonth);
     if (!m0) return null;

@@ -1672,6 +1672,78 @@ UPDATE budgets SET is_active=1
         }
       },
     },
+    {
+      // GRANDE MARCO v85 — UNIFICAÇÃO: um só método de lançamento.
+      // O plano guarda a REGRA (âncora sequência/data/valor); parcela física
+      // só existe na janela perto do mês atual e nasce sob demanda quando o
+      // usuário navega para o mês dela (InstallmentService.ensureThrough).
+      // Pagas e histórico ficam intocados. Pendências regeneráveis além da
+      // janela saem junto com seus moves; cartão/recorrência são podados na
+      // rotina de arranque (precisam recalcular totais de fatura).
+      version: 85,
+      name: 'v202_unificacao_regra_materializacao',
+      sql: '',
+      fn: async (driver) => {
+        const cols = await driver.getAllAsync<{ name: string }>('PRAGMA table_info(installment_plans)');
+        const have = new Set(cols.map((c) => c.name));
+        const add: Array<[string, string]> = [
+          ['anchor_sequence', 'INTEGER'], ['anchor_due_date', 'TEXT'],
+          ['anchor_amount_cents', 'INTEGER'], ['last_amount_cents', 'INTEGER'],
+          ['anchor_invoice_month', 'TEXT'], ['materialized_through', 'TEXT'],
+        ];
+        for (const [name, type] of add) {
+          if (!have.has(name)) await driver.execAsync(`ALTER TABLE installment_plans ADD COLUMN ${name} ${type}`);
+        }
+        const plans = await driver.getAllAsync<{ id: string; total_installments: number }>(
+          'SELECT id, total_installments FROM installment_plans');
+        for (const plan of plans) {
+          const anchor = await driver.getFirstAsync<{
+            sequence_number: number; due_date: string; amount_cents: number; reference_month: string | null;
+          }>(
+            `SELECT i.sequence_number, i.due_date, i.amount_cents, inv.reference_month
+               FROM installments i LEFT JOIN invoices inv ON inv.id = i.invoice_id
+              WHERE i.plan_id = ? AND i.status != 'CANCELED'
+              ORDER BY CASE WHEN i.status = 'PENDING' THEN 0 ELSE 1 END, i.sequence_number
+              LIMIT 1`, [plan.id] as never);
+          const last = await driver.getFirstAsync<{ amount_cents: number }>(
+            'SELECT amount_cents FROM installments WHERE plan_id = ? AND sequence_number = ?',
+            [plan.id, plan.total_installments] as never);
+          if (anchor) {
+            await driver.runAsync(
+              `UPDATE installment_plans SET anchor_sequence = ?, anchor_due_date = ?,
+                      anchor_amount_cents = ?, last_amount_cents = ?, anchor_invoice_month = ?
+                WHERE id = ?`,
+              [anchor.sequence_number, anchor.due_date, anchor.amount_cents,
+               last?.amount_cents ?? anchor.amount_cents, anchor.reference_month, plan.id] as never);
+          }
+        }
+        // Janela física: mês atual (SP) + 2. Só conta (cartão poda no arranque
+        // com recálculo de fatura) e só pendência regenerável pela regra.
+        const horizon = await driver.getFirstAsync<{ m: string }>(
+          "SELECT strftime('%Y-%m', date('now','-3 hours','+2 months')) AS m");
+        const hm = horizon?.m ?? '9999-12';
+        await driver.runAsync(
+          `DELETE FROM financial_moves WHERE installment_id IN (
+             SELECT i.id FROM installments i JOIN installment_plans p ON p.id = i.plan_id
+              WHERE p.account_id IS NOT NULL AND i.status = 'PENDING'
+                AND substr(i.due_date,1,7) > ?)`, [hm] as never);
+        await driver.runAsync(
+          `DELETE FROM installments WHERE id IN (
+             SELECT i.id FROM installments i JOIN installment_plans p ON p.id = i.plan_id
+              WHERE p.account_id IS NOT NULL AND i.status = 'PENDING'
+                AND substr(i.due_date,1,7) > ?)`, [hm] as never);
+        // Canceladas além do total atual são resto de antecipação: a regra
+        // (total_installments menor) já diz que elas não voltam.
+        await driver.runAsync(
+          `DELETE FROM installments WHERE status = 'CANCELED' AND sequence_number > (
+             SELECT total_installments FROM installment_plans WHERE id = installments.plan_id)`);
+        await driver.runAsync(
+          'UPDATE installment_plans SET materialized_through = ?', [hm] as never);
+        await driver.runAsync(
+          "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','0000-00')");
+      },
+    },
+
 ];
 
 /**

@@ -177,6 +177,8 @@ export default function FaturaScreen() {
   const load = React.useCallback(async (svc: Services, isCurrent: IsCurrent) => {
     // v189 (DESEMPENHO): as 5 leituras independentes da troca de mês
     // arrancam juntas (em vez de uma esperar a outra) — mesmos dados.
+    await svc.installments.ensureThrough(mes).catch(() => undefined);
+    await svc.recurrences.ensureForecastThrough(mes).catch(() => undefined);
     const [d, accounts, refundedKeys, refundBlockedInstallmentIds, others] = await Promise.all([
       svc.invoices.getInvoiceDetailByCardMonth(id, mes),
       loadAccounts(svc.db, { includeArchived: true }),

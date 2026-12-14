@@ -760,6 +760,12 @@ export class TransactionService {
           if ((await this.installments.countByPlan(plan.id)) === 0) {
             await this.plans.deletePlan(plan.id);
           } else {
+            // Unificação: truncar a regra na última paga para a parcela
+            // excluída não renascer na materialização.
+            await this.db.runAsync(
+              `UPDATE installment_plans SET total_installments = COALESCE(
+                 (SELECT MAX(sequence_number) FROM installments WHERE plan_id = ? AND status = 'PAID'), 0)
+               WHERE id = ?`, [plan.id, plan.id]);
             await this.plans.detachOriginal(plan.id);
           }
         }

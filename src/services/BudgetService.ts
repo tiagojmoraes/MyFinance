@@ -297,15 +297,18 @@ export class BudgetService {
     //     mês da occurred_on da transação-âncora — "o orçamento é dentro do mês
     //     mesmo que o pagamento seja no próximo". Pendente = parcelas em
     //     aberto (Previsto); pago = parcelas quitadas (Gasto).
+    // Unificação: total do plano vem da âncora (regra), pago das físicas;
+    // pendente = total - pago. Não depende de quantas parcelas estão
+    // materializadas na janela.
     const instRows = await this.db.getAllAsync<{ cid: string; pending: number; confirmed: number }>(
       `SELECT t.category_id AS cid,
-              COALESCE(SUM(CASE WHEN i.status = 'PENDING' THEN i.amount_cents ELSE 0 END), 0) AS pending,
-              COALESCE(SUM(CASE WHEN i.status != 'PENDING' THEN i.amount_cents ELSE 0 END), 0) AS confirmed
-         FROM installments i
-         JOIN installment_plans p ON p.id = i.plan_id
+              COALESCE(SUM(t.amount_cents - COALESCE(paid.cents,0)), 0) AS pending,
+              COALESCE(SUM(COALESCE(paid.cents,0)), 0) AS confirmed
+         FROM installment_plans p
          JOIN transactions t ON t.id = p.original_transaction_id
-        WHERE i.status != 'CANCELED'
-          AND t.category_id IS NOT NULL
+         LEFT JOIN (SELECT plan_id, SUM(amount_cents) AS cents FROM installments
+                     WHERE status = 'PAID' GROUP BY plan_id) paid ON paid.plan_id = p.id
+        WHERE t.category_id IS NOT NULL
           AND t.occurred_on >= ? AND t.occurred_on < ?
         GROUP BY t.category_id`,
       [spentRange.start, spentRange.end] as never

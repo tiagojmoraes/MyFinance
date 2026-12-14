@@ -162,6 +162,11 @@ export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsSto
   // a cascata persistida (getMonthWishlistEntries). Sem o setter, o ciclo
   // de construção quebraria.
   wishlist.setMonthLedger(monthLedger);
+  monthLedger.ensureMaterialized = async (month) => {
+    await recurrences.ensureForecastThrough(month);
+    await installments.ensureYearlyCycles(month);
+    await installments.ensureThrough(month);
+  };
   budgets.setLedgerDirtyHook(() => monthLedger.markDirty(monthOf(todaySP())));
   // v17: o Savings agora LÊ o livro-razão (computeMonthEndRemainderBefore-
   // Closing usa o ledger em vez de recalcular hierarquia).
@@ -189,6 +194,7 @@ export async function runStartupRoutines(
     ['recorrências vencidas', () => svc.recurrences.runDueRecurrences()],
     // v9: propaga contas fixas (Fixo) para os MESES FUTUROS do Fluxo —
     // nascem como previsão (Não Pago/Não Recebido, status PENDING)
+    ['unificação: poda da janela física', async () => { await svc.installments.pruneMaterialized(); await svc.recurrences.pruneForecast(); await svc.installments.ensureYearlyCycles(); await svc.installments.ensureThrough(InstallmentService.horizonMonth()); }],
     ['previsão das contas fixas', () => svc.recurrences.runForecast()],
     // v21 (bug 2): previsões à vista (data futura) vencidas viram efetivadas
     ['promoção de pendências', () => svc.transactions.promoteDuePendings()],

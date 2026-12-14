@@ -358,6 +358,8 @@ export default function LancamentoScreen() {
         // Fluxo; sem ele, o mês do cabeçalho) — a MESMA conta do card do
         // Fluxo. Sem o saldo, a tela segue com os totais das linhas.
         const viewMonth = params.month ? String(params.month) : row.occurred_on.slice(0, 7);
+        await svc.recurrences.ensureForecastThrough(viewMonth).catch(() => undefined);
+        await svc.installments.ensureYearlyCycles(viewMonth).then(() => svc.installments.ensureThrough(viewMonth)).catch(() => undefined);
         try {
           const saldo = await getGroupMonthTotals(svc.db, String(params.edit), viewMonth);
           setGroupMonthSaldo({ month: viewMonth, debits: saldo.debits, credits: saldo.credits });

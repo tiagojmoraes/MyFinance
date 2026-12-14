@@ -392,7 +392,7 @@ export default function FluxoScreen() {
             // só roda se o módulo Poupança estiver ligado (a própria rotina é
             // idempotente e filtra por planos ativos).
             svc.savings.generateForecast().catch(() => undefined),
-            svc.installments.ensureYearlyCycles(month).catch(() => undefined),
+            svc.installments.ensureYearlyCycles(month).then(() => svc.installments.ensureThrough(month)).catch(() => undefined),
           ]);
         } catch {
           // best-effort
