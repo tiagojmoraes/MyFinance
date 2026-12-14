@@ -525,7 +525,7 @@ export class SavingsService {
     const scopeIds = scope.map((row) => row.id);
     const [budgetSummary, budgetAdjust, savingsAdjust, monthlySavings, wishlistClasses] = await Promise.all([
       budgetsOn ? this.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
-      budgetsOn ? this.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
+      budgetsOn ? this.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion, false) : Promise.resolve(null),
       savingsOn ? this.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
       savingsOn
         ? this.db.getFirstAsync<{ total: number }>(

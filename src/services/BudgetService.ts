@@ -29,7 +29,7 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { nowIso, lastDayNumberOf, monthRange } from '../lib/dates';
+import { nowIso, lastDayNumberOf, monthRange, monthOf, todaySP } from '../lib/dates';
 import { VersionedCache } from '../lib/versionedCache';
 
 export interface BudgetRow {
@@ -619,7 +619,8 @@ export class BudgetService {
   async getMonthFluxAdjust(
     month: string,
     scopeAccountIds: string[],
-    dataVersion?: number
+    dataVersion?: number,
+    includeReserve = true
   ): Promise<{
     previsto: Record<string, number>;
     efetivado: Record<string, number>;
@@ -628,9 +629,9 @@ export class BudgetService {
     // na chave do cache para não devolver resultado de escopo errado.
     const scopeKey = scopeAccountIds.slice().sort().join(',');
     return this.adjustCache.get(
-      `adjust|${month}|${scopeKey}`,
+      `adjust|${month}|${scopeKey}|${includeReserve ? 'reserva' : 'sem-reserva'}`,
       dataVersion,
-      async () => this.computeMonthFluxAdjust(month, scopeAccountIds)
+      async () => this.computeMonthFluxAdjust(month, scopeAccountIds, includeReserve)
     );
   }
 
@@ -659,7 +660,8 @@ export class BudgetService {
 
   private async computeMonthFluxAdjust(
     month: string,
-    scopeAccountIds: string[]
+    scopeAccountIds: string[],
+    includeReserve = true
   ): Promise<{ previsto: Record<string, number>; efetivado: Record<string, number> }> {
     const budgets = (await this.list()).filter((b) => b.is_active === 1);
     const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
@@ -758,7 +760,7 @@ export class BudgetService {
     // Reserva do que ainda falta gastar do orçamento: mexeu na meta,
     // o saldo previsto mexe junto.
     const summary = await this.getMonthSummary(month);
-    const reserva = Math.max(0, summary.remainingCents);
+    const reserva = includeReserve && month >= monthOf(todaySP()) ? Math.max(0, summary.remainingCents) : 0;
     for (let day = 1; day <= lastDay; day++) {
       const ymd = `${month}-${String(day).padStart(2, '0')}`;
       out.previsto[ymd] = at(prevIv, ymd) - reserva;
