@@ -334,6 +334,9 @@ export default function OrcamentoScreen() {
                         ? `estourou ${formatBRL(-it.remainingCents)}`
                         : `ainda dá para gastar ${formatBRL(it.remainingCents)}`}
                     </Text>
+                    <Pressable onPress={() => router.push({ pathname: '/orcamento-detalhe', params: { categoryId: b.category_id, month, title: it.label } })} className="mt-1">
+                      <Text className="text-xs font-semibold text-emerald-800">▸ lista completa dos itens</Text>
+                    </Pressable>
                     {b.category_name === 'Restante' && it.subBreakdown?.length ? (
                       <Pressable onPress={() => setOpenRestante((v) => !v)} className="mt-1">
                         <Text className="text-xs font-semibold text-emerald-800">{openRestante ? '▾' : '▸'} o que tem dentro do Restante</Text>
