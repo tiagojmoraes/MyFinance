@@ -26,3 +26,4 @@ export * from './nfceKeys';
 export * from './nfceText';
 export * from './nfceItems';
 export * from './nfceHeader';
+export * from './nfceTotals';

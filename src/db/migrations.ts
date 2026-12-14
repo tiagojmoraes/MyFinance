@@ -7,6 +7,7 @@ import type { DbDriver } from './types';
 import { SCHEMA_V1_SQL, PRESET_CATEGORIES } from './schema';
 import { productKey } from '../lib/productName';
 import { spDateOfIso } from '../lib/dates';
+import { distributeProportional } from '../parsers/nfceTotals';
 
 export interface Migration {
   version: number;
@@ -1536,6 +1537,78 @@ UPDATE budgets SET is_active=1
             'UPDATE nfce_documents SET budget_split_json = ? WHERE access_key = ?',
             [JSON.stringify(parts), doc.access_key] as never
           );
+        }
+      },
+    },
+    {
+      // Processo único líquido do item: corrige documento/itens já guardados
+      // (WMS bruto 936,84 → pago 924,12; desconto global Savegnago 0,30
+      // distribuído nos itens) e recalcula o split para fechar no pago.
+      version: 83,
+      name: 'v201_nfce_liquido_item',
+      sql: '',
+      fn: async (driver) => {
+        const docs = await driver.getAllAsync<{
+          access_key: string; amount_paid_cents: number | null;
+          gross_total_cents: number | null; discount_cents: number;
+          transaction_id: string | null; budget_split_json: string | null;
+        }>('SELECT access_key, amount_paid_cents, gross_total_cents, discount_cents, transaction_id, budget_split_json FROM nfce_documents');
+        for (const doc of docs) {
+          const items = await driver.getAllAsync<{
+            id: string; total_cents: number | null; discount_cents: number | null;
+            status: string; category_id: string | null;
+          }>(
+            `SELECT i.id, i.total_cents, i.discount_cents, i.status, p.category_id
+               FROM nfce_items i LEFT JOIN products_catalog p ON p.id = i.product_id
+              WHERE i.access_key = ? ORDER BY i.line_number`,
+            [doc.access_key] as never
+          );
+          if (!items.length || items.some((i) => i.total_cents == null)) continue;
+          const gross = items.reduce((a, i) => a + (i.total_cents ?? 0), 0);
+          const itemDiscount = items.reduce((a, i) => a + (i.discount_cents ?? 0), 0);
+          const sumNet = gross - itemDiscount;
+          const tx = doc.transaction_id
+            ? await driver.getFirstAsync<{ category_id: string | null; amount_cents: number }>(
+                'SELECT category_id, amount_cents FROM transactions WHERE id = ?',
+                [doc.transaction_id] as never)
+            : null;
+          // Pago de verdade: lançamento anexado; sem ele, amount_paid só
+          // quando menor que o bruto (senão é bruto disfarçado → líquido).
+          const paid = tx?.amount_cents ??
+            (doc.amount_paid_cents != null && doc.amount_paid_cents < gross
+              ? doc.amount_paid_cents : sumNet);
+          const global = sumNet - paid;
+          const nets = items.map((i) => Math.max(0, (i.total_cents ?? 0) - (i.discount_cents ?? 0)));
+          const shares = distributeProportional(global, nets);
+          for (let idx = 0; idx < items.length; idx++) {
+            if (shares[idx] !== 0) {
+              await driver.runAsync(
+                'UPDATE nfce_items SET discount_cents = ? WHERE id = ?',
+                [(items[idx].discount_cents ?? 0) + shares[idx], items[idx].id] as never);
+            }
+          }
+          await driver.runAsync(
+            `UPDATE nfce_documents
+                SET amount_paid_cents = ?, gross_total_cents = ?, discount_cents = ?
+              WHERE access_key = ?`,
+            [paid, gross, itemDiscount + global, doc.access_key] as never);
+          if (doc.budget_split_json != null || tx) {
+            const split = new Map<string, number>();
+            let residual = 0;
+            items.forEach((i, idx) => {
+              const cents = (i.total_cents ?? 0) - ((i.discount_cents ?? 0) + shares[idx]);
+              if (cents <= 0) return;
+              if (i.category_id) split.set(i.category_id, (split.get(i.category_id) ?? 0) + cents);
+              else residual += cents;
+            });
+            if (residual > 0 && tx?.category_id) {
+              split.set(tx.category_id, (split.get(tx.category_id) ?? 0) + residual);
+            }
+            const parts = Array.from(split.entries()).map(([categoryId, cents]) => ({ categoryId, cents }));
+            await driver.runAsync(
+              'UPDATE nfce_documents SET budget_split_json = ? WHERE access_key = ?',
+              [JSON.stringify(parts), doc.access_key] as never);
+          }
         }
       },
     },

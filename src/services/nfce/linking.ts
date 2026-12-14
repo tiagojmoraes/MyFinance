@@ -85,7 +85,7 @@ export async function computeBudgetSplit(ctx: NfceContext, accessKey: string, _t
       `SELECT ni.total_cents - COALESCE(ni.discount_cents, 0) AS total_cents, ni.product_id, pc.category_id
          FROM nfce_items ni
          LEFT JOIN products_catalog pc ON pc.id = ni.product_id
-        WHERE ni.access_key = ? AND ni.status = 'PARSED' AND ni.total_cents IS NOT NULL`,
+        WHERE ni.access_key = ? AND ni.total_cents IS NOT NULL`,
       [accessKey]
     );
     const split = new Map<string, number>();
@@ -100,12 +100,12 @@ export async function computeBudgetSplit(ctx: NfceContext, accessKey: string, _t
       }
       residual += cents;
     }
-    const out: Array<{ categoryId: string; cents: number }> = [];
-    for (const [cid, c] of split.entries()) out.push({ categoryId: cid, cents: c });
+    // Líquido do item já fecha com o pago (ajuste global distribuído na
+    // leitura); resíduo sem categoria vai para a categoria do lançamento.
     if (residual > 0 && defaultCategoryId) {
-      out.push({ categoryId: defaultCategoryId, cents: residual });
+      split.set(defaultCategoryId, (split.get(defaultCategoryId) ?? 0) + residual);
     }
-    return out;
+    return Array.from(split.entries()).map(([categoryId, cents]) => ({ categoryId, cents }));
   }
 
 

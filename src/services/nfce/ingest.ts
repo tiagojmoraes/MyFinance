@@ -13,6 +13,7 @@ import {
   convertToBaseUnit,
   isFirewallRejectionPage,
   looksLikeNfcePage,
+  reconciledHeader,
   type NfceHeader,
 } from '../../parsers/nfce';
 import { nfceWebEngine, WEBENGINE_TIMEOUT_MS } from '../NfceWebEngine';
@@ -189,7 +190,7 @@ export async function ingestFromHtml(ctx: NfceContext,
   ): Promise<{ accessKey: string; created: boolean; transactionId: string | null; needsAmount?: boolean }> {
     // v31: o que chegou do navegador e o que o parser leu — tudo no terminal
     nfceLog(`serviço: HTML recebido do navegador (${nfceHtmlSummary(html)})`);
-    const header = parseNfceHeader(html, accessKey);
+    const header = reconciledHeader(parseNfceHeader(html, accessKey), parseNfceItems(html));
     // v40: ETAPA 6 — CABEÇALHO campo a campo (o que veio e o que faltou)
     const missing: string[] = [];
     if (!header.storeName) missing.push('loja');

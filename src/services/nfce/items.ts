@@ -13,6 +13,8 @@ import {
   convertToBaseUnit,
   isFirewallRejectionPage,
   looksLikeNfcePage,
+  reconcileNfceTotals,
+  reconciledHeader,
   type NfceHeader,
 } from '../../parsers/nfce';
 import { nfceWebEngine, WEBENGINE_TIMEOUT_MS } from '../NfceWebEngine';
@@ -141,6 +143,27 @@ export async function storeAndResolveItems(ctx: NfceContext,
       }
     }
     const rawItems = parseNfceItems(html);
+    // Processo único: líquido do item manda; desconto global da nota entra
+    // como ajuste distribuído nos itens e o documento fecha no valor pago.
+    const txRef = doc.transaction_id
+      ? await ctx.db.getFirstAsync<{ amount_cents: number }>(
+          'SELECT amount_cents FROM transactions WHERE id = ?', [doc.transaction_id] as never)
+      : null;
+    const totals = reconcileNfceTotals(
+      { grossTotalCents: doc.gross_total_cents, amountPaidCents: doc.amount_paid_cents,
+        discountCents: doc.discount_cents, payableCents: null },
+      rawItems, txRef?.amount_cents ?? null);
+    if (totals) {
+      rawItems.forEach((r, i) => { r.discountCents = totals.itemDiscounts[i]; });
+      await ctx.documents.updateHeader(accessKey, {
+        amount_paid_cents: totals.paidCents,
+        gross_total_cents: totals.grossCents,
+        discount_cents: totals.discountCents,
+      });
+      doc.amount_paid_cents = totals.paidCents;
+      doc.gross_total_cents = totals.grossCents;
+      doc.discount_cents = totals.discountCents;
+    }
     if (!rawItems.length) {
       // v40: parser não achou NENHUM item — layout inesperado (o resumo mostra qual)
       nfceStep(NFCE_STEP.ITENS, 'fail', `parser NÃO encontrou itens no HTML (${nfceHtmlSummary(html)}) — layout novo ou página incompleta`);
@@ -270,13 +293,13 @@ export async function storeAndResolveItems(ctx: NfceContext,
         // (valor, quantidade, unidade, código da loja) — sem duplicar itens.
         await ctx.db.runAsync(
           `UPDATE nfce_items
-              SET total_cents = COALESCE(total_cents, ?),
+              SET total_cents = COALESCE(?, total_cents),
                   qty = COALESCE(qty, ?),
                   unit_original = COALESCE(unit_original, ?),
                   store_product_code = COALESCE(store_product_code, ?),
                   ean_extracted = COALESCE(ean_extracted, ?),
                   unit_price_cents = COALESCE(unit_price_cents, ?),
-                  discount_cents = COALESCE(discount_cents, ?)
+                  discount_cents = COALESCE(?, discount_cents)
             WHERE id = ?`,
           [
             raw.totalCents, raw.qty, raw.unitOriginal,
@@ -396,7 +419,7 @@ export async function prepareFromHtml(ctx: NfceContext,
     sourceUrl: string | null
   ): Promise<{ accessKey: string; header: NfceHeader; items: NfcePreparedItem[]; alreadyRegistered: boolean }> {
     nfceLog(`serviço: HTML recebido do navegador (${nfceHtmlSummary(html)})`);
-    const header = parseNfceHeader(html, accessKey);
+    const header = reconciledHeader(parseNfceHeader(html, accessKey), parseNfceItems(html));
     // Mesma conferência campo a campo da ingestão automática (trilha no terminal)
     const missing: string[] = [];
     if (!header.storeName) missing.push('loja');
