@@ -703,30 +703,27 @@ export default function FluxoScreen() {
     //    bruta do dual. O sinal é aplicado a TODOS os dias do mês.
     const openPrevDelta = (monthLedgerRow?.openingPrevCents ?? 0)
       - (dailyBal.openingPrevisto ?? 0);
-    const openEfetDelta = (monthLedgerRow?.openingEfetCents ?? 0)
-      - (dailyBal.openingEfetivado ?? 0);
     let prev: Record<string, number> = {};
-    let efet: Record<string, number> = {};
+    // PARADIGMA: Efetivado intocável — base pura, sem delta de livro,
+    // sem ajuste/devolução. Abertura = fechamento anterior = confirmados.
+    const efet: Record<string, number> = { ...baseEfet };
     for (const ymd of Object.keys(basePrev)) {
       prev[ymd] = (basePrev[ymd] ?? 0) + openPrevDelta;
     }
-    for (const ymd of Object.keys(baseEfet)) {
-      efet[ymd] = (baseEfet[ymd] ?? 0) + openEfetDelta;
-    }
-    // 2) ajustes diários do Orçamento (cartão reserva da compra até a
-    //    véspera da fatura; fora do escopo reserva da data em diante).
+    // 2) ajustes previstos visíveis (transitória cartão orçado + poupança),
+    //    mesmo tratamento na tela e no fechamento.
     prev = mergeDailyAdjust(prev, budAdj?.previsto);
-    // Efetivado sem ajuste: fato, sem transitória devolvida.
+    prev = mergeDailyAdjust(prev, savAdj?.previsto);
     // 3) dia-alvo: a hierarquia completa já foi aplicada no livro —
     //    o closing_prev/efet é o saldo exibido nesse dia.
     if (monthLedgerRow && lastActivityDate
         && monthLedgerRow.targetDate === lastActivityDate) {
       prev[lastActivityDate] = monthLedgerRow.closingPrevCents;
-      efet[lastActivityDate] = monthLedgerRow.closingEfetCents;
+      // Efetivado do dia-alvo = base do dia, nunca substituído pelo livro.
     }
     return { previsto: prev, efetivado: efet };
   }, [
-    dailyBal, budAdj, monthLedgerRow, lastActivityDate, month,
+    dailyBal, budAdj, savAdj, monthLedgerRow, lastActivityDate, month,
   ]);
 
   const passesFilter = (e: Entry): boolean => {
@@ -909,7 +906,10 @@ export default function FluxoScreen() {
       );
     }
     if (item.kind === 'day') {
+      const bridge = monthLedgerRow && item.day === monthLedgerRow.targetDate ? monthLedgerRow : null;
+      const adjustCents = (budAdj?.previsto[item.day] ?? 0) + (savAdj?.previsto[item.day] ?? 0);
       return (
+        <View>
         <View className="flex-row justify-between items-start mt-1 gap-2">
           {/* v162: a data nunca é cortada/espremida pelas pílulas — shrink-0
               + 1 linha garantem que o dia da semana sempre aparece. */}
@@ -950,6 +950,17 @@ export default function FluxoScreen() {
               ) : null}
             </Text>
           ) : null}
+        </View>
+        {adjustCents !== 0 ? (
+          <Text className="text-[11px] text-slate-500 mt-0.5 text-right">
+            Ajuste previsto (transitória/poupança): {formatBRL(adjustCents)}
+          </Text>
+        ) : null}
+        {bridge ? (
+          <Text className="text-[11px] text-slate-500 mt-0.5 text-right">
+            Fechamento: Previsto {formatBRL(bridge.balanceBeforePrevCents)} − meta {formatBRL(Math.max(0, bridge.budgetRemainingCents))} − programação {formatBRL(bridge.wishlistAllocatedCents)} − poupança {formatBRL(bridge.savingsMonthlyCents + bridge.savingsClosingCents)} = {formatBRL(bridge.closingPrevCents)}
+          </Text>
+        ) : null}
         </View>
       );
     }

@@ -596,7 +596,7 @@ export class MonthLedgerService {
     let budgetAdjust: { previsto: Record<string, number>; efetivado: Record<string, number> } | null = null;
     if (budgetsOn) {
       budgetSummary = await this.budgets.getMonthSummary(month, undefined);
-      budgetAdjust = await this.budgets.getMonthFluxAdjust(month, ctx.scope.scopeIds, undefined, false);
+      budgetAdjust = await this.budgets.getMonthFluxAdjust(month, ctx.scope.scopeIds, undefined);
     }
 
     // 3) poupança — savAdj diário. (v19.1: o `savings.getMonthOverview`
@@ -622,9 +622,7 @@ export class MonthLedgerService {
       ctx.openingPrev +
       ((dual.previsto[targetDate] ?? 0) - dualOpeningPrev) +
       (budgetAdjust?.previsto[targetDate] ?? 0) +
-      (budgetAdjust?.efetivado[targetDate] ?? 0) +
-      (savingsAdjust?.previsto[targetDate] ?? 0) +
-      (savingsAdjust?.efetivado[targetDate] ?? 0);
+      (savingsAdjust?.previsto[targetDate] ?? 0);
     // Efetivado é fato: sem ajuste de orçamento/poupança devolvendo transitória.
     const balanceEfet =
       ctx.openingEfet +
