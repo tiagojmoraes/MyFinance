@@ -204,7 +204,7 @@ export class BudgetService {
   // v98 — memo por mês + `dataVersion` opcional. Mesma versão = mesmo resumo.
 
   /** Itens que compõem o gasto de uma categoria orçada no mês. */
-  async listBudgetItems(categoryId: string, month: string): Promise<Array<{ name: string; date: string; cents: number; categoryName: string }>> {
+  async listBudgetItems(categoryId: string, month: string): Promise<Array<{ name: string; date: string; cents: number; categoryName: string; qty: number }>> {
     const cats = await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
       `SELECT id, parent_id, name FROM categories`, [] as never);
     const cat = cats.find((c) => c.id === categoryId);
@@ -221,17 +221,17 @@ export class BudgetService {
     }
     const ph = target.map(() => '?').join(',');
     const range = monthRange(month);
-    const tx = await this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string }>(
-      `SELECT t.description AS name, t.occurred_on AS date, t.amount_cents AS cents, c.name AS categoryName
+    const tx = await this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number }>(
+      `SELECT t.description AS name, t.occurred_on AS date, t.amount_cents AS cents, c.name AS categoryName, 1 AS qty
          FROM transactions t JOIN categories c ON c.id=t.category_id
         WHERE t.type='EXPENSE' AND t.kind='SIMPLE' AND t.status!='VOIDED'
           AND t.source_system!='INSTALLMENT' AND t.category_id IN (${ph})
           AND t.occurred_on>=? AND t.occurred_on<?
           AND t.id NOT IN (SELECT transaction_id FROM nfce_documents WHERE transaction_id IS NOT NULL)`,
       [...target, range.start, range.end] as never);
-    const items = await this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string }>(
+    const items = await this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number }>(
       `SELECT COALESCE(p.name, i.description) AS name, t.occurred_on AS date,
-              i.total_cents - COALESCE(i.discount_cents,0) AS cents, c.name AS categoryName
+              i.total_cents - COALESCE(i.discount_cents,0) AS cents, c.name AS categoryName, COALESCE(i.qty,1) AS qty
          FROM nfce_items i
          JOIN nfce_documents d ON d.access_key=i.access_key
          JOIN transactions t ON t.id=d.transaction_id
@@ -240,7 +240,14 @@ export class BudgetService {
         WHERE t.status!='VOIDED' AND t.occurred_on>=? AND t.occurred_on<?
           AND p.category_id IN (${ph})`,
       [range.start, range.end, ...target] as never);
-    return [...tx, ...items].sort((a, b) => a.date.localeCompare(b.date));
+    const merged = new Map<string, { name: string; date: string; cents: number; categoryName: string; qty: number }>();
+    for (const it of [...tx, ...items]) {
+      const key = `${it.date}|${it.categoryName}|${it.name}`;
+      const cur = merged.get(key);
+      if (cur) { cur.cents += it.cents; cur.qty += it.qty; }
+      else merged.set(key, { ...it });
+    }
+    return Array.from(merged.values()).sort((a, b) => a.date.localeCompare(b.date));
   }
 
   async getMonthSummary(month: string, dataVersion?: number): Promise<BudgetMonthSummary> {

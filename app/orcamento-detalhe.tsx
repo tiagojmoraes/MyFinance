@@ -6,7 +6,7 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr } from '../src/lib/dates';
 
-type Item = { name: string; date: string; cents: number; categoryName: string };
+type Item = { name: string; date: string; cents: number; categoryName: string; qty: number };
 
 export default function OrcamentoDetalheScreen() {
   const services = useDataEffect();
@@ -67,7 +67,7 @@ export default function OrcamentoDetalheScreen() {
               <View className="flex-row justify-between gap-2">
                 <View className="flex-1">
                   <Text className="font-semibold text-slate-900" numberOfLines={1}>{it.name}</Text>
-                  <Text className="text-xs text-slate-500">{ymdToBr(it.date)}</Text>
+                  <Text className="text-xs text-slate-500">{ymdToBr(it.date)}{it.qty > 1 ? ` · ${Number.isInteger(it.qty) ? it.qty : it.qty.toFixed(3).replace('.', ',')} un` : ''}</Text>
                 </View>
                 <Text className="font-bold text-slate-900">{formatBRL(it.cents)}</Text>
               </View>
