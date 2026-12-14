@@ -6,18 +6,41 @@ import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr } from '../src/lib/dates';
 
+type Item = { name: string; date: string; cents: number; categoryName: string };
+
 export default function OrcamentoDetalheScreen() {
   const services = useDataEffect();
   const params = useLocalSearchParams<{ categoryId: string; month: string; title: string }>();
-  const [items, setItems] = React.useState<Array<{ name: string; date: string; cents: number; categoryName: string }>>([]);
-  const [sort, setSort] = React.useState<'date' | 'valueAsc' | 'valueDesc'>('date');
+  const [items, setItems] = React.useState<Item[]>([]);
+  const [sort, setSort] = React.useState<{ by: 'date' | 'value'; dir: 1 | -1 }>({ by: 'date', dir: 1 });
   const load = React.useCallback(async () => {
     setItems(await services.budgets.listBudgetItems(params.categoryId, params.month));
   }, [services, params.categoryId, params.month]);
   useDataEffect(load);
-  const sorted = [...items].sort((a, b) =>
-    sort === 'date' ? a.date.localeCompare(b.date) : sort === 'valueAsc' ? a.cents - b.cents : b.cents - a.cents);
+
+  const groups = new Map<string, Item[]>();
+  for (const it of items) groups.set(it.categoryName, [...(groups.get(it.categoryName) ?? []), it]);
   const total = items.reduce((a, i) => a + i.cents, 0);
+  const sortedGroups = Array.from(groups.entries())
+    .map(([name, list]) => ({
+      name,
+      list: [...list].sort((a, b) =>
+        sort.by === 'date' ? sort.dir * a.date.localeCompare(b.date) : sort.dir * (a.cents - b.cents)),
+      sum: list.reduce((a, i) => a + i.cents, 0),
+    }))
+    .sort((a, b) => b.sum - a.sum);
+
+  const arrow = (by: 'date' | 'value', label: string) => (
+    <Pressable
+      onPress={() => setSort((s) => s.by === by ? { by, dir: s.dir === 1 ? -1 : 1 } : { by, dir: 1 })}
+      className={`rounded-full px-3 py-2 ${sort.by === by ? 'bg-[#064E3B]' : 'bg-white border border-slate-200'}`}
+    >
+      <Text className={`text-xs font-semibold ${sort.by === by ? 'text-white' : 'text-slate-700'}`}>
+        {label} {sort.by === by ? (sort.dir === 1 ? '↑' : '↓') : '↕'}
+      </Text>
+    </Pressable>
+  );
+
   const hero = (
     <View className="flex-row items-center gap-3 px-4 pt-12 pb-5">
       <Pressable onPress={() => router.back()} className="bg-white/20 rounded-full w-11 h-11 items-center justify-center">
@@ -30,23 +53,27 @@ export default function OrcamentoDetalheScreen() {
     <Screen hero={hero}>
       <Text className="font-bold text-slate-900">{items.length} itens · {formatBRL(total)}</Text>
       <View className="flex-row gap-2">
-        {([['date', 'Por data'], ['valueDesc', 'Maior valor'], ['valueAsc', 'Menor valor']] as const).map(([id, label]) => (
-          <Pressable key={id} onPress={() => setSort(id)}
-            className={`rounded-full px-3 py-2 ${sort === id ? 'bg-[#064E3B]' : 'bg-white border border-slate-200'}`}>
-            <Text className={`text-xs font-semibold ${sort === id ? 'text-white' : 'text-slate-700'}`}>{label}</Text>
-          </Pressable>
-        ))}
+        {arrow('date', 'Data')}
+        {arrow('value', 'Valor')}
       </View>
-      {sorted.map((it, idx) => (
-        <Card key={idx} className="!py-2.5">
-          <View className="flex-row justify-between gap-2">
-            <View className="flex-1">
-              <Text className="font-semibold text-slate-900" numberOfLines={1}>{it.name}</Text>
-              <Text className="text-xs text-slate-500">{ymdToBr(it.date)} · {it.categoryName}</Text>
-            </View>
-            <Text className="font-bold text-slate-900">{formatBRL(it.cents)}</Text>
+      {sortedGroups.map((g) => (
+        <View key={g.name} className="gap-1.5">
+          <View className="flex-row justify-between px-1 mt-1">
+            <Text className="font-bold text-slate-900">{g.name}</Text>
+            <Text className="font-bold text-slate-900">{formatBRL(g.sum)}</Text>
           </View>
-        </Card>
+          {g.list.map((it, idx) => (
+            <Card key={idx} className="!py-2.5">
+              <View className="flex-row justify-between gap-2">
+                <View className="flex-1">
+                  <Text className="font-semibold text-slate-900" numberOfLines={1}>{it.name}</Text>
+                  <Text className="text-xs text-slate-500">{ymdToBr(it.date)}</Text>
+                </View>
+                <Text className="font-bold text-slate-900">{formatBRL(it.cents)}</Text>
+              </View>
+            </Card>
+          ))}
+        </View>
       ))}
     </Screen>
   );
