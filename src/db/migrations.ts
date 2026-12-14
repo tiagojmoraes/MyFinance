@@ -1612,6 +1612,66 @@ UPDATE budgets SET is_active=1
         }
       },
     },
+    {
+      // Desconto provado na SEFAZ: Savegnago 06/12/2026, R$ 0,30 é do
+      // item 1 (milho), não global distribuído (v83 espalhou). Zera os
+      // demais itens dessa nota, põe 30 no milho e recalcula o split.
+      // WMS já está certo (120+560+592=1272); só recalcula o split.
+      version: 84,
+      name: 'v201_nfce_desconto_item_milho',
+      sql: '',
+      fn: async (driver) => {
+        const keys = [
+          '35261271322150002022650110000445981001148140',
+          '35261293209765060870655130000283521048579171',
+        ];
+        await driver.runAsync(
+          `UPDATE nfce_items SET discount_cents = CASE WHEN line_number = 1 THEN 30 ELSE 0 END
+            WHERE access_key = ?`,
+          [keys[0]] as never);
+        for (const key of keys) {
+          const doc = await driver.getFirstAsync<{
+            transaction_id: string | null; budget_split_json: string | null;
+          }>('SELECT transaction_id, budget_split_json FROM nfce_documents WHERE access_key = ?',
+            [key] as never);
+          if (!doc) continue;
+          const agg = await driver.getFirstAsync<{ gross: number; disc: number }>(
+            `SELECT COALESCE(SUM(total_cents),0) AS gross,
+                    COALESCE(SUM(COALESCE(discount_cents,0)),0) AS disc
+               FROM nfce_items WHERE access_key = ?`, [key] as never);
+          if (agg) {
+            await driver.runAsync(
+              `UPDATE nfce_documents SET gross_total_cents = ?, discount_cents = ?,
+                      amount_paid_cents = ? WHERE access_key = ?`,
+              [agg.gross, agg.disc, agg.gross - agg.disc, key] as never);
+          }
+          if (doc.budget_split_json == null && !doc.transaction_id) continue;
+          const tx = doc.transaction_id
+            ? await driver.getFirstAsync<{ category_id: string | null }>(
+                'SELECT category_id FROM transactions WHERE id = ?', [doc.transaction_id] as never)
+            : null;
+          const rows = await driver.getAllAsync<{ category_id: string | null; cents: number }>(
+            `SELECT p.category_id AS category_id,
+                    SUM(i.total_cents - COALESCE(i.discount_cents, 0)) AS cents
+               FROM nfce_items i LEFT JOIN products_catalog p ON p.id = i.product_id
+              WHERE i.access_key = ? GROUP BY p.category_id`, [key] as never);
+          const split = new Map<string, number>();
+          let residual = 0;
+          for (const r of rows) {
+            if (r.cents <= 0) continue;
+            if (r.category_id) split.set(r.category_id, (split.get(r.category_id) ?? 0) + r.cents);
+            else residual += r.cents;
+          }
+          if (residual > 0 && tx?.category_id) {
+            split.set(tx.category_id, (split.get(tx.category_id) ?? 0) + residual);
+          }
+          const parts = Array.from(split.entries()).map(([categoryId, cents]) => ({ categoryId, cents }));
+          await driver.runAsync(
+            'UPDATE nfce_documents SET budget_split_json = ? WHERE access_key = ?',
+            [JSON.stringify(parts), key] as never);
+        }
+      },
+    },
 ];
 
 /**

@@ -226,10 +226,8 @@ export function NfceWebEngineView() {
       return;
     }
     if (job.phase === 'abas') {
-      if (hasFullConsultation(html)) {
-        finishJob({ html, url: job.url });
-        return;
-      }
+      // Sem entregar antes de expandir: o desconto do item ("Valor do
+      // Desconto") só aparece no detalhe expandido, igual ao EAN.
       if (/Produtos\s*\/\s*Servi/i.test(html)) {
         job.phase = 'expandir';
         job.phaseWaits = 0;
@@ -255,6 +253,11 @@ export function NfceWebEngineView() {
       } else if (job.phaseWaits < 2) {
         job.phaseWaits += 1;
         scheduleCapture(2500, `aguardando o EAN nos itens (${job.phaseWaits}/2)`);
+      } else if (/Produtos\s*\/\s*Servi/i.test(html)) {
+        // Sem EAN, mas com itens expandidos: entrega a completa mesmo assim
+        // para não perder o desconto de item já capturado.
+        nfceLog('motor: itens expandidos sem EAN — entregando a consulta completa');
+        finishJob({ html, url: job.url });
       } else {
         nfceLog('motor: EAN não apareceu nos itens expandidos — entregando a resumida guardada');
         finishJob({ html: job.fallbackHtml ?? html, url: job.url });
