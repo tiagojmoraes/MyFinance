@@ -1750,7 +1750,9 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                       const subs = it.subBreakdown ?? [];
                       const budgeted = subs.filter((x) => x.budgetCents);
                       const resto = subs.filter((x) => !x.budgetCents).reduce((a, x) => a + x.spentCents, 0);
-                      const rows = budgeted;
+                      const rows = budgeted.map((x) => x.name === 'Restante'
+                        ? { ...x, spentCents: x.spentCents + resto }
+                        : x);
                       return rows.map((sub) => (
                       <View key={`${it.budgetId}-${sub.categoryId}`} className="ml-4">
                         <LancamentoRow
