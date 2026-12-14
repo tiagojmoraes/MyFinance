@@ -46,6 +46,7 @@ export default function OrcamentoScreen() {
   const [summary, setSummary] = React.useState<BudgetMonthSummary | null>(null);
   const [deleting, setDeleting] = React.useState<BudgetRow | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [showForm, setShowForm] = React.useState(false);
   /** v137 (57): ref da rolagem — "Alterar" rola até o formulário no topo. */
   const scrollRef = React.useRef<ScrollViewInstance | null>(null);
   /** v137 (61): campo com erro de validação ('category' | 'amount'). */
@@ -84,11 +85,13 @@ export default function OrcamentoScreen() {
     setCatId(b.category_id);
     setAmount(b.amount_cents);
     setFieldError(null);
+    setShowForm(true);
     // v137 (57): o formulário fica no topo — rola até ele ficar visível.
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   };
 
   const resetForm = () => {
+    setShowForm(false);
     setEditingId(null);
     setCatId(null);
     setAmount(0);
@@ -182,11 +185,15 @@ export default function OrcamentoScreen() {
         <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
       </Pressable>
       <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Orçamento</Text>
+      <Pressable onPress={() => { resetForm(); setShowForm(true); }} className="bg-white/20 rounded-full w-11 h-11 items-center justify-center">
+        <Text className="text-2xl font-bold text-white leading-7">＋</Text>
+      </Pressable>
     </View>
   );
 
   return (
     <Screen hero={hero} scrollRef={scrollRef}>
+      {showForm || editingId ? (<>
       <SectionTitle>{editingId ? 'Alterar orçamento' : 'Novo orçamento'}</SectionTitle>
       <Card className="gap-3">
         <CategorySelect
@@ -243,6 +250,7 @@ export default function OrcamentoScreen() {
           </View>
         ) : null}
       </Card>
+      </>) : null}
 
       {/* v137 (58): UMA lista só — o resumo do mês ("como está") e "Meus
           orçamentos" eram a mesma lista duas vezes; agora cada card traz a

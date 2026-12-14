@@ -372,7 +372,14 @@ export class BudgetService {
       const amountCents = b.amount_cents > 0 ? b.amount_cents : subs.reduce((a, s) => a + s.amount_cents, 0);
       // Gasto do pai = próprio + gasto de toda a subárvore (os lançamentos
       // moram nas categorias — com ou sem orçamento próprio)
-      const spentCents = ownSpent + subSpent;
+      let spentCents = ownSpent + subSpent;
+      // Restante = tudo das subcategorias sem orçamento próprio da categoria.
+      if (b.category_name === 'Restante' && pid) {
+        const semBudget = subtreeOf(pid)
+          .filter((cid) => cid !== b.category_id && !budgetByCat.has(cid))
+          .reduce((a, c) => a + (spentByCat.get(c) ?? 0), 0);
+        spentCents += semBudget;
+      }
       const previstoCents = (prevByCat.get(b.category_id) ?? 0) + subPrev;
       const efetivadoCents = (efetByCat.get(b.category_id) ?? 0) + subEfet;
       if (!partOfParent) {
