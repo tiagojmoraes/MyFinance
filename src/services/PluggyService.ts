@@ -830,7 +830,10 @@ export class PluggyService {
             id: c.id,
             amountCents: c.amountCents,
             occurredOn: c.occurredOn,
-            type: c.type as ExistingTx['type'],
+            // Perna de destino da transferência é crédito nesta conta.
+            type: (c.type === 'TRANSFER' && c.transferAccountId === link.localId
+              ? 'INCOME'
+              : c.type) as ExistingTx['type'],
             description: c.description,
             cardId: c.cardId,
             accountId: c.accountId,
@@ -874,7 +877,10 @@ export class PluggyService {
             id: c.id,
             amountCents: c.amountCents,
             occurredOn: c.occurredOn,
-            type: c.type as ExistingTx['type'],
+            // Perna de destino da transferência é crédito nesta conta.
+            type: (c.type === 'TRANSFER' && c.transferAccountId === link.localId
+              ? 'INCOME'
+              : c.type) as ExistingTx['type'],
             description: c.description,
             cardId: c.cardId,
             accountId: c.accountId,
@@ -1031,6 +1037,12 @@ export class PluggyService {
         'UPDATE transactions SET occurred_on = ?, occurred_at = ? WHERE id = ?',
         [item.date, noonUtcIsoOf(item.date), item.matchedTxId]
       );
+    }
+    if (matched?.type === 'TRANSFER') {
+      // Transferência programada: as duas pernas efetivam juntas, sem
+      // mexer no saldo de novo além da efetivação.
+      await this.transactions.setTransferStatus(item.matchedTxId, true);
+      return;
     }
     await this.transactions.setPaymentStatus(item.matchedTxId, true);
   }

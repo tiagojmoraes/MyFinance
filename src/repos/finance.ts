@@ -95,18 +95,23 @@ export class TransactionRepo {
     fromDate: string,
     toDate: string,
     status: 'CONFIRMED' | 'PENDING' = 'CONFIRMED'
-  ): Promise<Array<{ id: string; amountCents: number; occurredOn: string; type: string; description: string | null; cardId: string | null; accountId: string | null }>> {
-    const scope = local.kind === 'account' ? 't.account_id = ?' : 't.card_id = ?';
+  ): Promise<Array<{ id: string; amountCents: number; occurredOn: string; type: string; description: string | null; cardId: string | null; accountId: string | null; transferAccountId: string | null }>> {
+    // Transferência: as duas pernas são candidatas — origem (account_id,
+    // débito) e destino (transfer_account_id, crédito).
+    const scope = local.kind === 'account' ? '(t.account_id = ? OR t.transfer_account_id = ?)' : 't.card_id = ?';
     return this.db.getAllAsync(
       `SELECT t.id AS "id", t.amount_cents AS "amountCents", t.occurred_on AS "occurredOn",
               t.type AS "type", t.description AS "description",
-              t.card_id AS "cardId", t.account_id AS "accountId"
+              t.card_id AS "cardId", t.account_id AS "accountId",
+              t.transfer_account_id AS "transferAccountId"
          FROM transactions t
         WHERE ${scope}
           AND t.amount_cents = ?
           AND t.status = ?
           AND julianday(t.occurred_on) BETWEEN julianday(?) AND julianday(?)`,
-      [local.localId, amountCents, status, fromDate, toDate]
+      local.kind === 'account'
+        ? [local.localId, local.localId, amountCents, status, fromDate, toDate]
+        : [local.localId, amountCents, status, fromDate, toDate]
     );
   }
 
