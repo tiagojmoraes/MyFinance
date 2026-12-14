@@ -755,9 +755,13 @@ export class BudgetService {
     const at = (iv: Array<{ s: string; e: string | null; v: number }>, d: string): number =>
       iv.reduce((a, x) => (x.s <= d && (x.e == null || d < x.e) ? a + x.v : a), 0);
 
+    // Reserva do que ainda falta gastar do orçamento: mexeu na meta,
+    // o saldo previsto mexe junto.
+    const summary = await this.getMonthSummary(month);
+    const reserva = Math.max(0, summary.remainingCents);
     for (let day = 1; day <= lastDay; day++) {
       const ymd = `${month}-${String(day).padStart(2, '0')}`;
-      out.previsto[ymd] = at(prevIv, ymd);
+      out.previsto[ymd] = at(prevIv, ymd) - reserva;
       out.efetivado[ymd] = at(efetIv, ymd);
     }
     return out;
