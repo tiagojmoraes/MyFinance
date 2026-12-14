@@ -444,7 +444,7 @@ export default function FaturaScreen() {
             </Text>
             <Text className="text-xs font-medium text-slate-400 mt-2.5">Período</Text>
             <Text className="text-[15px] font-medium text-white">
-              {`${detail.invoice.period_start ? shortDate(detail.invoice.period_start) : '—'} → ${detail.invoice.period_end ? shortDate(detail.invoice.period_end) : '—'}`}
+              {`${detail.invoice.period_start ? shortDate(detail.invoice.period_start) : '—'} até ${detail.invoice.period_end ? shortDate(detail.invoice.period_end) : '—'}`}
             </Text>
           </View>
         </View>
