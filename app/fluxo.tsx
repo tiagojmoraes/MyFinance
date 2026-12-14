@@ -716,7 +716,7 @@ export default function FluxoScreen() {
     // 2) ajustes diários do Orçamento (cartão reserva da compra até a
     //    véspera da fatura; fora do escopo reserva da data em diante).
     prev = mergeDailyAdjust(prev, budAdj?.previsto);
-    efet = mergeDailyAdjust(efet, budAdj?.efetivado);
+    // Efetivado sem ajuste: fato, sem transitória devolvida.
     // 3) dia-alvo: a hierarquia completa já foi aplicada no livro —
     //    o closing_prev/efet é o saldo exibido nesse dia.
     if (monthLedgerRow && lastActivityDate
