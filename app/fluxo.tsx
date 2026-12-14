@@ -1722,7 +1722,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                 "Previsto": agora o denominador é orçado+gasto).
                 · falta (orçado − efetivado) segue ao lado, intacto. */}
             <Text className="text-xs text-slate-500">
-              {orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.efetivadoCents)} · falta {formatBRL(budgetSum.remainingCents)}
+              {orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.spentCents)} · falta {formatBRL(budgetSum.remainingCents)}
             </Text>
             {(() => {
               const groups = new Map<string, typeof budgetSum.items>();
@@ -1732,7 +1732,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
               }
               return Array.from(groups.entries()).map(([cat, items]) => {
                 const amount = items.filter((i) => !i.partOfParent).reduce((a, i) => a + i.amountCents, 0);
-                const efet = items.filter((i) => !i.partOfParent).reduce((a, i) => a + i.efetivadoCents, 0);
+                const efet = items.filter((i) => !i.partOfParent).reduce((a, i) => a + i.spentCents, 0);
                 const remaining = items.filter((i) => !i.partOfParent).reduce((a, i) => a + i.remainingCents, 0);
                 const open = budgetCatOpen[cat] ?? false;
                 return (
@@ -1770,7 +1770,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                         <LancamentoRow
                           dashed
                           title={it.label.includes(' ▸ ') ? it.label.split(' ▸ ')[1] : it.label}
-                          subtitle={orcadoGastoLinha(it.amountCents, it.efetivadoCents)}
+                          subtitle={orcadoGastoLinha(it.amountCents, it.spentCents)}
                           amount={`falta ${formatBRL(it.remainingCents)}`}
                           amountClass={it.remainingCents < 0 ? 'text-rose-600' : 'text-slate-700'}
                           footer={<ProgressBar pct={it.pct} />}

@@ -510,7 +510,6 @@ export class BudgetService {
     const topItems = items.filter((i) => !i.partOfParent);
     budgeted = topItems.reduce((a, i) => a + i.amountCents, 0);
     spent = topItems.reduce((a, i) => a + i.spentCents, 0);
-    efetivado = spent;
     return {
       items,
       budgetedCents: budgeted,
