@@ -1484,6 +1484,16 @@ UPDATE budgets SET is_active=0
  WHERE category_id=(SELECT id FROM categories WHERE name='Restante');
 `,
     },
+    // v201.1 — desfaz a v79: a meta é do Restante, não do resto.
+    {
+      version: 80,
+      name: 'v201_resto_volta_restante',
+      sql: `
+DELETE FROM budgets WHERE id='budget-compra-mensal';
+UPDATE budgets SET is_active=1
+ WHERE category_id=(SELECT id FROM categories WHERE name='Restante');
+`,
+    },
 ];
 
 /**
