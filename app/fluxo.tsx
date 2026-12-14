@@ -1739,7 +1739,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                   <View key={cat} className="gap-1.5">
                     <LancamentoRow
                       dashed
-                      arrow={{ open, onPress: () => setBudgetCatOpen((v) => ({ ...v, [cat]: !open })), label: cat }}
+                      arrow={{ open, onPress: () => setBudgetCatOpen(open ? {} : { [cat]: true }), label: cat }}
                       title={cat}
                       subtitle={orcadoGastoLinha(amount, efet)}
                       amount={`falta ${formatBRL(remaining)}`}
