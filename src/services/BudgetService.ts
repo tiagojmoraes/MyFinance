@@ -421,7 +421,7 @@ export class BudgetService {
         parentBudgetId: parentId,
         // v90 — mês de criação do orçamento (esconde o card em meses anteriores).
         createdMonth: (b.created_at ?? '').slice(0, 7),
-        subBreakdown: subBreakdown.length ? subBreakdown : undefined,
+        subBreakdown: restanteBreakdown?.length ? restanteBreakdown : (subBreakdown.length ? subBreakdown : undefined),
         restBudgetCents: composed ? amountCents - subs.reduce((a, s) => a + s.amount_cents, 0) : undefined,
       };
     });
