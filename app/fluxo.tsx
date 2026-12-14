@@ -906,7 +906,6 @@ export default function FluxoScreen() {
       );
     }
     if (item.kind === 'day') {
-      const bridge = monthLedgerRow && item.day === monthLedgerRow.targetDate ? monthLedgerRow : null;
       const adjustCents = (budAdj?.previsto[item.day] ?? 0) + (savAdj?.previsto[item.day] ?? 0);
       return (
         <View>
@@ -954,11 +953,6 @@ export default function FluxoScreen() {
         {adjustCents !== 0 ? (
           <Text className="text-[11px] text-slate-500 mt-0.5 text-right">
             Ajuste previsto (transitória/poupança): {formatBRL(adjustCents)}
-          </Text>
-        ) : null}
-        {bridge ? (
-          <Text className="text-[11px] text-slate-500 mt-0.5 text-right">
-            Fechamento: Previsto {formatBRL(bridge.balanceBeforePrevCents)} − meta {formatBRL(Math.max(0, bridge.budgetRemainingCents))} − programação {formatBRL(bridge.wishlistAllocatedCents)} − poupança {formatBRL(bridge.savingsMonthlyCents + bridge.savingsClosingCents)} = {formatBRL(bridge.closingPrevCents)}
           </Text>
         ) : null}
         </View>

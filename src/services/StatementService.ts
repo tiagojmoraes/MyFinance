@@ -138,16 +138,12 @@ export class StatementService {
 
     // ---------- 1) ABERTURA: livro-razão (O(1)) ou agregação bruta ----------
     const ledgerOpening = await this.monthLedger.getMonthOpening(month).catch(() => null);
-    let openingEfetivado: number;
-    let openingPrevisto: number;
-    if (ledgerOpening) {
-      openingEfetivado = ledgerOpening.efetCents;
-      openingPrevisto = ledgerOpening.prevCents;
-    } else {
-      const raw = await this.rawOpening(monthStart, contas, s0Pre);
-      openingEfetivado = raw.efet;
-      openingPrevisto = raw.prev;
-    }
+    // PARADIGMA: abertura Efetivada é base pura (confirmados), nunca a
+    // linha do livro — livro velho contaminava jan/27 com 443,65.
+    // Só a abertura Prevista vem do fechamento do livro.
+    const raw = await this.rawOpening(monthStart, contas, s0Pre);
+    const openingEfetivado = raw.efet;
+    const openingPrevisto = ledgerOpening ? ledgerOpening.prevCents : raw.prev;
 
     // ---------- 2) DELTAS DO MÊS (1 ida ao banco) ----------
     const rows = await this.monthDeltas(monthStart, endDate, contas);
