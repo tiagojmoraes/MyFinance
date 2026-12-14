@@ -17,8 +17,7 @@ export function pctOf(part: number, total: number): number {
  *  Ex.: Orçado 350,00, Gasto 0,00 → 100% / 0%.
  *       Orçado 350,00, Gasto 100,00 → 78% / 22%. */
 export function orcadoGastoLinha(orcado: number, gasto: number): string {
-  const movimento = orcado + gasto;
-  return `Orçado ${formatBRL(orcado)} (${pctOf(orcado, movimento)}%) • Gasto ${formatBRL(gasto)} (${pctOf(gasto, movimento)}%)`;
+  return `Orçado ${formatBRL(orcado)} • Gasto ${formatBRL(gasto)} (${pctOf(gasto, orcado)}%)`;
 }
 
 /** v69 — mantido para compat (lançamentos legados / testes até v94): mesma

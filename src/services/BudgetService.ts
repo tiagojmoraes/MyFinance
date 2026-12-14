@@ -452,6 +452,10 @@ export class BudgetService {
       budgeted += 0; // já contado pelos subitens
       spent += spentCents - subs.reduce((a, x) => a + (spentByCat.get(x.category_id) ?? 0), 0);
     }
+    const topItems = items.filter((i) => !i.partOfParent);
+    budgeted = topItems.reduce((a, i) => a + i.amountCents, 0);
+    spent = topItems.reduce((a, i) => a + i.spentCents, 0);
+    efetivado = spent;
     return {
       items,
       budgetedCents: budgeted,
