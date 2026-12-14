@@ -100,9 +100,12 @@ export class BudgetService {
 
   /** v98: chamada após uma escrita (save/setActive/remove). Limpa TUDO: a
    *  lista de orçamentos mudou, e cada mês já cacheado precisa recalcular. */
+  private ledgerDirtyHook: (() => Promise<void>) | null = null;
+  setLedgerDirtyHook(fn: () => Promise<void>): void { this.ledgerDirtyHook = fn; }
   invalidateAll(): void {
     this.summaryCache.clear();
     this.adjustCache.clear();
+    void this.ledgerDirtyHook?.();
   }
 
   /** Lista de orçamentos (ativos primeiro, depois por nome da categoria). */

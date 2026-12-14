@@ -24,6 +24,7 @@ import { BankMessageService } from './BankMessageService';
 import { WishlistService } from './WishlistService';
 import { ShoppingListService } from './ShoppingListService';
 import { MonthLedgerService } from './MonthLedgerService';
+import { monthOf, todaySP } from '../lib/dates';
 import { StatementService } from './StatementService';
 /** v105: Open Finance gratuito (Meu Pluggy) — sem acesso ao banco local. */
 import { PluggyService } from './PluggyService';
@@ -161,6 +162,7 @@ export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsSto
   // a cascata persistida (getMonthWishlistEntries). Sem o setter, o ciclo
   // de construção quebraria.
   wishlist.setMonthLedger(monthLedger);
+  budgets.setLedgerDirtyHook(() => monthLedger.markDirty(monthOf(todaySP())));
   // v17: o Savings agora LÊ o livro-razão (computeMonthEndRemainderBefore-
   // Closing usa o ledger em vez de recalcular hierarquia).
   savings.hydrateLedger(monthLedger);

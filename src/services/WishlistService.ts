@@ -223,6 +223,9 @@ export class WishlistService {
   setMonthLedger(ml: import('./MonthLedgerService').MonthLedgerService): void {
     this.monthLedger = ml;
   }
+  private async markLedgerDirty(): Promise<void> {
+    await this.monthLedger?.markDirty(monthOf(todaySP()));
+  }
 
   // ------------------------------------------------------------ cadastro ----
 
@@ -249,6 +252,7 @@ export class WishlistService {
       [id, input.classificacao, input.description.trim(), input.targetCents, input.link?.trim() || null, nowIso(), startMonth]
     );
     this.invalidateListOpen();
+    await this.markLedgerDirty();
     return id;
   }
 
@@ -276,6 +280,7 @@ export class WishlistService {
       ]
     );
     this.invalidateListOpen();
+    await this.markLedgerDirty();
   }
 
   /** "Excluir" — o item sai da lista; as reservas já feitas permanecem como
@@ -286,6 +291,7 @@ export class WishlistService {
       await this.db.runAsync('DELETE FROM wishlist_items WHERE id = ?', [id]);
     });
     this.invalidateListOpen();
+    await this.markLedgerDirty();
   }
 
   async getById(id: string): Promise<WishlistItemRow | null> {

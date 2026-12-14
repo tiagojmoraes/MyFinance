@@ -145,6 +145,9 @@ export class SavingsService {
   hydrateLedger(ml: import('./MonthLedgerService').MonthLedgerService): void {
     this.monthLedger = ml;
   }
+  private async markLedgerDirty(): Promise<void> {
+    await this.monthLedger?.markDirty(monthOf(todaySP()));
+  }
 
   /**
    * v191: injeta o serviço de preferências do app (MMKV) DEPOIS da
@@ -180,7 +183,7 @@ export class SavingsService {
       throw new Error('Dia do mês deve estar entre 1 e 31');
     if (input.fromAccountId === input.toAccountId)
       throw new Error('A conta de origem e o destino devem ser diferentes');
-    return this.db.transactionAsync(async () => {
+    const id = await this.db.transactionAsync(async () => {
       const id = genId();
       await this.db.runAsync(
         `INSERT INTO savings_plans (id, mode, amount_cents, day_of_month, source_account_id, target_account_id, is_active, created_at)
@@ -190,13 +193,15 @@ export class SavingsService {
       await this.generateForecast(todaySP());
       return id;
     });
+    await this.markLedgerDirty();
+    return id;
   }
 
   /** Plano FECHAMENTO DE MÊS: o saldo previsto positivo no último lançamento vira estimativa. */
   async createClosingPlan(input: { fromAccountId: string; toAccountId: string }): Promise<string> {
     if (input.fromAccountId === input.toAccountId)
       throw new Error('A conta de origem e o destino devem ser diferentes');
-    return this.db.transactionAsync(async () => {
+    const id = await this.db.transactionAsync(async () => {
       const id = genId();
       await this.db.runAsync(
         `INSERT INTO savings_plans (id, mode, amount_cents, day_of_month, source_account_id, target_account_id, is_active, created_at)
@@ -205,11 +210,14 @@ export class SavingsService {
       );
       return id;
     });
+    await this.markLedgerDirty();
+    return id;
   }
 
   async setActive(planId: string, active: boolean): Promise<void> {
     await this.db.runAsync('UPDATE savings_plans SET is_active = ? WHERE id = ?', [active ? 1 : 0, planId]);
     if (active) await this.generateForecast(todaySP());
+    await this.markLedgerDirty();
   }
 
   /** Exclui o plano e as ocorrências. Previsões (PENDING) são apagadas de vez;
@@ -230,6 +238,7 @@ export class SavingsService {
       }
       await this.db.runAsync('DELETE FROM savings_plans WHERE id = ?', [planId]);
     });
+    await this.markLedgerDirty();
   }
 
   // ------------------------------------------------- previsão mensal ----
