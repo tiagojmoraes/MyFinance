@@ -47,6 +47,7 @@ export default function OrcamentoScreen() {
   const [deleting, setDeleting] = React.useState<BudgetRow | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [showForm, setShowForm] = React.useState(false);
+  const [openRestante, setOpenRestante] = React.useState(false);
   /** v137 (57): ref da rolagem — "Alterar" rola até o formulário no topo. */
   const scrollRef = React.useRef<ScrollViewInstance | null>(null);
   /** v137 (61): campo com erro de validação ('category' | 'amount'). */
@@ -333,12 +334,17 @@ export default function OrcamentoScreen() {
                         ? `estourou ${formatBRL(-it.remainingCents)}`
                         : `ainda dá para gastar ${formatBRL(it.remainingCents)}`}
                     </Text>
-                    {it.subBreakdown?.map((sub) => (
+                    {b.category_name === 'Restante' && it.subBreakdown?.length ? (
+                      <Pressable onPress={() => setOpenRestante((v) => !v)} className="mt-1">
+                        <Text className="text-xs font-semibold text-emerald-800">{openRestante ? '▾' : '▸'} o que tem dentro do Restante</Text>
+                      </Pressable>
+                    ) : null}
+                    {(b.category_name !== 'Restante' || openRestante) ? it.subBreakdown?.map((sub) => (
                       <Text key={sub.categoryId} className="text-xs text-slate-500 mt-0.5 ml-3">
                         {sub.name}: {formatBRL(sub.spentCents)}
                         {sub.budgetCents ? ` de ${formatBRL(sub.budgetCents)}` : ''}
                       </Text>
-                    ))}
+                    )) : null}
                     {it.restBudgetCents !== undefined ? (
                       <Text className="text-xs text-slate-500 mt-0.5 ml-3">
                         Resto da categoria: teto de {formatBRL(it.restBudgetCents)}

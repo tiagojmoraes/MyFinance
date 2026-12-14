@@ -380,6 +380,13 @@ export class BudgetService {
           .reduce((a, c) => a + (spentByCat.get(c) ?? 0), 0);
         spentCents += semBudget;
       }
+      const restanteBreakdown = b.category_name === 'Restante' && pid
+        ? subtreeOf(pid)
+            .filter((cid) => cid === b.category_id || !budgetByCat.has(cid))
+            .map((cid) => ({ categoryId: cid, name: catRows.find((c) => c.id === cid)?.name ?? '', spentCents: spentByCat.get(cid) ?? 0 }))
+            .filter((x) => x.spentCents > 0)
+            .sort((a, b2) => b2.spentCents - a.spentCents)
+        : undefined;
       const previstoCents = (prevByCat.get(b.category_id) ?? 0) + subPrev;
       const efetivadoCents = (efetByCat.get(b.category_id) ?? 0) + subEfet;
       if (!partOfParent) {
