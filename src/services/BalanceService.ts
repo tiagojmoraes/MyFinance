@@ -171,9 +171,23 @@ export class BalanceService {
             WHERE occurred_on >= ? AND occurred_on < ? AND status != 'VOIDED' AND card_id IS NULL
               AND (? IS NULL OR id != ?)
            UNION ALL
-           SELECT due_date AS activity_date
-             FROM invoices
-            WHERE due_date >= ? AND due_date < ? AND due_date IS NOT NULL
+           SELECT CASE
+                    WHEN MAX(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents) = 0
+                         AND inv.paid_cents > 0 AND pay.last_paid_on IS NOT NULL
+                    THEN pay.last_paid_on ELSE inv.due_date END AS activity_date
+             FROM invoices inv
+             LEFT JOIN (
+               SELECT invoice_id, MAX(paid_on) AS last_paid_on
+                 FROM invoice_payments WHERE status = 'CONFIRMED' GROUP BY invoice_id
+             ) pay ON pay.invoice_id = inv.id
+            WHERE (CASE
+                    WHEN MAX(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents) = 0
+                         AND inv.paid_cents > 0 AND pay.last_paid_on IS NOT NULL
+                    THEN pay.last_paid_on ELSE inv.due_date END) >= ?
+              AND (CASE
+                    WHEN MAX(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents) = 0
+                         AND inv.paid_cents > 0 AND pay.last_paid_on IS NOT NULL
+                    THEN pay.last_paid_on ELSE inv.due_date END) < ?
            UNION ALL
            SELECT effective_date AS activity_date
              FROM financial_moves

@@ -735,6 +735,12 @@ export class CardInvoiceService {
     cardId: string;
     cardName: string;
     dueDate: string;
+    /** Data do card no Fluxo: quitação (100%) carimba o dia do pagamento;
+     *  aberta/parcial fica no vencimento. */
+    displayDate: string;
+    paidOn: string | null;
+    paidCents: number;
+    totalCents: number;
     dueCents: number;
     liveStatus: InvoiceStatusView;
     items: Array<{
@@ -750,13 +756,26 @@ export class CardInvoiceService {
   }>> {
     // v86 (DESEMPENHO): faixa indexável no lugar de LIKE 'YYYY-MM%'.
     const dueRange = monthRange(month);
-    const rows = await this.db.getAllAsync<InvoiceRow & { card_name: string }>(
-      `SELECT inv.*, c.name AS card_name
+    // Fatura quitada sai do vencimento e aparece no dia da quitação
+    // (último pagamento); aberta/parcial continua no vencimento.
+    const rows = await this.db.getAllAsync<InvoiceRow & { card_name: string; last_paid_on: string | null }>(
+      `SELECT inv.*, c.name AS card_name, pay.last_paid_on
          FROM invoices inv
          JOIN cards c ON c.id = inv.card_id
-        WHERE c.archived_at IS NULL AND inv.due_date >= ? AND inv.due_date < ?
+         LEFT JOIN (
+           SELECT invoice_id, MAX(paid_on) AS last_paid_on
+             FROM invoice_payments WHERE status = 'CONFIRMED' GROUP BY invoice_id
+         ) pay ON pay.invoice_id = inv.id
+        WHERE c.archived_at IS NULL AND (
+          (MAX(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents) > 0
+            AND inv.due_date >= ? AND inv.due_date < ?)
+          OR (MAX(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents) = 0
+            AND inv.paid_cents > 0 AND pay.last_paid_on >= ? AND pay.last_paid_on < ?)
+          OR (MAX(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents) = 0
+            AND inv.paid_cents = 0 AND inv.due_date >= ? AND inv.due_date < ?)
+        )
         ORDER BY inv.due_date`,
-      [dueRange.start, dueRange.end]
+      [dueRange.start, dueRange.end, dueRange.start, dueRange.end, dueRange.start, dueRange.end]
     );
     // v86 (DESEMPENHO): itens de todas as faturas do mês em UMA consulta
     // (antes: uma consulta por fatura dentro do laço).
@@ -770,12 +789,18 @@ export class CardInvoiceService {
     const out = [];
     for (const inv of rows) {
       const rawItems = itemsByInvoice.get(inv.id) ?? [];
+      const dueCents = Math.max(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents);
+      const quitada = dueCents === 0 && inv.paid_cents > 0 && !!inv.last_paid_on;
       out.push({
         invoice: inv,
         cardId: inv.card_id,
         cardName: inv.card_name,
         dueDate: inv.due_date ?? dayInMonth(inv.reference_month, 1),
-        dueCents: Math.max(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents),
+        displayDate: quitada ? inv.last_paid_on! : (inv.due_date ?? dayInMonth(inv.reference_month, 1)),
+        paidOn: quitada ? inv.last_paid_on : null,
+        paidCents: inv.paid_cents,
+        totalCents: inv.total_cents,
+        dueCents,
         liveStatus: this.computeLiveStatus(inv),
         items: rawItems.map((it) => ({
           description: it.description ?? (it.sequence_number != null ? 'Parcela' : 'Lançamento no cartão'),

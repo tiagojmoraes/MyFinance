@@ -157,6 +157,10 @@ interface InvoiceAgg {
   cardId: string;
   cardName: string;
   dueDate: string;
+  displayDate: string;
+  paidOn: string | null;
+  paidCents: number;
+  totalCents: number;
   referenceMonth: string;
   dueCents: number;
   liveStatus: string;
@@ -608,13 +612,19 @@ export default function FluxoScreen() {
     setInvoicesDue(
       (invRows as Array<{
         invoice: { id: string; card_id: string; reference_month: string; due_date: string | null };
-        cardId: string; cardName: string; dueDate: string; dueCents: number; liveStatus: string;
+        cardId: string; cardName: string; dueDate: string; displayDate: string;
+        paidOn: string | null; paidCents: number; totalCents: number;
+        dueCents: number; liveStatus: string;
         items: InvoiceAgg['items'];
       }>).map((i) => ({
         invoiceId: i.invoice.id,
         cardId: i.cardId,
         cardName: i.cardName,
         dueDate: i.dueDate,
+        displayDate: i.displayDate ?? i.dueDate,
+        paidOn: i.paidOn ?? null,
+        paidCents: i.paidCents ?? 0,
+        totalCents: i.totalCents ?? i.dueCents,
         referenceMonth: i.invoice.reference_month,
         dueCents: i.dueCents,
         liveStatus: i.liveStatus,
@@ -696,7 +706,7 @@ export default function FluxoScreen() {
       // parcela do mês. Antes o card ficava preso na data do lançamento.
       list.push({ kind: 'group', date: normalizeYmd(groupMonthDate(grp)), grp });
     }
-    for (const inv of invoicesDue) list.push({ kind: 'invoice', date: normalizeYmd(inv.dueDate), inv });
+    for (const inv of invoicesDue) list.push({ kind: 'invoice', date: normalizeYmd(inv.displayDate ?? inv.dueDate), inv });
     for (const inst of accountInst) list.push({ kind: 'installment', date: normalizeYmd(inst.dueDate), inst });
     return list;
   }, [txs, groupMonths, invoicesDue, accountInst]);
@@ -1516,7 +1526,8 @@ export default function FluxoScreen() {
   const renderInvoiceCard = (inv: InvoiceAgg, opts: { demo?: boolean } = {}) => {
     const search = searchIndex?.invoices[inv.invoiceId];
     const isOpen = !!search || !!expandedInv[inv.invoiceId];
-    const paid = inv.liveStatus === 'PAID';
+    const paid = inv.liveStatus === 'PAID' && inv.dueCents === 0 && inv.paidCents > 0;
+    const partial = !paid && inv.paidCents > 0 && inv.dueCents > 0;
     const items = search && !search.header ? inv.items.filter((_, idx) => search.itemIdx.has(idx)) : inv.items;
     const primary: SwipeAction = paid
       ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => doUndoInvoice(inv) }
@@ -1550,10 +1561,14 @@ export default function FluxoScreen() {
           onBodyPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
           title: `${ICONS.cartoes} Fatura ${inv.cardName}`,
           settled: paid,
-          subtitle: `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`,
-          statusText: paid ? 'Paga' : 'Não paga',
+          subtitle: paid
+            ? `Paga em ${ymdToBr(inv.paidOn ?? inv.displayDate).slice(0, 5)} · Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`
+            : partial
+              ? `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · Falta ${formatBRL(inv.dueCents)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`
+              : `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`,
+          statusText: paid ? 'Paga' : partial ? 'Pagamento parcial' : 'Não paga',
           statusTone: 'expense',
-          amount: `−${formatBRL(inv.dueCents)}`,
+          amount: `−${formatBRL(paid ? inv.totalCents : inv.dueCents)}`,
           amountClass: paid ? undefined : 'text-rose-600',
           accentClass: paid ? 'bg-slate-300' : 'bg-rose-500',
           primary,
