@@ -338,22 +338,31 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
         .filter((l) => !l.persistedId && l.modality === 'AVISTA')
         .reduce((sum, l) => sum + l.cents, 0);
       await services.db.transactionAsync(async () => {
+        // A tela traduz a data para o mês do cabeçalho (âncora) + dia novo.
+        // A LINHA mora no mês visto: usar `date` nela jogava a ocorrência de
+        // dez/2026 para dez/2027 e o lançamento sumia do Fluxo.
+        const groupMonth = viewMonth && /^\d{4}-\d{2}$/.test(viewMonth) ? viewMonth : date.slice(0, 7);
+        const newDay = parseInt(date.slice(8, 10), 10);
+        const lineDate = dayInMonth(groupMonth, Math.min(newDay, lastDayNumberOf(groupMonth)));
+        const headerAntes = await services.db.getFirstAsync<{ occurred_on: string }>(
+          'SELECT occurred_on FROM transactions WHERE id = ?', [editId]);
+        const dateChanged = headerAntes != null && parseInt(headerAntes.occurred_on.slice(8, 10), 10) !== newDay;
         await services.transactions.updateGroupHeader(editId, {
           description: groupDescription,
           date,
           amountCents: groupDebit + groupCredit - newAvistaTotal,
           type: groupDebit >= groupCredit ? 'EXPENSE' : 'INCOME',
+          // Sem propagação cega: cada linha move pela regra do escopo abaixo.
+          propagateDate: false,
         });
-
-        // v62 — mês que o Fluxo mostrava ao abrir (ou o do cabeçalho do grupo)
-        const groupMonth = viewMonth && /^\d{4}-\d{2}$/.test(viewMonth) ? viewMonth : date.slice(0, 7);
         for (const l of valid) {
           if (l.persistedKind === 'AVISTA' && l.persistedId) {
             await services.transactions.updateSimple(l.persistedId, {
               type: l.dir === 'CREDIT' ? 'INCOME' : 'EXPENSE',
               description: l.description,
               amountCents: l.cents,
-              date,
+              // À vista mora no mês de origem: só anda editando esse mês.
+              date: dateChanged && groupMonth === date.slice(0, 7) ? lineDate : undefined,
               categoryId: l.categoryId,
               accountId: accountId ?? undefined,
             });
@@ -371,13 +380,13 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
                 description: l.description,
                 amountCents: valorMudou ? l.cents : undefined,
                 categoryId: l.categoryId,
-                date,
+                date: dateChanged ? lineDate : undefined,
               });
             } else {
               await services.recurrences.updateRule(l.persistedId, {
                 description: l.description,
                 amountCents: valorMudou ? l.cents : undefined,
-                dayOfMonth: parseInt(date.slice(8, 10), 10),
+                dayOfMonth: dateChanged ? newDay : undefined,
                 categoryId: l.categoryId,
                 fromMonth: groupMonth,
               });
@@ -412,7 +421,7 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
               await services.installments.updatePlanFields(l.persistedPlanId, {
                 description: l.description,
                 categoryId: l.categoryId,
-                purchaseDate: date,
+                purchaseDate: dateChanged ? date : undefined,
                 // v69: só envia modo e nº de parcelas quando mudaram — enviar
                 // sempre fazia o serviço redistribuir tudo e apagar valores
                 // pontuais da parcela do mês.
@@ -425,19 +434,22 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
                 accountId: l.target === 'ACCOUNT' ? accountId : null,
                 cardId: l.target === 'CARD' ? l.cardId : null,
               });
-              if (porParcela && valorMudou) {
+              if ((porParcela && valorMudou) || dateChanged) {
                 const doMes = await services.db.getFirstAsync<{ sequence_number: number }>(
-                  "SELECT sequence_number FROM installments WHERE plan_id = ? AND status = 'PENDING' AND substr(due_date, 1, 7) = ? ORDER BY due_date LIMIT 1",
+                  "SELECT sequence_number FROM installments WHERE plan_id = ? AND status != 'CANCELED' AND substr(due_date, 1, 7) = ? ORDER BY due_date LIMIT 1",
                   [l.persistedPlanId, groupMonth]
                 );
                 const seqAlvo = doMes?.sequence_number
-                  ?? (await services.db.getFirstAsync<{ sequence_number: number }>(
-                    "SELECT MIN(sequence_number) AS sequence_number FROM installments WHERE plan_id = ? AND status = 'PENDING'",
-                    [l.persistedPlanId]
-                  ))?.sequence_number;
+                  ?? (porParcela && valorMudou
+                    ? (await services.db.getFirstAsync<{ sequence_number: number }>(
+                        "SELECT MIN(sequence_number) AS sequence_number FROM installments WHERE plan_id = ? AND status = 'PENDING'",
+                        [l.persistedPlanId]
+                      ))?.sequence_number
+                    : undefined);
                 if (seqAlvo != null) {
                   await services.installments.updateParcel(l.persistedPlanId, seqAlvo, {
-                    amountCents: l.cents,
+                    amountCents: porParcela && valorMudou ? l.cents : undefined,
+                    dueDate: dateChanged && doMes ? lineDate : undefined,
                     scope: groupScope,
                   });
                 }
@@ -454,8 +466,8 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
             } else {
               if (l.persistedAnchorId) {
                 await services.db.runAsync(
-                  'UPDATE transactions SET description = ?, category_id = ?, occurred_on = ? WHERE id = ?',
-                  [l.description, l.categoryId, date, l.persistedAnchorId]
+                  'UPDATE transactions SET description = ?, category_id = ?, occurred_on = COALESCE(?, occurred_on) WHERE id = ?',
+                  [l.description, l.categoryId, dateChanged ? date : null, l.persistedAnchorId]
                 );
               }
             }
@@ -504,9 +516,14 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
       // o mês já pago fica onde está).
       const fromMonth = viewMonth && /^\d{4}-\d{2}$/.test(viewMonth) ? viewMonth : date.slice(0, 7);
       const day = parseInt(date.slice(8, 10), 10);
+      const ocorrencia = await services.db.getFirstAsync<{ amount_cents: number; occurred_on: string }>(
+        'SELECT amount_cents, occurred_on FROM transactions WHERE id = ?', [editId]);
       await services.recurrences.updateRule(editRuleId, {
-        amountCents: cents,
-        dayOfMonth: Number.isInteger(day) && day >= 1 && day <= 31 ? day : undefined,
+        // Sem mexer no valor/data da tela, não espalha o pontual para a regra.
+        amountCents: ocorrencia && cents === ocorrencia.amount_cents ? undefined : cents,
+        dayOfMonth: ocorrencia && date === ocorrencia.occurred_on
+          ? undefined
+          : Number.isInteger(day) && day >= 1 && day <= 31 ? day : undefined,
         description,
         categoryId,
         ...(target === 'ACCOUNT' && accountId
@@ -516,6 +533,10 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
             : {}),
         fromMonth,
       });
+      if (date.slice(0, 7) !== fromMonth) {
+        await services.transactions.updateSimple(editId, { date });
+        await services.recurrences.reanchorToOccurrence(editRuleId, editId);
+      }
     } else {
       // v80 — CONTA FIXA "Só este": a edição da ocorrência vale SÓ para este
       // lançamento (a regra e os meses seguintes NÃO mudam).

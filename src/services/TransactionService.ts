@@ -562,6 +562,8 @@ export class TransactionService {
     date?: string;
     amountCents?: number;
     type?: 'EXPENSE' | 'INCOME';
+    /** false = só o cabeçalho; quem chama move as linhas por escopo (saveLancamento). */
+    propagateDate?: boolean;
   }): Promise<void> {
     await this.db.transactionAsync(async () => {
       const tx = await this.transactions.getById(groupId);
@@ -575,6 +577,7 @@ export class TransactionService {
           WHERE id = ?`,
         [newDescription, newDate, noonUtcIsoOf(newDate), patch.amountCents ?? null, patch.type ?? null, groupId]
       );
+      if (patch.propagateDate === false) return;
       const children = await this.db.getAllAsync<{ id: string }>(
         'SELECT id FROM transactions WHERE parent_transaction_id = ?',
         [groupId]

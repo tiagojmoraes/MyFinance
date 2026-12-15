@@ -635,6 +635,7 @@ export class RecurrenceService {
     const newDay = input.dayOfMonth ?? rule.day_of_month;
     const newDescription = input.description?.trim() || rule.description;
     const amountChanged = input.amountCents != null && input.amountCents !== rule.amount_cents;
+    const dayChanged = input.dayOfMonth != null && input.dayOfMonth !== rule.day_of_month;
     // Regra EFETIVA pós-update (regravada na posição nova) — usada ao re-registrar
     // o item de fatura das ocorrências de cartão.
     const effectiveRule: RecurrenceRuleRow = {
@@ -650,23 +651,30 @@ export class RecurrenceService {
       nextBusinessDay(dayInMonth(month, Math.min(newDay, lastDayNumberOf(month))));
 
     // --- v17: sincroniza valor/dia/descrição de uma ocorrência (linha do Fluxo).
-    const syncOcorrencia = async (txId: string, ymd: string, opts: { confirmed: boolean }) => {
+    const syncOcorrencia = async (txId: string, ymd: string, opts: { confirmed: boolean; currentAmount: number }) => {
+      // Valor pontual do mês é exceção do usuário: sem valor novo informado,
+      // ele fica (mudar só a data não pode trocar 1.750 por 5.250 da regra).
+      const finalAmount = input.amountCents != null && (input.applyToCurrentMonth ?? true)
+        ? newAmount
+        : opts.currentAmount;
       if (opts.confirmed) {
-        if (amountChanged && (input.applyToCurrentMonth ?? true)) {
+        if (input.amountCents != null && (input.applyToCurrentMonth ?? true)) {
           await this.transactions.updateAmount(txId, newAmount);
           await this.moves.updateAmountByTransaction(txId, newAmount);
         }
         await this.db.runAsync('UPDATE transactions SET description = ? WHERE id = ?', [newDescription, txId]);
-      } else {
+      } else if (input.amountCents != null) {
         await this.db.runAsync(
           'UPDATE transactions SET amount_cents = ?, description = ? WHERE id = ?',
           [newAmount, newDescription, txId]
         );
+      } else {
+        await this.db.runAsync('UPDATE transactions SET description = ? WHERE id = ?', [newDescription, txId]);
       }
       if (rule.card_id) {
         // Cartão: o item da fatura acompanha valor/data (idempotente; muda de
         // fatura quando o novo dia cruza o fechamento).
-        await this.registerCardOccurrence(effectiveRule, txId, ymd);
+        await this.registerCardOccurrence({ ...effectiveRule, amount_cents: finalAmount }, txId, ymd);
       }
     };
 
@@ -684,9 +692,9 @@ export class RecurrenceService {
       if (sem) cur = await this.transactions.getById(sem.id);
     }
     if (cur && cur.status !== 'VOIDED') {
-      const novoYmd = reposiciona(curMonth);
+      const novoYmd = dayChanged ? reposiciona(curMonth) : cur.occurred_on;
       const confirmed = cur.status === 'CONFIRMED';
-      await syncOcorrencia(cur.id, novoYmd, { confirmed });
+      await syncOcorrencia(cur.id, novoYmd, { confirmed, currentAmount: cur.amount_cents });
       if (novoYmd !== cur.occurred_on) {
         // Reposiciona a DATA — a transação e o movimento financeiro junto.
         await this.db.runAsync(
@@ -716,8 +724,8 @@ export class RecurrenceService {
     //    v22 (DESEMPENHO): valor e descrição são IGUAIS para todas as
     //    previsões — um único UPDATE em lote; o loop por linha fica só para
     //    o reposicionamento de data e a regravação do item de fatura (cartão).
-    const pendentes = await this.db.getAllAsync<{ id: string; occurred_on: string }>(
-      `SELECT id, occurred_on FROM transactions
+    const pendentes = await this.db.getAllAsync<{ id: string; occurred_on: string; amount_cents: number }>(
+      `SELECT id, occurred_on, amount_cents FROM transactions
         WHERE recurrence_rule_id = ? AND status = 'PENDING' AND occurred_on >= ?`,
       [id, dayInMonth(monthAdd(curMonth, 1), 1)]
     );
@@ -728,25 +736,33 @@ export class RecurrenceService {
     // partir da ocorrência de referência: a cadência é preservada.
     const stepDays = this.stepOf(rule).stepDays;
     let deltaDias = 0;
-    if (stepDays && cur && cur.status !== 'VOIDED') {
+    if (dayChanged && stepDays && cur && cur.status !== 'VOIDED') {
       const novoAncora = reposiciona(curMonth);
       deltaDias = daysBetween(cur.occurred_on, novoAncora);
     }
     if (pendentes.length > 0) {
-      if (amountChanged || newDescription !== rule.description) {
+      if (amountChanged) {
         await this.db.runAsync(
-          `UPDATE transactions SET amount_cents = ?, description = ?
+          `UPDATE transactions SET amount_cents = ?
             WHERE recurrence_rule_id = ? AND status = 'PENDING' AND occurred_on >= ?`,
-          [newAmount, newDescription, id, dayInMonth(monthAdd(curMonth, 1), 1)]
+          [newAmount, id, dayInMonth(monthAdd(curMonth, 1), 1)]
+        );
+      }
+      if (newDescription !== rule.description) {
+        await this.db.runAsync(
+          `UPDATE transactions SET description = ?
+            WHERE recurrence_rule_id = ? AND status = 'PENDING' AND occurred_on >= ?`,
+          [newDescription, id, dayInMonth(monthAdd(curMonth, 1), 1)]
         );
       }
       for (const row of pendentes) {
         const month = row.occurred_on.slice(0, 7);
-        const novoYmd = stepDays ? addDays(row.occurred_on, deltaDias) : reposiciona(month);
+        const novoYmd = !dayChanged ? row.occurred_on : stepDays ? addDays(row.occurred_on, deltaDias) : reposiciona(month);
         if (rule.card_id) {
           // Cartão: o item da fatura acompanha valor/data (idempotente; muda
           // de fatura quando o novo dia cruza o fechamento).
-          await this.registerCardOccurrence(effectiveRule, row.id, novoYmd);
+          await this.registerCardOccurrence(
+            { ...effectiveRule, amount_cents: amountChanged ? newAmount : row.amount_cents }, row.id, novoYmd);
         }
         if (novoYmd !== row.occurred_on) {
           await this.db.runAsync(
@@ -914,8 +930,8 @@ export class RecurrenceService {
     const rule = await this.rules.getById(ruleId);
     if (!rule) throw new Error('Regra não encontrada');
     if (patch.amountCents != null && patch.amountCents <= 0) throw new Error('Valor deve ser maior que zero');
-    const rows = await this.db.getAllAsync<{ id: string; status: string; occurred_on: string }>(
-      `SELECT id, status, occurred_on FROM transactions
+    const rows = await this.db.getAllAsync<{ id: string; status: string; occurred_on: string; amount_cents: number }>(
+      `SELECT id, status, occurred_on, amount_cents FROM transactions
         WHERE recurrence_rule_id = ? AND status != 'VOIDED' AND substr(occurred_on, 1, 7) = ?`,
       [ruleId, month]
     );
@@ -940,8 +956,9 @@ export class RecurrenceService {
           await this.db.runAsync('UPDATE financial_moves SET effective_date = ? WHERE transaction_id = ?', [patch.date, row.id]);
         }
       }
-      if (rule.card_id && patch.amountCents != null) {
-        await this.registerCardOccurrence({ ...rule, amount_cents: patch.amountCents }, row.id, row.occurred_on);
+      if (rule.card_id && (patch.amountCents != null || patch.date)) {
+        await this.registerCardOccurrence(
+          { ...rule, amount_cents: patch.amountCents ?? row.amount_cents }, row.id, patch.date ?? row.occurred_on);
       }
     }
     return rows.length;

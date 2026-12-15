@@ -1743,6 +1743,35 @@ UPDATE budgets SET is_active=1
           "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','0000-00')");
       },
     },
+    {
+      // Reparo do bug de 15/12/2026: "Só este mês" no grupo 13º usou a data
+      // traduzida para o mês do cabeçalho e jogou as ocorrências de
+      // dez/2026 para dez/2027 (lançamento sumiu do Fluxo). Só o estado
+      // exato do bug volta; exceção legítima não é tocada.
+      version: 86,
+      name: 'v202_reparo_13salario_data',
+      sql: '',
+      fn: async (driver) => {
+        const rows = await driver.getAllAsync<{ id: string }>(
+          `SELECT t.id FROM transactions t
+             JOIN recurrence_rules r ON r.id = t.recurrence_rule_id
+            WHERE r.group_transaction_id = '761a7e36-77bd-4b3f-8472-3aa68807b05a'
+              AND t.external_ref_id LIKE '%:2026-12'
+              AND t.occurred_on = '2027-12-15'`);
+        for (const row of rows) {
+          await driver.runAsync(
+            "UPDATE transactions SET occurred_on = '2026-12-15', occurred_at = '2026-12-15T12:00:00.000Z' WHERE id = ?",
+            [row.id] as never);
+          await driver.runAsync(
+            "UPDATE financial_moves SET effective_date = '2026-12-15' WHERE transaction_id = ?",
+            [row.id] as never);
+        }
+        if (rows.length > 0) {
+          await driver.runAsync(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','0000-00')");
+        }
+      },
+    },
 
 ];
 

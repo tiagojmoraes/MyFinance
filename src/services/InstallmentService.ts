@@ -177,12 +177,16 @@ export class InstallmentService {
     return created;
   }
 
-  /** Reancora a regra na primeira pendência após edição/baixa. */
-  private async syncRuleAnchor(planId: string): Promise<void> {
+  /** Reancora a regra na primeira pendência após edição/baixa.
+   *  anchorSequence explícita: cadência nova vale da parcela-alvo em diante. */
+  private async syncRuleAnchor(planId: string, anchorSequence?: number): Promise<void> {
     const plan = await this.plans.getById(planId);
     if (!plan) return;
     const all = await this.installments.getByPlan(planId);
-    const anchor = all.find((i) => i.status === 'PENDING') ?? [...all].reverse().find((i) => i.status === 'PAID');
+    const anchor = (anchorSequence != null
+      ? all.find((i) => i.sequence_number === anchorSequence && i.status === 'PENDING')
+      : undefined)
+      ?? all.find((i) => i.status === 'PENDING') ?? [...all].reverse().find((i) => i.status === 'PAID');
     if (!anchor) return;
     const last = all.find((i) => i.sequence_number === plan.total_installments);
     let invoiceMonth: string | null = plan.anchor_invoice_month ?? null;
@@ -552,11 +556,19 @@ export class InstallmentService {
       if (!plan) throw new Error('Plano não encontrado');
       const income = (await this.planTypeOf(plan)) === 'INCOME';
       let all = await this.installments.getByPlan(planId);
-      const target = all.find((i) => i.sequence_number === sequence && i.status === 'PENDING');
+      const target = all.find((i) => i.sequence_number === sequence && i.status !== 'CANCELED');
       if (!target) throw new Error('Esta parcela não está em aberto');
+      if (input.amountCents != null && target.status !== 'PENDING') {
+        throw new Error('Esta parcela não está em aberto');
+      }
       const pickGroup = () =>
         all
           .filter((i) => i.status === 'PENDING' && (input.scope === 'ONE' ? i.id === target.id : i.sequence_number >= sequence))
+          .sort((a, b) => a.sequence_number - b.sequence_number);
+      // Data: a parcela-alvo move mesmo paga; as seguintes só em aberto.
+      const pickDateGroup = () =>
+        all
+          .filter((i) => i.id === target.id || (input.scope === 'FROM_HERE' && i.status === 'PENDING' && i.sequence_number > sequence))
           .sort((a, b) => a.sequence_number - b.sequence_number);
 
       // ---- 1) VALOR (primeiro: a data abaixo regrava o item com o valor novo) ----
@@ -592,10 +604,9 @@ export class InstallmentService {
         nextBusinessDay(stepDays ? addDays(base, k * stepDays) : addMonths(base, k * stepMonths));
       let moved = 0;
       if (input.dueDate && (input.dueDate !== target.due_date || input.recalibrate)) {
-        const group = pickGroup();
-        for (let k = 0; k < group.length; k++) {
-          const inst = group[k];
-          const novoVenc = input.scope === 'ONE' ? input.dueDate : dueOf(input.dueDate, k);
+        const group = pickDateGroup();
+        for (const inst of group) {
+          const novoVenc = input.scope === 'ONE' ? input.dueDate : dueOf(input.dueDate, inst.sequence_number - sequence);
           if (novoVenc === inst.due_date) continue;
           if (plan.card_id) {
             const affected = await this.db.getAllAsync<{ invoice_id: string }>(
@@ -616,7 +627,9 @@ export class InstallmentService {
       }
       return { updatedCount: Math.max(moved, input.amountCents != null ? pickGroup().length : 0) };
     });
-    await this.syncRuleAnchor(planId);
+    // ONE é exceção pontual: a âncora da regra não pode virar a exceção,
+    // senão os meses futuros não materializados nascem na data/valor dela.
+    if (input.scope === 'FROM_HERE') await this.syncRuleAnchor(planId, sequence);
     return r;
   }
 
