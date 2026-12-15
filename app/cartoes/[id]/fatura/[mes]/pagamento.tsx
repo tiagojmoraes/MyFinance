@@ -36,6 +36,8 @@ export default function RegistrarPagamentoScreen() {
   const [payCents, setPayCents] = React.useState(0);
   const [accountId, setAccountId] = React.useState<string | null>(null);
   const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
+  // Saldo efetivado de hoje por conta (para o projetado após o pagamento).
+  const [balances, setBalances] = React.useState<Array<{ accountId: string; name: string; type: string; balanceCents: number }>>([]);
   const [liveStatus, setLiveStatus] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
@@ -44,6 +46,7 @@ export default function RegistrarPagamentoScreen() {
     const d = await svc.invoices.getInvoiceDetailByCardMonth(id, mes);
     const accs = await loadAccounts(svc.db);
     setAccounts(accs);
+    setBalances(await svc.balance.listAccountBalances());
     if (d) {
       setInvoiceId(d.invoice.id);
       setDueCents(d.dueCents);
@@ -90,6 +93,14 @@ export default function RegistrarPagamentoScreen() {
     else router.replace('/');
   };
 
+  // Conta do projetado: a escolhida; sem escolha, a única corrente (se houver
+  // exatamente uma) — senão traço, sem inventar saldo.
+  const checking = balances.filter((b) => b.type === 'CHECKING');
+  const shownBalance =
+    balances.find((b) => b.accountId === accountId) ??
+    (checking.length === 1 ? checking[0] : null);
+  const projectedCents = shownBalance ? shownBalance.balanceCents - payCents : null;
+
   return (
     <Screen
       hero={(
@@ -113,6 +124,27 @@ export default function RegistrarPagamentoScreen() {
         <>
           <Card>
             <KeyValue k="Saldo devido da fatura" v={formatBRL(dueCents)} bold />
+            <View className="border-t border-slate-200 mt-1 pt-1">
+              <KeyValue
+                k={shownBalance ? `Saldo em conta (${shownBalance.name})` : 'Saldo em conta'}
+                v={shownBalance ? formatBRL(shownBalance.balanceCents) : '—'}
+                bold
+              />
+              <View className="flex-row justify-between py-1">
+                <Text className="text-slate-500 text-sm">Depois do pagamento</Text>
+                <Text
+                  className={`font-bold text-sm ${
+                    projectedCents === null
+                      ? 'text-slate-900'
+                      : projectedCents >= 0
+                        ? 'text-emerald-600'
+                        : 'text-rose-600'
+                  }`}
+                >
+                  {projectedCents === null ? '—' : formatBRL(projectedCents)}
+                </Text>
+              </View>
+            </View>
           </Card>
 
           <Card className="gap-3">
