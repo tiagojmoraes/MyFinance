@@ -211,6 +211,9 @@ export default function LancamentoScreen() {
   const [openLineKey, setOpenLineKey] = React.useState<number | null>(0);
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
   const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
+  // Transferência: origem/destino aceitam corrente E poupança (a lista de
+  // despesa/receita continua só corrente, v94).
+  const [transferAccounts, setTransferAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
   const [cards, setCards] = React.useState<Array<{ id: string; label: string; closingDay: number }>>([]);
   /** v9: mês da fatura escolhido (cartão) — default = sugestão do dia de fechamento. */
   const [invoiceMonth, setInvoiceMonth] = React.useState<string | null>(null);
@@ -299,32 +302,42 @@ export default function LancamentoScreen() {
   );
 
   useDataEffect(async (svc) => {
-    const [cats, accs, cds] = await Promise.all([
+    const [cats, accs, transferAccs, cds] = await Promise.all([
       // v17 (melhoria 5): categorias ARQUIVADAS saem das escolhas de lançamento
       loadCategories(svc.db),
       // v94: no cadastro de RECEITA e DESPESA só conta CORRENTE entra — poupança/
       // dinheiro ficam fora (não são destino/débito do lançamento à vista). A edição
       // mantém a conta original SOMANDO o id dela à lista (legacy).
       loadAccounts(svc.db, { checkingOnly: true }),
+      // Transferência é entre contas: corrente E poupança nos dois lados.
+      loadAccounts(svc.db, { types: ['CHECKING', 'SAVINGS'] }),
       loadCards(svc.db),
     ]);
+    setTransferAccounts(transferAccs);
     setCategories(cats);
     // v94: lista é só CORRENTE; mas, em modo EDIÇÃO, devolvemos também a conta
     // do lançamento original (cacheada do banco), caso ela seja POUPANÇA/
     // DINHEIRO de um registro já criado — sem isso, a tela Editar não
     // conseguiria nem mostrar o nome.
     let accList = accs;
+    let transferAccList = transferAccs;
     if (params.edit) {
       // v40 — transferência: origem E DESTINO originais entram na lista (a
       // caixinha de reserva é CASH e ficava de fora — o "Para" aparecia vazio).
       const originalAcc = await new TransactionRepo(svc.db).getById(String(params.edit));
       for (const oid of [originalAcc?.account_id, originalAcc?.transfer_account_id]) {
-        if (oid && !accList.some((a) => a.id === oid)) {
+        if (oid && (!accList.some((a) => a.id === oid) || !transferAccList.some((a) => a.id === oid))) {
           const orig = await new AccountRepo(svc.db).getById(oid);
-          if (orig) accList = [...accList, { id: oid, label: `${orig.name} (orig.)` }];
+          if (orig) {
+            if (!accList.some((a) => a.id === oid)) accList = [...accList, { id: oid, label: `${orig.name} (orig.)` }];
+            if (!transferAccList.some((a) => a.id === oid)) {
+              transferAccList = [...transferAccList, { id: oid, label: `${orig.name} (orig.)` }];
+            }
+          }
         }
       }
     }
+    setTransferAccounts(transferAccList);
     // v39 — COMPRAR da Programação de Compra: a caixinha de reserva (CASH) não
     // está na lista de contas correntes; entra para ser a origem padrão.
     if (params.wish) {
@@ -1543,8 +1556,8 @@ export default function LancamentoScreen() {
         {/* ---------- TRANSFERÊNCIA ---------- */}
         {isTransfer ? (
           <Card className="gap-3 mt-3">
-            <Select label="De (origem)" items={accounts} selectedId={fromId} onSelect={setFromId} />
-            <Select label="Para (destino)" items={accounts} selectedId={toId} onSelect={setToId} />
+            <Select label="De (origem)" items={transferAccounts} selectedId={fromId} onSelect={setFromId} />
+            <Select label="Para (destino)" items={transferAccounts} selectedId={toId} onSelect={setToId} />
           </Card>
         ) : null}
 
