@@ -27,7 +27,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, TextInput, Animated, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, StyleSheet, TextInput, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
@@ -126,10 +126,18 @@ export default function FaturaScreen() {
   /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
   const [paymentsOpen, setPaymentsOpen] = React.useState(false);
-  const [headH, setHeadH] = React.useState(0);
-  /** Conjunto já recolhido: o conteúdo expandido (invisível) não recebe toque. */
+  /** Recolhimento SIMPLES (sem animação gradual): ou o conjunto expandido,
+   *  ou a linha recolhida — nunca os dois sobrepostos (fantasma), e a
+   *  rolagem não recalcula altura a cada evento (não trava rolando rápido).
+   *  Recolhe ao passar de 80px; expande só de volta ao topo (<= 8px),
+   *  com folga entre os limiares para não piscar na fronteira. */
   const [headCollapsed, setHeadCollapsed] = React.useState(false);
-  const scrollAnim = React.useRef(new Animated.Value(0)).current;
+  const headCollapsedRef = React.useRef(false);
+  const setCollapsed = (v: boolean) => {
+    if (headCollapsedRef.current === v) return;
+    headCollapsedRef.current = v;
+    setHeadCollapsed(v);
+  };
 
   /** A lista não pode voltar sozinha ao topo quando a fatura recarrega
    *  (ex.: sincronização em segundo plano enquanto o usuário rola os itens).
@@ -148,8 +156,7 @@ export default function FaturaScreen() {
     if (lastMesRef.current !== mes) {
       lastMesRef.current = mes;
       scrollYRef.current = 0;
-      scrollAnim.setValue(0);
-      setHeadCollapsed(false);
+      setCollapsed(false);
       setPaymentsOpen(false);
       return;
     }
@@ -273,7 +280,7 @@ export default function FaturaScreen() {
           />
         }
         scrollRef={scrollRef}
-        onScroll={(e) => { scrollYRef.current = e.nativeEvent.contentOffset.y; scrollAnim.setValue(e.nativeEvent.contentOffset.y); }}
+        onScroll={(e) => { scrollYRef.current = e.nativeEvent.contentOffset.y; }}
       >
         <Card><Text className="text-slate-500 text-sm">Sem fatura neste mês — nenhum lançamento neste mês.</Text></Card>
       </Screen>
@@ -404,14 +411,14 @@ export default function FaturaScreen() {
     </View>
   );
 
-  /** Rolagem dos itens: recolhe o conjunto fixo (resumo+pagamento) e marca
-   *  quando ele já virou uma linha só. */
+  /** Rolagem dos itens: troca limpa expandido <-> linha ao passar do
+   *  limiar. O estado só muda na travessia — rolar rápido não gera
+   *  render nem layout por evento. */
   const handleScroll = (e: { nativeEvent: { contentOffset: { y: number } } }) => {
     const y = e.nativeEvent.contentOffset.y;
     scrollYRef.current = y;
-    scrollAnim.setValue(y);
-    const collapsed = headH > 44 && y >= (headH - 44) * 0.65;
-    if (collapsed !== headCollapsed) setHeadCollapsed(collapsed);
+    if (y > 80) setCollapsed(true);
+    else if (y <= 8) setCollapsed(false);
   };
 
   const filteredItems = query.trim()
@@ -438,40 +445,14 @@ export default function FaturaScreen() {
             título ITENS travado logo abaixo dele: ao rolar, o conjunto
             recolhe para uma linha, o ITENS fica preso embaixo dele e só os
             itens rolam por baixo do ITENS. */}
-        <Animated.View
-          style={headH > 44 ? {
-            height: scrollAnim.interpolate({
-              inputRange: [0, headH - 44],
-              outputRange: [headH, 44],
-              extrapolate: 'clamp',
-            }),
-            overflow: 'hidden',
-          } : undefined}
-        >
-          <Animated.View
-            pointerEvents={headCollapsed ? 'none' : 'auto'}
-            className="gap-3"
-            onLayout={(e) => {
-              const h = Math.round(e.nativeEvent.layout.height);
-              if (scrollYRef.current < 10 && h > 44 && Math.abs(h - headH) > 2) setHeadH(h);
-            }}
-            style={headH > 44 ? {
-              // Some por completo antes de a linha recolhida aparecer —
-              // nada de fantasma dos dois sobrepostos no meio do caminho.
-              opacity: scrollAnim.interpolate({
-                inputRange: [0, (headH - 44) * 0.5, (headH - 44) * 0.65],
-                outputRange: [1, 1, 0],
-                extrapolate: 'clamp',
-              }),
-              transform: [{
-                translateY: scrollAnim.interpolate({
-                  inputRange: [0, headH - 44],
-                  outputRange: [0, -(headH - 44) * 0.35],
-                  extrapolate: 'clamp',
-                }),
-              }],
-            } : undefined}
-          >
+        {headCollapsed ? (
+          <View className="h-11 rounded-card bg-brand-800 px-4 flex-row items-center">
+            <Text className="text-white font-bold" numberOfLines={1}>
+              {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}{` · ${formatBRL(detail.dueCents)}`}
+            </Text>
+          </View>
+        ) : (
+          <View className="gap-3">
         {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
             colunas no cartão escuro (mesmo gradiente do cartão da Início,
             v197); valor à esquerda, Vence e Período à direita. */}
@@ -607,19 +588,8 @@ export default function FaturaScreen() {
               ) : null}
             </Card>
           ) : null}
-          </Animated.View>
-          {headH > 44 ? (
-            <Animated.View
-              pointerEvents="none"
-              className="absolute left-0 right-0 top-0 h-11 rounded-card bg-brand-800 px-4 flex-row items-center z-10"
-              style={{ opacity: scrollAnim.interpolate({ inputRange: [(headH - 44) * 0.65, headH - 44], outputRange: [0, 1], extrapolate: 'clamp' }) }}
-            >
-              <Text className="text-white font-bold" numberOfLines={1}>
-                {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}{` · ${formatBRL(detail.dueCents)}`}
-              </Text>
-            </Animated.View>
-          ) : null}
-        </Animated.View>
+          </View>
+        )}
 
         {/* ITENS travado: fundo sólido da tela, itens passam por baixo. */}
         <View className="bg-slate-100 pb-1">
