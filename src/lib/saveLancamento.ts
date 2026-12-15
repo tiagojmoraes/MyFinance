@@ -371,6 +371,7 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
                 description: l.description,
                 amountCents: valorMudou ? l.cents : undefined,
                 categoryId: l.categoryId,
+                date,
               });
             } else {
               await services.recurrences.updateRule(l.persistedId, {

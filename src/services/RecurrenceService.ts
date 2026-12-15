@@ -909,7 +909,7 @@ export class RecurrenceService {
   async updateOccurrence(
     ruleId: string,
     month: string,
-    patch: { amountCents?: number; description?: string; categoryId?: string | null }
+    patch: { amountCents?: number; description?: string; categoryId?: string | null; date?: string }
   ): Promise<number> {
     const rule = await this.rules.getById(ruleId);
     if (!rule) throw new Error('Regra não encontrada');
@@ -933,6 +933,12 @@ export class RecurrenceService {
       }
       if (patch.categoryId !== undefined) {
         await this.db.runAsync('UPDATE transactions SET category_id = ? WHERE id = ?', [patch.categoryId, row.id]);
+      }
+      if (patch.date && patch.date !== row.occurred_on) {
+        await this.db.runAsync('UPDATE transactions SET occurred_on = ?, occurred_at = ? WHERE id = ?', [patch.date, noonUtcIsoOf(patch.date), row.id]);
+        if (row.status === 'CONFIRMED') {
+          await this.db.runAsync('UPDATE financial_moves SET effective_date = ? WHERE transaction_id = ?', [patch.date, row.id]);
+        }
       }
       if (rule.card_id && patch.amountCents != null) {
         await this.registerCardOccurrence({ ...rule, amount_cents: patch.amountCents }, row.id, row.occurred_on);
