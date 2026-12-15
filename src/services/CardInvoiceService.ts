@@ -406,13 +406,22 @@ export class CardInvoiceService {
     return Math.max(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents);
   }
 
-  /** Status "ao vivo" (OVERDUE é derivado, nunca armazenado). */
-  computeLiveStatus(invoice: InvoiceRow): InvoiceStatusView {
+  /**
+   * Status "ao vivo", derivado da data real (nunca só do status gravado):
+   * até o fechamento (period_end, inclusive) = Aberta; depois do fechamento
+   * e antes da quitação = Fechada (Vencida se já passou do vencimento);
+   * pagamento parcial = Pagamento parcial; quitada = Paga.
+   * Fatura vazia (sem itens e sem pagamento) não é "Paga": segue Aberta/Fechada.
+   */
+  computeLiveStatus(invoice: InvoiceRow, today: string = todaySP()): InvoiceStatusView {
     const due = invoice.total_cents - invoice.credit_from_prev_cents - invoice.paid_cents;
-    if (due <= 0) return 'PAID';
-    if (invoice.paid_cents > 0) return 'PARTIALLY_PAID';
+    if (due <= 0 && (invoice.total_cents > 0 || invoice.paid_cents > 0)) return 'PAID';
+    if (invoice.paid_cents > 0 && due > 0) return 'PARTIALLY_PAID';
+    if (invoice.period_end && today > invoice.period_end) {
+      return invoice.due_date && invoice.due_date < today ? 'OVERDUE' : 'CLOSED';
+    }
     if (invoice.status === 'CLOSED') return 'CLOSED';
-    if (invoice.due_date && invoice.due_date < todaySP()) return 'OVERDUE';
+    if (invoice.due_date && invoice.due_date < today) return 'OVERDUE';
     return 'OPEN';
   }
 
@@ -692,7 +701,8 @@ export class CardInvoiceService {
 
   /**
    * v67 (BUG 6) — A PRÓXIMA FATURA EM ABERTO do cartão (o saldo do topo):
-   * entre as faturas NÃO quitadas (OPEN / PARTIALLY_PAID / OVERDUE), é a de
+   * entre as faturas NÃO quitadas com devido > 0 (Aberta / Fechada /
+   * Pagamento parcial / Vencida), é a de
    * MÊS DE REFERÊNCIA MAIS ANTIGO — a próxima a vencer, não a mais nova.
    * Sem fatura em aberto (todas quitadas / nenhuma) → null, e a tela mostra
    * R$ 0,00 · "Sem fatura em aberto". Cada cartão tem a sua.
@@ -709,7 +719,7 @@ export class CardInvoiceService {
         liveStatus: this.computeLiveStatus(inv),
         dueCents: Math.max(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents),
       }))
-      .filter((r) => r.liveStatus === 'OPEN' || r.liveStatus === 'PARTIALLY_PAID' || r.liveStatus === 'OVERDUE')
+      .filter((r) => r.dueCents > 0 && r.liveStatus !== 'PAID')
       .sort((a, b) => (a.invoice.reference_month < b.invoice.reference_month ? -1 : 1));
     return open[0] ?? null;
   }

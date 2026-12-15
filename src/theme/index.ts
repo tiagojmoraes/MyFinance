@@ -159,7 +159,7 @@ export const statusStyles: Record<string, string> = {
 export const STATUS_LABELS: Record<string, string> = {
   OPEN: 'Aberta',
   CLOSED: 'Fechada',
-  PARTIALLY_PAID: 'Parcialmente paga',
+  PARTIALLY_PAID: 'Pagamento parcial',
   PAID: 'Paga',
   OVERDUE: 'Vencida',
   PENDING: 'Pendente',

@@ -86,7 +86,7 @@ export function CreditCardFace({ card, showBalance, onPress, style, tall }: {
           {card.hasInvoice ? `vence ${card.dueDate ? ymdToBr(card.dueDate).slice(0, 5) : '—'}` : 'sem fatura no mês'}
         </Text>
         <View className="flex-row gap-1 mt-1 items-center flex-wrap">
-          {card.hasInvoice && card.liveStatus && ['PAID', 'OVERDUE', 'PARTIALLY_PAID'].includes(card.liveStatus) ? (
+          {card.hasInvoice && card.liveStatus ? (
             <Badge status={card.liveStatus} />
           ) : null}
         </View>

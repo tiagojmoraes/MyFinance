@@ -1566,7 +1566,15 @@ export default function FluxoScreen() {
             : partial
               ? `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · Falta ${formatBRL(inv.dueCents)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`
               : `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`,
-          statusText: paid ? 'Paga' : partial ? 'Pagamento parcial' : 'Não paga',
+          statusText: paid || inv.liveStatus === 'PAID'
+            ? 'Paga'
+            : partial || inv.liveStatus === 'PARTIALLY_PAID'
+              ? 'Pagamento parcial'
+              : inv.liveStatus === 'CLOSED'
+                ? 'Fechada'
+                : inv.liveStatus === 'OVERDUE'
+                  ? 'Vencida'
+                  : 'Aberta',
           statusTone: 'expense',
           amount: `−${formatBRL(paid ? inv.totalCents : inv.dueCents)}`,
           amountClass: paid ? undefined : 'text-rose-600',

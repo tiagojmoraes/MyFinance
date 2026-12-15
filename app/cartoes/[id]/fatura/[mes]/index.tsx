@@ -94,14 +94,14 @@ function otherInvoiceLabel(liveStatus: string, referenceMonth: string, dueDate: 
   const currentYm = todaySP().slice(0, 7);
   switch (liveStatus) {
     case 'PAID': return 'Paga';
-    case 'CLOSED': return 'Fechada';
+    case 'CLOSED': return dueDate ? `Fechada · vence ${ymdToBr(dueDate).slice(0, 5)}` : 'Fechada';
     case 'OVERDUE': return 'Vencida';
-    case 'PARTIALLY_PAID': return 'Parcialmente paga';
+    case 'PARTIALLY_PAID': return dueDate ? `Pagamento parcial · vence ${ymdToBr(dueDate).slice(0, 5)}` : 'Pagamento parcial';
     default:
       if (referenceMonth > currentYm) {
         return periodEnd ? `Fatura futura · fecha ${ymdToBr(periodEnd).slice(0, 5)}` : 'Fatura futura';
       }
-      return dueDate ? `Em aberto · vence ${ymdToBr(dueDate).slice(0, 5)}` : 'Em aberto';
+      return dueDate ? `Aberta · vence ${ymdToBr(dueDate).slice(0, 5)}` : 'Aberta';
   }
 }
 

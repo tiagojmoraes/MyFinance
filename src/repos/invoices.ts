@@ -66,7 +66,8 @@ export class InvoiceRepo {
     return this.db.getAllAsync(
       `SELECT inv.*, c.name AS card_name
          FROM invoices inv JOIN cards c ON c.id = inv.card_id
-        WHERE inv.status IN ('OPEN','PARTIALLY_PAID','OVERDUE')
+        WHERE inv.status IN ('OPEN','CLOSED','PARTIALLY_PAID','OVERDUE')
+          AND MAX(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents) > 0
         ORDER BY inv.due_date`
     );
   }
