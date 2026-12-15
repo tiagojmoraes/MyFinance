@@ -200,6 +200,13 @@ export default function FaturaScreen() {
   const itensBarStyle = useAnimatedStyle(() => ({
     top: interpolate(headProgress(), [0, 1], [headH.value, BAR_H]) + 8,
   }));
+  /** Fundo sólido CONTÍNUO do topo até o fim do ITENS (inclusive):
+   *  cobre o respiro de 8px entre o conjunto e o ITENS, as laterais
+   *  (conjunto recuado 16px) e os cantos arredondados — sem isso os
+   *  lançamentos passavam visíveis pelo vão (fantasma duplicado). */
+  const headBackdropStyle = useAnimatedStyle(() => ({
+    height: interpolate(headProgress(), [0, 1], [headH.value, BAR_H]) + 8 + ITENS_H,
+  }));
   /** Mês da última restauração — trocar de mês vai para o topo (lista nova);
    *  só recarga do MESMO mês restaura a posição. */
   const lastMesRef = React.useRef(mes);
@@ -690,6 +697,16 @@ export default function FaturaScreen() {
           >
             {itemsContent}
           </Animated.ScrollView>
+          {/* Fundo sólido contínuo topo→ITENS (atrás do conjunto e do
+              ITENS): nenhum lançamento aparece no vão entre os dois,
+              nas laterais ou nos cantos, em nenhuma posição da rolagem. */}
+          <Animated.View
+            pointerEvents="none"
+            style={[{
+              position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1,
+              backgroundColor: '#f1f5f9',
+            }, headBackdropStyle]}
+          />
           {/* Conjunto resumo+botão+pagamento SOBREPOSTO à lista, fundo
               sólido da tela: encolhe até a linha verde sem os itens
               vazarem pelos vãos entre os cards. */}
