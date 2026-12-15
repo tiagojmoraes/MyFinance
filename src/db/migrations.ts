@@ -1772,6 +1772,48 @@ UPDATE budgets SET is_active=1
         }
       },
     },
+    {
+      // Orçamento da nota acompanhando a classificação: classificar pela
+      // tela da nota (decideImport/createProductFromItem) e trocar a
+      // categoria do produto não reescreviam o split congelado — o gasto
+      // ficava na categoria antiga (ex.: pão fora do Restante/Padaria).
+      // Reparo: recalcula o split de todas as notas anexadas pelo líquido
+      // do item na categoria atual do produto; resíduo sem categoria vai
+      // para a categoria do lançamento. Daqui para frente o recálculo
+      // acontece na hora, em cada classificação/troca (budgetSplit.ts).
+      version: 87,
+      name: 'v202_split_orcamento_recalcula',
+      sql: '',
+      fn: async (driver) => {
+        const docs = await driver.getAllAsync<{ access_key: string; category_id: string | null }>(
+          `SELECT d.access_key, t.category_id
+             FROM nfce_documents d
+             JOIN transactions t ON t.id = d.transaction_id`);
+        for (const doc of docs) {
+          const items = await driver.getAllAsync<{ cents: number; category_id: string | null }>(
+            `SELECT ni.total_cents - COALESCE(ni.discount_cents, 0) AS cents, pc.category_id
+               FROM nfce_items ni
+               LEFT JOIN products_catalog pc ON pc.id = ni.product_id
+              WHERE ni.access_key = ? AND ni.total_cents IS NOT NULL`,
+            [doc.access_key] as never);
+          const split = new Map<string, number>();
+          let residual = 0;
+          for (const it of items) {
+            if (it.cents <= 0) continue;
+            if (it.category_id) split.set(it.category_id, (split.get(it.category_id) ?? 0) + it.cents);
+            else residual += it.cents;
+          }
+          if (residual > 0 && doc.category_id) {
+            split.set(doc.category_id, (split.get(doc.category_id) ?? 0) + residual);
+          }
+          await driver.runAsync(
+            'UPDATE nfce_documents SET budget_split_json = ? WHERE access_key = ?',
+            [JSON.stringify(Array.from(split.entries()).map(([categoryId, cents]) => ({ categoryId, cents }))), doc.access_key] as never);
+        }
+        await driver.runAsync(
+          "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','0000-00')");
+      },
+    },
 
 ];
 

@@ -26,6 +26,7 @@ import { ProductService } from '../ProductService';
 import { PantryService } from '../PantryService';
 import type { NfceContext } from './context';
 import { hasPendingReview } from './queries';
+import { computeBudgetSplitDb, recomputeBudgetSplitDb } from './budgetSplit';
 
 
 export async function attachToTransaction(ctx: NfceContext, 
@@ -81,48 +82,14 @@ export async function attachToTransaction(ctx: NfceContext,
    *  em memória. Itens sem produto ou sem categoria viram resíduo (categoria
    *  do lançamento; se nula, fora). Reescrito em cada classificação tardia. */
 export async function computeBudgetSplit(ctx: NfceContext, accessKey: string, _txId: string, defaultCategoryId: string | null): Promise<Array<{ categoryId: string; cents: number }>> {
-    const items = await ctx.db.getAllAsync<{ total_cents: number | null; product_id: string | null; category_id: string | null }>(
-      `SELECT ni.total_cents - COALESCE(ni.discount_cents, 0) AS total_cents, ni.product_id, pc.category_id
-         FROM nfce_items ni
-         LEFT JOIN products_catalog pc ON pc.id = ni.product_id
-        WHERE ni.access_key = ? AND ni.total_cents IS NOT NULL`,
-      [accessKey]
-    );
-    const split = new Map<string, number>();
-    let residual = 0;
-    for (const it of items) {
-      const cents = it.total_cents ?? 0;
-      if (cents <= 0) continue;
-      const subId = it.category_id ?? null;
-      if (subId) {
-        split.set(subId, (split.get(subId) ?? 0) + cents);
-        continue;
-      }
-      residual += cents;
-    }
-    // Líquido do item já fecha com o pago (ajuste global distribuído na
-    // leitura); resíduo sem categoria vai para a categoria do lançamento.
-    if (residual > 0 && defaultCategoryId) {
-      split.set(defaultCategoryId, (split.get(defaultCategoryId) ?? 0) + residual);
-    }
-    return Array.from(split.entries()).map(([categoryId, cents]) => ({ categoryId, cents }));
+    return computeBudgetSplitDb(ctx.db, accessKey, defaultCategoryId);
   }
 
 
   /** Recalcula e grava budget_split_json após classificação tardia.
    *  Sem transaction_id a nota ainda não foi anexada - nada a fazer. */
 export async function recomputeBudgetSplit(ctx: NfceContext, accessKey: string): Promise<void> {
-    const doc = await ctx.documents.getById(accessKey);
-    if (!doc?.transaction_id) return;
-    const tx = await ctx.db.getFirstAsync<{ category_id: string | null }>(
-      'SELECT category_id FROM transactions WHERE id = ?',
-      [doc.transaction_id]
-    );
-    const split = await computeBudgetSplit(ctx, accessKey, doc.transaction_id, tx?.category_id ?? null);
-    await ctx.db.runAsync(
-      `UPDATE nfce_documents SET budget_split_json = ? WHERE access_key = ?`,
-      [JSON.stringify(split), accessKey]
-    );
+    await recomputeBudgetSplitDb(ctx.db, accessKey);
   }
 
 
@@ -260,6 +227,9 @@ export async function createProductFromItem(ctx: NfceContext, itemId: string, ca
     await ctx.items.setProductId(itemId, product.id);
     await ctx.items.setMatch(itemId, 'MANUAL', 1);
     await ctx.documents.updateHeader(item.access_key, { needs_review: await hasPendingReview(ctx, item.access_key) });
+    // Classificar pela tela da nota também move o orçamento na hora
+    // (decideImport passa por aqui).
+    await recomputeBudgetSplit(ctx, item.access_key);
     return product.id;
   }
 

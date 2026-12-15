@@ -24,6 +24,7 @@ import { normalizeEan } from '../lib/productsCatalog';
 import { displayName, productKey } from '../lib/productName';
 import { ProductRepo, ProductAliasRepo } from '../repos/catalog';
 import type { ProductRow, ProductAliasRow } from '../repos/catalog';
+import { recomputeBudgetSplitForDocs, recomputeBudgetSplitForProduct } from './nfce/budgetSplit';
 
 /** Vínculo de um produto (tabela da verdade) com o EAN do item da NF que o criou.
  *  `nfDescription`/`nfStoreName` são a descrição e a loja do item da NF — caem
@@ -77,6 +78,8 @@ export class ProductService {
   async listProducts(limit = 500): Promise<ProductRow[]> { return this.products.getAll(limit); }
   async setCategory(productId: string, categoryId: string | null): Promise<void> {
     await this.products.update(productId, { category_id: categoryId });
+    // Trocar a categoria move o gasto das notas no orçamento na hora.
+    await recomputeBudgetSplitForProduct(this.db, productId);
   }
   async setPantryPolicy(productId: string, policy: 'ALWAYS' | 'ASK' | 'NEVER'): Promise<void> {
     await this.products.update(productId, { pantry_policy: policy } as any);
@@ -90,6 +93,9 @@ export class ProductService {
     if (patch.stockControl !== undefined) repoPatch.stock_control = patch.stockControl ? 1 : 0;
     if (patch.status !== undefined) repoPatch.status = patch.status;
     await this.products.update(productId, repoPatch as any);
+    if (patch.categoryId !== undefined) {
+      await recomputeBudgetSplitForProduct(this.db, productId);
+    }
   }
   async setStockControl(productId: string, value: 0 | 1): Promise<void> {
     await this.products.update(productId, { stock_control: value } as any);
@@ -210,6 +216,9 @@ export class ProductService {
     const product = await this.products.getById(productId);
     if (!product) throw new Error('Produto não encontrado');
     let aliases = 0, ledger = 0, itemsUnlinked = 0;
+    const docKeys = (await this.db.getAllAsync<{ access_key: string }>(
+      'SELECT DISTINCT access_key FROM nfce_items WHERE product_id = ?', [productId]
+    )).map((r) => r.access_key);
     await this.db.transactionAsync(async () => {
       const a = await this.db.runAsync('DELETE FROM product_aliases WHERE product_id = ?', [productId]);
       aliases = a?.changes ?? 0;
@@ -220,6 +229,7 @@ export class ProductService {
       itemsUnlinked = u?.changes ?? 0;
       await this.db.runAsync('DELETE FROM products_catalog WHERE id = ?', [productId]);
     });
+    await recomputeBudgetSplitForDocs(this.db, docKeys);
     return { aliases, ledger, itemsUnlinked };
   }
 
@@ -237,6 +247,9 @@ export class ProductService {
     if (!origin || !dest) throw new Error('Produto não encontrado');
     if ((dest.status ?? 'ATIVO') !== 'ATIVO') throw new Error('O produto de destino está inativo');
     let aliases = 0, nfceItems = 0, listItems = 0, ledger = 0, stockMoved = 0;
+    const docKeys = (await this.db.getAllAsync<{ access_key: string }>(
+      'SELECT DISTINCT access_key FROM nfce_items WHERE product_id IN (?, ?)', [originId, destId]
+    )).map((r) => r.access_key);
     await this.db.transactionAsync(async () => {
       // 1) vínculos: o da origem que já existe no destino (mesmo CNPJ+código)
       //    é descartado; o resto muda para o destino.
@@ -303,6 +316,7 @@ export class ProductService {
       // 7) apaga a origem.
       await this.db.runAsync('DELETE FROM products_catalog WHERE id = ?', [originId]);
     });
+    await recomputeBudgetSplitForDocs(this.db, docKeys);
     return { aliases, nfceItems, listItems, ledger, stockMoved };
   }
 
@@ -400,14 +414,16 @@ export class ProductService {
     if (!alias) return { unlinkedItems: 0 };
     const digits = (s: string | null) => (s ?? '').replace(/\D/g, '');
     let unlinkedItems = 0;
+    const docKeys: string[] = [];
     await this.db.transactionAsync(async () => {
       const candidates = await this.db.getAllAsync<{
         id: string;
+        access_key: string;
         stock_applied: number;
         doc_cnpj: string | null;
         doc_store: string | null;
       }>(
-        `SELECT ni.id, ni.stock_applied, d.cnpj AS doc_cnpj, d.store_name AS doc_store
+        `SELECT ni.id, ni.access_key, ni.stock_applied, d.cnpj AS doc_cnpj, d.store_name AS doc_store
            FROM nfce_items ni
            JOIN nfce_documents d ON d.access_key = ni.access_key
           WHERE ni.product_id = ? AND ni.store_product_code IS ?`,
@@ -451,9 +467,11 @@ export class ProductService {
           [item.id]
         );
         unlinkedItems++;
+        docKeys.push(item.access_key);
       }
       await this.db.runAsync('DELETE FROM product_aliases WHERE id = ?', [aliasId]);
     });
+    await recomputeBudgetSplitForDocs(this.db, docKeys);
     return { unlinkedItems };
   }
 
