@@ -354,9 +354,6 @@ export default function FluxoScreen() {
     | { kind: 'parcela'; planId: string; sequence: number; description: string }
     | null;
   const [confirm, setConfirm] = React.useState<ConfirmState>(null);
-  // Trava inteligente (Tiago, 2026-12-12): efetivar algo que ainda vai
-  // vencer pede confirmação — no dia ou vencido, continua direto.
-  const [futureConfirm, setFutureConfirm] = React.useState<{ title: string; message: string; run: () => void } | null>(null);
 
   // ---------- v68: busca, dica de swipe e menu da linha ----------
   const [searchOpen, setSearchOpen] = React.useState(false);
@@ -1039,19 +1036,11 @@ export default function FluxoScreen() {
   /** v13 (2.B): status do GRUPO — a ação vale para TODO o agrupamento contido
    *  no card (linhas à vista + ocorrências de fixas em conta + parcelas em
    *  conta; itens de CARTÃO não entram — são pagos pela fatura). */
-  const toggleGroupPayment = async (grp: GroupMonth, confirmed = false) => {
+  const toggleGroupPayment = async (grp: GroupMonth) => {
     const children = childrenMap[grp.header.id] ?? [];
     const info = groupStatusInfo(grp, children);
     if (!info) return;
     const next = !info.allDone;
-    if (next && !confirmed && grp.header.occurred_on > todaySP()) {
-      setFutureConfirm({
-        title: 'Efetivar antes do vencimento?',
-        message: `"${grp.header.description}" vence dia ${ymdToBr(grp.header.occurred_on).slice(0, 5)}. Efetivar o grupo inteiro mesmo assim?`,
-        run: () => void toggleGroupPayment(grp, true),
-      });
-      return;
-    }
     const { txs, insts } = groupStatusItems(grp, children);
     try {
       // v87 (BUG MÉDIA): o grupo era marcado item a item SEM transação — uma
@@ -1073,16 +1062,8 @@ export default function FluxoScreen() {
   };
 
   /** v9: alternar Pago/Não pago (despesa) e Recebido/Não recebido (receita). */
-  const togglePayment = async (tx: FlowTx, child = false, confirmed = false) => {
+  const togglePayment = async (tx: FlowTx, child = false) => {
     const nowPaid = tx.status !== 'PENDING';
-    if (!nowPaid && !confirmed && tx.occurred_on > todaySP()) {
-      setFutureConfirm({
-        title: 'Efetivar antes do vencimento?',
-        message: `"${tx.description}" vence dia ${ymdToBr(tx.occurred_on).slice(0, 5)}. Efetivar mesmo assim?`,
-        run: () => void togglePayment(tx, child, true),
-      });
-      return;
-    }
     try {
       // Linha filha do grupo efetivada sozinha (ex.: reembolso da Água que
       // entra antes do boleto): o dinheiro já mexeu hoje, então a baixa
@@ -1113,15 +1094,7 @@ export default function FluxoScreen() {
   };
 
   /** v10: toggle Pago/Não pago das PARCELAS em conta (mesmo visual dos comuns). */
-  const toggleInstallment = async (inst: InstAgg, confirmed = false) => {
-    if (inst.status !== 'PAID' && !confirmed && inst.dueDate > todaySP()) {
-      setFutureConfirm({
-        title: 'Efetivar antes do vencimento?',
-        message: `"${inst.description}" vence dia ${ymdToBr(inst.dueDate).slice(0, 5)}. Efetivar mesmo assim?`,
-        run: () => void toggleInstallment(inst, true),
-      });
-      return;
-    }
+  const toggleInstallment = async (inst: InstAgg) => {
     try {
       await services.installments.setPaymentStatus(inst.installmentId, inst.status !== 'PAID');
       bump();
@@ -2203,25 +2176,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
         }))}
         onClose={() => setFilterOpen(false)}
       />
-      {/* v21 (bug 4): CONFIRMAÇÃO de exclusão/alteração - modal antes de efetivar */}
-      <ConfirmDialog
-        visible={!!futureConfirm}
-        title={futureConfirm?.title ?? ''}
-        message={futureConfirm?.message}
-        buttons={[
-          {
-            label: 'Efetivar mesmo assim',
-            color: 'green',
-            onPress: () => {
-              const run = futureConfirm?.run;
-              setFutureConfirm(null);
-              run?.();
-            },
-          },
-          { label: 'Cancelar', color: 'gray', onPress: () => setFutureConfirm(null) },
-        ]}
-        onClose={() => setFutureConfirm(null)}
-      />
+      {/* v21 (bug 4): CONFIRMAÇÃO de exclusão/alteração */}
       <ConfirmDialog
         visible={confirm?.kind === 'tx'}
         title="Excluir lançamento?"
