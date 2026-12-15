@@ -155,7 +155,10 @@ export default function RootLayout() {
                 freezeOnBlur: true,
               }}
             >
-          <Stack.Screen name="index" />
+          {/* Troca de aba do rodapé sem animação: replace em Stack deslizava
+              e sobrepunha as duas telas (fantasma/hero deslizando). */}
+          <Stack.Screen name="index" options={{ animation: 'none' }} />
+          <Stack.Screen name="fluxo" options={{ animation: 'none' }} />
           <Stack.Screen name="lancamento" />
           <Stack.Screen name="contas" />
           {/* v70 (MELHORIA 2.3): telas de CADASTRAMENTO próprias — o "＋" das
@@ -165,7 +168,7 @@ export default function RootLayout() {
           <Stack.Screen name="cartao-novo" />
           <Stack.Screen name="cartoes" />
           <Stack.Screen name="categorias" />
-          <Stack.Screen name="cadastro" />
+          <Stack.Screen name="cadastro" options={{ animation: 'none' }} />
           {/* v70 (MELHORIA 2.3): cadastro/edição de categoria em TELA PRÓPRIA */}
           <Stack.Screen name="categoria-nova" />
           <Stack.Screen name="despensa" />
@@ -173,7 +176,7 @@ export default function RootLayout() {
           <Stack.Screen name="lista-compra-nova" />
           <Stack.Screen name="nfce" />
           <Stack.Screen name="ofx" />
-          <Stack.Screen name="ajustes" />
+          <Stack.Screen name="ajustes" options={{ animation: 'none' }} />
         </Stack>
         <ToastHost />
         {/* v35: motor do aparelho para a leitura NFC-e — invisível e ocioso
