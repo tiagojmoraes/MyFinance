@@ -210,7 +210,11 @@ export class MonthLedgerService {
       // a marca para o MÊS ANTERIOR (qualquer coisa acima do que mudou
       // vai ser revisada).
       const prev = monthAdd(prevTodayMonth, -1);
-      await this.setSetting('dirtyFrom', prev);
+      // Nunca PIORA a marca: um '0000-00' pendente (migração/reparo) não
+      // pode virar só o mês anterior na virada, senão o recálculo total
+      // se perde e o livro velho fica valendo.
+      const cur = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+      await this.setSetting('dirtyFrom', minDirty(cur, prev));
       this.memCache.clear();
     }
     await this.setSetting('todayMonth', todayMonth);
@@ -236,7 +240,9 @@ export class MonthLedgerService {
     await this.syncDirty();
     let dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
     if (this.ensureMaterialized && dirtyFrom <= target) {
-      await this.ensureMaterialized(target).catch(() => undefined);
+      await this.ensureMaterialized(target).catch((err) => {
+        console.error('[livro] materialização antes do recálculo falhou:', err);
+      });
       dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
     }
     const todayMonth = monthOf(todaySP());
@@ -276,17 +282,36 @@ export class MonthLedgerService {
       fromMonth === m0 ? await this.balance.getDailyBalancesDual(fromMonth, undefined) : null;
     this.recalcEmAndamento = true;
     try {
-      await this.recalcRange(
-        fromMonth,
-        target,
-        opts,
-        initialDual
-          ? {
-              openingPrev: initialDual.openingPrevisto ?? 0,
-              openingEfet: initialDual.openingEfetivado ?? 0,
-            }
-          : null
-      );
+      // Uma segunda tentativa em falha transitória; erro NÃO é engolido —
+      // sobe para quem chamou e a marca continua suja (só limpa dentro do
+      // recalcRange, depois da transação gravada), então a próxima leitura
+      // recalcula de novo em vez de valer o livro velho.
+      try {
+        await this.recalcRange(
+          fromMonth,
+          target,
+          opts,
+          initialDual
+            ? {
+                openingPrev: initialDual.openingPrevisto ?? 0,
+                openingEfet: initialDual.openingEfetivado ?? 0,
+              }
+            : null
+        );
+      } catch (err) {
+        console.error('[livro] recálculo falhou, tentando de novo:', err);
+        await this.recalcRange(
+          fromMonth,
+          target,
+          opts,
+          initialDual
+            ? {
+                openingPrev: initialDual.openingPrevisto ?? 0,
+                openingEfet: initialDual.openingEfetivado ?? 0,
+              }
+            : null
+        );
+      }
     } finally {
       // v19.1: a guarda NUNCA fica presa em true (recalcRange pode lançar —
       // leitura/escrita falha, transação abortada — e a próxima leitura
@@ -520,6 +545,10 @@ export class MonthLedgerService {
     // e percorre até `target`, qualquer mês entre m0 e target AGORA está
     // válido — a marca pode subir livremente.
     if (target >= fromMonth) {
+      // Marca só sobe com a linha do mês-alvo confirmada no banco; sem
+      // ela, lança e a marca fica suja para a próxima leitura recalcular.
+      const gravada = await this.readRow(target);
+      if (!gravada) throw new Error(`[livro] recálculo não gravou ${target}`);
       const nextDirty = monthAdd(target, 1);
       await this.setSetting('dirtyFrom', nextDirty);
     }

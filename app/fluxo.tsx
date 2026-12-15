@@ -502,13 +502,27 @@ export default function FluxoScreen() {
           if (!(showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag)) {
             return [() => setMonthLedgerRow(null)];
           }
-          try {
-            const row = await svc.monthLedger.getMonthLedgerSummary(month);
-            return [() => setMonthLedgerRow(row)];
-          } catch (err) {
-            console.warn('[Fluxo] livro-razão falhou:', err);
-            return [];
+          // Recálculo em andamento em outra carga devolve a linha velha
+          // (guarda de reentrância do livro): enquanto a marca estiver
+          // suja até o mês visto, tenta de novo em vez de congelar a tela
+          // no livro velho. Erro não é engolido: loga e, sem linha do mês,
+          // a tela mostra a base pura (delta zero em dailyShown).
+          let ultimoErro: unknown = null;
+          for (let tentativa = 0; tentativa < 4; tentativa++) {
+            try {
+              const row = await svc.monthLedger.getMonthLedgerSummary(month);
+              const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
+              if (!dirtyFrom || dirtyFrom > month || tentativa === 3) {
+                return [() => setMonthLedgerRow(row?.month === month ? row : null)];
+              }
+            } catch (err) {
+              ultimoErro = err;
+              console.error('[Fluxo] livro-razão falhou, tentando de novo:', err);
+            }
+            await new Promise((r) => setTimeout(r, 300));
           }
+          if (ultimoErro) console.error('[Fluxo] livro-razão sem recálculo:', ultimoErro);
+          return [() => setMonthLedgerRow(null)];
         })(),
         // v42: cards de ORÇAMENTO e POUPANÇA (só quando a flag está ligada).
         (async (): Promise<Array<() => void>> => {
@@ -698,8 +712,12 @@ export default function FluxoScreen() {
     // 1) abertura nova (do ledger): diferença entre a abertura do ledger
     //    (que JÁ carrega o saldo líquido do mês anterior) e a abertura
     //    bruta do dual. O sinal é aplicado a TODOS os dias do mês.
-    const openPrevDelta = (monthLedgerRow?.openingPrevCents ?? 0)
-      - (dailyBal.openingPrevisto ?? 0);
+    // Linha de outro mês (carga anterior) ou ausente NUNCA desloca o
+    // Previsto: sem livro do mês visto, delta zero e vale a base pura.
+    const ledgerRow = monthLedgerRow?.month === month ? monthLedgerRow : null;
+    const openPrevDelta = ledgerRow
+      ? ledgerRow.openingPrevCents - (dailyBal.openingPrevisto ?? 0)
+      : 0;
     let prev: Record<string, number> = {};
     // PARADIGMA: Efetivado intocável — base pura, sem delta de livro,
     // sem ajuste/devolução. Abertura = fechamento anterior = confirmados.
@@ -713,9 +731,12 @@ export default function FluxoScreen() {
     prev = mergeDailyAdjust(prev, savAdj?.previsto);
     // 3) dia-alvo: a hierarquia completa já foi aplicada no livro —
     //    o closing_prev/efet é o saldo exibido nesse dia.
-    if (monthLedgerRow && lastActivityDate
-        && monthLedgerRow.targetDate === lastActivityDate) {
-      prev[lastActivityDate] = monthLedgerRow.closingPrevCents;
+    // Fechamento vai no último dia REAL do mês visto, mesmo se o
+    // targetDate gravado divergir (ex.: reparo moveu o último lançamento):
+    // sem isso o dia mostra a base sem a falta da meta e o mês seguinte
+    // abre com salto sem explicação.
+    if (ledgerRow && lastActivityDate) {
+      prev[lastActivityDate] = ledgerRow.closingPrevCents;
       // Efetivado do dia-alvo = base do dia, nunca substituído pelo livro.
     }
     return { previsto: prev, efetivado: efet };
