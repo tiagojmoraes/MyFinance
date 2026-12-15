@@ -27,7 +27,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, TextInput, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, StyleSheet, TextInput, Animated, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
@@ -123,6 +123,11 @@ export default function FaturaScreen() {
     mes
   );
   const [query, setQuery] = React.useState('');
+  /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
+   *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
+  const [paymentsOpen, setPaymentsOpen] = React.useState(false);
+  const [headH, setHeadH] = React.useState(0);
+  const scrollAnim = React.useRef(new Animated.Value(0)).current;
 
   /** A lista não pode voltar sozinha ao topo quando a fatura recarrega
    *  (ex.: sincronização em segundo plano enquanto o usuário rola os itens).
@@ -141,6 +146,8 @@ export default function FaturaScreen() {
     if (lastMesRef.current !== mes) {
       lastMesRef.current = mes;
       scrollYRef.current = 0;
+      scrollAnim.setValue(0);
+      setPaymentsOpen(false);
       return;
     }
     if (scrollYRef.current > 0) {
@@ -263,7 +270,7 @@ export default function FaturaScreen() {
           />
         }
         scrollRef={scrollRef}
-        onScroll={(e) => { scrollYRef.current = e.nativeEvent.contentOffset.y; }}
+        onScroll={(e) => { scrollYRef.current = e.nativeEvent.contentOffset.y; scrollAnim.setValue(e.nativeEvent.contentOffset.y); }}
       >
         <Card><Text className="text-slate-500 text-sm">Sem fatura neste mês — nenhum lançamento neste mês.</Text></Card>
       </Screen>
@@ -415,8 +422,34 @@ export default function FaturaScreen() {
         />
       }
       scrollRef={scrollRef}
-      onScroll={(e) => { scrollYRef.current = e.nativeEvent.contentOffset.y; }}
+      onScroll={(e) => { scrollYRef.current = e.nativeEvent.contentOffset.y; scrollAnim.setValue(e.nativeEvent.contentOffset.y); }}
     >
+      {/* Conjunto resumo+botão+pagamento: recolhe para uma linha ao rolar
+          para cima e expande de volta no topo (desenho aprovado). */}
+      <Animated.View
+        style={headH > 44 ? {
+          height: scrollAnim.interpolate({
+            inputRange: [0, headH - 44],
+            outputRange: [headH, 44],
+            extrapolate: 'clamp',
+          }),
+          overflow: 'hidden',
+        } : undefined}
+      >
+        <Animated.View
+          className="gap-3"
+          onLayout={(e) => {
+            const h = Math.round(e.nativeEvent.layout.height);
+            if (scrollYRef.current < 10 && h > 44 && Math.abs(h - headH) > 2) setHeadH(h);
+          }}
+          style={headH > 44 ? {
+            opacity: scrollAnim.interpolate({
+              inputRange: [0, (headH - 44) * 0.7],
+              outputRange: [1, 0],
+              extrapolate: 'clamp',
+            }),
+          } : undefined}
+        >
       {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
           colunas no cartão escuro (mesmo gradiente do cartão da Início,
           v197); valor à esquerda, Vence e Período à direita. */}
@@ -470,11 +503,101 @@ export default function FaturaScreen() {
         ) : null}
       </View>
 
-      {/* v157: pagar a fatura — botão em destaque logo abaixo do resumo. */}
-      <Button
-        label="Pagar fatura"
-        onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
-      />
+        {/* Botão só quando ainda falta pagar. */}
+        {detail.dueCents > 0 ? (
+          <Button
+            label="Pagar fatura"
+            onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
+          />
+        ) : null}
+
+        {/* Pagamento logo abaixo do resumo/botão — informação de primeiro.
+            Card separado do resumo; 1 pagamento inteiro, 2+ sintetizado. */}
+        {detail.payments.length === 1 ? (
+          <Card className="gap-1.5">
+            {detail.payments.map((pay) => (
+              <Pressable
+                key={pay.id}
+                onLongPress={() => setConfirm({ kind: 'pagamento', paymentId: pay.id, label: formatBRL(pay.amount_cents) })}
+                delayLongPress={3000}
+                accessibilityLabel={`Pagamento de ${formatBRL(pay.amount_cents)} em ${pay.paid_on ? ymdToBr(pay.paid_on) : '—'}. Segure 3 segundos para excluir.`}
+                className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
+              >
+                <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
+                  <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
+                </View>
+                <View className="flex-1">
+                  <Text className="text-sm font-semibold text-emerald-800">Pagamento confirmado</Text>
+                  <Text className="text-xs text-emerald-700">
+                    {pay.paid_on ? ymdToBr(pay.paid_on) : '—'}{pay.account_name ? ` · ${pay.account_name}` : ''}
+                  </Text>
+                </View>
+                <Text className="font-bold text-emerald-700">− {formatBRL(pay.amount_cents)}</Text>
+              </Pressable>
+            ))}
+            <Text className="text-xs text-slate-400 text-center">
+              Segure o pagamento por 3 segundos para excluir (com estorno total).
+            </Text>
+          </Card>
+        ) : detail.payments.length > 1 ? (
+          <Card className="gap-1.5">
+            <Pressable
+              onPress={() => setPaymentsOpen((v) => !v)}
+              accessibilityRole="button"
+              accessibilityLabel={`${detail.payments.length} pagamentos. Toque para ${paymentsOpen ? 'recolher' : 'abrir um a um'}.`}
+              className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
+            >
+              <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
+                <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
+              </View>
+              <Text className="flex-1 text-sm font-semibold text-emerald-800">
+                {detail.payments.length} pagamentos
+              </Text>
+              <Text className="font-bold text-emerald-700">
+                − {formatBRL(detail.payments.reduce((a, pay) => a + pay.amount_cents, 0))}
+              </Text>
+              <Text className="text-emerald-700 font-bold">{paymentsOpen ? '▾' : '▸'}</Text>
+            </Pressable>
+            {paymentsOpen ? detail.payments.map((pay) => (
+              <Pressable
+                key={pay.id}
+                onLongPress={() => setConfirm({ kind: 'pagamento', paymentId: pay.id, label: formatBRL(pay.amount_cents) })}
+                delayLongPress={3000}
+                accessibilityLabel={`Pagamento de ${formatBRL(pay.amount_cents)} em ${pay.paid_on ? ymdToBr(pay.paid_on) : '—'}. Segure 3 segundos para excluir.`}
+                className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
+              >
+                <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
+                  <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
+                </View>
+                <View className="flex-1">
+                  <Text className="text-sm font-semibold text-emerald-800">Pagamento confirmado</Text>
+                  <Text className="text-xs text-emerald-700">
+                    {pay.paid_on ? ymdToBr(pay.paid_on) : '—'}{pay.account_name ? ` · ${pay.account_name}` : ''}
+                  </Text>
+                </View>
+                <Text className="font-bold text-emerald-700">− {formatBRL(pay.amount_cents)}</Text>
+              </Pressable>
+            )) : null}
+            {paymentsOpen ? (
+              <Text className="text-xs text-slate-400 text-center">
+                Segure o pagamento por 3 segundos para excluir (com estorno total).
+              </Text>
+            ) : null}
+          </Card>
+        ) : null}
+        </Animated.View>
+        {headH > 44 ? (
+          <Animated.View
+            pointerEvents="none"
+            className="absolute left-0 right-0 top-0 h-11 rounded-card bg-brand-800 px-4 flex-row items-center"
+            style={{ opacity: scrollAnim.interpolate({ inputRange: [(headH - 44) * 0.7, headH - 44], outputRange: [0, 1], extrapolate: 'clamp' }) }}
+          >
+            <Text className="text-white font-bold" numberOfLines={1}>
+              {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}{` · ${formatBRL(detail.dueCents)}`}
+            </Text>
+          </Animated.View>
+        ) : null}
+      </Animated.View>
 
       <SectionTitle>Itens</SectionTitle>
       {filteredItems.length === 0 ? (
@@ -624,43 +747,6 @@ export default function FaturaScreen() {
           </View>
         ))
       )}
-
-      {/* v157: o botão de pagar subiu para baixo do resumo — aqui ficam só os
-          pagamentos feitos (nada para mostrar quando ainda não pagou). */}
-      {detail.payments.length > 0 ? (
-        <>
-      <SectionTitle>Pagamento</SectionTitle>
-      <Card className="gap-3">
-        {/* v10 (Req 7): pictograma de confirmação + data + valor de cada pagamento.
-            Exclusão: SEGURAR o toque por 3 SEGUNDOS. */}
-          <View className="gap-1.5">
-            {detail.payments.map((p) => (
-              <Pressable
-                key={p.id}
-                onLongPress={() => setConfirm({ kind: 'pagamento', paymentId: p.id, label: formatBRL(p.amount_cents) })}
-                delayLongPress={3000}
-                accessibilityLabel={`Pagamento de ${formatBRL(p.amount_cents)} em ${p.paid_on ? ymdToBr(p.paid_on) : '—'}. Segure 3 segundos para excluir.`}
-                className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
-              >
-                <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
-                  <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
-                </View>
-                <View className="flex-1">
-                  <Text className="text-sm font-semibold text-emerald-800">Pagamento confirmado</Text>
-                  <Text className="text-xs text-emerald-700">
-                    {p.paid_on ? ymdToBr(p.paid_on) : '—'}{p.account_name ? ` · ${p.account_name}` : ''}
-                  </Text>
-                </View>
-                <Text className="font-bold text-emerald-700">− {formatBRL(p.amount_cents)}</Text>
-              </Pressable>
-            ))}
-            <Text className="text-xs text-slate-400 text-center">
-              Segure o pagamento por 3 segundos para excluir (com estorno total).
-            </Text>
-          </View>
-      </Card>
-        </>
-      ) : null}
 
       {/* "Outras faturas deste cartão" (esboço): as demais faturas do cartão,
           da mais recente — tocar abre a fatura daquele mês. */}
