@@ -9,6 +9,7 @@ import { router, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import Animated from 'react-native-reanimated';
 import { theme, colors, STATUS_LABELS } from '../theme';
 import { formatBRL } from '../lib/money';
 import {
@@ -124,10 +125,14 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
       )}
       {/* v10: área fixa abaixo do cabeçalho (não rola) — saldo consolidado + seletor de mês */}
       {headerArea ? <View className="px-4 pt-3 gap-2">{headerArea}</View> : null}
+      {/* Animated.ScrollView (Reanimated): permite handler de rolagem na
+          thread nativa (ex.: recolhimento gradual da Fatura) sem custo
+          nas demais telas. Estilos em style, não className: componente
+          Animated não passa pelo NativeWind. Valores = px-4 pt-4 pb-8 gap-3. */}
       {body ? <View className="flex-1">{body}</View> : (
-        <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} className="flex-1" contentContainerClassName="px-4 pt-4 pb-8 gap-3">
+        <Animated.ScrollView ref={scrollRef as never} onScroll={onScroll as never} scrollEventThrottle={16} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 32, gap: 12 }}>
           {children}
-        </ScrollView>
+        </Animated.ScrollView>
       )}
       {/* v86: no modo lista, os filhos são só modais/diálogos (não ocupam espaço). */}
       {body ? children : null}
