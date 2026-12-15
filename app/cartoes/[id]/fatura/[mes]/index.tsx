@@ -127,6 +127,8 @@ export default function FaturaScreen() {
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
   const [paymentsOpen, setPaymentsOpen] = React.useState(false);
   const [headH, setHeadH] = React.useState(0);
+  /** Conjunto já recolhido: o conteúdo expandido (invisível) não recebe toque. */
+  const [headCollapsed, setHeadCollapsed] = React.useState(false);
   const scrollAnim = React.useRef(new Animated.Value(0)).current;
 
   /** A lista não pode voltar sozinha ao topo quando a fatura recarrega
@@ -147,6 +149,7 @@ export default function FaturaScreen() {
       lastMesRef.current = mes;
       scrollYRef.current = 0;
       scrollAnim.setValue(0);
+      setHeadCollapsed(false);
       setPaymentsOpen(false);
       return;
     }
@@ -401,6 +404,16 @@ export default function FaturaScreen() {
     </View>
   );
 
+  /** Rolagem dos itens: recolhe o conjunto fixo (resumo+pagamento) e marca
+   *  quando ele já virou uma linha só. */
+  const handleScroll = (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+    const y = e.nativeEvent.contentOffset.y;
+    scrollYRef.current = y;
+    scrollAnim.setValue(y);
+    const collapsed = headH > 44 && y >= (headH - 44) * 0.65;
+    if (collapsed !== headCollapsed) setHeadCollapsed(collapsed);
+  };
+
   const filteredItems = query.trim()
     ? detail.items.filter((i) => normalizeText(i.description).includes(normalizeText(query)))
     : detail.items;
@@ -413,193 +426,210 @@ export default function FaturaScreen() {
   return (
     <Screen
       hero={hero}
-      headerArea={
-        <MonthScroller
-          key={minMonth}
-          value={mes}
-          onChange={(m) => router.setParams({ mes: m })}
-          minMonth={minMonth}
-        />
-      }
-      scrollRef={scrollRef}
-      onScroll={(e) => { scrollYRef.current = e.nativeEvent.contentOffset.y; scrollAnim.setValue(e.nativeEvent.contentOffset.y); }}
-    >
-      {/* Conjunto resumo+botão+pagamento: recolhe para uma linha ao rolar
-          para cima e expande de volta no topo (desenho aprovado). */}
-      <Animated.View
-        style={headH > 44 ? {
-          height: scrollAnim.interpolate({
-            inputRange: [0, headH - 44],
-            outputRange: [headH, 44],
-            extrapolate: 'clamp',
-          }),
-          overflow: 'hidden',
-        } : undefined}
-      >
+      headerArea={(
+        <>
+          <MonthScroller
+            key={minMonth}
+            value={mes}
+            onChange={(m) => router.setParams({ mes: m })}
+            minMonth={minMonth}
+          />
+        {/* Conjunto resumo+botão+pagamento FIXO (fora da rolagem), com o
+            título ITENS travado logo abaixo dele: ao rolar, o conjunto
+            recolhe para uma linha, o ITENS fica preso embaixo dele e só os
+            itens rolam por baixo do ITENS. */}
         <Animated.View
-          className="gap-3"
-          onLayout={(e) => {
-            const h = Math.round(e.nativeEvent.layout.height);
-            if (scrollYRef.current < 10 && h > 44 && Math.abs(h - headH) > 2) setHeadH(h);
-          }}
           style={headH > 44 ? {
-            opacity: scrollAnim.interpolate({
-              inputRange: [0, (headH - 44) * 0.7],
-              outputRange: [1, 0],
+            height: scrollAnim.interpolate({
+              inputRange: [0, headH - 44],
+              outputRange: [headH, 44],
               extrapolate: 'clamp',
             }),
+            overflow: 'hidden',
           } : undefined}
         >
-      {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
-          colunas no cartão escuro (mesmo gradiente do cartão da Início,
-          v197); valor à esquerda, Vence e Período à direita. */}
-      <View className="rounded-card px-4 py-3.5 overflow-hidden">
-        <LinearGradient
-          colors={['#1E293B', colors.ink]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-        <Text className="text-lg font-bold text-white">Fatura de {monthLabel(detail.invoice.reference_month)}</Text>
-        <View className="flex-row mt-3">
-          <View style={{ flex: 1.4 }}>
-            <Text className="text-xs font-medium text-slate-400">
-              {detail.dueCents > 0 ? 'Devido' : 'Quitado'}
-            </Text>
-            <Text className="text-[28px] font-bold text-white" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
-              {formatBRL(detail.dueCents)}
-            </Text>
-          </View>
-          <View className="w-px self-stretch mx-3" style={{ backgroundColor: 'rgba(255,255,255,0.14)' }} />
-          <View style={{ flex: 1 }} className="items-end">
-            <Text className="text-xs font-medium text-slate-400">Vence</Text>
-            <Text className="text-[15px] font-bold text-white">
-              {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date).slice(0, 5) : '—'}
-            </Text>
-            <Text className="text-xs font-medium text-slate-400 mt-2.5">Período</Text>
-            <Text className="text-[15px] font-medium text-white">
-              {`${detail.invoice.period_start ? shortDate(detail.invoice.period_start) : '—'} até ${detail.invoice.period_end ? shortDate(detail.invoice.period_end) : '—'}`}
-            </Text>
-          </View>
-        </View>
-        {/* Crédito anterior e Pago só aparecem quando têm valor. */}
-        {detail.invoice.credit_from_prev_cents !== 0 || detail.invoice.paid_cents !== 0 ? (
-          <>
-            <View className="h-px my-3" style={{ backgroundColor: 'rgba(255,255,255,0.12)' }} />
-            {detail.invoice.credit_from_prev_cents !== 0 ? (
-              <View className="flex-row justify-between py-1">
-                <Text className="text-sm text-slate-400">Crédito anterior</Text>
-                <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.credit_from_prev_cents)}</Text>
-              </View>
-            ) : null}
-            {detail.invoice.paid_cents !== 0 ? (
-              <View className="flex-row justify-between py-1">
-                <Text className="text-sm text-slate-400">Pago</Text>
-                <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.paid_cents)}</Text>
-              </View>
-            ) : null}
-          </>
-        ) : null}
-      </View>
-
-        {/* Botão só quando ainda falta pagar. */}
-        {detail.dueCents > 0 ? (
-          <Button
-            label="Pagar fatura"
-            onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
+          <Animated.View
+            pointerEvents={headCollapsed ? 'none' : 'auto'}
+            className="gap-3"
+            onLayout={(e) => {
+              const h = Math.round(e.nativeEvent.layout.height);
+              if (scrollYRef.current < 10 && h > 44 && Math.abs(h - headH) > 2) setHeadH(h);
+            }}
+            style={headH > 44 ? {
+              // Some por completo antes de a linha recolhida aparecer —
+              // nada de fantasma dos dois sobrepostos no meio do caminho.
+              opacity: scrollAnim.interpolate({
+                inputRange: [0, (headH - 44) * 0.5, (headH - 44) * 0.65],
+                outputRange: [1, 1, 0],
+                extrapolate: 'clamp',
+              }),
+              transform: [{
+                translateY: scrollAnim.interpolate({
+                  inputRange: [0, headH - 44],
+                  outputRange: [0, -(headH - 44) * 0.35],
+                  extrapolate: 'clamp',
+                }),
+              }],
+            } : undefined}
+          >
+        {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
+            colunas no cartão escuro (mesmo gradiente do cartão da Início,
+            v197); valor à esquerda, Vence e Período à direita. */}
+        <View className="rounded-card px-4 py-3.5 overflow-hidden">
+          <LinearGradient
+            colors={['#1E293B', colors.ink]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
           />
-        ) : null}
+          <Text className="text-lg font-bold text-white">Fatura de {monthLabel(detail.invoice.reference_month)}</Text>
+          <View className="flex-row mt-3">
+            <View style={{ flex: 1.4 }}>
+              <Text className="text-xs font-medium text-slate-400">
+                {detail.dueCents > 0 ? 'Devido' : 'Quitado'}
+              </Text>
+              <Text className="text-[28px] font-bold text-white" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                {formatBRL(detail.dueCents)}
+              </Text>
+            </View>
+            <View className="w-px self-stretch mx-3" style={{ backgroundColor: 'rgba(255,255,255,0.14)' }} />
+            <View style={{ flex: 1 }} className="items-end">
+              <Text className="text-xs font-medium text-slate-400">Vence</Text>
+              <Text className="text-[15px] font-bold text-white">
+                {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date).slice(0, 5) : '—'}
+              </Text>
+              <Text className="text-xs font-medium text-slate-400 mt-2.5">Período</Text>
+              <Text className="text-[15px] font-medium text-white">
+                {`${detail.invoice.period_start ? shortDate(detail.invoice.period_start) : '—'} até ${detail.invoice.period_end ? shortDate(detail.invoice.period_end) : '—'}`}
+              </Text>
+            </View>
+          </View>
+          {/* Crédito anterior e Pago só aparecem quando têm valor. */}
+          {detail.invoice.credit_from_prev_cents !== 0 || detail.invoice.paid_cents !== 0 ? (
+            <>
+              <View className="h-px my-3" style={{ backgroundColor: 'rgba(255,255,255,0.12)' }} />
+              {detail.invoice.credit_from_prev_cents !== 0 ? (
+                <View className="flex-row justify-between py-1">
+                  <Text className="text-sm text-slate-400">Crédito anterior</Text>
+                  <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.credit_from_prev_cents)}</Text>
+                </View>
+              ) : null}
+              {detail.invoice.paid_cents !== 0 ? (
+                <View className="flex-row justify-between py-1">
+                  <Text className="text-sm text-slate-400">Pago</Text>
+                  <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.paid_cents)}</Text>
+                </View>
+              ) : null}
+            </>
+          ) : null}
+        </View>
 
-        {/* Pagamento logo abaixo do resumo/botão — informação de primeiro.
-            Card separado do resumo; 1 pagamento inteiro, 2+ sintetizado. */}
-        {detail.payments.length === 1 ? (
-          <Card className="gap-1.5">
-            {detail.payments.map((pay) => (
-              <Pressable
-                key={pay.id}
-                onLongPress={() => setConfirm({ kind: 'pagamento', paymentId: pay.id, label: formatBRL(pay.amount_cents) })}
-                delayLongPress={3000}
-                accessibilityLabel={`Pagamento de ${formatBRL(pay.amount_cents)} em ${pay.paid_on ? ymdToBr(pay.paid_on) : '—'}. Segure 3 segundos para excluir.`}
-                className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
-              >
-                <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
-                  <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
-                </View>
-                <View className="flex-1">
-                  <Text className="text-sm font-semibold text-emerald-800">Pagamento confirmado</Text>
-                  <Text className="text-xs text-emerald-700">
-                    {pay.paid_on ? ymdToBr(pay.paid_on) : '—'}{pay.account_name ? ` · ${pay.account_name}` : ''}
-                  </Text>
-                </View>
-                <Text className="font-bold text-emerald-700">− {formatBRL(pay.amount_cents)}</Text>
-              </Pressable>
-            ))}
-            <Text className="text-xs text-slate-400 text-center">
-              Segure o pagamento por 3 segundos para excluir (com estorno total).
-            </Text>
-          </Card>
-        ) : detail.payments.length > 1 ? (
-          <Card className="gap-1.5">
-            <Pressable
-              onPress={() => setPaymentsOpen((v) => !v)}
-              accessibilityRole="button"
-              accessibilityLabel={`${detail.payments.length} pagamentos. Toque para ${paymentsOpen ? 'recolher' : 'abrir um a um'}.`}
-              className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
-            >
-              <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
-                <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
-              </View>
-              <Text className="flex-1 text-sm font-semibold text-emerald-800">
-                {detail.payments.length} pagamentos
-              </Text>
-              <Text className="font-bold text-emerald-700">
-                − {formatBRL(detail.payments.reduce((a, pay) => a + pay.amount_cents, 0))}
-              </Text>
-              <Text className="text-emerald-700 font-bold">{paymentsOpen ? '▾' : '▸'}</Text>
-            </Pressable>
-            {paymentsOpen ? detail.payments.map((pay) => (
-              <Pressable
-                key={pay.id}
-                onLongPress={() => setConfirm({ kind: 'pagamento', paymentId: pay.id, label: formatBRL(pay.amount_cents) })}
-                delayLongPress={3000}
-                accessibilityLabel={`Pagamento de ${formatBRL(pay.amount_cents)} em ${pay.paid_on ? ymdToBr(pay.paid_on) : '—'}. Segure 3 segundos para excluir.`}
-                className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
-              >
-                <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
-                  <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
-                </View>
-                <View className="flex-1">
-                  <Text className="text-sm font-semibold text-emerald-800">Pagamento confirmado</Text>
-                  <Text className="text-xs text-emerald-700">
-                    {pay.paid_on ? ymdToBr(pay.paid_on) : '—'}{pay.account_name ? ` · ${pay.account_name}` : ''}
-                  </Text>
-                </View>
-                <Text className="font-bold text-emerald-700">− {formatBRL(pay.amount_cents)}</Text>
-              </Pressable>
-            )) : null}
-            {paymentsOpen ? (
+          {/* Botão só quando ainda falta pagar. */}
+          {detail.dueCents > 0 ? (
+            <Button
+              label="Pagar fatura"
+              onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
+            />
+          ) : null}
+
+          {/* Pagamento logo abaixo do resumo/botão — informação de primeiro.
+              Card separado do resumo; 1 pagamento inteiro, 2+ sintetizado. */}
+          {detail.payments.length === 1 ? (
+            <Card className="gap-1.5">
+              {detail.payments.map((pay) => (
+                <Pressable
+                  key={pay.id}
+                  onLongPress={() => setConfirm({ kind: 'pagamento', paymentId: pay.id, label: formatBRL(pay.amount_cents) })}
+                  delayLongPress={3000}
+                  accessibilityLabel={`Pagamento de ${formatBRL(pay.amount_cents)} em ${pay.paid_on ? ymdToBr(pay.paid_on) : '—'}. Segure 3 segundos para excluir.`}
+                  className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
+                >
+                  <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
+                    <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-sm font-semibold text-emerald-800">Pagamento confirmado</Text>
+                    <Text className="text-xs text-emerald-700">
+                      {pay.paid_on ? ymdToBr(pay.paid_on) : '—'}{pay.account_name ? ` · ${pay.account_name}` : ''}
+                    </Text>
+                  </View>
+                  <Text className="font-bold text-emerald-700">− {formatBRL(pay.amount_cents)}</Text>
+                </Pressable>
+              ))}
               <Text className="text-xs text-slate-400 text-center">
                 Segure o pagamento por 3 segundos para excluir (com estorno total).
               </Text>
-            ) : null}
-          </Card>
-        ) : null}
-        </Animated.View>
-        {headH > 44 ? (
-          <Animated.View
-            pointerEvents="none"
-            className="absolute left-0 right-0 top-0 h-11 rounded-card bg-brand-800 px-4 flex-row items-center"
-            style={{ opacity: scrollAnim.interpolate({ inputRange: [(headH - 44) * 0.7, headH - 44], outputRange: [0, 1], extrapolate: 'clamp' }) }}
-          >
-            <Text className="text-white font-bold" numberOfLines={1}>
-              {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}{` · ${formatBRL(detail.dueCents)}`}
-            </Text>
+            </Card>
+          ) : detail.payments.length > 1 ? (
+            <Card className="gap-1.5">
+              <Pressable
+                onPress={() => setPaymentsOpen((v) => !v)}
+                accessibilityRole="button"
+                accessibilityLabel={`${detail.payments.length} pagamentos. Toque para ${paymentsOpen ? 'recolher' : 'abrir um a um'}.`}
+                className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
+              >
+                <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
+                  <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
+                </View>
+                <Text className="flex-1 text-sm font-semibold text-emerald-800">
+                  {detail.payments.length} pagamentos
+                </Text>
+                <Text className="font-bold text-emerald-700">
+                  − {formatBRL(detail.payments.reduce((a, pay) => a + pay.amount_cents, 0))}
+                </Text>
+                <Text className="text-emerald-700 font-bold">{paymentsOpen ? '▾' : '▸'}</Text>
+              </Pressable>
+              {paymentsOpen ? detail.payments.map((pay) => (
+                <Pressable
+                  key={pay.id}
+                  onLongPress={() => setConfirm({ kind: 'pagamento', paymentId: pay.id, label: formatBRL(pay.amount_cents) })}
+                  delayLongPress={3000}
+                  accessibilityLabel={`Pagamento de ${formatBRL(pay.amount_cents)} em ${pay.paid_on ? ymdToBr(pay.paid_on) : '—'}. Segure 3 segundos para excluir.`}
+                  className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
+                >
+                  <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
+                    <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-sm font-semibold text-emerald-800">Pagamento confirmado</Text>
+                    <Text className="text-xs text-emerald-700">
+                      {pay.paid_on ? ymdToBr(pay.paid_on) : '—'}{pay.account_name ? ` · ${pay.account_name}` : ''}
+                    </Text>
+                  </View>
+                  <Text className="font-bold text-emerald-700">− {formatBRL(pay.amount_cents)}</Text>
+                </Pressable>
+              )) : null}
+              {paymentsOpen ? (
+                <Text className="text-xs text-slate-400 text-center">
+                  Segure o pagamento por 3 segundos para excluir (com estorno total).
+                </Text>
+              ) : null}
+            </Card>
+          ) : null}
           </Animated.View>
-        ) : null}
-      </Animated.View>
+          {headH > 44 ? (
+            <Animated.View
+              pointerEvents="none"
+              className="absolute left-0 right-0 top-0 h-11 rounded-card bg-brand-800 px-4 flex-row items-center z-10"
+              style={{ opacity: scrollAnim.interpolate({ inputRange: [(headH - 44) * 0.65, headH - 44], outputRange: [0, 1], extrapolate: 'clamp' }) }}
+            >
+              <Text className="text-white font-bold" numberOfLines={1}>
+                {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}{` · ${formatBRL(detail.dueCents)}`}
+              </Text>
+            </Animated.View>
+          ) : null}
+        </Animated.View>
 
-      <SectionTitle>Itens</SectionTitle>
+        {/* ITENS travado: fundo sólido da tela, itens passam por baixo. */}
+        <View className="bg-slate-100 pb-1">
+          <SectionTitle>Itens</SectionTitle>
+        </View>
+        </>
+      )}
+      scrollRef={scrollRef}
+      onScroll={handleScroll}
+    >
       {filteredItems.length === 0 ? (
         <Card><Text className="text-slate-500 text-sm">{query.trim() ? `Nada encontrado para "${query.trim()}".` : 'Nenhum item nesta fatura.'}</Text></Card>
       ) : (
