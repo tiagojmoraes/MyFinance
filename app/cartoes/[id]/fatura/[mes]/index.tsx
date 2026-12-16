@@ -168,6 +168,12 @@ export default function FaturaScreen() {
   const BAR_H = 44;
   const ITENS_H = 36;
   const HEAD_GAP = 16;
+  /** Nivelamento sob o carrossel (vídeo 2026-12-15): o card da fatura
+   *  encostava no carrossel (0px) e o "Sem fatura neste mês" ficava
+   *  16px abaixo — ao trocar de mês, um saltava em relação ao outro.
+   *  Os dois nascem no mesmo ponto, 8px abaixo do carrossel: o
+   *  sem-fatura sobe um pouquinho, o card desce um pouquinho. */
+  const CARD_TOP_GAP = 8;
   const scrollHandler = useAnimatedScrollHandler({
     onScroll: (e) => { scrollY.value = e.contentOffset.y; },
   });
@@ -179,7 +185,7 @@ export default function FaturaScreen() {
   const headContainerStyle = useAnimatedStyle(() => ({
     height: interpolate(
       scrollY.value, [0, headDelta()],
-      [headH.value + HEAD_GAP + ITENS_H, BAR_H + HEAD_GAP + ITENS_H],
+      [CARD_TOP_GAP + headH.value + HEAD_GAP + ITENS_H, CARD_TOP_GAP + BAR_H + HEAD_GAP + ITENS_H],
       Extrapolation.CLAMP
     ),
   }));
@@ -361,9 +367,12 @@ export default function FaturaScreen() {
           />
         }
         scrollRef={scrollRef}
-      >
-        <Card><Text className="text-slate-500 text-sm">Sem fatura neste mês — nenhum lançamento neste mês.</Text></Card>
-      </Screen>
+        body={(
+          <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: CARD_TOP_GAP }}>
+            <Card><Text className="text-slate-500 text-sm">Sem fatura neste mês — nenhum lançamento neste mês.</Text></Card>
+          </View>
+        )}
+      />
     );
   }
 
@@ -713,7 +722,7 @@ export default function FaturaScreen() {
             style={{ flex: 1, opacity: headMeasured ? 1 : 0 }}
             contentContainerStyle={{
               paddingHorizontal: 16,
-              paddingTop: headHeightPx + HEAD_GAP + ITENS_H + 12,
+              paddingTop: CARD_TOP_GAP + headHeightPx + HEAD_GAP + ITENS_H + 12,
               paddingBottom: 32,
               gap: 12,
             }}
@@ -735,7 +744,7 @@ export default function FaturaScreen() {
                 o verde atrás segue as bordas do card em cima e embaixo. */}
             <Animated.View
               style={[{
-                position: 'absolute', top: 0, left: 16, right: 16,
+                position: 'absolute', top: CARD_TOP_GAP, left: 16, right: 16,
                 overflow: 'hidden',
               }, headClipStyle]}
             >
