@@ -512,11 +512,11 @@ export default function FluxoScreen() {
           // no livro velho. Erro não é engolido: loga e, sem linha do mês,
           // a tela mostra a base pura (delta zero em dailyShown).
           let ultimoErro: unknown = null;
-          for (let tentativa = 0; tentativa < 4; tentativa++) {
+          for (let tentativa = 0; tentativa < 40; tentativa++) {
             try {
               const row = await svc.monthLedger.getMonthLedgerSummary(month);
               const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
-              if (!dirtyFrom || dirtyFrom > month || tentativa === 3) {
+              if (!dirtyFrom || dirtyFrom > month || tentativa === 39) {
                 return [() => setMonthLedgerRow(row?.month === month ? row : null)];
               }
             } catch (err) {

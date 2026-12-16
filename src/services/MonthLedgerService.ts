@@ -135,6 +135,10 @@ export class MonthLedgerService {
    * fallback legado exatamente para esse null.
    */
   private recalcEmAndamento = false;
+  /** Recálculo em voo: leitura concorrente ESPERA ele terminar em vez de
+   *  receber a linha velha (estágios paralelos do Fluxo disputavam o
+   *  recálculo e a tela congelava no livro anterior à compra). */
+  private recalcPromise: Promise<void> | null = null;
   /** Unificação: materializa regra até o mês antes de recalcular futuro. */
   ensureMaterialized: ((month: Ym) => Promise<void>) | null = null;
 
@@ -233,10 +237,13 @@ export class MonthLedgerService {
     target: Ym,
     opts: GetMonthOpts = {}
   ): Promise<MonthLedgerRow | null> {
-    // v19.1 — re-entrada durante o recálculo do próprio livro: não recalcula
-    // (o resultado desta leitura ainda não existe — é justamente o que o
-    // recálculo de fora está produzindo). Devolve a linha persistida, se houver.
-    if (this.recalcEmAndamento) return this.readRow(target);
+    // Leitura concorrente durante o recálculo ESPERA ele terminar: devolver
+    // a linha persistida congelava a tela no livro velho (compra bipada não
+    // mexia no Previsto). O caminho interno do recálculo (computeMonth) não
+    // chama este método, então esperar não trava.
+    while (this.recalcPromise) {
+      await this.recalcPromise.catch(() => undefined);
+    }
     await this.syncDirty();
     let dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
     if (this.ensureMaterialized && dirtyFrom <= target) {
@@ -281,6 +288,8 @@ export class MonthLedgerService {
     const initialDual =
       fromMonth === m0 ? await this.balance.getDailyBalancesDual(fromMonth, undefined) : null;
     this.recalcEmAndamento = true;
+    let liberarRecalc!: () => void;
+    this.recalcPromise = new Promise<void>((resolve) => { liberarRecalc = resolve; });
     try {
       // Uma segunda tentativa em falha transitória; erro NÃO é engolido —
       // sobe para quem chamou e a marca continua suja (só limpa dentro do
@@ -291,6 +300,7 @@ export class MonthLedgerService {
           fromMonth,
           target,
           opts,
+          dirtyFrom,
           initialDual
             ? {
                 openingPrev: initialDual.openingPrevisto ?? 0,
@@ -304,6 +314,7 @@ export class MonthLedgerService {
           fromMonth,
           target,
           opts,
+          dirtyFrom,
           initialDual
             ? {
                 openingPrev: initialDual.openingPrevisto ?? 0,
@@ -317,6 +328,8 @@ export class MonthLedgerService {
       // leitura/escrita falha, transação abortada — e a próxima leitura
       // precisa poder recalcular de novo).
       this.recalcEmAndamento = false;
+      this.recalcPromise = null;
+      liberarRecalc();
     }
     const row = await this.readRow(target);
     if (row) this.memCache.set(target, row);
@@ -487,6 +500,7 @@ export class MonthLedgerService {
     fromMonth: Ym,
     target: Ym,
     _opts: GetMonthOpts,
+    dirtyAtStart: string,
     initialOpening: { openingPrev: number; openingEfet: number } | null
   ): Promise<void> {
     const todayMonth = monthOf(todaySP());
@@ -550,7 +564,12 @@ export class MonthLedgerService {
       const gravada = await this.readRow(target);
       if (!gravada) throw new Error(`[livro] recálculo não gravou ${target}`);
       const nextDirty = monthAdd(target, 1);
-      await this.setSetting('dirtyFrom', nextDirty);
+      // Escrita durante o recálculo baixou a marca: não sobrescrever —
+      // a próxima leitura recalcula o que mudou no meio do caminho.
+      const currentDirty = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+      if (currentDirty === dirtyAtStart || currentDirty > target) {
+        await this.setSetting('dirtyFrom', nextDirty);
+      }
     }
     // Limpa memCache das entradas regravadas.
     for (let m = fromMonth; m <= target; m = monthAdd(m, 1)) {

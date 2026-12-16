@@ -47,7 +47,7 @@ import { monthAdd, monthOf } from './dates';
  *  linha no mês anterior voltava com `target − reserved` inteiro) — os
  *  meses futuros já persistidos com a fila recomeçada ficam stale. Bump
  *  ZERA o livro: os meses futuros recalculam com a fila contínua. */
-export const LEDGER_RULES_VERSION = 9; // transitória cartão orçado (cobertura pai/Restante/split + reserva no Previsto confirmada): fechamento gravado sem ela recalcula — último dia = base + transitória − falta da meta, sem dobrar; Efetivado intocável
+export const LEDGER_RULES_VERSION = 10; // transitória cartão orçado (cobertura pai/Restante/split + reserva no Previsto confirmada): fechamento gravado sem ela recalcula — último dia = base + transitória − falta da meta, sem dobrar; Efetivado intocável
 
 /** Marca d'água que significa "tudo sujo, recalcular do zero". */
 export const DIRTY_ALL = '0000-00';

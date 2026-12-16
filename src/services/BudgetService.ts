@@ -804,9 +804,17 @@ export class BudgetService {
         }
       }
     }
-    const existing = await this.db.getAllAsync<{ id: string; origin_key: string }>(
-      'SELECT id, origin_key FROM budget_transitory_entries');
+    const existing = await this.db.getAllAsync<{
+      id: string; origin_key: string; transaction_id: string | null;
+      plan_id: string | null; installment_id: string | null;
+      sequence_number: number | null; category_id: string | null;
+      budget_category_id: string | null; amount_cents: number;
+      open_cents: number; purchased_on: string; due_date: string | null;
+      invoice_id: string | null; status: string; closed_on: string | null;
+      paid_on: string | null;
+    }>('SELECT * FROM budget_transitory_entries');
     const existingKeys = new Set(existing.map((e) => e.origin_key));
+    const existingByKey = new Map(existing.map((e) => [e.origin_key, e]));
     const today = todaySP();
     const now = nowIso();
     let changed = 0;
@@ -821,6 +829,16 @@ export class BudgetService {
         // Varredura: fatura já vencida não entra como linha nova.
         if (!existingKeys.has(d.origin) && d.due && d.due < today) continue;
         const status = d.open === 0 ? 'CLOSED' : 'OPEN';
+        // Linha idêntica não reescreve: mudança real é o que invalida
+        // cache/livro abaixo — upsert cego contava mudança sempre.
+        const cur = existingByKey.get(d.origin);
+        if (cur && cur.transaction_id === d.tx && cur.plan_id === d.plan
+          && cur.installment_id === d.inst && cur.sequence_number === d.seq
+          && cur.category_id === d.cat && cur.budget_category_id === d.budgetCat
+          && cur.amount_cents === d.amount && cur.open_cents === d.open
+          && cur.purchased_on === d.purchased && cur.due_date === d.due
+          && cur.invoice_id === d.invoice && cur.status === status
+          && cur.closed_on === d.closedOn && cur.paid_on === d.paidOn) continue;
         const res = await this.db.runAsync(
           `INSERT INTO budget_transitory_entries
              (id, origin_key, transaction_id, plan_id, installment_id, sequence_number,
@@ -840,6 +858,13 @@ export class BudgetService {
         changed += res?.changes ?? 0;
       }
     });
+    if (changed > 0) {
+      // Transitória mudou: ajuste/resumo cacheados e livro gravado estão
+      // velhos — invalida para a tela segurar o valor na mesma carga.
+      this.adjustCache.clear();
+      this.summaryCache.clear();
+      await this.ledgerDirtyHook?.().catch(() => undefined);
+    }
     return changed;
   }
 
