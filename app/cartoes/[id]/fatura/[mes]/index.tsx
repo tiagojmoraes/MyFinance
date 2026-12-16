@@ -799,6 +799,7 @@ export default function FaturaScreen() {
           {/* Botão só quando ainda falta pagar. */}
           {detail.dueCents > 0 ? (
             <Button
+              compact
               label="Pagar fatura"
               onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
             />
@@ -890,7 +891,7 @@ export default function FaturaScreen() {
             }, headBarStyle]}
           >
             <Text className="text-white font-bold" numberOfLines={1}>
-              {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}{detail.dueCents > 0 ? ` · Falta ${formatBRL(detail.dueCents)}` : ''}
+              {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}
             </Text>
           </Animated.View>
             </Animated.View>

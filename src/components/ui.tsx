@@ -170,12 +170,14 @@ export function SectionTitle({ children, large = false }: { children: React.Reac
   );
 }
 
-export function Button({ label, onPress, variant = 'primary', disabled, loading, bg, outlineClass, outlineTextClass }: {
+export function Button({ label, onPress, variant = 'primary', disabled, loading, bg, outlineClass, outlineTextClass, compact }: {
   label: string;
   onPress: () => void;
   variant?: 'primary' | 'outline' | 'danger' | 'ghost';
   disabled?: boolean;
   loading?: boolean;
+  /** Botão um pouco mais fino (ex.: Pagar fatura, pedido dele). */
+  compact?: boolean;
   /** Override da classe bg-* do variant primary (tema por tipo — v7.0.3). */
   bg?: string;
   /** v68: override do esqueleto do variant OUTLINE (fundo escuro do scanner —
@@ -216,7 +218,7 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
           ? { backgroundColor: '#022C22' }
           : null),
       }}
-      className={`rounded-xl px-4 py-3 min-h-[48px] items-center justify-center ${styles[variant]}`}
+      className={`rounded-xl px-4 ${compact ? 'py-2 min-h-[40px]' : 'py-3 min-h-[48px]'} items-center justify-center ${styles[variant]}`}
     >
       {loading ? (
         // v138 (item 64): spinner visível — branco só sobre fundo escuro
