@@ -167,7 +167,7 @@ export default function FaturaScreen() {
   const [headMeasured, setHeadMeasured] = React.useState(false);
   const BAR_H = 44;
   const ITENS_H = 36;
-  const HEAD_GAP = 8;
+  const HEAD_GAP = 16;
   const scrollHandler = useAnimatedScrollHandler({
     onScroll: (e) => { scrollY.value = e.contentOffset.y; },
   });
