@@ -27,7 +27,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, TextInput, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, StyleSheet, TextInput, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Extrapolation, interpolate, interpolateColor, useAnimatedScrollHandler,
@@ -220,6 +220,20 @@ export default function FaturaScreen() {
     const d = headDelta();
     return {
       opacity: interpolate(scrollY.value, [d * 0.6, d], [0, 1], Extrapolation.CLAMP),
+    };
+  });
+  /** ITENS centraliza devagar conforme o conjunto recolhe (visão curta
+   *  centralizada) e volta à esquerda ao expandir — gradual, ligado à
+   *  rolagem, sem salto. */
+  const { width: windowWidth } = useWindowDimensions();
+  const itensTextW = useSharedValue(52);
+  const itensStyle = useAnimatedStyle(() => {
+    const d = headDelta();
+    const target = Math.max((windowWidth - itensTextW.value) / 2 - 16, 0);
+    return {
+      transform: [{
+        translateX: interpolate(scrollY.value, [0, d], [0, target], Extrapolation.CLAMP),
+      }],
     };
   });
   /** Troca de mês: volta ao topo (lista nova, conjunto expandido).
@@ -905,7 +919,12 @@ export default function FaturaScreen() {
               backgroundColor: '#f1f5f9', paddingHorizontal: 16, justifyContent: 'center',
             }}
           >
-            <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">Itens</Text>
+            <Animated.View
+              style={[{ alignSelf: 'flex-start' }, itensStyle]}
+              onLayout={(e) => { itensTextW.value = e.nativeEvent.layout.width; }}
+            >
+              <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">Itens</Text>
+            </Animated.View>
           </View>
           </Animated.View>
         </View>
