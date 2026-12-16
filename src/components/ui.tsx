@@ -17,7 +17,6 @@ import {
   firstDayOf, lastDayOfMonth, type Ym,
 } from '../lib/dates';
 import { ICONS } from '../theme/icons';
-import { Footer } from './Footer';
 
 /** Telas "raiz" (rodapé + início): não mostram o botão Voltar. */
 const MAIN_SCREENS = ['/', '/lancamento', '/fluxo', '/cadastro', '/ajustes'];
@@ -142,8 +141,8 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
           {footerArea}
         </View>
       ) : null}
-      {/* v7.1: rodapé de navegação em todas as telas (Lançamento · Fluxo · Cadastro · Ajustes) */}
-      <Footer />
+      {/* Rodapé de navegação é ÚNICO na raiz (app/_layout.tsx), fora do
+          Stack: instância por tela deslizava/vibrava na transição. */}
       {overlay}
     </View>
   );

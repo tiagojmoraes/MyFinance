@@ -23,6 +23,7 @@ import { NfceWebEngineView } from '../src/components/NfceWebEngineView';
 // v81 (ROBUSTEZ): erro de render em QUALQUER tela não derruba mais o app —
 // boundary global montado na raiz, cobre a carga E a árvore de telas.
 import { GlobalErrorBoundary } from '../src/components/ErrorBoundary';
+import { Footer } from '../src/components/Footer';
 
 export default function RootLayout() {
   const services = getServices();
@@ -145,7 +146,8 @@ export default function RootLayout() {
         {!ready || lock === 'checking' ? carga : lock === 'locked' ? (
           <BiometricLock onUnlocked={handleUnlocked} onNotAvailable={handleBioNotAvailable} />
         ) : (
-          <>
+          <View style={{ flex: 1 }}>
+            <View style={{ flex: 1 }}>
             <Stack
               screenOptions={{
                 headerShown: false,
@@ -159,7 +161,9 @@ export default function RootLayout() {
               e sobrepunha as duas telas (fantasma/hero deslizando). */}
           <Stack.Screen name="index" options={{ animation: 'none' }} />
           <Stack.Screen name="fluxo" options={{ animation: 'none' }} />
-          <Stack.Screen name="lancamento" />
+          {/* "+" do rodapé troca de aba principal: sem deslize, igual às
+              outras abas — deslizar fazia o rodapé ir e voltar (vibração). */}
+          <Stack.Screen name="lancamento" options={{ animation: 'none' }} />
           <Stack.Screen name="contas" />
           {/* v70 (MELHORIA 2.3): telas de CADASTRAMENTO próprias — o "＋" das
               telas Contas e Cartões de Crédito abre tela de verdade (não mais
@@ -178,11 +182,15 @@ export default function RootLayout() {
           <Stack.Screen name="ofx" />
           <Stack.Screen name="ajustes" options={{ animation: 'none' }} />
         </Stack>
+            </View>
+            {/* Rodapé ÚNICO e fixo, fora do Stack: não desliza na troca de
+                tela nem nasce de novo a cada tela (era a vibração do "+"). */}
+            <Footer />
         <ToastHost />
         {/* v35: motor do aparelho para a leitura NFC-e — invisível e ocioso
             até o NfceService pedir uma página pela ponte (NfceWebEngine). */}
         <NfceWebEngineView />
-        </>
+          </View>
         )}
         </GlobalErrorBoundary>
       </SafeAreaProvider>

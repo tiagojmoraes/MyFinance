@@ -10,7 +10,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, Keyboard } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons, Feather } from '@expo/vector-icons';
@@ -36,6 +36,16 @@ const CENTER_HREF = '/lancamento';
 export function Footer() {
   const pathname = usePathname() ?? '/';
   const insets = useSafeAreaInsets();
+  // Teclado aberto: rodapé sai de cena em vez de subir/descer com o pan da
+  // janela (vibração ao abrir o Novo lançamento, que foca o valor). Volta
+  // ao fechar o teclado. O Salvar da tela continua visível acima dele.
+  const [keyboardOpen, setKeyboardOpen] = React.useState(false);
+  React.useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  if (keyboardOpen) return null;
   const bottomPad = Math.max(insets.bottom, 8) + 4;
   // v195: o "+" central fica ativo quando a tela é o Novo Lançamento.
   const centerActive = pathname === CENTER_HREF || pathname.startsWith(`${CENTER_HREF}/`);
