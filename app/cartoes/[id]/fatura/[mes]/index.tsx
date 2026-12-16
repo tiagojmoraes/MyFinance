@@ -149,6 +149,9 @@ export default function FaturaScreen() {
   /** Lista só aparece depois da primeira medida: o respiro inicial já
    *  nasce certo, sem o pulo de corrigir a altura depois. */
   const [headMeasured, setHeadMeasured] = React.useState(false);
+  /** Altura visível da lista (medida no layout) — alimenta a altura
+   *  mínima rolável abaixo. */
+  const [listViewportH, setListViewportH] = React.useState(0);
   const BAR_H = 44;
   const ITENS_H = 36;
   const HEAD_GAP = 16;
@@ -672,11 +675,22 @@ export default function FaturaScreen() {
             onScroll={scrollHandler as never}
             scrollEventThrottle={16}
             style={{ flex: 1, opacity: headMeasured ? 1 : 0 }}
+            onLayout={(e) => setListViewportH(e.nativeEvent.layout.height)}
             contentContainerStyle={{
               paddingHorizontal: 16,
               paddingTop: CARD_TOP_GAP + headHeightPx + HEAD_GAP + ITENS_H + 12,
               paddingBottom: 32,
               gap: 12,
+              // Poucos itens (ex.: jan, 2 itens): a lista natural é curta
+              // demais e a rolagem acabava antes do fim da metamorfose —
+              // painel não fechava e ITENS não chegava ao meio. Altura
+              // mínima = tela + delta do recolhimento garante rolagem
+              // completa até a linha de status, sem exigir altura da
+              // lista; com muitos itens a altura natural já passa disso
+              // e nada muda. Voltar ao topo expande igual.
+              minHeight: listViewportH > 0
+                ? listViewportH + Math.max(headHeightPx - BAR_H, 1)
+                : undefined,
             }}
           >
             {itemsContent}
