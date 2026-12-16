@@ -494,6 +494,9 @@ export interface GroupMonthLineValues {
   monthPlanIds: string[];
   /** Regras fixas com ocorrência DE VERDADE no mês. */
   monthRuleIds: string[];
+  /** Filhos à vista do mês: só existem no mês do cabeçalho (regra do
+   *  Fluxo em buildGroupMonths passo 4) — fora dele, lista vazia. */
+  monthChildIds: string[];
 }
 
 export async function getGroupMonthLineValues(
@@ -533,7 +536,13 @@ export async function getGroupMonthLineValues(
       byPlanId[r.plan_id] = r.amount_cents;
     }
   }
-  return { byRuleId, byPlanId, monthPlanIds, monthRuleIds: Object.keys(byRuleId) };
+  const monthChildIds = content.isHeaderMonth
+    ? (await db.getAllAsync<{ id: string }>(
+        "SELECT id FROM transactions WHERE parent_transaction_id = ? AND status != 'VOIDED'",
+        [groupId] as never
+      )).map((r) => r.id)
+    : [];
+  return { byRuleId, byPlanId, monthPlanIds, monthRuleIds: Object.keys(byRuleId), monthChildIds };
 }
 
 /** Conteúdo REAL de um grupo num mês (cabeçalho + ocorrências + parcelas em

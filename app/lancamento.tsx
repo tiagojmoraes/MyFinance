@@ -388,7 +388,12 @@ export default function LancamentoScreen() {
           // sem valores do mês — as linhas abrem com o esquema
         }
         const existingLines: ConsolidatedLine[] = [
-          ...children.map((item) => ({
+          // Filho à vista só no mês do cabeçalho (mesma regra do Fluxo):
+          // editando outro mês, ele não consta no card e não pode
+          // aparecer aqui como despesa/receita fantasma.
+          ...children
+            .filter((item) => !monthLineValues || monthLineValues.monthChildIds.includes(item.id))
+            .map((item) => ({
             key: lineKeySeq++,
             dir: item.type === 'INCOME' ? 'CREDIT' as const : 'DEBIT' as const,
             description: item.description,
@@ -405,7 +410,7 @@ export default function LancamentoScreen() {
             persistedKind: 'AVISTA' as const,
             persistedDir: item.type === 'INCOME' ? 'CREDIT' as const : 'DEBIT' as const,
             persistedModality: 'AVISTA' as const,
-          })),
+            })),
           // Linha fixa só aparece na edição do mês em que ela tem
           // ocorrência (mesma causa raiz da parcelada abaixo, Thanos
           // 2026-12-16: IRRF do 13º começa em dez/2027 e vazava para a

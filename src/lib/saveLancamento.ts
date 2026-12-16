@@ -332,7 +332,6 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
       const valid = lines.filter((l) => l.cents > 0);
       fail(validateGroupEditLines(valid, groupDescription, accountId));
 
-      const groupDebit = valid.filter((l) => l.dir === 'DEBIT').reduce((sum, l) => sum + l.cents, 0);
       const groupCredit = valid.filter((l) => l.dir === 'CREDIT').reduce((sum, l) => sum + l.cents, 0);
       const newAvistaTotal = valid
         .filter((l) => !l.persistedId && l.modality === 'AVISTA')
@@ -350,8 +349,6 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
         await services.transactions.updateGroupHeader(editId, {
           description: groupDescription,
           date,
-          amountCents: groupDebit + groupCredit - newAvistaTotal,
-          type: groupDebit >= groupCredit ? 'EXPENSE' : 'INCOME',
           // Sem propagação cega: cada linha move pela regra do escopo abaixo.
           propagateDate: false,
         });
@@ -509,6 +506,29 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
         }
 
         await createGroupLines(services, { date, accountId }, editId, valid.filter((l) => !l.persistedId), groupMonth);
+        // Cabeçalho recalculado do grupo INTEIRO no banco (filhos + regras
+        // + planos, inclusive linhas fora da tela deste mês) — nunca da
+        // soma das linhas visíveis, que é o valor do mês visto.
+        const esquema = await services.db.getFirstAsync<{ debits: number; credits: number }>(
+          `SELECT
+             (SELECT COALESCE(SUM(amount_cents),0) FROM transactions WHERE parent_transaction_id = ? AND type = 'EXPENSE' AND status != 'VOIDED')
+           + (SELECT COALESCE(SUM(amount_cents),0) FROM recurrence_rules WHERE group_transaction_id = ? AND type = 'EXPENSE')
+           + (SELECT COALESCE(SUM(CASE WHEN p.mode = 'FIXED_PER_MONTH' THEN COALESCE(p.fixed_amount_cents,0) ELSE COALESCE(p.total_cents,0) END),0)
+                FROM installment_plans p LEFT JOIN transactions t ON t.id = p.original_transaction_id
+               WHERE p.group_transaction_id = ? AND COALESCE(t.type,'EXPENSE') != 'INCOME') AS debits,
+             (SELECT COALESCE(SUM(amount_cents),0) FROM transactions WHERE parent_transaction_id = ? AND type = 'INCOME' AND status != 'VOIDED')
+           + (SELECT COALESCE(SUM(amount_cents),0) FROM recurrence_rules WHERE group_transaction_id = ? AND type = 'INCOME')
+           + (SELECT COALESCE(SUM(CASE WHEN p.mode = 'FIXED_PER_MONTH' THEN COALESCE(p.fixed_amount_cents,0) ELSE COALESCE(p.total_cents,0) END),0)
+                FROM installment_plans p LEFT JOIN transactions t ON t.id = p.original_transaction_id
+               WHERE p.group_transaction_id = ? AND COALESCE(t.type,'EXPENSE') = 'INCOME') AS credits`,
+          [editId, editId, editId, editId, editId, editId]
+        );
+        if (esquema && esquema.debits + esquema.credits > 0) {
+          await services.db.runAsync(
+            'UPDATE transactions SET amount_cents = ?, type = ? WHERE id = ?',
+            [esquema.debits + esquema.credits, esquema.debits >= esquema.credits ? 'EXPENSE' : 'INCOME', editId]
+          );
+        }
       });
     } else if (recurrenceScope === 'FROM_HERE' && editRuleId) {
       // v125 — CONTA FIXA "Este e os próximos": a alteração vale da
