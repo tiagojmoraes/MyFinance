@@ -146,6 +146,11 @@ export class CardInvoiceService {
       throw new Error(`Mês da fatura inválido — permitido de ${monthLabel(minMonth)} até 6 meses à frente (${monthLabel(maxMonth)}).`);
     }
     await this.assertInvoiceOpenForEntry(card, input.referenceMonth, today);
+    // Fatura paga trava o item: sem estornar item dela (reabre pelo pagamento).
+    await this.assertItemNotInPaidInvoice({
+      transactionId: input.originalTransactionId,
+      installmentId: input.originalInstallmentId,
+    });
     return this.db.transactionAsync(async () => {
       const existing = await this.transactions.findByExternalRef('MANUAL', refundKey);
       if (existing) throw new Error('Este item já foi estornado.');
@@ -283,6 +288,11 @@ export class CardInvoiceService {
       // pode duplicar o item.
       const existing = await this.items.getByTransaction(transactionId);
       if (existing) {
+        // Fatura paga trava o lançamento: alterar valor ou mover de fatura
+        // só reabrindo (estornar o pagamento). Re-registro idêntico é no-op.
+        if (existing.invoice_id !== invoice.id || existing.amount_cents !== amountCents) {
+          await this.assertItemNotInPaidInvoice({ transactionId });
+        }
         if (existing.invoice_id !== invoice.id) {
           await this.items.deleteById(existing.id);
           await this.rebuildTotals(existing.invoice_id);
@@ -423,6 +433,36 @@ export class CardInvoiceService {
     if (invoice.status === 'CLOSED') return 'CLOSED';
     if (invoice.due_date && invoice.due_date < today) return 'OVERDUE';
     return 'OPEN';
+  }
+
+  /**
+   * Fatura paga trava os lançamentos (desenho aprovado 2026-12-15):
+   * pagou, reconheceu débitos e créditos — item não altera, exclui nem
+   * estorna. Ajuste posterior vai na próxima fatura, ou reabre
+   * estornando o pagamento. Parcial continua editável.
+   */
+  async assertItemNotInPaidInvoice(item: {
+    transactionId?: string | null;
+    installmentId?: string | null;
+  }): Promise<void> {
+    const row = item.transactionId
+      ? await this.db.getFirstAsync<{ invoice_id: string }>(
+          'SELECT invoice_id FROM invoice_items WHERE transaction_id = ? LIMIT 1',
+          [item.transactionId]
+        )
+      : item.installmentId
+        ? await this.db.getFirstAsync<{ invoice_id: string }>(
+            'SELECT invoice_id FROM invoice_items WHERE installment_id = ? LIMIT 1',
+            [item.installmentId]
+          )
+        : null;
+    if (!row) return;
+    const invoice = await this.invoices.getById(row.invoice_id);
+    if (invoice && this.computeLiveStatus(invoice) === 'PAID') {
+      throw new Error(
+        `Fatura ${monthLabel(invoice.reference_month)} já está paga e os lançamentos estão travados. Estorne o pagamento para reabrir.`
+      );
+    }
   }
 
   /**

@@ -1599,12 +1599,12 @@ export default function FluxoScreen() {
                         <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} />
                       ) : null}
                       {/* v10: descrição do item SEM truncamento (detalhe da fatura) */}
-                      <Text className="text-xs text-slate-700 flex-1 flex-shrink">
+                      <Text className={`text-xs flex-1 flex-shrink ${paid ? 'text-slate-400' : 'text-slate-700'}`}>
                         {it.description}
                         {it.date ? ` · ${ymdToBr(it.date)}` : ''}
                       </Text>
                     </View>
-                    <Text className="text-xs font-bold text-rose-600">−{formatBRL(it.amountCents)}</Text>
+                    <Text className={`text-xs font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`}>−{formatBRL(it.amountCents)}</Text>
                   </View>
                 ))}
                 <Pressable

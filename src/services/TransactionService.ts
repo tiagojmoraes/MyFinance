@@ -652,6 +652,23 @@ export class TransactionService {
     const tx = await this.transactions.getById(transactionId);
       if (!tx) throw new Error('Transação não encontrada');
 
+      // Fatura paga trava os lançamentos (2026-12-15): excluir item dela só
+      // reabrindo — estornar o pagamento. Parcial continua editável.
+      const itemFaturaPaga = await this.db.getFirstAsync<{ reference_month: string }>(
+        `SELECT i.reference_month FROM invoice_items ii
+           JOIN invoices i ON i.id = ii.invoice_id
+          WHERE ii.transaction_id = ?
+            AND i.total_cents - i.credit_from_prev_cents - i.paid_cents <= 0
+            AND (i.total_cents > 0 OR i.paid_cents > 0)
+          LIMIT 1`,
+        [transactionId]
+      );
+      if (itemFaturaPaga) {
+        throw new Error(
+          `Fatura ${itemFaturaPaga.reference_month} já está paga e os lançamentos estão travados. Estorne o pagamento para reabrir.`
+        );
+      }
+
       // v29: transferência VINCULADA a um plano de poupança / reserva da Programação
       // de Compra não pode ser apagada pelo Fluxo (FK) — explica em vez do erro cru.
       const daPoupanca = await this.db.getFirstAsync<{ id: string }>(

@@ -477,6 +477,11 @@ export default function FaturaScreen() {
     </View>
   );
 
+  /** Fatura paga trava os lançamentos (desenho aprovado 2026-12-15):
+   *  cinza no padrão do sistema, sem Alterar/Excluir/Estornar/Ajuste.
+   *  Só reabre estornando o pagamento. Parcial editável normal. */
+  const locked = detail.liveStatus === 'PAID';
+
   const filteredItems = query.trim()
     ? detail.items.filter((i) => normalizeText(i.description).includes(normalizeText(query)))
     : detail.items;
@@ -513,19 +518,19 @@ export default function FaturaScreen() {
           // Item fixo também não tem Estornar na fatura.
           const isLaterInstallment = item.sequence_number != null && item.sequence_number > 1;
           const isFixed = item.source_system === 'RECURRENCE';
-          const canRefund = item.amount_cents > 0 && !isRefunded && refundKey != null && !refundBlocked && !isLaterInstallment && !isFixed;
+          const canRefund = !locked && item.amount_cents > 0 && !isRefunded && refundKey != null && !refundBlocked && !isLaterInstallment && !isFixed;
           return (
           <Card key={item.id} className="!py-2.5">
             <View className="flex-row justify-between items-center gap-2">
               <View className="flex-1">
                 {/* v22 (bug 5): pill X/N na MESMA linha do título, ANTES da descrição —
                     exatamente onde fica a bolinha ✓ do Fixo (mesmo alinhamento) */}
-                <View className="flex-row items-center gap-1.5">
+                <View className={`flex-row items-center gap-1.5 ${locked ? 'opacity-60' : ''}`}>
                   {item.source_system === 'RECURRENCE' ? <FixedDot /> : null}
                   {item.sequence_number != null && item.total_installments ? (
                     <InstallmentPill current={item.sequence_number} total={item.total_installments} />
                   ) : null}
-                  <Text className="font-medium text-slate-900" numberOfLines={2}>{item.description}</Text>
+                  <Text className={`font-medium ${locked ? 'text-slate-400' : 'text-slate-900'}`} numberOfLines={2}>{item.description}</Text>
                   {isRefunded ? (
                     <Text className="text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5">Estornado</Text>
                   ) : null}
@@ -533,12 +538,13 @@ export default function FaturaScreen() {
               </View>
               <View className="items-end gap-1">
                 {/* v12: receita fixa no cartão entra como item NEGATIVO (crédito) */}
-                <Text className={`font-semibold ${item.amount_cents < 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                <Text className={`font-semibold ${locked ? 'text-slate-400' : item.amount_cents < 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
                   {item.amount_cents < 0 ? '+' : ''}{formatBRL(item.amount_cents)}
                 </Text>
               </View>
             </View>
-            {/* v10 (Req 6): Ações Alterar/Excluir em cada lançamento da fatura */}
+            {/* v10 (Req 6): Ações Alterar/Excluir — fatura paga trava tudo */}
+            {!locked ? (
             <View className="flex-row gap-1 mt-2 justify-end">
               {/* v149: Estornar — crédito do item na fatura escolhida */}
               {canRefund ? (
@@ -631,6 +637,7 @@ export default function FaturaScreen() {
                 </>
               ) : null}
             </View>
+            ) : null}
           </Card>
           );
             })}
