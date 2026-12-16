@@ -532,9 +532,12 @@ export class SavingsService {
       'SELECT id FROM accounts WHERE include_in_general_balance = 1 AND archived_at IS NULL'
     );
     const scopeIds = scope.map((row) => row.id);
-    const [budgetSummary, budgetAdjust, savingsAdjust, monthlySavings, wishlistClasses] = await Promise.all([
+    const [budgetSummary, budgetAdjust, transitoryClosingAdjust, savingsAdjust, monthlySavings, wishlistClasses] = await Promise.all([
       budgetsOn ? this.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
       budgetsOn ? this.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
+      // Transitória só no fechamento, junto do saldo do orçamento.
+      budgetsOn && month >= monthOf(todaySP())
+        ? this.budgets.getTransitoryClosingAdjustCents(month) : Promise.resolve(0),
       savingsOn ? this.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
       savingsOn
         ? this.db.getFirstAsync<{ total: number }>(
@@ -569,12 +572,15 @@ export class SavingsService {
     return remainderAfterWishlistAtMonthEnd({
       balanceCents: (dual.previsto[targetDate] ?? 0)
         + (budgetAdjust?.previsto[targetDate] ?? 0)
+        + transitoryClosingAdjust
         + (savingsAdjust?.previsto[targetDate] ?? 0)
         + (budgetAdjust?.efetivado[targetDate] ?? 0)
         + (savingsAdjust?.efetivado[targetDate] ?? 0)
         + closingTransferRestore,
-      // v58 — mês fechado não carrega o restante do orçamento (ver MonthLedgerService)
-      budgetRemainingCents: month >= monthOf(todaySP()) ? (budgetSummary?.remainingCents ?? 0) : 0,
+      // v58 — mês fechado não carrega o restante do orçamento (ver MonthLedgerService);
+      // fechamento chumba saldo do orçamento + transitória (remaining − ajuste).
+      budgetRemainingCents: month >= monthOf(todaySP())
+        ? (budgetSummary?.remainingCents ?? 0) - transitoryClosingAdjust : 0,
       monthlySavingsCents: monthlySavings?.total ?? 0,
       wishlistOutstandingCents,
     });

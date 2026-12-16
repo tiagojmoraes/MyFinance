@@ -16,15 +16,16 @@
  *  · v72 — PAI COBRE A SUBÁRVORE INTEIRA: o gasto do item pai inclui TODAS as
  *    subcategorias dele (coletânea recursiva), tenham elas orçamento ou não
  *    — antes, subitens sem orçamento escapavam da composição do pai;
- *  · v72 — saldo desce NA COMPRA e fica descido ATÉ O PAGAMENTO: no Fluxo, a
- *    compra no cartão (pendente OU efetivada) reserva desde a data da compra
- *    até a véspera do vencimento da fatura (getMonthFluxAdjust);
+ *  · transitória do cartão orçado segue a lógica do orçamento: NÃO desconta
+ *    o Previsto dos dias intermediários (nem dia da compra, nem vencimento
+ *    dentro do mês); o saldo aberto abate só o fechamento (último dia),
+ *    junto do saldo do orçamento (getTransitoryClosingAdjustCents);
  *  · o card no Fluxo mostra, por orçamento: ORÇADO • PREVISTO • GASTO (v68 —
  *    orçado = limite; previsto = lançamentos ainda não efetivados; gasto = já
  *    efetivados) e a barrinha de conclusão; o total que falta fica no cabeçalho;
- *  · v68: o "previsto" e o "efetivado" do orçamento ENTRAM no "Saldo do dia"
- *    do Fluxo (getMonthFluxAdjust — lança a reserva antes da fatura vencer e
- *    traz compromissos de contas fora do escopo).
+ *  · v68: compromissos de contas fora do escopo entram no "Saldo do dia"
+ *    do Fluxo (getMonthFluxAdjust); a transitória do cartão, não — só no
+ *    fechamento do mês.
  */
 
 import type { DbDriver } from '../db/types';
@@ -609,9 +610,6 @@ export class BudgetService {
    *
    * O saldo base (BalanceService) já inclui TODOS os lançamentos PENDENTES e
    * CONFIRMADOS das contas do escopo — o que ele NÃO sente ainda é:
-   *  · lançamento de categoria com orçamento ATIVO no CARTÃO, cuja fatura só
-   *    entra no saldo na data de vencimento — aqui ele passa a reservar a
-   *    partir da DATA DA COMPRA;
    *  · lançamento de categoria orçada em CONTA FORA do escopo do Fluxo —
    *    o compromisso do orçamento entra no saldo mesmo assim.
    *
@@ -868,6 +866,29 @@ export class BudgetService {
     return changed;
   }
 
+  /**
+   * Ajuste da transitória SÓ no fechamento (último dia) do mês da compra,
+   * seguindo a lógica do orçamento: dias intermediários não sentem a compra
+   * no cartão orçada; no fechamento, o saldo aberto da transitória abate
+   * junto do saldo do orçamento (o livro chumba saldo do orçamento +
+   * transitória: remaining − este ajuste). Entra o que foi comprado NESTE
+   * mês e cuja fatura ainda vence depois dele (vencida dentro do mês já
+   * está no saldo base pela fatura). Excluir o lançamento limpa a linha e
+   * reverte aqui. Despesa negativa, receita positiva. Efetivado intocado.
+   */
+  async getTransitoryClosingAdjustCents(month: string): Promise<number> {
+    await this.syncTransitoryEntries();
+    const endDate = `${month}-${String(lastDayNumberOf(month)).padStart(2, '0')}`;
+    const row = await this.db.getFirstAsync<{ total: number | null }>(
+      `SELECT SUM(open_cents) AS total
+         FROM budget_transitory_entries
+        WHERE purchased_on >= ? AND purchased_on <= ?
+          AND (due_date IS NULL OR due_date > ?)`,
+      [`${month}-01`, endDate, endDate] as never
+    ).catch(() => null);
+    return -(row?.total ?? 0);
+  }
+
   private async computeMonthFluxAdjust(
     month: string,
     scopeAccountIds: string[],
@@ -968,7 +989,7 @@ export class BudgetService {
       const isCard = !!r.card_id;
       const inScopeAccount = !isCard && r.account_id != null && scopeSet.has(r.account_id);
       if (isCard) {
-        continue; // cartão orçado: quem segura é a tabela transitória (abaixo)
+        continue; // cartão orçado: transitória só no fechamento, não no dia
       } else if (inScopeAccount) {
         // Conta do escopo: o saldo base já inclui — nada a ajustar.
         continue;
@@ -976,23 +997,10 @@ export class BudgetService {
         (r.status === 'PENDING' ? prevIv : efetIv).push({ s: r.d, e: null, v: net });
       }
     }
-    // Previsto lê a TABELA TRANSITÓRIA gravada: saldo aberto segura da
-    // compra até a véspera do vencimento; parte já paga solta a partir do
-    // pagamento (saldo base já sentiu). Efetivado nunca é tocado.
-    const transitory = await this.db.getAllAsync<{
-      amount_cents: number; open_cents: number; purchased_on: string;
-      due_date: string | null; paid_on: string | null;
-    }>(`SELECT amount_cents, open_cents, purchased_on, due_date, paid_on
-          FROM budget_transitory_entries
-         WHERE purchased_on <= ? AND (due_date IS NULL OR due_date > ?)`,
-      [endDate, monthStart] as never).catch(() => []);
-    for (const e of transitory) {
-      prevIv.push({ s: e.purchased_on, e: e.due_date, v: -e.amount_cents });
-      const paidPart = e.amount_cents - e.open_cents;
-      if (paidPart !== 0 && e.paid_on && e.due_date && e.paid_on < e.due_date) {
-        prevIv.push({ s: e.paid_on > e.purchased_on ? e.paid_on : e.purchased_on, e: e.due_date, v: paidPart });
-      }
-    }
+    // Transitória do cartão orçado NÃO entra no ajuste diário: nenhum dia
+    // intermediário desconta (nem compra, nem vencimento no mês). Ela abate
+    // só o fechamento, via getTransitoryClosingAdjustCents — mesma lógica
+    // do saldo do orçamento, que também só reflete no último dia.
     const at = (iv: Array<{ s: string; e: string | null; v: number }>, d: string): number =>
       iv.reduce((a, x) => (x.s <= d && (x.e == null || d < x.e) ? a + x.v : a), 0);
 

@@ -735,8 +735,9 @@ export default function FluxoScreen() {
     for (const ymd of Object.keys(basePrev)) {
       prev[ymd] = (basePrev[ymd] ?? 0) + openPrevDelta;
     }
-    // 2) ajustes previstos visíveis (transitória cartão orçado + poupança),
-    //    mesmo tratamento na tela e no fechamento.
+    // 2) ajustes previstos visíveis diários (poupança/conta fora do escopo).
+    //    Transitória do cartão orçado NÃO entra aqui: só no fechamento
+    //    (último dia), via closing do livro, junto do saldo do orçamento.
     prev = mergeDailyAdjust(prev, budAdj?.previsto);
     prev = mergeDailyAdjust(prev, savAdj?.previsto);
     // 3) dia-alvo: a hierarquia completa já foi aplicada no livro —
@@ -980,7 +981,7 @@ export default function FluxoScreen() {
         </View>
         {adjustCents !== 0 ? (
           <Text className="text-[11px] text-slate-500 mt-0.5 text-right">
-            Ajuste previsto (transitória/poupança): {formatBRL(adjustCents)}
+            Ajuste previsto (poupança/fora do escopo): {formatBRL(adjustCents)}
           </Text>
         ) : null}
         </View>

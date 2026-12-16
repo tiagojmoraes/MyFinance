@@ -672,10 +672,17 @@ export class MonthLedgerService {
     // automaticamente.
     const dualOpeningPrev = dual.openingPrevisto ?? 0;
     const dualOpeningEfet = dual.openingEfetivado ?? 0;
+    // Transitória do cartão orçado: só no fechamento (último dia), junto do
+    // saldo do orçamento — dias intermediários não descontam. Mês fechado
+    // não carrega reserva de orçamento (mesma regra do remaining abaixo).
+    const transitoryClosingAdjust = budgetsOn && isCurrentOrFuture
+      ? await this.budgets.getTransitoryClosingAdjustCents(month)
+      : 0;
     const balancePrev =
       ctx.openingPrev +
       ((dual.previsto[targetDate] ?? 0) - dualOpeningPrev) +
       (budgetAdjust?.previsto[targetDate] ?? 0) +
+      transitoryClosingAdjust +
       (savingsAdjust?.previsto[targetDate] ?? 0);
     // Efetivado é fato: sem ajuste de orçamento/poupança devolvendo transitória.
     const balanceEfet =
@@ -708,6 +715,13 @@ export class MonthLedgerService {
     // anteriores à criação do orçamento) e o saldo afundava R$ 1.600 por mês
     // (jun→nov = −R$ 9.563 na abertura de dezembro).
     if (!isCurrentOrFuture) budgetRemainingRaw = 0;
+    // Fechamento chumba saldo do orçamento + transitória: o remaining do
+    // resumo já caiu com a compra no cartão; somar a transitória aberta de
+    // volta aqui (remaining − ajuste, ajuste é negativo na despesa) faz o
+    // último dia abater os dois, sem tocar nos dias intermediários.
+    if (isCurrentOrFuture && transitoryClosingAdjust !== 0) {
+      budgetRemainingRaw -= transitoryClosingAdjust;
+    }
     const budgetRemaining = Math.max(0, budgetRemainingRaw);
     const wishlistCapacity = Math.max(0, balancePrev - budgetRemaining);
 
