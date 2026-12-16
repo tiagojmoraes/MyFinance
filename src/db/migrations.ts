@@ -1814,6 +1814,45 @@ UPDATE budgets SET is_active=1
           "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','0000-00')");
       },
     },
+    {
+      // Tabela transitória (desenho do usuário, 2026-12-16): controle de
+      // SALDO gravado da compra no crédito em categoria orçada. Gasto num
+      // mês, pagamento no outro: a linha nasce na compra (orçamento do mês
+      // desconta tudo), abate conforme cada fatura/parcela é paga, fecha
+      // zerada como histórico e some inteira se o lançamento é excluído —
+      // exclusão real, sem crédito/débito de compensação. A varredura dos
+      // lançamentos atuais (fatura não vencida entra; vencida não) e a
+      // manutenção daqui para frente são do BudgetService
+      // (syncTransitoryEntries), que também alimenta o Previsto.
+      version: 88,
+      name: 'v202_tabela_transitoria_orcamento',
+      sql: `
+CREATE TABLE IF NOT EXISTS budget_transitory_entries (
+  id TEXT PRIMARY KEY NOT NULL,
+  origin_key TEXT NOT NULL UNIQUE,
+  transaction_id TEXT,
+  plan_id TEXT,
+  installment_id TEXT,
+  sequence_number INTEGER,
+  category_id TEXT,
+  budget_category_id TEXT,
+  amount_cents INTEGER NOT NULL,
+  open_cents INTEGER NOT NULL,
+  purchased_on TEXT NOT NULL,
+  due_date TEXT,
+  invoice_id TEXT,
+  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','CLOSED')),
+  closed_on TEXT,
+  paid_on TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_transitory_status_due ON budget_transitory_entries(status, due_date);
+CREATE INDEX IF NOT EXISTS idx_transitory_tx ON budget_transitory_entries(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_transitory_plan ON budget_transitory_entries(plan_id);
+INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','0000-00');
+`,
+    },
 
 ];
 

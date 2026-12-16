@@ -29,7 +29,7 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { nowIso, lastDayNumberOf, monthRange, monthOf, todaySP } from '../lib/dates';
+import { nowIso, lastDayNumberOf, monthRange, monthOf, todaySP, addMonths, addDays, monthAdd, dayInMonth } from '../lib/dates';
 import { VersionedCache } from '../lib/versionedCache';
 
 export interface BudgetRow {
@@ -663,10 +663,191 @@ export class BudgetService {
     return [...seen];
   }
 
+  /**
+   * Tabela transitória (v88): sincroniza o controle de saldo gravado com os
+   * lançamentos. Linha por compra simples no cartão e por parcela de plano
+   * no cartão, em categoria orçada (cobertura igual ao resumo, split NFC-e
+   * incluído). Pagamento de fatura abate o saldo aberto (parcial abate
+   * proporcional; fatura paga/parcela paga fecha zerada, histórico).
+   * Lançamento excluído/alterado: a linha some/acompanha — exclusão real,
+   * sem crédito/débito. Varredura inicial: fatura já vencida não entra;
+   * linha já existente continua até fechar.
+   */
+  async syncTransitoryEntries(): Promise<number> {
+    const table = await this.db.getFirstAsync<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='budget_transitory_entries'");
+    if (!table) return 0;
+    const budgets = (await this.list()).filter((b) => b.is_active === 1);
+    const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
+      'SELECT id, parent_id FROM categories');
+    const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
+    const coveredBy = new Map<string, string>();
+    for (const b of budgets) {
+      const roots = [b.category_id];
+      const pid = parentOf.get(b.category_id);
+      if (pid) roots.push(pid);
+      for (const id of await this.expandBudgetSubtree(roots)) {
+        if (!coveredBy.has(id)) coveredBy.set(id, b.category_id);
+      }
+    }
+    type Desired = {
+      origin: string; tx: string | null; plan: string | null; inst: string | null;
+      seq: number | null; cat: string | null; budgetCat: string | null;
+      amount: number; open: number; purchased: string; due: string | null;
+      invoice: string | null; closedOn: string | null; paidOn: string | null;
+    };
+    const desired = new Map<string, Desired>();
+    if (coveredBy.size) {
+      const ids = [...coveredBy.keys()];
+      const marks = ids.map(() => '?').join(',');
+      const rows = await this.db.getAllAsync<{
+        id: string; d: string; type: string; amount: number; category_id: string | null;
+        split_json: string | null; invoice_id: string | null; invoice_due: string | null;
+        inv_status: string | null; inv_total: number | null; inv_paid: number | null; paid_on: string | null;
+      }>(
+        `SELECT t.id, t.occurred_on AS d, t.type, t.amount_cents AS amount, t.category_id,
+                MAX(d.budget_split_json) AS split_json, MAX(i.id) AS invoice_id,
+                MAX(i.due_date) AS invoice_due, MAX(i.status) AS inv_status,
+                MAX(i.total_cents) AS inv_total, MAX(pp.paid) AS inv_paid, MIN(pp.first_paid) AS paid_on
+           FROM transactions t
+           LEFT JOIN invoice_items ii ON ii.transaction_id = t.id
+           LEFT JOIN invoices i ON i.id = ii.invoice_id
+           LEFT JOIN (SELECT invoice_id, MIN(paid_on) AS first_paid, SUM(amount_cents) AS paid
+                        FROM invoice_payments WHERE status='CONFIRMED' AND paid_on IS NOT NULL
+                       GROUP BY invoice_id) pp ON pp.invoice_id = i.id
+           LEFT JOIN nfce_documents d ON d.transaction_id = t.id
+          WHERE t.kind='SIMPLE' AND t.status!='VOIDED' AND t.card_id IS NOT NULL
+            AND t.source_system!='INSTALLMENT'
+            AND (t.category_id IN (${marks}) OR d.budget_split_json IS NOT NULL)
+            AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
+                              WHERE original_transaction_id IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM transactions ch WHERE ch.parent_transaction_id=t.id)
+          GROUP BY t.id`, ids as never);
+      for (const r of rows) {
+        const parts = parseSplitJson(r.split_json);
+        const budgeted = parts.length
+          ? parts.filter((p) => coveredBy.has(p.categoryId)).reduce((a, p) => a + p.cents, 0)
+          : (r.category_id && coveredBy.has(r.category_id) ? r.amount : 0);
+        if (budgeted <= 0) continue;
+        const signed = r.type === 'INCOME' ? -budgeted : budgeted;
+        const ratio = r.inv_status === 'PAID' ? 1
+          : r.inv_total && r.inv_total > 0 ? Math.min(1, (r.inv_paid ?? 0) / r.inv_total) : 0;
+        const open = Math.round(signed * (1 - ratio));
+        const cat = parts.find((p) => coveredBy.has(p.categoryId))?.categoryId ?? r.category_id;
+        desired.set(`tx:${r.id}`, {
+          origin: `tx:${r.id}`, tx: r.id, plan: null, inst: null, seq: null,
+          cat, budgetCat: cat ? coveredBy.get(cat) ?? null : null,
+          amount: signed, open, purchased: r.d, due: r.invoice_due,
+          invoice: r.invoice_id, closedOn: open === 0 ? r.paid_on : null, paidOn: r.paid_on,
+        });
+      }
+      const plans = await this.db.getAllAsync<{
+        id: string; tx: string; purchased: string; category_id: string | null; type: string;
+        total_installments: number; anchor_sequence: number | null; anchor_due_date: string | null;
+        anchor_amount_cents: number | null; last_amount_cents: number | null;
+        anchor_invoice_month: string | null; step_months: number; step_days: number | null;
+        due_day: number;
+      }>(
+        `SELECT p.id, t.id AS tx, t.occurred_on AS purchased, t.category_id, t.type,
+                p.total_installments, p.anchor_sequence, p.anchor_due_date,
+                p.anchor_amount_cents, p.last_amount_cents, p.anchor_invoice_month,
+                p.step_months, p.step_days, c.due_day
+           FROM installment_plans p
+           JOIN transactions t ON t.id=p.original_transaction_id
+           JOIN cards c ON c.id=p.card_id
+          WHERE p.card_id IS NOT NULL AND t.status!='VOIDED' AND t.category_id IN (${marks})`,
+        ids as never);
+      for (const p of plans) {
+        if (p.anchor_sequence == null || !p.anchor_due_date) continue;
+        const physical = await this.db.getAllAsync<{
+          id: string; sequence_number: number; amount_cents: number; due_date: string;
+          status: string; invoice_id: string | null; inv_due: string | null;
+          inv_status: string | null; inv_total: number | null; inv_paid: number | null; paid_on: string | null;
+        }>(
+          `SELECT i.id, i.sequence_number, i.amount_cents, i.due_date, i.status,
+                  inv.id AS invoice_id, inv.due_date AS inv_due, inv.status AS inv_status,
+                  inv.total_cents AS inv_total, pp.paid AS inv_paid, pp.first_paid AS paid_on
+             FROM installments i
+             LEFT JOIN invoice_items ii ON ii.installment_id=i.id
+             LEFT JOIN invoices inv ON inv.id=COALESCE(i.invoice_id, ii.invoice_id)
+             LEFT JOIN (SELECT invoice_id, MIN(paid_on) AS first_paid, SUM(amount_cents) AS paid
+                          FROM invoice_payments WHERE status='CONFIRMED' AND paid_on IS NOT NULL
+                         GROUP BY invoice_id) pp ON pp.invoice_id=inv.id
+            WHERE i.plan_id=?`, [p.id] as never);
+        const bySeq = new Map(physical.map((i) => [i.sequence_number, i]));
+        for (let seq = p.anchor_sequence; seq <= p.total_installments; seq++) {
+          const phys = bySeq.get(seq);
+          if (phys?.status === 'CANCELED') continue;
+          const baseAmount = phys?.amount_cents
+            ?? (seq === p.total_installments && p.last_amount_cents != null
+              ? p.last_amount_cents : p.anchor_amount_cents ?? 0);
+          if (baseAmount <= 0) continue;
+          const signed = p.type === 'INCOME' ? -baseAmount : baseAmount;
+          const offset = seq - p.anchor_sequence;
+          const due = phys?.inv_due ?? (p.anchor_invoice_month && !p.step_days
+            ? dayInMonth(monthAdd(p.anchor_invoice_month, offset * Math.max(1, p.step_months ?? 1)), p.due_day)
+            : phys?.due_date ?? (p.step_days
+              ? addDays(p.anchor_due_date, offset * p.step_days)
+              : addMonths(p.anchor_due_date, offset * Math.max(1, p.step_months ?? 1))));
+          const ratio = phys?.status === 'PAID' || phys?.inv_status === 'PAID' ? 1
+            : phys?.inv_total && phys.inv_total > 0
+              ? Math.min(1, (phys.inv_paid ?? 0) / phys.inv_total) : 0;
+          const open = Math.round(signed * (1 - ratio));
+          desired.set(`plan:${p.id}:${seq}`, {
+            origin: `plan:${p.id}:${seq}`, tx: p.tx, plan: p.id,
+            inst: phys?.id ?? null, seq, cat: p.category_id,
+            budgetCat: p.category_id ? coveredBy.get(p.category_id) ?? null : null,
+            amount: signed, open, purchased: p.purchased, due,
+            invoice: phys?.invoice_id ?? null,
+            closedOn: open === 0 ? phys?.paid_on ?? null : null, paidOn: phys?.paid_on ?? null,
+          });
+        }
+      }
+    }
+    const existing = await this.db.getAllAsync<{ id: string; origin_key: string }>(
+      'SELECT id, origin_key FROM budget_transitory_entries');
+    const existingKeys = new Set(existing.map((e) => e.origin_key));
+    const today = todaySP();
+    const now = nowIso();
+    let changed = 0;
+    await this.db.transactionAsync(async () => {
+      for (const e of existing) {
+        if (!desired.has(e.origin_key)) {
+          await this.db.runAsync('DELETE FROM budget_transitory_entries WHERE id=?', [e.id] as never);
+          changed++;
+        }
+      }
+      for (const d of desired.values()) {
+        // Varredura: fatura já vencida não entra como linha nova.
+        if (!existingKeys.has(d.origin) && d.due && d.due < today) continue;
+        const status = d.open === 0 ? 'CLOSED' : 'OPEN';
+        const res = await this.db.runAsync(
+          `INSERT INTO budget_transitory_entries
+             (id, origin_key, transaction_id, plan_id, installment_id, sequence_number,
+              category_id, budget_category_id, amount_cents, open_cents, purchased_on,
+              due_date, invoice_id, status, closed_on, paid_on, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(origin_key) DO UPDATE SET
+             transaction_id=excluded.transaction_id, plan_id=excluded.plan_id,
+             installment_id=excluded.installment_id, sequence_number=excluded.sequence_number,
+             category_id=excluded.category_id, budget_category_id=excluded.budget_category_id,
+             amount_cents=excluded.amount_cents, open_cents=excluded.open_cents,
+             purchased_on=excluded.purchased_on, due_date=excluded.due_date,
+             invoice_id=excluded.invoice_id, status=excluded.status,
+             closed_on=excluded.closed_on, paid_on=excluded.paid_on, updated_at=excluded.updated_at`,
+          [genId(), d.origin, d.tx, d.plan, d.inst, d.seq, d.cat, d.budgetCat,
+           d.amount, d.open, d.purchased, d.due, d.invoice, status, d.closedOn, d.paidOn, now, now] as never);
+        changed += res?.changes ?? 0;
+      }
+    });
+    return changed;
+  }
+
   private async computeMonthFluxAdjust(
     month: string,
     scopeAccountIds: string[],
       ): Promise<{ previsto: Record<string, number>; efetivado: Record<string, number> }> {
+    await this.syncTransitoryEntries();
     const budgets = (await this.list()).filter((b) => b.is_active === 1);
     const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
     if (budgets.length === 0) return out;
@@ -762,27 +943,29 @@ export class BudgetService {
       const isCard = !!r.card_id;
       const inScopeAccount = !isCard && r.account_id != null && scopeSet.has(r.account_id);
       if (isCard) {
-        // Transitória: reserva da COMPRA até a véspera da fatura, no
-        // PREVISTO (disponível) — PENDING e CONFIRMED igual: compra no
-        // cartão confirmada ainda não saiu da conta, então quem desce é o
-        // disponível, nunca o Efetivado (canônico, intocável). Depois do
-        // vencimento o saldo base já sente a fatura inteira, sem dobrar.
-        const iv = prevIv;
-        iv.push({ s: r.d, e: r.invoice_due, v: net });
-        // v35 — fatura PAGA ANTES do vencimento: a partir do pagamento o saldo
-        // base já sente a parte paga; sem o contra-intervalo a janela
-        // [pagamento, vencimento) contava a compra em dobro.
-        if (r.paid_on && r.invoice_due && r.paid_on < r.invoice_due && r.inv_total && r.inv_total > 0) {
-          const ratio = Math.min(1, (r.inv_paid ?? 0) / r.inv_total);
-          if (ratio > 0) {
-            iv.push({ s: r.paid_on > r.d ? r.paid_on : r.d, e: r.invoice_due, v: -Math.round(net * ratio) });
-          }
-        }
+        continue; // cartão orçado: quem segura é a tabela transitória (abaixo)
       } else if (inScopeAccount) {
         // Conta do escopo: o saldo base já inclui — nada a ajustar.
         continue;
       } else {
         (r.status === 'PENDING' ? prevIv : efetIv).push({ s: r.d, e: null, v: net });
+      }
+    }
+    // Previsto lê a TABELA TRANSITÓRIA gravada: saldo aberto segura da
+    // compra até a véspera do vencimento; parte já paga solta a partir do
+    // pagamento (saldo base já sentiu). Efetivado nunca é tocado.
+    const transitory = await this.db.getAllAsync<{
+      amount_cents: number; open_cents: number; purchased_on: string;
+      due_date: string | null; paid_on: string | null;
+    }>(`SELECT amount_cents, open_cents, purchased_on, due_date, paid_on
+          FROM budget_transitory_entries
+         WHERE purchased_on <= ? AND (due_date IS NULL OR due_date > ?)`,
+      [endDate, monthStart] as never).catch(() => []);
+    for (const e of transitory) {
+      prevIv.push({ s: e.purchased_on, e: e.due_date, v: -e.amount_cents });
+      const paidPart = e.amount_cents - e.open_cents;
+      if (paidPart !== 0 && e.paid_on && e.due_date && e.paid_on < e.due_date) {
+        prevIv.push({ s: e.paid_on > e.purchased_on ? e.paid_on : e.purchased_on, e: e.due_date, v: paidPart });
       }
     }
     const at = (iv: Array<{ s: string; e: string | null; v: number }>, d: string): number =>
