@@ -73,7 +73,12 @@ export default function MensagensScreen() {
     for (const c of caps) {
       if (!c?.body) continue;
       try {
-        await services.bankMessages.ingest(c.appName ?? c.appPackage, c.body);
+        await services.bankMessages.ingest(
+          c.appName ?? c.appPackage,
+          c.body,
+          c.postTime ? new Date(c.postTime).toISOString() : undefined,
+          c.title
+        );
       } catch {
         // sem valor ou erro: fica só no grid, sem entrar na lista.
       }
@@ -118,7 +123,12 @@ export default function MensagensScreen() {
   const lancarCapturada = async (item: GridBankNotification) => {
     setBusyGridId(item.id);
     try {
-      const r = await services.bankMessages.ingest(item.appName ?? item.appPackage, item.body);
+      const r = await services.bankMessages.ingest(
+        item.appName ?? item.appPackage,
+        item.body,
+        item.postTime ? new Date(item.postTime).toISOString() : undefined,
+        item.title
+      );
       if (!r.id) {
         showToast(r.motivo ?? 'Não encontrei valor (R$) nessa notificação', 'err');
         return;

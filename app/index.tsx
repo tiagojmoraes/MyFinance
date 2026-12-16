@@ -253,7 +253,12 @@ export default function HomeScreen() {
           for (const c of caps) {
             if (!c?.body) continue;
             try {
-              await services.bankMessages.ingest(c.appName ?? c.appPackage, c.body);
+              await services.bankMessages.ingest(
+                c.appName ?? c.appPackage,
+                c.body,
+                c.postTime ? new Date(c.postTime).toISOString() : undefined,
+                c.title
+              );
             } catch {
               // sem valor ou erro: fica só no grid, sem entrar na lista.
             }

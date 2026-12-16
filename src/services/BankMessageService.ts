@@ -313,8 +313,11 @@ export class BankMessageService {
    * Coloca a notificação NA LISTA (status NEW). Idempotente: mesma notificação
    * (mesmo corpo + valor + data) não entra duas vezes. NUNCA cria lançamento.
    */
-  async ingest(sender: string | null, body: string, receivedAt?: string): Promise<BankMessageIngestResult> {
-    const parsed = parseBankMessage(body);
+  async ingest(sender: string | null, body: string, receivedAt?: string, title?: string | null): Promise<BankMessageIngestResult> {
+    // O título faz parte da notificação ("Compra no crédito" + corpo): o
+    // parser lê os dois juntos; o corpo gravado continua sendo só o corpo,
+    // para o dedupe/grid casarem com a captura da barra.
+    const parsed = parseBankMessage(title ? `${title} ${body}` : body);
     if (!parsed) {
       return { inserted: false, id: null, motivo: 'Não encontrei valor (R$) nessa notificação', status: null };
     }

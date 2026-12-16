@@ -44,7 +44,7 @@ export function ordenarCapturadas(
 
 /** Monta um card do grid a partir da captura bruta (parse + lanccável). */
 export function gridItem(c: CapturedBankNotification): GridBankNotification {
-  const parsed = parseBankMessage(c.body);
+  const parsed = parseBankMessage(c.title ? `${c.title} ${c.body}` : c.body);
   return {
     id: c.id,
     appPackage: c.appPackage,

@@ -97,8 +97,16 @@ class BankNotificationListenerService : NotificationListenerService() {
       if (sbn.isOngoing || !sbn.isClearable) return false
       val extras = sbn.notification?.extras ?: return false
       val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-      val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-        ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+      // BigTextStyle (ex.: "Compra no crédito" do Inter): EXTRA_TEXT pode vir
+      // como resumo curto e o texto completo mora em EXTRA_BIG_TEXT — pegar
+      // sempre o candidato mais longo, senão valor/loja/final se perdem.
+      val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        ?.joinToString("\n") { it.toString() }
+      val text = listOfNotNull(
+        extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+        extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+        lines
+      ).filter { it.isNotBlank() }.maxByOrNull { it.length }
       if (text.isNullOrBlank()) return false
       if (!isBankApp(context, pkg)) return false
       return BankNotificationStore.add(
