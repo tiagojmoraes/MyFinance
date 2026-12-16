@@ -867,7 +867,7 @@ export default function FaturaScreen() {
             }, headBarStyle]}
           >
             <Text className="text-white font-bold" numberOfLines={1}>
-              {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}{` · ${formatBRL(detail.dueCents)}`}
+              {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}{detail.dueCents > 0 ? ` · Falta ${formatBRL(detail.dueCents)}` : ''}
             </Text>
           </Animated.View>
           {/* ITENS ancorado embaixo do container, fundo sólido: sobe
