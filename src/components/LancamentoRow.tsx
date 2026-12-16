@@ -28,8 +28,6 @@ export interface LancamentoRowProps {
   keyHint?: string;
   /** Recuo tracejado dos itens internos do grupo (padrão v14). */
   dashed?: boolean;
-  /** Linha limpa dentro da folha branca do consolidado-cartão (sem card próprio). */
-  flat?: boolean;
   /** Long-press de 0,8 s → menu da linha (Duplicar), com vibração. */
   longPress?: (() => void) | null;
   disabled?: boolean;
@@ -81,8 +79,31 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   const chipTxt = a.settled
     ? 'text-white'
     : tone === 'income' ? 'text-emerald-700' : tone === 'expense' ? 'text-rose-700' : 'text-slate-600';
-  const content = (
-    <>
+  return (
+    <Pressable
+      // v131: toque longo de 0,8 s (era 3 s) + vibração curta ao abrir o menu.
+      onLongPress={
+        a.longPress
+          ? () => {
+              Vibration.vibrate(15);
+              a.longPress?.();
+            }
+          : undefined
+      }
+      delayLongPress={800}
+      accessibilityLabel={a.longPress ? `Segurar para abrir ações de ${a.title}` : a.title}
+      disabled={a.disabled}
+    >
+      <Card
+        muted={a.settled}
+        className={`!py-2 overflow-hidden ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? '!pl-5' : ''}`}
+      >
+        {a.accentClass ? (
+          <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.accentClass}`} />
+        ) : null}
+        {a.swipeHint ? (
+          <View className="absolute right-0.5 top-3 bottom-3 w-[3px] rounded-full bg-slate-300" />
+        ) : null}
         {/* v124 — setinha fixa em cima, do lado do título (como antes da v119). */}
         <View className="flex-row gap-2">
           {a.arrow || a.icon ? (
@@ -109,12 +130,12 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 className="flex-1"
               >
                 {/* v10: descrição SEM truncamento — sempre legível por inteiro */}
-                <Text className={`font-semibold ${a.settled && !a.flat ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}>
+                <Text className={`font-semibold ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}>
                   {a.title}
                 </Text>
               </Pressable>
               <View className="items-end">
-                <Text className={`font-bold ${a.settled && !a.flat ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`}>{a.amount}</Text>
+                <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`}>{a.amount}</Text>
               </View>
             </View>
             {a.subtitle || a.subLeading || a.statusText ? (
@@ -143,24 +164,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             ) : null}
           </View>
         </View>
-    </>
-  );
-  return (
-    <Pressable
-      onLongPress={a.longPress ? () => { Vibration.vibrate(15); a.longPress?.(); } : undefined}
-      delayLongPress={800}
-      accessibilityLabel={a.longPress ? `Segurar para abrir ações de ${a.title}` : a.title}
-      disabled={a.disabled}
-    >
-      {a.flat ? (
-        <View className="bg-white py-3.5 overflow-hidden">{content}</View>
-      ) : (
-        <Card muted={a.settled} className={`!py-2 overflow-hidden ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? '!pl-5' : ''}`}>
-          {a.accentClass ? <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.accentClass}`} /> : null}
-          {a.swipeHint ? <View className="absolute right-0.5 top-3 bottom-3 w-[3px] rounded-full bg-slate-300" /> : null}
-          {content}
-        </Card>
-      )}
+      </Card>
     </Pressable>
   );
 }
