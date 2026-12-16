@@ -30,7 +30,7 @@ import React from 'react';
 import { View, Text, Pressable, StyleSheet, TextInput, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
-  Extrapolation, interpolate, runOnJS, useAnimatedScrollHandler,
+  Extrapolation, interpolate, interpolateColor, useAnimatedScrollHandler,
   useAnimatedStyle, useSharedValue,
 } from 'react-native-reanimated';
 import { colors } from '../../../../../src/theme';
@@ -130,108 +130,98 @@ export default function FaturaScreen() {
   /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
   const [paymentsOpen, setPaymentsOpen] = React.useState(false);
-  /** Recolhimento do conjunto resumo+pagamento (desenho aprovado, refeito
-   *  após teste no aparelho: movimento rápido tem que acompanhar, com
-   *  início e fim claros).
+  /** Recolhimento do conjunto resumo+pagamento — collapsing header
+   *  clássico, refeito após o vídeo frame a frame (2026-12-15): o card
+   *  ficava inteiro enquanto os itens rolavam por baixo e sumia de
+   *  repente para a linha verde, com um vazio enorme abaixo do ITENS.
    *
-   *  Por que OVERLAY (sobre a lista) e não no fluxo: com o conjunto no
-   *  fluxo encolhendo, a área da lista cresce ao mesmo tempo em que ela
-   *  rola — os itens andam em DOBRO da velocidade do dedo e a forma se
-   *  perde. Sobreposto, os itens andam 1:1 com o dedo, o conjunto encolhe
-   *  por cima com fundo sólido (nada vaza pelos vãos entre os cards =
-   *  sem fantasma) e o ITENS travado logo abaixo dele recebe os itens
-   *  passando por baixo.
+   *  Causa: a faixa de recolhimento era 96px, mas a altura que some é
+   *  ~220px (expandido − linha). O card terminava de sumir muito antes
+   *  de o primeiro item chegar embaixo do ITENS (vazio), e rolando
+   *  rápido os 96px passavam num frame só (sem gradual nenhum).
    *
-   *  Faixa CURTA (96px): rolagem rápida chega ao fim (linha verde) na
-   *  hora, sem depender de rolar devagar; rolagem lenta vê a metamorfose
-   *  gradual. Soltou no meio do caminho, encaixa (snap) no estado mais
-   *  perto — nunca fica meia-forma parada. Tudo na thread nativa. */
+   *  Desenho atual — UM container animado nativo só:
+   *  · faixa = expandido − linha (delta): a altura do container encolhe
+   *    1px por px rolado, do topo até o primeiro item encostar embaixo
+   *    do ITENS — sem vazio, sem salto, acompanhando dedo rápido e
+   *    lento, porque tudo é função contínua da posição da rolagem;
+   *  · opacidade contínua: o expandido some aos poucos (0→75% do
+   *    caminho), a superfície verde emerge por baixo dele e o texto da
+   *    linha aparece no fim (60→100%) — metamorfose, sem fantasma de
+   *    dois textos legíveis sobrepostos;
+   *  · ITENS dentro do container, ancorado embaixo: desce junto com o
+   *    fundo do container e trava na linha; fundo sólido contínuo do
+   *    topo até o fim do ITENS, nenhum item vaza por vão/lateral;
+   *  · lista com respiro inicial FIXO (= expandido + ITENS): não muda
+   *    durante a rolagem, então a lista não pula nem duplica;
+   *  · sem snap/encaixe e sem ponte JS por evento de rolagem: o
+   *    handler só grava a posição num shared value (thread nativa). */
   const scrollRef = React.useRef<ScrollViewInstance | null>(null);
-  const scrollYRef = React.useRef(0);
   const scrollY = useSharedValue(0);
-  /** Altura natural do conjunto expandido (medida no layout). O estado JS
-   *  alimenta o respiro inicial da lista; o SV alimenta a animação. */
-  const headH = useSharedValue(280);
-  const [headHeightPx, setHeadHeightPx] = React.useState(280);
-  /** Expandido só recebe toque enquanto está visível (metade do caminho). */
-  const [headInteractive, setHeadInteractive] = React.useState(true);
-  const headInteractiveSV = useSharedValue(true);
-  const saveScrollY = React.useCallback((y: number) => { scrollYRef.current = y; }, []);
-  const COLLAPSE_RANGE = 96;
+  /** Altura natural do conjunto expandido (medida no layout). O estado
+   *  JS alimenta o respiro fixo da lista; o SV alimenta a animação. */
+  const headH = useSharedValue(264);
+  const [headHeightPx, setHeadHeightPx] = React.useState(264);
+  /** Lista só aparece depois da primeira medida: o respiro inicial já
+   *  nasce certo, sem o pulo de corrigir a altura depois. */
+  const [headMeasured, setHeadMeasured] = React.useState(false);
   const BAR_H = 44;
   const ITENS_H = 36;
-  /** Encaixe ao soltar no meio do caminho: vai para o estado mais perto. */
-  const snapHead = React.useCallback((y: number) => {
-    if (y > 0 && y < COLLAPSE_RANGE) {
-      scrollRef.current?.scrollTo({ y: y < COLLAPSE_RANGE / 2 ? 0 : COLLAPSE_RANGE, animated: true });
-    }
-  }, []);
+  const HEAD_GAP = 8;
   const scrollHandler = useAnimatedScrollHandler({
-    onScroll: (e) => {
-      const y = e.contentOffset.y;
-      scrollY.value = y;
-      runOnJS(saveScrollY)(y);
-      const interactive = y < COLLAPSE_RANGE / 2;
-      if (interactive !== headInteractiveSV.value) {
-        headInteractiveSV.value = interactive;
-        runOnJS(setHeadInteractive)(interactive);
-      }
-    },
-    onEndDrag: (e) => {
-      // Soltou devagar no meio: encaixa já. Soltou com impulso, o
-      // encaixe espera o fim do impulso (onMomentumEnd).
-      if (Math.abs(e.velocity?.y ?? 0) < 0.05) runOnJS(snapHead)(e.contentOffset.y);
-    },
-    onMomentumEnd: (e) => { runOnJS(snapHead)(e.contentOffset.y); },
+    onScroll: (e) => { scrollY.value = e.contentOffset.y; },
   });
-  const headProgress = () => {
+  /** Delta do recolhimento e progresso 0→1, na thread nativa. */
+  const headDelta = () => {
     'worklet';
-    return interpolate(scrollY.value, [0, COLLAPSE_RANGE], [0, 1], Extrapolation.CLAMP);
+    return Math.max(headH.value - BAR_H, 1);
   };
   const headContainerStyle = useAnimatedStyle(() => ({
-    height: interpolate(headProgress(), [0, 1], [headH.value, BAR_H]),
+    height: interpolate(
+      scrollY.value, [0, headDelta()],
+      [headH.value + HEAD_GAP + ITENS_H, BAR_H + HEAD_GAP + ITENS_H],
+      Extrapolation.CLAMP
+    ),
   }));
-  const headExpandedStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(headProgress(), [0, 0.55, 0.85], [1, 1, 0], Extrapolation.CLAMP),
-  }));
-  const headBarStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(headProgress(), [0.55, 0.9], [0, 1], Extrapolation.CLAMP),
-  }));
-  const itensBarStyle = useAnimatedStyle(() => ({
-    top: interpolate(headProgress(), [0, 1], [headH.value, BAR_H]) + 8,
-  }));
-  /** Fundo sólido CONTÍNUO do topo até o fim do ITENS (inclusive):
-   *  cobre o respiro de 8px entre o conjunto e o ITENS, as laterais
-   *  (conjunto recuado 16px) e os cantos arredondados — sem isso os
-   *  lançamentos passavam visíveis pelo vão (fantasma duplicado). */
-  const headBackdropStyle = useAnimatedStyle(() => ({
-    height: interpolate(headProgress(), [0, 1], [headH.value, BAR_H]) + 8 + ITENS_H,
-  }));
-  /** Mês da última restauração — trocar de mês vai para o topo (lista nova);
-   *  só recarga do MESMO mês restaura a posição. */
+  /** Superfície que vira a linha verde: transparente no repouso (os
+   *  cards separados aparecem), verde sólido no fim do caminho. */
+  const headMorphStyle = useAnimatedStyle(() => {
+    const d = headDelta();
+    return {
+      height: interpolate(scrollY.value, [0, d], [headH.value, BAR_H], Extrapolation.CLAMP),
+      backgroundColor: interpolateColor(
+        interpolate(scrollY.value, [0, d], [0, 1], Extrapolation.CLAMP),
+        [0, 0.45, 1],
+        ['rgba(6,95,70,0)', 'rgba(6,95,70,0.55)', colors.brand800]
+      ),
+    };
+  });
+  const headExpandedStyle = useAnimatedStyle(() => {
+    const d = headDelta();
+    return {
+      opacity: interpolate(scrollY.value, [0, d * 0.75], [1, 0], Extrapolation.CLAMP),
+      transform: [{
+        translateY: interpolate(scrollY.value, [0, d], [0, -24], Extrapolation.CLAMP),
+      }],
+    };
+  });
+  const headBarStyle = useAnimatedStyle(() => {
+    const d = headDelta();
+    return {
+      opacity: interpolate(scrollY.value, [d * 0.6, d], [0, 1], Extrapolation.CLAMP),
+    };
+  });
+  /** Troca de mês: volta ao topo (lista nova, conjunto expandido).
+   *  Recarga do MESMO mês não mexe na rolagem — a lista não desmonta,
+   *  a posição fica onde o usuário deixou (sem restaurar com salto). */
   const lastMesRef = React.useRef(mes);
-
-  /** Depois de uma recarga do mesmo mês, devolve a rolagem ao lugar onde o
-   *  usuário estava (sem animação, para não aparecer o salto). Troca de mês
-   *  vai para o topo e zera a posição guardada. */
   React.useEffect(() => {
-    if (!detail || !loaded) return;
-    if (lastMesRef.current !== mes) {
-      lastMesRef.current = mes;
-      scrollYRef.current = 0;
-      scrollY.value = 0;
-      scrollRef.current?.scrollTo({ y: 0, animated: false });
-      headInteractiveSV.value = true;
-      setHeadInteractive(true);
-      setPaymentsOpen(false);
-      return;
-    }
-    if (scrollYRef.current > 0) {
-      const y = scrollYRef.current;
-      const t = setTimeout(() => scrollRef.current?.scrollTo({ y, animated: false }), 50);
-      return () => clearTimeout(t);
-    }
-  }, [detail, loaded, mes]);
+    if (lastMesRef.current === mes) return;
+    lastMesRef.current = mes;
+    scrollY.value = 0;
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    setPaymentsOpen(false);
+  }, [mes]);
 
   // v190: ao trocar de mês, NÃO apaga mais a fatura anterior — ela fica
   // visível até a nova chegar (sem a piscada do "Carregando..."); quando
@@ -346,7 +336,6 @@ export default function FaturaScreen() {
           />
         }
         scrollRef={scrollRef}
-        onScroll={(e) => { scrollYRef.current = e.nativeEvent.contentOffset.y; }}
       >
         <Card><Text className="text-slate-500 text-sm">Sem fatura neste mês — nenhum lançamento neste mês.</Text></Card>
       </Screen>
@@ -680,53 +669,56 @@ export default function FaturaScreen() {
         />
       )}
       body={(
-        <View style={{ flex: 1 }}>
-          {/* Lista por baixo: respiro inicial = conjunto expandido + ITENS,
-              para o primeiro item nascer abaixo dos dois. */}
+        <View style={{ flex: 1, overflow: 'hidden' }}>
+          {/* Lista por baixo do container: respiro inicial FIXO
+              (expandido + ITENS) — não muda durante a rolagem, então a
+              lista não pula; ao fim do recolhimento o primeiro item
+              encosta embaixo do ITENS, sem vazio. */}
           <Animated.ScrollView
             ref={scrollRef as never}
             onScroll={scrollHandler as never}
             scrollEventThrottle={16}
-            style={{ flex: 1 }}
+            style={{ flex: 1, opacity: headMeasured ? 1 : 0 }}
             contentContainerStyle={{
               paddingHorizontal: 16,
-              paddingTop: headHeightPx + 8 + ITENS_H + 12,
+              paddingTop: headHeightPx + HEAD_GAP + ITENS_H + 12,
               paddingBottom: 32,
               gap: 12,
             }}
           >
             {itemsContent}
           </Animated.ScrollView>
-          {/* Fundo sólido contínuo topo→ITENS (atrás do conjunto e do
-              ITENS): nenhum lançamento aparece no vão entre os dois,
-              nas laterais ou nos cantos, em nenhuma posição da rolagem. */}
-          <Animated.View
-            pointerEvents="none"
-            style={[{
-              position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1,
-              backgroundColor: '#f1f5f9',
-            }, headBackdropStyle]}
-          />
-          {/* Conjunto resumo+botão+pagamento SOBREPOSTO à lista, fundo
-              sólido da tela: encolhe até a linha verde sem os itens
-              vazarem pelos vãos entre os cards. */}
+          {/* UM container animado nativo: fundo sólido contínuo do topo
+              até o fim do ITENS; altura encolhe 1px por px rolado até a
+              linha verde + ITENS travado embaixo dele. */}
           <Animated.View
             style={[{
-              position: 'absolute', top: 0, left: 16, right: 16, zIndex: 2,
-              borderRadius: 16, overflow: 'hidden', backgroundColor: '#f1f5f9',
+              position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2,
+              overflow: 'hidden', backgroundColor: '#f1f5f9',
             }, headContainerStyle]}
           >
-          <Animated.View
-            style={headExpandedStyle}
-            pointerEvents={headInteractive ? 'auto' : 'none'}
-            onLayout={(e) => {
-              const h = e.nativeEvent.layout.height;
-              if (h > 0 && Math.abs(h - headH.value) > 1) {
-                headH.value = h;
-                setHeadHeightPx(h);
-              }
-            }}
-          >
+            {/* Superfície da metamorfose: transparente no repouso, vira
+                a linha verde conforme o expandido some. */}
+            <Animated.View
+              pointerEvents="none"
+              style={[{
+                position: 'absolute', top: 0, left: 16, right: 16,
+                borderRadius: 16,
+              }, headMorphStyle]}
+            />
+            <Animated.View
+              style={[headExpandedStyle, {
+                position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 16,
+              }]}
+              onLayout={(e) => {
+                const h = e.nativeEvent.layout.height;
+                if (h > 0 && Math.abs(h - headH.value) > 1) {
+                  headH.value = h;
+                  setHeadHeightPx(h);
+                }
+                if (h > 0 && !headMeasured) setHeadMeasured(true);
+              }}
+            >
           <View className="gap-3">
         {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
             colunas no cartão escuro (mesmo gradiente do cartão da Início,
@@ -865,13 +857,12 @@ export default function FaturaScreen() {
           ) : null}
           </View>
           </Animated.View>
-          {/* Linha verde final: fatia fixa do topo, surge no fim do
-              caminho quando o expandido já sumiu. */}
+          {/* Texto da linha verde: aparece no fim do caminho, sobre a
+              superfície já verde — sem dois textos legíveis juntos. */}
           <Animated.View
             pointerEvents="none"
             style={[{
-              position: 'absolute', left: 0, right: 0, top: 0, height: 44,
-              borderRadius: 16, backgroundColor: colors.brand800,
+              position: 'absolute', left: 16, right: 16, top: 0, height: BAR_H,
               paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center',
             }, headBarStyle]}
           >
@@ -879,17 +870,18 @@ export default function FaturaScreen() {
               {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}{` · ${formatBRL(detail.dueCents)}`}
             </Text>
           </Animated.View>
-          </Animated.View>
-          {/* ITENS travado logo abaixo do conjunto, fundo sólido:
-              os itens passam por baixo dele. */}
-          <Animated.View
+          {/* ITENS ancorado embaixo do container, fundo sólido: sobe
+              junto com o fundo do container e trava; os itens passam
+              por baixo dele. */}
+          <View
             pointerEvents="none"
-            style={[{
-              position: 'absolute', left: 0, right: 0, height: ITENS_H, zIndex: 2,
+            style={{
+              position: 'absolute', left: 0, right: 0, bottom: 0, height: ITENS_H,
               backgroundColor: '#f1f5f9', paddingHorizontal: 16, justifyContent: 'center',
-            }, itensBarStyle]}
+            }}
           >
             <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">Itens</Text>
+          </View>
           </Animated.View>
         </View>
       )}
