@@ -37,7 +37,7 @@ import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Screen, Card, Badge, SectionTitle, Button, FixedDot, InstallmentPill, HeaderAction } from '../../../../../src/components/ui';
+import { Screen, Card, Badge, Button, FixedDot, InstallmentPill, HeaderAction } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { MonthScroller, shortMonthName } from '../../../../../src/components/MonthScroller';
 import { useDataEffect, type IsCurrent } from '../../../../../src/components/useDataEffect';
@@ -93,22 +93,6 @@ function groupItemsByDate(items: Detail['items']): Array<{ key: string; label: s
 /** Data curta "13 nov" para o Período (mais limpa que 13/11/2026). */
 const shortDate = (ymd: string) => `${parseInt(ymd.slice(8, 10), 10)} ${shortMonthName(ymd.slice(0, 7))}`;
 
-/** Rótulo de uma "outra fatura" (esboço): estado + data de referência. */
-function otherInvoiceLabel(liveStatus: string, referenceMonth: string, dueDate: string | null, periodEnd: string | null): string {
-  const currentYm = todaySP().slice(0, 7);
-  switch (liveStatus) {
-    case 'PAID': return 'Paga';
-    case 'CLOSED': return dueDate ? `Fechada · vence ${ymdToBr(dueDate).slice(0, 5)}` : 'Fechada';
-    case 'OVERDUE': return 'Vencida';
-    case 'PARTIALLY_PAID': return dueDate ? `Pagamento parcial · vence ${ymdToBr(dueDate).slice(0, 5)}` : 'Pagamento parcial';
-    default:
-      if (referenceMonth > currentYm) {
-        return periodEnd ? `Fatura futura · fecha ${ymdToBr(periodEnd).slice(0, 5)}` : 'Fatura futura';
-      }
-      return dueDate ? `Aberta · vence ${ymdToBr(dueDate).slice(0, 5)}` : 'Aberta';
-  }
-}
-
 export default function FaturaScreen() {
   const { id, mes } = useLocalSearchParams<{ id: string; mes: string }>();
   const services = useDataEffect();
@@ -117,7 +101,7 @@ export default function FaturaScreen() {
   /** v164: a carga terminou (com fatura ou sem) — sem isso, mês sem fatura
    *  ficava preso no "Carregando..." para sempre. */
   const [loaded, setLoaded] = React.useState(false);
-  /** "Outras faturas deste cartão" (esboço): faturas do cartão com status ao vivo. */
+  /** Faturas do cartão — só para o carrossel começar na mais antiga. */
   const [otherInvoices, setOtherInvoices] = React.useState<Awaited<ReturnType<Services['invoices']['listInvoicesByCard']>>>([]);
   /** v201.1 — busca nos itens da fatura (mesma lupa do Fluxo). */
   const [searchOpen, setSearchOpen] = React.useState(false);
@@ -289,7 +273,7 @@ export default function FaturaScreen() {
       svc.invoices.listRefundedItemKeys(id),
       // v166: parcelas de planos com alguma parcela já paga (sem botão Estornar).
       svc.invoices.listRefundBlockedInstallmentIds(id),
-      // "Outras faturas deste cartão" (esboço).
+      // Faturas do cartão (mês mínimo do carrossel).
       svc.invoices.listInvoicesByCard(id),
     ]);
     if (!isCurrent()) return;
@@ -509,12 +493,7 @@ export default function FaturaScreen() {
     ? detail.items.filter((i) => normalizeText(i.description).includes(normalizeText(query)))
     : detail.items;
 
-  // "Outras faturas" sem o mês visto, da mais recente.
-  const otherMonths = otherInvoices
-    .filter((o) => o.invoice.reference_month !== mes)
-    .sort((a, b) => (a.invoice.reference_month < b.invoice.reference_month ? 1 : -1));
-
-  /** Itens + outras faturas: conteúdo da lista que rola por baixo do
+  /** Itens: conteúdo da lista que rola por baixo do
    *  conjunto sobreposto e do ITENS travado. */
   const itemsContent = (
     <View className="gap-3">
@@ -668,33 +647,6 @@ export default function FaturaScreen() {
         ))
       )}
 
-      {/* "Outras faturas deste cartão" (esboço): as demais faturas do cartão,
-          da mais recente — tocar abre a fatura daquele mês. */}
-      {otherMonths.length > 0 ? (
-        <>
-          <SectionTitle>Outras faturas deste cartão</SectionTitle>
-          {otherMonths.map((o) => (
-            <Pressable
-              key={o.invoice.id}
-              onPress={() => router.setParams({ mes: o.invoice.reference_month })}
-              accessibilityRole="button"
-              accessibilityLabel={`Abrir fatura de ${monthLabel(o.invoice.reference_month)}`}
-            >
-              <Card className="!py-2.5">
-                <View className="flex-row justify-between items-center gap-2">
-                  <View className="flex-1">
-                    <Text className="font-medium text-slate-900">{monthLabel(o.invoice.reference_month)}</Text>
-                    <Text className="text-xs text-slate-500">
-                      {otherInvoiceLabel(o.liveStatus, o.invoice.reference_month, o.invoice.due_date, o.invoice.period_end)}
-                    </Text>
-                  </View>
-                  <Text className="font-semibold text-slate-900">{formatBRL(o.invoice.total_cents)}</Text>
-                </View>
-              </Card>
-            </Pressable>
-          ))}
-        </>
-      ) : null}
     </View>
   );
 
