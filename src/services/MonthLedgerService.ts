@@ -272,68 +272,110 @@ export class MonthLedgerService {
       }
     }
 
-    // Caso contrário: precisa recalcular de max(dirtyFrom, m0) até target.
-    const fromMonth = dirtyFrom === DIRTY_ALL
-      ? m0
-      : (dirtyFrom < m0 ? m0 : dirtyFrom);
-
     if (target < ledgerM0Limit) {
       // target anterior ao limite histórico — não escrevemos linha (regra:
       // meses anteriores a m0 não têm linha no livro, mostram saldo bruto).
       return null;
     }
 
-    // v17: usa o dual da ABERTURA do fromMonth quando possível (evita um
-    // getDailyBalancesDual extra só para descobrir openingPrev/openingEfet).
-    const initialDual =
-      fromMonth === m0 ? await this.balance.getDailyBalancesDual(fromMonth, undefined) : null;
-    this.recalcEmAndamento = true;
-    let liberarRecalc!: () => void;
-    this.recalcPromise = new Promise<void>((resolve) => { liberarRecalc = resolve; });
-    try {
-      // Uma segunda tentativa em falha transitória; erro NÃO é engolido —
-      // sobe para quem chamou e a marca continua suja (só limpa dentro do
-      // recalcRange, depois da transação gravada), então a próxima leitura
-      // recalcula de novo em vez de valer o livro velho.
-      try {
-        await this.recalcRange(
-          fromMonth,
-          target,
-          opts,
-          dirtyFrom,
-          initialDual
-            ? {
-                openingPrev: initialDual.openingPrevisto ?? 0,
-                openingEfet: initialDual.openingEfetivado ?? 0,
-              }
-            : null
-        );
-      } catch (err) {
-        console.error('[livro] recálculo falhou, tentando de novo:', err);
-        await this.recalcRange(
-          fromMonth,
-          target,
-          opts,
-          dirtyFrom,
-          initialDual
-            ? {
-                openingPrev: initialDual.openingPrevisto ?? 0,
-                openingEfet: initialDual.openingEfetivado ?? 0,
-              }
-            : null
-        );
+    // NUNCA informação errada: se algo foi gravado DURANTE o recálculo
+    // (ex.: salvou a NFC-e no cartão enquanto outra carga recalculava), a
+    // marca continua suja ao fim — recalcula de novo NA MESMA leitura, em
+    // vez de devolver a linha velha e só acertar ao sair e voltar da tela.
+    for (let tentativa = 0; tentativa < 4; tentativa++) {
+      dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+      if (dirtyFrom > target) {
+        const row = await this.readRow(target);
+        if (row) {
+          this.memCache.set(target, row);
+          return row;
+        }
       }
-    } finally {
-      // v19.1: a guarda NUNCA fica presa em true (recalcRange pode lançar —
-      // leitura/escrita falha, transação abortada — e a próxima leitura
-      // precisa poder recalcular de novo).
-      this.recalcEmAndamento = false;
-      this.recalcPromise = null;
-      liberarRecalc();
+      // Recalcular de max(dirtyFrom, m0) até target.
+      const fromMonth = dirtyFrom === DIRTY_ALL
+        ? m0
+        : (dirtyFrom < m0 ? m0 : dirtyFrom);
+      // v17: usa o dual da ABERTURA do fromMonth quando possível (evita um
+      // getDailyBalancesDual extra só para descobrir openingPrev/openingEfet).
+      const initialDual =
+        fromMonth === m0 ? await this.balance.getDailyBalancesDual(fromMonth, undefined) : null;
+      this.recalcEmAndamento = true;
+      let liberarRecalc!: () => void;
+      this.recalcPromise = new Promise<void>((resolve) => { liberarRecalc = resolve; });
+      try {
+        // Uma segunda tentativa em falha transitória; erro NÃO é engolido —
+        // sobe para quem chamou e a marca continua suja (só limpa dentro do
+        // recalcRange, depois da transação gravada), então a próxima leitura
+        // recalcula de novo em vez de valer o livro velho.
+        const opening = initialDual
+          ? {
+              openingPrev: initialDual.openingPrevisto ?? 0,
+              openingEfet: initialDual.openingEfetivado ?? 0,
+            }
+          : null;
+        try {
+          await this.recalcRange(fromMonth, target, opts, dirtyFrom, opening);
+        } catch (err) {
+          console.error('[livro] recálculo falhou, tentando de novo:', err);
+          await this.recalcRange(fromMonth, target, opts, dirtyFrom, opening);
+        }
+      } finally {
+        // v19.1: a guarda NUNCA fica presa em true (recalcRange pode lançar —
+        // leitura/escrita falha, transação abortada — e a próxima leitura
+        // precisa poder recalcular de novo).
+        this.recalcEmAndamento = false;
+        this.recalcPromise = null;
+        liberarRecalc();
+      }
+      const dirtyDepois = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+      if (dirtyDepois > target) {
+        const row = await this.readRow(target);
+        if (row) this.memCache.set(target, row);
+        return row;
+      }
+      // Mudou durante o recálculo: a linha gravada já nasceu velha — não
+      // cacheia, não devolve; a próxima volta do laço recalcula com o dado
+      // novo (a transitória sincroniza dentro do computeMonth).
+      this.memCache.delete(target);
     }
-    const row = await this.readRow(target);
-    if (row) this.memCache.set(target, row);
-    return row;
+    // Escritas sem parar durante 4 recálculos: devolve a melhor linha e a
+    // marca segue suja — a próxima leitura (foco/bump) recalcula.
+    console.error('[livro] escrita contínua durante o recálculo; marca segue suja');
+    return this.readRow(target);
+  }
+
+  /**
+   * Impressão digital das tabelas que alimentam o livro. Comparada antes e
+   * depois do recálculo: se mudou, houve gravação no meio do caminho e a
+   * marca NÃO pode subir (era assim que salvar a NFC-e ficava enterrado
+   * pelo recálculo concorrente e o último dia mostrava o valor velho).
+   * Fora da impressão: `budget_transitory_entries` (o sync dela roda
+   * dentro do computeMonth e já está refletido na linha), `month_ledger*`
+   * e `app_settings` (escritas do próprio recálculo).
+   */
+  private async ledgerFingerprint(): Promise<string> {
+    const row = await this.db.getFirstAsync<{ fp: string }>(
+      `SELECT
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM transactions) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM installments) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM installment_plans) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(total_cents),0) FROM invoices) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM invoice_items) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM invoice_payments) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM financial_moves) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM recurrence_rules) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM recurrence_exclusions) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(SUM(amount_cents),0) FROM budgets) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM savings_plans) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM savings_entries) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM wishlist_items) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM wishlist_reserves) || '|' ||
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_paid_cents),0) || ':' || COALESCE(SUM(LENGTH(COALESCE(budget_split_json,''))),0) FROM nfce_documents) || '|' ||
+        (SELECT COUNT(*) FROM categories) || '|' ||
+        (SELECT COUNT(*) FROM accounts) || '|' ||
+        (SELECT COUNT(*) FROM cards) AS fp`
+    );
+    return row?.fp ?? '';
   }
 
   /**
@@ -504,6 +546,11 @@ export class MonthLedgerService {
     initialOpening: { openingPrev: number; openingEfet: number } | null
   ): Promise<void> {
     const todayMonth = monthOf(todaySP());
+    // Foto das tabelas-fonte ANTES de calcular: gravação no meio do
+    // recálculo (salvar lançamento/transitória em outra carga) muda a foto
+    // e a marca não sobe — sem isso o salvar ficava enterrado e a tela
+    // mostrava o fechamento velho até sair e voltar.
+    const fingerprintAntes = await this.ledgerFingerprint();
     const scope = await this.getScope();
     const closingPlans = await this.savings.listPlans().catch(() => []);
     const closingPlan = closingPlans.find((p) => p.mode === 'CLOSING' && p.is_active === 1);
@@ -564,10 +611,16 @@ export class MonthLedgerService {
       const gravada = await this.readRow(target);
       if (!gravada) throw new Error(`[livro] recálculo não gravou ${target}`);
       const nextDirty = monthAdd(target, 1);
-      // Escrita durante o recálculo baixou a marca: não sobrescrever —
-      // a próxima leitura recalcula o que mudou no meio do caminho.
+      // Escrita durante o recálculo: não sobrescrever a marca — a próxima
+      // leitura (ou a próxima volta do laço em getMonthLedgerSummary)
+      // recalcula o que mudou no meio do caminho. A marca sozinha não
+      // basta: salvar no MESMO mês da marca não a move (min(mês, mês) =
+      // mês), então a foto das tabelas-fonte é quem denuncia a gravação.
       const currentDirty = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
-      if (currentDirty === dirtyAtStart || currentDirty > target) {
+      const fingerprintDepois = await this.ledgerFingerprint();
+      if (fingerprintDepois !== fingerprintAntes) {
+        await this.setSetting('dirtyFrom', minDirty(currentDirty, fromMonth));
+      } else if (currentDirty === dirtyAtStart || currentDirty > target) {
         await this.setSetting('dirtyFrom', nextDirty);
       }
     }

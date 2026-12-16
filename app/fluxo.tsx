@@ -340,13 +340,23 @@ export default function FluxoScreen() {
   // pintar a lista.
   const maintenanceRef = React.useRef<string | null>(null);
   const todayRef = React.useRef(todaySP());
+  // NUNCA informação errada: voltar ao Fluxo de QUALQUER tela recarrega e
+  // recalcula (orçamento, transitória e livro juntos) — salvar a NFC-e no
+  // cartão atualizava o orçamento mas o Previsto do último dia só acertava
+  // ao sair e voltar. A primeira montagem não conta (a carga inicial já
+  // roda pelo useDataEffect).
+  const jaFocouRef = React.useRef(false);
   useFocusEffect(
     React.useCallback(() => {
       const hoje = todaySP();
       if (hoje !== todayRef.current) {
         todayRef.current = hoje;
         maintenanceRef.current = null; // dia virou: refaz a manutenção
+      }
+      if (jaFocouRef.current) {
         setFocusTick((t) => t + 1);
+      } else {
+        jaFocouRef.current = true;
       }
     }, [])
   );
@@ -460,6 +470,19 @@ export default function FluxoScreen() {
         console.warn('[Fluxo] preferências falharam:', err);
       }
       perf.lap('preferências');
+
+      // Transitória sincronizada ANTES dos estágios paralelos: ela é o link
+      // compra-no-crédito → fechamento do mês. Sincronizar como efeito
+      // colateral de um estágio paralelo fazia o estágio do livro ler a
+      // linha velha (orçamento novo, Previsto do último dia velho) e só
+      // acertar na carga seguinte. Aqui a linha nasce e a marca do livro
+      // baixa antes de qualquer leitura de saldo.
+      if (budgetsFlag) {
+        await svc.budgets.syncTransitoryEntries().catch((err) => {
+          console.error('[Fluxo] sincronização da transitória falhou:', err);
+        });
+        if (!isCurrent()) return;
+      }
 
       // v26: o SALDO DO DIA é calculado e pintado PRIMEIRO, isolado do resto da
       // carga - uma falha na lista/grupos/faturas não deixa mais o saldo parado
