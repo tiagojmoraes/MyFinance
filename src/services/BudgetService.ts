@@ -663,69 +663,6 @@ export class BudgetService {
     return [...seen];
   }
 
-  /** Cobertura igual à do resumo: subárvore + categoria-pai inteira. */
-  private async coveredCategoryIds(budgets: BudgetRow[]): Promise<{ ids: string[]; covered: Set<string> }> {
-    const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
-      'SELECT id, parent_id FROM categories'
-    );
-    const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
-    const roots = new Set<string>();
-    for (const b of budgets) {
-      roots.add(b.category_id);
-      const pid = parentOf.get(b.category_id);
-      if (pid) roots.add(pid);
-    }
-    const ids = await this.expandBudgetSubtree([...roots]);
-    return { ids, covered: new Set(ids) };
-  }
-
-  /**
-   * Ordem do usuário (2026-12-16): compra no CARTÃO em categoria orçada
-   * abate o orçamento E abate o Previsto do ÚLTIMO DIA do mês do
-   * LANÇAMENTO (não do vencimento). Excluir a compra reverte os dois,
-   * porque é cálculo sobre a transação — sem registro de compensação.
-   * Devolve o ajuste líquido (despesa negativa) das compras orçadas no
-   * cartão lançadas neste mês, mesma cobertura/split da transitória.
-   */
-  async getCardBudgetedMonthClosingAdjustCents(month: string): Promise<number> {
-    const budgets = (await this.list()).filter((b) => b.is_active === 1);
-    if (budgets.length === 0) return 0;
-    const { ids, covered } = await this.coveredCategoryIds(budgets);
-    const marks = ids.map(() => '?').join(',');
-    const range = monthRange(month);
-    const rows = await this.db.getAllAsync<{
-      type: string; amount: number; category_id: string | null; split_json: string | null;
-    }>(
-      `SELECT t.type, t.amount_cents AS amount, t.category_id,
-              MAX(d.budget_split_json) AS split_json
-         FROM transactions t
-         LEFT JOIN nfce_documents d ON d.transaction_id = t.id
-        WHERE t.kind = 'SIMPLE' AND t.status != 'VOIDED'
-          AND t.source_system != 'INSTALLMENT'
-          AND t.card_id IS NOT NULL
-          AND (t.category_id IN (${marks}) OR d.budget_split_json IS NOT NULL)
-          AND t.occurred_on >= ? AND t.occurred_on < ?
-          AND t.id NOT IN (
-            SELECT original_transaction_id FROM installment_plans
-             WHERE original_transaction_id IS NOT NULL
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM transactions ch WHERE ch.parent_transaction_id = t.id
-          )
-        GROUP BY t.id`,
-      [...ids, range.start, range.end] as never
-    );
-    let total = 0;
-    for (const r of rows) {
-      const parts = parseSplitJson(r.split_json);
-      const budgetedCents = parts.length
-        ? parts.filter((x) => covered.has(x.categoryId)).reduce((a, x) => a + x.cents, 0)
-        : (r.category_id && covered.has(r.category_id) ? r.amount : 0);
-      total += r.type === 'INCOME' ? budgetedCents : -budgetedCents;
-    }
-    return total;
-  }
-
   private async computeMonthFluxAdjust(
     month: string,
     scopeAccountIds: string[],
@@ -739,7 +676,18 @@ export class BudgetService {
     // subcategorias irmãs e da própria pai (ex.: NFC-e em Compra Mensal com
     // split para Padaria cai no Restante). Sem a pai, a falta da meta caía
     // no resumo mas a transitória não segurava nada: disponível não descia.
-    const { ids, covered } = await this.coveredCategoryIds(budgets);
+    const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
+      'SELECT id, parent_id FROM categories'
+    );
+    const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
+    const roots = new Set<string>();
+    for (const b of budgets) {
+      roots.add(b.category_id);
+      const pid = parentOf.get(b.category_id);
+      if (pid) roots.add(pid);
+    }
+    const ids = await this.expandBudgetSubtree([...roots]);
+    const covered = new Set(ids);
     const marks = ids.map(() => '?').join(',');
     const lastDay = lastDayNumberOf(month);
     const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;

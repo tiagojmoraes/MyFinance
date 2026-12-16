@@ -653,18 +653,10 @@ export class MonthLedgerService {
     // automaticamente.
     const dualOpeningPrev = dual.openingPrevisto ?? 0;
     const dualOpeningEfet = dual.openingEfetivado ?? 0;
-    // Ordem do usuário: compra no cartão orçada abate também o Previsto
-    // do último dia do mês do lançamento (além de abater o orçamento e
-    // segurar a transitória diária). Só mês corrente/futuro: mês fechado
-    // não carrega reserva de orçamento.
-    const cardClosingAdjust = budgetsOn && isCurrentOrFuture
-      ? await this.budgets.getCardBudgetedMonthClosingAdjustCents(month)
-      : 0;
     const balancePrev =
       ctx.openingPrev +
       ((dual.previsto[targetDate] ?? 0) - dualOpeningPrev) +
       (budgetAdjust?.previsto[targetDate] ?? 0) +
-      cardClosingAdjust +
       (savingsAdjust?.previsto[targetDate] ?? 0);
     // Efetivado é fato: sem ajuste de orçamento/poupança devolvendo transitória.
     const balanceEfet =
