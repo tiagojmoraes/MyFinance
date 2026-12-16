@@ -183,12 +183,23 @@ export default function FaturaScreen() {
       Extrapolation.CLAMP
     ),
   }));
-  /** Superfície que vira a linha verde: transparente no repouso (os
-   *  cards separados aparecem), verde sólido no fim do caminho. */
-  const headMorphStyle = useAnimatedStyle(() => {
+  /** Recorte da metamorfose: UM formato só para card, superfície de
+   *  trás e linha verde. A borda de baixo já nasce curva ao arrastar
+   *  (nunca corte reto) e o raio acompanha o card (20) até a linha
+   *  verde (16) em cima e embaixo, durante todo o caminho. */
+  const headClipStyle = useAnimatedStyle(() => {
     const d = headDelta();
     return {
       height: interpolate(scrollY.value, [0, d], [headH.value, BAR_H], Extrapolation.CLAMP),
+      borderRadius: interpolate(scrollY.value, [0, d], [20, 16], Extrapolation.CLAMP),
+    };
+  });
+  /** Superfície que vira a linha verde: transparente no repouso (os
+   *  cards separados aparecem), verde sólido no fim do caminho.
+   *  Preenche o recorte inteiro — a forma de trás é a forma do card. */
+  const headMorphStyle = useAnimatedStyle(() => {
+    const d = headDelta();
+    return {
       backgroundColor: interpolateColor(
         interpolate(scrollY.value, [0, d], [0, 1], Extrapolation.CLAMP),
         [0, 0.45, 1],
@@ -697,18 +708,23 @@ export default function FaturaScreen() {
               overflow: 'hidden', backgroundColor: '#f1f5f9',
             }, headContainerStyle]}
           >
-            {/* Superfície da metamorfose: transparente no repouso, vira
-                a linha verde conforme o expandido some. */}
+            {/* Recorte arredondado da metamorfose: card, superfície de
+                trás e linha verde dividem o mesmo formato — borda de
+                baixo curva desde o primeiro arrasto, sem corte reto, e
+                o verde atrás segue as bordas do card em cima e embaixo. */}
             <Animated.View
-              pointerEvents="none"
               style={[{
                 position: 'absolute', top: 0, left: 16, right: 16,
-                borderRadius: 16,
-              }, headMorphStyle]}
+                overflow: 'hidden',
+              }, headClipStyle]}
+            >
+            <Animated.View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, headMorphStyle]}
             />
             <Animated.View
               style={[headExpandedStyle, {
-                position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 16,
+                position: 'absolute', top: 0, left: 0, right: 0,
               }]}
               onLayout={(e) => {
                 const h = e.nativeEvent.layout.height;
@@ -862,7 +878,7 @@ export default function FaturaScreen() {
           <Animated.View
             pointerEvents="none"
             style={[{
-              position: 'absolute', left: 16, right: 16, top: 0, height: BAR_H,
+              position: 'absolute', left: 0, right: 0, top: 0, height: BAR_H,
               paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center',
             }, headBarStyle]}
           >
@@ -870,6 +886,7 @@ export default function FaturaScreen() {
               {`Fatura ${monthLabel(detail.invoice.reference_month)} · `}{detail.liveStatus === 'PAID' ? 'Paga' : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial' : detail.liveStatus === 'CLOSED' ? 'Fechada' : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}{detail.dueCents > 0 ? ` · Falta ${formatBRL(detail.dueCents)}` : ''}
             </Text>
           </Animated.View>
+            </Animated.View>
           {/* ITENS ancorado embaixo do container, fundo sólido: sobe
               junto com o fundo do container e trava; os itens passam
               por baixo dele. */}
