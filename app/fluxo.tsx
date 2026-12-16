@@ -113,7 +113,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput, Keyboard, Vibration } from 'react-native';
+import { View, Text, Pressable, TextInput, Keyboard } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, InstallmentProgress, ProgressBar } from '../src/components/ui';
@@ -223,6 +223,20 @@ function weekdayOf(ymd: string): string {
   // da fatura com hora, vindo do banco) — normaliza e nunca devolve undefined.
   const { y, m, d } = partsOf(normalizeYmd(ymd));
   return WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—';
+}
+
+/** Chave { abraçando os filhos do grupo (escolha de Tiago, 2026-12-12).
+ *  Glifo da fonte esticado na altura medida — desenhar com Views saiu
+ *  torto duas vezes; a fonte já tem a curva certa. */
+function GroupBrace({ color }: { color: string }) {
+  // Mesmo desenho para grupo de 1 ou de 10 itens (Tiago, 2026-12-12):
+  // trilho com marca no início e no fim, cor neutra pelo status.
+  return (
+    <View pointerEvents="none" className="absolute left-[8px] top-1.5 bottom-1.5 w-[5px] rounded-full" style={{ backgroundColor: color }}>
+      <View className="absolute left-0 top-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
+      <View className="absolute left-0 bottom-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
+    </View>
+  );
 }
 
 export default function FluxoScreen() {
@@ -1368,6 +1382,13 @@ export default function FluxoScreen() {
         : groupSaldo < 0
           ? 'text-rose-600'
           : 'text-slate-500';
+    const accentClass = settled
+      ? 'bg-slate-300'
+      : groupSaldo > 0
+        ? 'bg-emerald-500'
+        : groupSaldo < 0
+          ? 'bg-rose-500'
+          : 'bg-slate-400';
     // Itens EXATOS do mês — e, na busca, só os que combinam (ou todos quando o
     // próprio cabeçalho combinou). O grupo aparece sempre expandido na busca.
     const itemCount = (grp.isHeaderMonth ? tx.child_count : 0) + grp.occurrences.length + grp.installments.length;
@@ -1432,159 +1453,55 @@ export default function FluxoScreen() {
     const headInst = pureInstallmentGroup && expenseInsts.length > 0
       ? expenseInsts.reduce((a, b) => (b.totalInstallments > a.totalInstallments ? b : a))
       : null;
-    // Desenho aprovado por Tiago em 2026-12-16: UM card só — cabeçalho
-    // numa linha, selo+barrinha+faltam+status uma vez só, filhos limpos
-    // dentro (sem barrinha repetida, sem chave), saldo/contagem embaixo.
-    // Mesmo desenho para grupo de 1 ou de 10 itens; swipes intactos.
-    const statusText = settled
-      ? (groupSaldo > 0 ? 'Recebido' : groupSaldo < 0 ? 'Pago' : 'Efetivado')
-      : (groupSaldo > 0 ? 'Não recebido' : 'Não pago');
-    const chipCls = groupSaldo > 0
-      ? (settled ? 'bg-emerald-600' : 'bg-emerald-50 border border-emerald-300')
-      : groupSaldo < 0
-        ? (settled ? 'bg-rose-600' : 'bg-rose-50 border border-rose-300')
-        : (settled ? 'bg-slate-500' : 'bg-slate-100 border border-slate-300');
-    const chipTxt = settled ? 'text-white' : groupSaldo > 0 ? 'text-emerald-700' : groupSaldo < 0 ? 'text-rose-700' : 'text-slate-600';
-    const saldoLinha = `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`;
-    const cardBg = settled ? 'bg-slate-50' : 'bg-white';
-    const childRow = (a: {
-      key: string;
-      title: string;
-      meta: string;
-      amount: string;
-      amountCls: string;
-      done: boolean;
-      voided?: boolean;
-      fixed?: boolean;
-      primary: SwipeAction | null;
-      actions: SwipeAction[];
-    }) => (
-      <FlowSwipeRow key={a.key} primary={a.primary} actions={a.actions}>
-        <View className={`${cardBg} flex-row items-center justify-between gap-3 py-2`}>
-          <View className="flex-1 flex-row items-baseline gap-1.5">
-            {a.fixed ? <FixedDot size={12} /> : null}
-            <Text numberOfLines={1} className={`font-semibold ${a.done ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}>
-              {a.title}
-              {a.meta ? <Text className="text-xs font-normal text-slate-500">{`  ${a.meta}`}</Text> : null}
-            </Text>
-          </View>
-          <Text className={`font-bold ${a.amountCls}`}>{a.amount}</Text>
-        </View>
-      </FlowSwipeRow>
-    );
-    const renderChild = (item: (typeof items)[number]) => {
-      if (item.kind === 'tx') {
-        const c = item.node as FlowTx;
-        const done = isTxSettled(c);
-        const total = c.plan_total_installments ?? 0;
-        const seq = (c.plan_paid_count ?? 0) + 1;
-        const meta = [
-          total > 1 ? `${seq}/${total} · ${total - seq === 1 ? 'falta 1' : `faltam ${Math.max(0, total - seq)}`}` : '',
-          txSubtitle(c),
-        ].filter(Boolean).join(' · ');
-        return childRow({
-          key: c.id,
-          title: c.description,
-          meta,
-          amount: `${c.type === 'INCOME' ? '+' : c.type === 'TRANSFER' ? '⇄ ' : '−'}${formatBRL(c.amount_cents)}`,
-          amountCls: done ? 'text-slate-400' : amountColor(c),
-          done,
-          voided: c.status === 'VOIDED',
-          fixed: c.source_system === 'RECURRENCE' || !!c.recurrence_rule_id,
-          // Filho simples efetiva só ele (direita); esquerda sem ações —
-          // Alterar/Excluir moram no cabeçalho do grupo.
-          primary: c.kind === 'SIMPLE' && c.type !== 'TRANSFER' ? primaryForTx(c, true) : null,
-          actions: [],
-        });
-      }
-      const inst = item.node as InstAgg;
-      const paid = inst.status === 'PAID';
-      const isIncome = inst.type === 'INCOME';
-      const faltam = Math.max(0, inst.totalInstallments - inst.sequenceNumber);
-      const meta = [
-        `${inst.sequenceNumber}/${inst.totalInstallments} · ${faltam === 1 ? 'falta 1' : `faltam ${faltam}`}${installmentShifted(inst) ? ' →' : ''}`,
-        inst.accountName ?? '',
-      ].filter(Boolean).join(' · ');
-      return childRow({
-        key: `inst-${inst.installmentId}`,
-        title: inst.description,
-        meta,
-        amount: `${isIncome ? '+' : '−'}${formatBRL(inst.amountCents)}`,
-        amountCls: paid ? 'text-slate-400' : isIncome ? 'text-emerald-600' : 'text-rose-600',
-        done: paid,
-        // Direita efetiva só esta parcela; esquerda, Ajuste (só despesa).
-        primary: paid
-          ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => toggleInstallment(inst) }
-          : {
-              label: isIncome ? 'Receber' : 'Pagar',
-              bgClass: isIncome ? 'bg-emerald-600' : 'bg-rose-600',
-              onPress: () => toggleInstallment(inst),
-            },
-        actions: isIncome
-          ? []
-          : [{
-              label: 'Ajuste',
-              bgClass: 'bg-violet-600',
-              onPress: () => router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: inst.planId } }),
-            }],
-      });
-    };
     return (
-      <Card key={tx.id} muted={settled} className="!p-0 overflow-hidden">
-        <FlowSwipeRow primary={primary} actions={actions} demo={opts.demo} onDemoDone={markSwipeHintSeen}>
-          <Pressable
-            onPress={() => toggleGroup(grp)}
-            onLongPress={() => { Vibration.vibrate(15); setRowMenu({ title: tx.description, dupId: tx.id }); }}
-            delayLongPress={800}
-            disabled={tx.status === 'VOIDED'}
-            accessibilityLabel={isOpen ? `Recolher grupo ${tx.description}` : `Expandir grupo ${tx.description}`}
-            className={`${cardBg} px-4 py-3`}
-          >
-            <View className="flex-row items-center gap-2">
-              <Text className="text-sm font-bold text-slate-600">{isOpen ? ICONS.recolher : ICONS.expandir}</Text>
-              <Text
-                numberOfLines={1}
-                className={`flex-1 font-semibold ${settled ? 'text-slate-500' : 'text-slate-900'} ${tx.status === 'VOIDED' ? 'line-through text-slate-400' : ''}`}
-              >
-                {tx.description}
-              </Text>
-              <Text className={`font-bold ${amountClass}`}>{formatBRL(groupSaldo)}</Text>
-            </View>
-            <View className="flex-row items-center gap-2.5 mt-1.5">
-              {headInst ? (
-                <>
-                  <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} />
-                  <View className="flex-1">
-                    <ProgressBar pct={(headInst.sequenceNumber / Math.max(1, headInst.totalInstallments)) * 100} barClass="bg-emerald-600" />
-                  </View>
-                  <Text className="text-xs text-slate-500">
-                    {headInst.totalInstallments - headInst.sequenceNumber === 1
-                      ? 'falta 1'
-                      : `faltam ${Math.max(0, headInst.totalInstallments - headInst.sequenceNumber)}`}
-                  </Text>
-                </>
-              ) : !isOpen ? (
-                <Text numberOfLines={1} className="flex-1 text-xs text-slate-500">{saldoLinha}</Text>
-              ) : (
-                <View className="flex-1" />
-              )}
-              <View className={`rounded-full px-2.5 py-0.5 shrink-0 ${chipCls}`}>
-                <Text className={`text-xs font-bold leading-4 ${chipTxt}`}>{statusText}</Text>
-              </View>
-            </View>
-          </Pressable>
-        </FlowSwipeRow>
+      <View key={tx.id} className="gap-1.5">
+        {renderFlowRow({
+          key: tx.id,
+          arrow: {
+            open: isOpen,
+            onPress: () => toggleGroup(grp),
+            label: isOpen ? `Recolher grupo ${tx.description}` : `Expandir grupo ${tx.description}`,
+          },
+          disabled: tx.status === 'VOIDED',
+          voided: tx.status === 'VOIDED',
+          settled,
+          title: tx.description,
+          subtitle: headInst
+            ? `${headInst.totalInstallments - headInst.sequenceNumber === 1 ? 'falta 1' : `faltam ${headInst.totalInstallments - headInst.sequenceNumber}`} · Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`
+            : `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
+          subLeading: headInst ? (
+            <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} />
+          ) : null,
+          // v116 — grupo também mostra status: pelo sinal do saldo.
+          statusText: settled
+            ? (groupSaldo > 0 ? 'Recebido' : groupSaldo < 0 ? 'Pago' : 'Efetivado')
+            : (groupSaldo > 0 ? 'Não recebido' : 'Não pago'),
+          statusTone: groupSaldo > 0 ? 'income' : groupSaldo < 0 ? 'expense' : 'neutral',
+          amount: formatBRL(groupSaldo),
+          amountClass,
+          accentClass,
+          primary,
+          actions,
+          demo: opts.demo,
+          footer: headInst ? (
+            <ProgressBar pct={(headInst.sequenceNumber / Math.max(1, headInst.totalInstallments)) * 100} barClass="bg-emerald-600" />
+          ) : null,
+          longPress: () => setRowMenu({ title: tx.description, dupId: tx.id }),
+        })}
         {isOpen ? (
-          <View className="px-4 pb-3">
-            <View className="border-t border-slate-200 pt-1.5">
-              <View className="ml-3.5 border-l-[3px] border-slate-300 pl-4">
-                {items.map(renderChild)}
-              </View>
-              <Text className="text-xs text-slate-500 mt-2">{saldoLinha}</Text>
+          // Chave { abraçando os filhos do primeiro ao último (escolha de
+          // Tiago, 2026-12-12): grossa, ponta no meio. Cor pelo padrão do
+          // app: efetivado verde escuro, não efetivado vermelho.
+          <View className="relative ml-1 pl-7">
+            <GroupBrace color={settled ? '#94a3b8' : '#475569'} />
+            <View className="gap-1.5">
+              {items.map((item) => item.kind === 'tx'
+                ? renderTxCard(item.node as FlowTx, { child: true })
+                : renderInstallmentRow(item.node as InstAgg, { child: true }))}
             </View>
           </View>
         ) : null}
-      </Card>
+      </View>
     );
   };
 
