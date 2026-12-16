@@ -113,7 +113,8 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput, Keyboard } from 'react-native';
+import { View, Text, Pressable, TextInput, Keyboard, Vibration } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, InstallmentProgress, ProgressBar } from '../src/components/ui';
@@ -223,20 +224,6 @@ function weekdayOf(ymd: string): string {
   // da fatura com hora, vindo do banco) — normaliza e nunca devolve undefined.
   const { y, m, d } = partsOf(normalizeYmd(ymd));
   return WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—';
-}
-
-/** Chave { abraçando os filhos do grupo (escolha de Tiago, 2026-12-12).
- *  Glifo da fonte esticado na altura medida — desenhar com Views saiu
- *  torto duas vezes; a fonte já tem a curva certa. */
-function GroupBrace({ color }: { color: string }) {
-  // Mesmo desenho para grupo de 1 ou de 10 itens (Tiago, 2026-12-12):
-  // trilho com marca no início e no fim, cor neutra pelo status.
-  return (
-    <View pointerEvents="none" className="absolute left-[8px] top-1.5 bottom-1.5 w-[5px] rounded-full" style={{ backgroundColor: color }}>
-      <View className="absolute left-0 top-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
-      <View className="absolute left-0 bottom-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
-    </View>
-  );
 }
 
 export default function FluxoScreen() {
@@ -1265,6 +1252,7 @@ export default function FluxoScreen() {
   const renderFlowRow = (a: {
     key: string;
     dashed?: boolean;
+    flat?: boolean;
     longPress?: (() => void) | null;
     disabled?: boolean;
     arrow?: { open: boolean; onPress: () => void; label: string } | null;
@@ -1298,6 +1286,7 @@ export default function FluxoScreen() {
       <LancamentoRow
         settled={a.settled}
         dashed={a.dashed}
+        flat={a.flat}
         longPress={a.longPress}
         disabled={a.disabled}
         arrow={a.arrow}
@@ -1313,7 +1302,7 @@ export default function FluxoScreen() {
         amount={a.amount}
         amountClass={a.amountClass}
         accentClass={a.accentClass}
-        swipeHint
+        swipeHint={!a.flat}
         footer={a.footer}
         footerOpen={a.footerOpen}
       />
@@ -1337,7 +1326,7 @@ export default function FluxoScreen() {
     const status = txStatus(tx);
     return renderFlowRow({
       key: tx.id,
-      dashed: opts.child,
+      flat: opts.child,
       longPress: opts.child ? null : () => setRowMenu({ title: tx.description, dupId: tx.id }),
       disabled: tx.status === 'VOIDED',
       settled,
@@ -1351,7 +1340,7 @@ export default function FluxoScreen() {
       subLeading: childMarker,
       amount: `${tx.type === 'INCOME' ? '+' : tx.type === 'TRANSFER' ? '⇄ ' : '−'}${formatBRL(tx.amount_cents)}`,
       amountClass: `${amountColor(tx)} ${tx.status === 'VOIDED' ? 'line-through opacity-50' : ''}`,
-      accentClass: txAccent(tx, settled),
+      accentClass: opts.child ? undefined : txAccent(tx, settled),
       // v201.1 — linha filha simples efetiva sozinha no swipe para a
       // direita (Receber/Pagar/Desfazer); esquerda continua sem nada e
       // Alterar/Excluir seguem só no cabeçalho do grupo.
@@ -1375,20 +1364,6 @@ export default function FluxoScreen() {
     const groupSaldo = credits - debits;
     const info = groupStatusInfo(grp, children);
     const settled = tx.status !== 'VOIDED' && !!info?.allDone;
-    const amountClass = settled
-      ? 'text-slate-400'
-      : groupSaldo > 0
-        ? 'text-emerald-600'
-        : groupSaldo < 0
-          ? 'text-rose-600'
-          : 'text-slate-500';
-    const accentClass = settled
-      ? 'bg-slate-300'
-      : groupSaldo > 0
-        ? 'bg-emerald-500'
-        : groupSaldo < 0
-          ? 'bg-rose-500'
-          : 'bg-slate-400';
     // Itens EXATOS do mês — e, na busca, só os que combinam (ou todos quando o
     // próprio cabeçalho combinou). O grupo aparece sempre expandido na busca.
     const itemCount = (grp.isHeaderMonth ? tx.child_count : 0) + grp.occurrences.length + grp.installments.length;
@@ -1453,52 +1428,84 @@ export default function FluxoScreen() {
     const headInst = pureInstallmentGroup && expenseInsts.length > 0
       ? expenseInsts.reduce((a, b) => (b.totalInstallments > a.totalInstallments ? b : a))
       : null;
+    // Consolidado-cartão (desenho aprovado por Tiago, 2026-12-16):
+    // cabeçalho escuro como cartão de crédito + folha branca dos filhos.
+    // Cores: efetivado verde-escuro, em aberto ardósia, vencido vermelho-escuro.
+    const groupDate = normalizeYmd(groupMonthDate(grp));
+    const overdue = !settled && tx.status !== 'VOIDED' && groupDate < today;
+    const gradient: [string, string] = settled
+      ? ['#0f172a', '#064E3B']
+      : overdue
+        ? ['#7f1d1d', '#991b1b']
+        : ['#334155', '#475569'];
+    const doneCount = items.filter((it) =>
+      it.kind === 'tx' ? (it.node as FlowTx).status === 'CONFIRMED' : (it.node as InstAgg).status === 'PAID'
+    ).length;
+    const progressPct = settled
+      ? 100
+      : headInst
+        ? (headInst.sequenceNumber / Math.max(1, headInst.totalInstallments)) * 100
+        : items.length > 0
+          ? (doneCount / items.length) * 100
+          : 0;
+    const statusText = settled
+      ? groupSaldo > 0 ? 'Recebido' : groupSaldo < 0 ? 'Pago' : 'Efetivado'
+      : overdue
+        ? `Venceu ${ymdToBr(groupDate).slice(0, 5)}`
+        : 'Em aberto';
     return (
-      <View key={tx.id} className="gap-1.5">
-        {renderFlowRow({
-          key: tx.id,
-          arrow: {
-            open: isOpen,
-            onPress: () => toggleGroup(grp),
-            label: isOpen ? `Recolher grupo ${tx.description}` : `Expandir grupo ${tx.description}`,
-          },
-          disabled: tx.status === 'VOIDED',
-          voided: tx.status === 'VOIDED',
-          settled,
-          title: tx.description,
-          subtitle: headInst
-            ? `${headInst.totalInstallments - headInst.sequenceNumber === 1 ? 'falta 1' : `faltam ${headInst.totalInstallments - headInst.sequenceNumber}`} · Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`
-            : `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
-          subLeading: headInst ? (
-            <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} />
-          ) : null,
-          // v116 — grupo também mostra status: pelo sinal do saldo.
-          statusText: settled
-            ? (groupSaldo > 0 ? 'Recebido' : groupSaldo < 0 ? 'Pago' : 'Efetivado')
-            : (groupSaldo > 0 ? 'Não recebido' : 'Não pago'),
-          statusTone: groupSaldo > 0 ? 'income' : groupSaldo < 0 ? 'expense' : 'neutral',
-          amount: formatBRL(groupSaldo),
-          amountClass,
-          accentClass,
-          primary,
-          actions,
-          demo: opts.demo,
-          footer: headInst ? (
-            <ProgressBar pct={(headInst.sequenceNumber / Math.max(1, headInst.totalInstallments)) * 100} barClass="bg-emerald-600" />
-          ) : null,
-          longPress: () => setRowMenu({ title: tx.description, dupId: tx.id }),
-        })}
+      <View key={tx.id}>
+        <FlowSwipeRow primary={primary} actions={actions} demo={opts.demo} onDemoDone={markSwipeHintSeen}>
+          <Pressable
+            onPress={() => toggleGroup(grp)}
+            onLongPress={() => { Vibration.vibrate(15); setRowMenu({ title: tx.description, dupId: tx.id }); }}
+            delayLongPress={800}
+            disabled={tx.status === 'VOIDED'}
+            accessibilityLabel={isOpen ? `Recolher grupo ${tx.description}` : `Expandir grupo ${tx.description}`}
+          >
+            <LinearGradient
+              colors={gradient}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={{ borderRadius: 24, padding: 22, paddingBottom: isOpen ? 36 : 22, opacity: tx.status === 'VOIDED' ? 0.5 : 1 }}
+            >
+              <View className="flex-row justify-between items-start gap-2">
+                <Text className="flex-1 text-white/80 font-semibold uppercase" style={{ letterSpacing: 0.5 }}>
+                  {isOpen ? '▴' : '▸'} {tx.description}
+                </Text>
+                <Text className="text-white/80">{itemCount} {itemCount === 1 ? 'item' : 'itens'}</Text>
+              </View>
+              <Text className={`text-white font-black mt-3 ${tx.status === 'VOIDED' ? 'line-through' : ''}`} style={{ fontSize: 32, lineHeight: 38 }}>
+                {formatBRL(groupSaldo)}
+              </Text>
+              <View className="flex-row items-center gap-2 mt-1">
+                {headInst ? <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} /> : null}
+                <Text className="text-white/85 flex-1">
+                  Saldo do grupo · <Text className="font-bold" style={{ color: settled ? '#6ee7b7' : '#ffffff' }}>{statusText}</Text>
+                  {headInst ? ` · ${headInst.totalInstallments - headInst.sequenceNumber === 1 ? 'falta 1' : `faltam ${headInst.totalInstallments - headInst.sequenceNumber}`}` : ''}
+                </Text>
+              </View>
+              <View className="h-2 rounded-full mt-4 overflow-hidden" style={{ backgroundColor: 'rgba(255,255,255,0.2)' }}>
+                <View
+                  className="h-full rounded-full"
+                  style={{ width: `${Math.max(0, Math.min(100, progressPct))}%`, backgroundColor: settled ? '#34d399' : overdue ? '#fca5a5' : '#cbd5e1' }}
+                />
+              </View>
+            </LinearGradient>
+          </Pressable>
+        </FlowSwipeRow>
         {isOpen ? (
-          // Chave { abraçando os filhos do primeiro ao último (escolha de
-          // Tiago, 2026-12-12): grossa, ponta no meio. Cor pelo padrão do
-          // app: efetivado verde escuro, não efetivado vermelho.
-          <View className="relative ml-1 pl-7">
-            <GroupBrace color={settled ? '#94a3b8' : '#475569'} />
-            <View className="gap-1.5">
-              {items.map((item) => item.kind === 'tx'
-                ? renderTxCard(item.node as FlowTx, { child: true })
-                : renderInstallmentRow(item.node as InstAgg, { child: true }))}
-            </View>
+          <View
+            className="bg-white rounded-[20px] px-4 mx-3.5 -mt-3.5"
+            style={{ shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 3 }}
+          >
+            {items.map((item, idx) => (
+              <View key={item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId} className={idx > 0 ? 'border-t border-slate-200' : ''}>
+                {item.kind === 'tx'
+                  ? renderTxCard(item.node as FlowTx, { child: true })
+                  : renderInstallmentRow(item.node as InstAgg, { child: true })}
+              </View>
+            ))}
           </View>
         ) : null}
       </View>
@@ -1667,7 +1674,7 @@ export default function FluxoScreen() {
     }
     return renderFlowRow({
       key: `inst-${inst.installmentId}`,
-      dashed: opts.child,
+      flat: opts.child,
       settled: paid,
       title: inst.description,
       subtitle: inst.accountName ?? '',
@@ -1678,7 +1685,7 @@ export default function FluxoScreen() {
       subLeading: pill,
       amount: `${isIncome ? '+' : '−'}${formatBRL(inst.amountCents)}`,
       amountClass: paid ? 'text-slate-400' : isIncome ? 'text-emerald-600' : 'text-rose-600',
-      accentClass: paid ? 'bg-slate-300' : isIncome ? 'bg-emerald-500' : 'bg-rose-500',
+      accentClass: opts.child ? undefined : paid ? 'bg-slate-300' : isIncome ? 'bg-emerald-500' : 'bg-rose-500',
       primary,
       actions: opts.child ? (isIncome ? [] : [ajusteAction]) : actions,
       demo: opts.demo,
