@@ -670,9 +670,24 @@ export class BudgetService {
     const budgets = (await this.list()).filter((b) => b.is_active === 1);
     const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
     if (budgets.length === 0) return out;
-    // v35 — categorias do ajuste = subárvore de cada orçamento (igual ao resumo):
-    // a compra no cartão numa SUBcategoria também reserva o orçamento do pai.
-    const ids = await this.expandBudgetSubtree(budgets.map((b) => b.category_id));
+    // Cobertura IGUAL à do resumo (computeMonthSummary): subárvore de cada
+    // orçamento E, quando o orçamento é de subcategoria, a categoria-pai
+    // inteira — o cabeçalho sintético/Restante conta o gasto de todas as
+    // subcategorias irmãs e da própria pai (ex.: NFC-e em Compra Mensal com
+    // split para Padaria cai no Restante). Sem a pai, a falta da meta caía
+    // no resumo mas a transitória não segurava nada: disponível não descia.
+    const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
+      'SELECT id, parent_id FROM categories'
+    );
+    const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
+    const roots = new Set<string>();
+    for (const b of budgets) {
+      roots.add(b.category_id);
+      const pid = parentOf.get(b.category_id);
+      if (pid) roots.add(pid);
+    }
+    const ids = await this.expandBudgetSubtree([...roots]);
+    const covered = new Set(ids);
     const marks = ids.map(() => '?').join(',');
     const lastDay = lastDayNumberOf(month);
     const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
@@ -693,9 +708,11 @@ export class BudgetService {
     const rows = await this.db.getAllAsync<{
       d: string; type: string; status: string; card_id: string | null; account_id: string | null; amount: number; invoice_due: string | null;
       paid_on: string | null; inv_total: number | null; inv_paid: number | null;
+      category_id: string | null; split_json: string | null;
     }>(
       `SELECT t.occurred_on AS d,
               t.type, t.status, t.card_id, t.account_id, t.amount_cents AS amount,
+              t.category_id, MAX(d.budget_split_json) AS split_json,
               MAX(i.due_date) AS invoice_due,
               MIN(pp.first_paid) AS paid_on,
               MAX(i.total_cents) AS inv_total,
@@ -708,9 +725,10 @@ export class BudgetService {
              FROM invoice_payments WHERE status = 'CONFIRMED' AND paid_on IS NOT NULL
             GROUP BY invoice_id
          ) pp ON pp.invoice_id = i.id
+         LEFT JOIN nfce_documents d ON d.transaction_id = t.id
         WHERE t.kind = 'SIMPLE' AND t.status != 'VOIDED'
           AND t.source_system != 'INSTALLMENT'
-          AND t.category_id IN (${marks})
+          AND (t.category_id IN (${marks}) OR d.budget_split_json IS NOT NULL)
           AND t.occurred_on <= ?
           AND t.id NOT IN (
             SELECT original_transaction_id FROM installment_plans
@@ -732,15 +750,24 @@ export class BudgetService {
     const prevIv: Array<{ s: string; e: string | null; v: number }> = [];
     const efetIv: Array<{ s: string; e: string | null; v: number }> = [];
     for (const r of rows) {
-      const net = r.type === 'INCOME' ? r.amount : -r.amount;
+      // Valor orçado da linha: com split de NFC-e, só as partes em categoria
+      // coberta (igual ao resumo); sem split, o valor inteiro se a categoria
+      // é coberta. Parte fora do orçamento não segura transitória.
+      const parts = parseSplitJson(r.split_json);
+      const budgetedCents = parts.length
+        ? parts.filter((p) => covered.has(p.categoryId)).reduce((a, p) => a + p.cents, 0)
+        : (r.category_id && covered.has(r.category_id) ? r.amount : 0);
+      if (budgetedCents <= 0) continue;
+      const net = r.type === 'INCOME' ? budgetedCents : -budgetedCents;
       const isCard = !!r.card_id;
       const inScopeAccount = !isCard && r.account_id != null && scopeSet.has(r.account_id);
       if (isCard) {
-        // v72 — Cartão: reserva da COMPRA até a véspera da fatura, vale para
-        // PENDING (v68) e TAMBÉM para CONFIRMED (regra do usuário: o saldo
-        // desce NA COMPRA e fica descido ATÉ O PAGAMENTO — depois da fatura
-        // vencer, o saldo base já sente a fatura inteira, sem dupla contagem).
-        const iv = r.status === 'PENDING' ? prevIv : efetIv;
+        // Transitória: reserva da COMPRA até a véspera da fatura, no
+        // PREVISTO (disponível) — PENDING e CONFIRMED igual: compra no
+        // cartão confirmada ainda não saiu da conta, então quem desce é o
+        // disponível, nunca o Efetivado (canônico, intocável). Depois do
+        // vencimento o saldo base já sente a fatura inteira, sem dobrar.
+        const iv = prevIv;
         iv.push({ s: r.d, e: r.invoice_due, v: net });
         // v35 — fatura PAGA ANTES do vencimento: a partir do pagamento o saldo
         // base já sente a parte paga; sem o contra-intervalo a janela
