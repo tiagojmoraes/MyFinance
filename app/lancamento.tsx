@@ -406,7 +406,16 @@ export default function LancamentoScreen() {
             persistedDir: item.type === 'INCOME' ? 'CREDIT' as const : 'DEBIT' as const,
             persistedModality: 'AVISTA' as const,
           })),
-          ...rules.map((rule) => ({
+          // Linha fixa só aparece na edição do mês em que ela tem
+          // ocorrência (mesma causa raiz da parcelada abaixo, Thanos
+          // 2026-12-16: IRRF do 13º começa em dez/2027 e vazava para a
+          // edição de dez/2026, onde o Fluxo mostra só 2 itens). Sem
+          // valores do mês carregados, mantém todas para não esconder
+          // por falha. Linha fora da tela não é apagada ao salvar —
+          // só deletedGroupLines apaga.
+          ...rules
+            .filter((rule) => !monthLineValues || monthLineValues.monthRuleIds.includes(rule.id))
+            .map((rule) => ({
             key: lineKeySeq++,
             dir: rule.type === 'INCOME' ? 'CREDIT' as const : 'DEBIT' as const,
             description: rule.description,
@@ -429,7 +438,7 @@ export default function LancamentoScreen() {
             persistedCardId: rule.card_id,
             persistedRepeat: repeatFromStep(rule.step_months, rule.step_days),
             persistedMonthCents: monthLineValues?.byRuleId[rule.id] ?? rule.amount_cents,
-          })),
+            })),
           // Linha parcelada só aparece na edição do mês em que ela tem
           // parcela (causa raiz, Tiago 2026-12-13: Desconto Sindical 3x
           // tinha parcela em jan/2027 e a linha vazava para a edição de

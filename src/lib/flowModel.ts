@@ -492,6 +492,8 @@ export interface GroupMonthLineValues {
   byPlanId: Record<string, number>;
   /** Planos com parcela DE VERDADE no mês (sem o fallback da 1ª em aberto). */
   monthPlanIds: string[];
+  /** Regras fixas com ocorrência DE VERDADE no mês. */
+  monthRuleIds: string[];
 }
 
 export async function getGroupMonthLineValues(
@@ -531,7 +533,7 @@ export async function getGroupMonthLineValues(
       byPlanId[r.plan_id] = r.amount_cents;
     }
   }
-  return { byRuleId, byPlanId, monthPlanIds };
+  return { byRuleId, byPlanId, monthPlanIds, monthRuleIds: Object.keys(byRuleId) };
 }
 
 /** Conteúdo REAL de um grupo num mês (cabeçalho + ocorrências + parcelas em
