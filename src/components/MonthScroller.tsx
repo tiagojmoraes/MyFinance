@@ -57,6 +57,14 @@
  *    resolve, retenção larga tolera a deriva natural do dedo.
  *    A barra não rouba o que não recebe. Arrastar continua
  *    valendo a partir de qualquer outro chip e das setas.
+ *  - Gesto NATIVO (2026-12-17, depois de 4 tentativas com
+ *    Pressable/timer JS e o Tiago repetindo "continua a mesma
+ *    merda, tenho que tocar 2 vezes"): a camada sobre a pílula
+ *    virou Gesture.LongPress do gesture-handler — reconhecimento
+ *    fora da thread JS, sem disputar responder com a barra nem
+ *    depender de pressIn/pressOut chegarem no meio da carga da
+ *    tela. Alvo alargado para 176px (dedo pousa à direita do
+ *    rótulo nos vídeos). Sem timer JS: onStart nativo vira ano.
  *  - Correção (2026-12-17, vídeo do Tiago — "filtro lento, tem que
  *    tocar várias vezes, não centraliza"):
  *    · CENTRO: ao sair do modo ano para um ano antigo, o scrollTo do
@@ -92,6 +100,8 @@
 
 import React from 'react';
 import { View, Text, Pressable, ScrollView, Animated, Easing, type ScrollViewInstance } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
 import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
 import { ICONS } from '../theme/icons';
 
@@ -114,13 +124,20 @@ const PAD_X = 4; // respiro mínimo nas pontas
 // repetidos na seta/chip viram uma carga só, a do mês final. O
 // carrossel responde na hora (seleção local); a lista segue atrás.
 const COMMIT_DELAY_MS = 140;
-// Segurar o mês do centro: timer de 3s com o dedo na tela vira ano;
-// SOLTAR com a barrinha cheia também confirma (ver releaseHold).
-const HOLD_MS = 3000;
-// Tolerância da confirmação ao soltar: a barrinha (animação) e o
-// timer não andam no mesmo relógio — soltar ao ver a barrinha cheia
-// pode chegar um instante antes do callback do timer.
-const HOLD_RELEASE_CONFIRM_MS = 2850;
+// Segurar o mês do centro por ~3s vira ano. Quem mede o tempo é o
+// gesto NATIVO (Gesture.LongPress do gesture-handler), não timer JS
+// nem o responder do Pressable: nas tentativas de 2026-12-17 a
+// primeira segurada depois de abrir/setar mês-ano morria (pressIn
+// perdido/atrasado disputando com a barra rolável e com a carga da
+// tela na thread JS) e só a segunda virava ano. O gesto nativo
+// reconhece o dedo parado fora da thread JS e dispara onStart com
+// o dedo ainda na tela; a barrinha só desenha o progresso.
+const HOLD_MS = 2850;
+// Alvo do segurar mais largo que a pílula: o dedo do Tiago pousa à
+// direita do rótulo (vídeos de 2026-12-17) e alvo de 96px fazia a
+// primeira segurada cair fora. 176px cobre o centro com folga sem
+// cobrir o centro dos chips vizinhos (passo de 104px).
+const HOLD_TARGET_W = 176;
 
 /** Meses de `from` até `to` (positivo se `to` é depois). */
 function diffMonths(from: Ym, to: Ym): number {
@@ -404,18 +421,6 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   // gesto virar arrasto (onScrollBeginDrag) e confirmado no
   // pressOut — um toque só entra, mesmo parando o carrossel em giro.
   const yearTapCandidateRef = React.useRef<{ item: string; at: number } | null>(null);
-  // Segurar o mês do centro medido pelo TOQUE no container (ver
-  // cabeçalho): timer armado no onTouchStart sobre a pílula,
-  // cancelado ao soltar o dedo ou arrastar para longe. Não depende
-  // do Pressable do chip, cujo long press o primeiro toque que
-  // para o giro do carrossel cancela.
-  const holdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holdStartRef = React.useRef<{ x: number; y: number; at: number } | null>(null);
-  // Geração da segurada: armar e cancelar avançam a geração; o
-  // callback do timer só vira ano se a geração dele ainda for a
-  // atual E o dedo ainda estiver registrado — timer de segurada
-  // já solta nunca dispara, mesmo se um cancelamento se perder.
-  const holdGenRef = React.useRef(0);
   const holdProgress = React.useRef(new Animated.Value(0)).current;
   const [holdingCenter, setHoldingCenter] = React.useState(false);
   const didFirstCenterRef = React.useRef(false);
@@ -511,15 +516,9 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     });
   }, [scrollToIndex]);
 
+  // Só o desenho da barrinha: quem decide que segurou tempo
+  // suficiente é o gesto nativo (onStart), não um timer JS.
   const cancelHold = React.useCallback(() => {
-    // Invalida qualquer timer já armado, mesmo que o clearTimeout
-    // abaixo não alcance um callback já enfileirado.
-    holdGenRef.current += 1;
-    if (holdTimerRef.current) {
-      clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-    holdStartRef.current = null;
     holdProgress.stopAnimation();
     holdProgress.setValue(0);
     setHoldingCenter(false);
@@ -541,16 +540,13 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     queueCenterCheck('year', idx);
   }, [queueCenterCheck, ensureFutureYear, indexOfYear, cancelHold]);
 
-  // Arma a segurada UMA vez por toque, chamada só pela camada
-  // sobre a pílula. Quem já está segurando continua com o
-  // relógio original.
-  const armHold = React.useCallback((pageX: number, pageY: number) => {
+  // Dedo pousou no centro: só desenha a barrinha enchendo. Se
+  // soltar antes, o onFinalize do gesto apaga; se completar, o
+  // onStart nativo vira ano com o dedo ainda na tela.
+  const armHoldVisual = React.useCallback(() => {
     if (!enableYearMode || modeRef.current !== 'month') return;
-    if (holdStartRef.current) return;
-    cancelHold();
-    const gen = holdGenRef.current;
-    holdStartRef.current = { x: pageX, y: pageY, at: Date.now() };
     setHoldingCenter(true);
+    holdProgress.stopAnimation();
     holdProgress.setValue(0);
     Animated.timing(holdProgress, {
       toValue: 1,
@@ -558,35 +554,30 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
       easing: Easing.linear,
       useNativeDriver: false,
     }).start();
-    holdTimerRef.current = setTimeout(() => {
-      // Com o dedo ainda na tela, vira ano segurando. Se qualquer
-      // caminho de soltar já resolveu (geração avançou / dedo
-      // desregistrado), este callback é de segurada morta.
-      if (holdGenRef.current !== gen || !holdStartRef.current) return;
-      enterYearMode();
-    }, HOLD_MS);
-  }, [enableYearMode, cancelHold, enterYearMode, holdProgress]);
+  }, [enableYearMode, holdProgress]);
 
-  // Soltar o dedo RESOLVE a segurada, uma vez só (Tiago,
-  // 2026-12-17: "quando você solta a barrinha depois dos três
-  // segundos ele não estava reconhecendo... tenho que clicar duas
-  // vezes para mudar depois que eu setei o mês e o ano"): soltar
-  // com a barrinha cheia CONFIRMA a troca para ano, mesmo que o
-  // evento de soltar chegue um instante antes do callback do
-  // timer — antes, todo caminho de soltar só cancelava, e soltar
-  // ao ver a barrinha cheia matava a troca. Soltar antes cancela.
-  // Todos os caminhos de soltar chamam aqui; o primeiro resolve e
-  // limpa o estado, os seguintes não veem segurada e não fazem
-  // nada — nunca muda duas vezes pelo mesmo toque.
-  const releaseHold = React.useCallback(() => {
-    const start = holdStartRef.current;
-    if (!start) return;
-    if (modeRef.current === 'month' && Date.now() - start.at >= HOLD_RELEASE_CONFIRM_MS) {
-      enterYearMode();
-    } else {
-      cancelHold();
-    }
-  }, [enterYearMode, cancelHold]);
+  // Gesto NATIVO de segurar o centro (ver HOLD_MS): onBegin no
+  // pouso do dedo, onStart ao completar o tempo segurando,
+  // onFinalize sempre ao soltar/falhar. maxDistance largo tolera
+  // a deriva natural do dedo parado; shouldCancelWhenOutside
+  // false porque o alvo é uma camada sobre a pílula, não um botão.
+  const holdGesture = React.useMemo(
+    () =>
+      Gesture.LongPress()
+        .minDuration(HOLD_MS)
+        .maxDistance(90)
+        .shouldCancelWhenOutside(false)
+        .onBegin(() => {
+          runOnJS(armHoldVisual)();
+        })
+        .onStart(() => {
+          runOnJS(enterYearMode)();
+        })
+        .onFinalize(() => {
+          runOnJS(cancelHold)();
+        }),
+    [armHoldVisual, enterYearMode, cancelHold]
+  );
 
   // Na volta NÃO segura de novo (Tiago, 2026-12-17): TOCAR num ano
   // vai direto para JANEIRO daquele ano, centralizado — limitado só
@@ -849,22 +840,23 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
             Toque curto no centro não faz nada (já é o selecionado);
             arrastar vale a partir dos outros chips e das setas. */}
         {enableYearMode && mode === 'month' ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Mês ${shortMonthLabel(localMonth)}. Segurar para escolher o ano`}
-            pressRetentionOffset={{ top: 48, bottom: 48, left: 72, right: 72 }}
-            onPressIn={(e) => armHold(e.nativeEvent.pageX, e.nativeEvent.pageY)}
-            onPressOut={releaseHold}
-            onPress={releaseHold}
-            style={{
-              position: 'absolute',
-              top: 0,
-              height: CHIP_H,
-              left: '50%',
-              width: CHIP_W,
-              transform: [{ translateX: -CHIP_W / 2 }],
-            }}
-          />
+          <GestureDetector gesture={holdGesture}>
+            <View
+              accessible
+              accessibilityRole="button"
+              accessibilityLabel={`Mês ${shortMonthLabel(localMonth)}. Segurar para escolher o ano`}
+              accessibilityActions={[{ name: 'activate', label: 'Escolher o ano' }]}
+              onAccessibilityAction={enterYearMode}
+              style={{
+                position: 'absolute',
+                top: 0,
+                height: CHIP_H,
+                left: '50%',
+                width: HOLD_TARGET_W,
+                transform: [{ translateX: -HOLD_TARGET_W / 2 }],
+              }}
+            />
+          </GestureDetector>
         ) : null}
         {/* Sinal do segurar: barrinha sobre a pílula enche em 3s e
             vira o modo. Mora no pai (não no chip) porque o segurar
