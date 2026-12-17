@@ -557,18 +557,20 @@ export default function FluxoScreen() {
       //   Agora, trocar de mês no Fluxo também REGERA as previsões.
       if (!maintenanceRef.current.has(month)) {
         maintenanceRef.current.add(month);
-        try {
-          await Promise.all([
-            svc.transactions.promoteDuePendings().catch(() => undefined),
-            svc.recurrences.ensureForecastThrough(month).catch(() => undefined),
-            // só roda se o módulo Poupança estiver ligado (a própria rotina é
-            // idempotente e filtra por planos ativos).
-            svc.savings.generateForecast().catch(() => undefined),
-            svc.installments.ensureYearlyCycles(month).then(() => svc.installments.ensureThrough(month)).catch(() => undefined),
-          ]);
-        } catch {
-          // best-effort
-        }
+        // SEQUENCIAL, não Promise.all (2026-12-17): o driver do aparelho
+        // é síncrono — "paralelo" aqui só intercala microtasks sem ceder
+        // a thread ao toque e mistura transações concorrentes na mesma
+        // conexão (txDepth global). Uma rotina por vez, com o respiro
+        // cooperativo do driver entre as consultas.
+        await svc.transactions.promoteDuePendings().catch(() => undefined);
+        if (!isCurrent()) return;
+        await svc.recurrences.ensureForecastThrough(month).catch(() => undefined);
+        if (!isCurrent()) return;
+        // só roda se o módulo Poupança estiver ligado (a própria rotina é
+        // idempotente e filtra por planos ativos).
+        await svc.savings.generateForecast().catch(() => undefined);
+        if (!isCurrent()) return;
+        await svc.installments.ensureYearlyCycles(month).then(() => svc.installments.ensureThrough(month)).catch(() => undefined);
       }
       if (!isCurrent()) return;
       perf.lap('manutenção');
@@ -738,10 +740,16 @@ export default function FluxoScreen() {
         await new Promise((r) => setTimeout(r, 90));
       }
       if (!isCurrent()) return;
-      const stageCommits = await Promise.all([
+      // Derivados SEQUENCIAIS (2026-12-17): com driver síncrono,
+      // Promise.all só intercala microtasks sem ceder a thread ao
+      // toque e mistura a transação do livro com consultas dos
+      // outros estágios na mesma conexão. Um estágio por vez,
+      // conferindo isCurrent entre eles; o respiro cooperativo do
+      // driver cede a thread a cada 12 consultas.
+      const stageFns: Array<() => Promise<Array<() => void>>> = [
         // v26/v34: SALDO DO DIA — extrato escopado ao mês (abertura +
         // 1 consulta de deltas ≤ 31 dias). v49: mesma versão=cache.
-        (async (): Promise<Array<() => void>> => {
+        async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!(showDailyFlag || wishlistFlag)) {
             snap.dailyBal = { efetivado: {}, previsto: {} };
@@ -771,10 +779,10 @@ export default function FluxoScreen() {
             console.warn('[Fluxo] saldo do dia falhou:', err);
             return [];
           }
-        })(),
+        },
         // v16: LIVRO-RAZÃO — a linha do mês entra no state para uso no
         // `dailyShown` e no saldo passado à Programação de Compra.
-        (async (): Promise<Array<() => void>> => {
+        async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!(showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag)) {
             snap.monthLedgerRow = null;
@@ -786,10 +794,10 @@ export default function FluxoScreen() {
           // no livro velho. Erro não é engolido: loga e, sem linha do mês,
           // a tela mostra a base pura (delta zero em dailyShown).
           let ultimoErro: unknown = null;
-          for (let tentativa = 0; tentativa < 40; tentativa++) {
+          for (let tentativa = 0; tentativa < 3; tentativa++) {
             // Carga substituída (usuário já clicou para outro mês)
             // abandona o laço NA HORA: sem isto ela ocupava a fila
-            // global de cargas por até 40 tentativas (resumo + 300 ms)
+            // global de cargas repetindo o resumo (agora no máximo 3 tentativas)
             // e a tela congelava no mês velho, sem ir para frente —
             // clicar várias vezes na seta enfileirava cargas atrás
             // dela (2026-12-17). A carga nova recalcula e pinta.
@@ -803,7 +811,7 @@ export default function FluxoScreen() {
               });
               if (!isCurrent()) return [];
               const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
-              if (!dirtyFrom || dirtyFrom > month || tentativa === 39) {
+              if (!dirtyFrom || dirtyFrom > month || tentativa === 2) {
                 snap.monthLedgerRow = row?.month === month ? row : null;
                 return [() => setMonthLedgerRow(snap.monthLedgerRow ?? null)];
               }
@@ -817,9 +825,9 @@ export default function FluxoScreen() {
           if (ultimoErro) console.error('[Fluxo] livro-razão sem recálculo:', ultimoErro);
           snap.monthLedgerRow = null;
           return [() => setMonthLedgerRow(null)];
-        })(),
+        },
         // v42: cards de ORÇAMENTO e POUPANÇA (só quando a flag está ligada).
-        (async (): Promise<Array<() => void>> => {
+        async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           try {
             const [bSum, sSum] = await Promise.all([
@@ -833,9 +841,9 @@ export default function FluxoScreen() {
             console.warn('[Fluxo] orçamentos/poupança falharam:', err);
             return [];
           }
-        })(),
+        },
         // v70: Programação de Compra — itens abertos.
-        (async (): Promise<Array<() => void>> => {
+        async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!wishlistFlag) {
             snap.wishMethod = null;
@@ -852,10 +860,10 @@ export default function FluxoScreen() {
             snap.wishClasses = [];
             return [() => setWishMethod(null), () => setWishClasses([])];
           }
-        })(),
+        },
         // v68: ajustes do SALDO DO DIA — dependem do escopo (v98: o escopo
         // do saldo mora no AccountRepo).
-        (async (): Promise<Array<() => void>> => {
+        async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!(budgetsFlag || savingsFlag)) {
             snap.budAdj = null;
@@ -875,10 +883,10 @@ export default function FluxoScreen() {
             console.warn('[Fluxo] orçamentos/poupança falharam:', err);
             return [];
           }
-        })(),
+        },
         // v17: metodologia da Programação de Compra — lê direto do
         // `MonthLedgerService` (o livro é a fonte única).
-        (async (): Promise<Array<() => void>> => {
+        async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!wishlistFlag) return [];
           try {
@@ -889,9 +897,9 @@ export default function FluxoScreen() {
             snap.wishMethod = null;
             return [() => setWishMethod(null)];
           }
-        })(),
+        },
         // v17: projeção mês a mês — lê entries de `month_ledger_wishlist`.
-        (async (): Promise<Array<() => void>> => {
+        async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!wishlistFlag) return [];
           try {
@@ -901,8 +909,14 @@ export default function FluxoScreen() {
           } catch {
             return [];
           }
-        })(),
-      ]);
+        },
+
+      ];
+      const stageCommits: Array<Array<() => void>> = [];
+      for (const stageFn of stageFns) {
+        if (!isCurrent()) return;
+        stageCommits.push(await stageFn());
+      }
       if (!isCurrent()) return;
       for (const fns of stageCommits) for (const fn of fns) commits.push(fn);
       perf.lap('cards');

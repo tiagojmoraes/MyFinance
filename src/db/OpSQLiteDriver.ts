@@ -12,6 +12,7 @@
 import { open } from '@op-engineering/op-sqlite';
 import type { DB } from '@op-engineering/op-sqlite';
 import type { DbDriver, RunResult, SqlValue } from './types';
+import { cooperativeYield } from './cooperativeYield';
 
 export class OpSQLiteDriver implements DbDriver {
   private db: DB;
@@ -56,20 +57,24 @@ export class OpSQLiteDriver implements DbDriver {
   }
 
   async execAsync(sql: string): Promise<void> {
+    await cooperativeYield();
     this.db.executeSync(sql);
   }
 
   async runAsync(sql: string, params: SqlValue[] = []): Promise<RunResult> {
+    await cooperativeYield();
     const res = this.db.executeSync(sql, params);
     return { changes: res.rowsAffected };
   }
 
   async getAllAsync<T>(sql: string, params: SqlValue[] = []): Promise<T[]> {
+    await cooperativeYield();
     const res = this.db.executeSync(sql, params);
     return res.rows as unknown as T[];
   }
 
   async getFirstAsync<T>(sql: string, params: SqlValue[] = []): Promise<T | null> {
+    await cooperativeYield();
     const res = this.db.executeSync(sql, params);
     return (res.rows[0] as unknown as T) ?? null;
   }
