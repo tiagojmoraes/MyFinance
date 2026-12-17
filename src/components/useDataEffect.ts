@@ -83,10 +83,21 @@ export function useDataEffect(
   // Função de carga sempre atual, sem re-disparar o efeito a cada render.
   const fnRef = React.useRef(fn);
   fnRef.current = fn;
+  // Chave da fila POR INSTÂNCIA do hook: carga pendente desta tela é
+  // sempre substituída pela mais nova (buffer latest-only), mesmo sem
+  // label. Antes só o Fluxo tinha chave; as outras telas empilhavam
+  // FIFO atrás de qualquer carga longa — fragilidade global: clicar
+  // repetido em qualquer lugar enfileirava trabalho obsoleto na mesma
+  // conexão SQLite (2026-12-17).
+  const instanceKeyRef = React.useRef<string | null>(null);
+  if (instanceKeyRef.current === null) {
+    instanceKeyRef.current = `tela:${Math.random().toString(36).slice(2)}:${Date.now().toString(36)}`;
+  }
   // Assinatura das deps (são valores simples: mês, tick de foco...).
   const depsKey = JSON.stringify(deps);
 
   React.useEffect(() => {
+    if (!fnRef.current) return; // só services, sem carga: nada entra na fila
     if (!isFocused) return; // tela fora de foco: nada de carga
     if (loadedVersionRef.current === dataVersion && loadedKeyRef.current === depsKey) return;
 
@@ -117,7 +128,7 @@ export function useDataEffect(
             console.warn('[useDataEffect] carga de dados falhou:', err);
           }
         }
-      }, label);
+      }, label ?? instanceKeyRef.current ?? undefined);
     }, 30);
 
     return () => {

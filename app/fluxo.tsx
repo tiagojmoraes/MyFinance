@@ -224,6 +224,16 @@ const FLUXO_CACHE_MAX = 24;
  *  move só o carrossel; a carga roda UMA vez, para o mês final. Render
  *  demorar é aceitável (Tiago, 2026-12-17); travar o toque, não. */
 const NAV_SETTLE_MS = 320;
+/** Buffer de página em rajada: clique humano repetido na seta vem a
+ *  cada ~400-600 ms — MAIS LENTO que o assentamento de 320 ms, então
+ *  cada mês intermediário assentava e carregava inteiro, empilhando
+ *  atrás do anterior (simulação anterior clicava a cada 250 ms e não
+ *  pegava). Mudança de mês a menos de BURST_WINDOW_MS da anterior é
+ *  rajada: a carga só começa após BURST_SETTLE_MS de quietude. Clique
+ *  único continua assentando em 320 ms. Demorar para renderizar o
+ *  destino é aceitável; travar empilhando, não (Tiago, 2026-12-17). */
+const BURST_WINDOW_MS = 1000;
+const BURST_SETTLE_MS = 900;
 
 /** Busca do Fluxo (v68) — texto sem acento/caixa e valor por dígitos. */
 function foldSearch(s: string): string {
@@ -306,6 +316,20 @@ export default function FluxoScreen() {
   // em cache. Clicar várias vezes move só o carrossel — nenhuma carga
   // de mês intermediário entra na fila do banco.
   const [loadMonth, setLoadMonth] = React.useState(month);
+  // Mês do carrossel em ref síncrono: a carga em andamento confere
+  // contra ELE, não só contra a próxima carga. Antes, clicar adiante
+  // durante a carga não cancelava nada — `isCurrent` só caía quando a
+  // carga seguinte começava (após o assentamento), e os estágios
+  // pesados do mês já abandonado rodavam inteiros na ponte do banco.
+  const monthRef = React.useRef(month);
+  monthRef.current = month;
+  const lastNavAtRef = React.useRef(0);
+  const navBurstRef = React.useRef(false);
+  // Página pintada (buffer): lista/resumo/render pertencem a ELA, não
+  // ao mês do carrossel. Clicar na seta não recomputa dias/linhas nem
+  // redesenha a FlashList — só o carrossel anda; a página troca de
+  // uma vez quando o destino carrega (ou vem do cache).
+  const [paintedMonth, setPaintedMonth] = React.useState<string | null>(null);
   const [filter, setFilter] = React.useState<Filter>('ALL');
   // v201.1 — carrossel começa no primeiro mês com lançamento de conta:
   // meses vazios de antes de começar a usar não aparecem para rolar.
@@ -422,6 +446,7 @@ export default function FluxoScreen() {
   /** Pinta a foto de um mês em cache de uma vez (sem banco). */
   const paintSnapshot = React.useCallback((m: string, snap: FluxoSnapshot) => {
     paintedMonthRef.current = m;
+    setPaintedMonth(m);
     setTxs(snap.txs);
     setInvoicesDue(snap.invoicesDue);
     setAccountInst(snap.accountInst);
@@ -467,7 +492,11 @@ export default function FluxoScreen() {
       return;
     }
     setLoading(true);
-    const t = setTimeout(() => setLoadMonth(month), NAV_SETTLE_MS);
+    const now = Date.now();
+    const burst = now - lastNavAtRef.current < BURST_WINDOW_MS;
+    navBurstRef.current = burst;
+    lastNavAtRef.current = now;
+    const t = setTimeout(() => setLoadMonth(month), burst ? BURST_SETTLE_MS : NAV_SETTLE_MS);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month, dataVersion]);
@@ -491,9 +520,15 @@ export default function FluxoScreen() {
   const todayScrolledRef = React.useRef<string | null>(null);
 
   // v86 (DESEMPENHO): a manutenção roda uma vez por mês (ver maintenanceRef).
-  useDataEffect(async (svc, isCurrent, dataVersion) => {
+  useDataEffect(async (svc, isCurrentRaw, dataVersion) => {
     // A carga persegue o mês ASSENTADO, não cada clique do carrossel.
     const month = loadMonth;
+    // Cancelamento REAL ao navegar: vale enquanto esta for a carga
+    // mais nova E o carrossel ainda estiver neste mês. Clicar adiante
+    // abandona os estágios na hora, mesmo antes de a próxima carga
+    // existir — era o empilhamento: estágio pesado de mês abandonado
+    // rodava inteiro porque `isCurrent` só caía na carga seguinte.
+    const isCurrent = () => isCurrentRaw() && monthRef.current === month;
     // Mês em cache já pintou na navegação e o foco não voltou: nada a
     // buscar no banco (a foto é do mesmo dataVersion). Foco novo cai
     // aqui com focusTick maior e revalida tudo, como sempre.
@@ -620,6 +655,7 @@ export default function FluxoScreen() {
       commits.length = 0;
       if (paintedMonthRef.current !== month) {
         paintedMonthRef.current = month;
+        setPaintedMonth(month);
         setBudgetSum(null);
         setSavingsSum(null);
         setDailyBal({ efetivado: {}, previsto: {} });
@@ -691,9 +727,16 @@ export default function FluxoScreen() {
       // commits continuam sendo aplicados no final, na mesma ordem. Cada
       // etapa isola o próprio erro como antes; só os ajustes dependem do
       // escopo, que também entra no lote.
-      // Respiro para o toque/render antes dos estágios pesados: a lista
-      // já pintou; o carrossel continua respondendo durante os derivados.
-      await new Promise((r) => setTimeout(r, 0));
+      // Buffer de página: derivados pesados (livro, saldo, cards) só
+      // rodam para a página ASSENTADA — 450 ms sem navegar. A lista já
+      // pintou; se o usuário seguir clicando, esta carga abandona aqui
+      // e nenhum estágio pesado do mês intermediário entra na ponte do
+      // banco. O destino final paga os derivados uma vez só.
+      for (let i = 0; i < 40; i++) {
+        if (!isCurrent()) return;
+        if (Date.now() - lastNavAtRef.current >= 450) break;
+        await new Promise((r) => setTimeout(r, 90));
+      }
       if (!isCurrent()) return;
       const stageCommits = await Promise.all([
         // v26/v34: SALDO DO DIA — extrato escopado ao mês (abertura +
@@ -921,8 +964,8 @@ export default function FluxoScreen() {
   const closingRegendo = React.useMemo(() => {
     if (!savingsOn) return false;
     const since = savingsSum?.closingSinceMonth ?? null;
-    return since != null && month >= since;
-  }, [savingsOn, savingsSum, month]);
+    return since != null && (paintedMonth ?? month) >= since;
+  }, [savingsOn, savingsSum, paintedMonth]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** v95: plano do mês visto (plano = parte do plano que cabe/foi abatida
    *  neste mês). Declarado AQUI porque o `dailyShown` (hierarquia do Saldo
@@ -977,7 +1020,7 @@ export default function FluxoScreen() {
     //    bruta do dual. O sinal é aplicado a TODOS os dias do mês.
     // Linha de outro mês (carga anterior) ou ausente NUNCA desloca o
     // Previsto: sem livro do mês visto, delta zero e vale a base pura.
-    const ledgerRow = monthLedgerRow?.month === month ? monthLedgerRow : null;
+    const ledgerRow = monthLedgerRow?.month === (paintedMonth ?? month) ? monthLedgerRow : null;
     const openPrevDelta = ledgerRow
       ? ledgerRow.openingPrevCents - (dailyBal.openingPrevisto ?? 0)
       : 0;
@@ -1005,7 +1048,7 @@ export default function FluxoScreen() {
     }
     return { previsto: prev, efetivado: efet };
   }, [
-    dailyBal, budAdj, savAdj, monthLedgerRow, lastActivityDate, month,
+    dailyBal, budAdj, savAdj, monthLedgerRow, lastActivityDate, paintedMonth, // eslint-disable-line react-hooks/exhaustive-deps
   ]);
 
   const passesFilter = (e: Entry): boolean => {
@@ -1077,7 +1120,7 @@ export default function FluxoScreen() {
     }
     return Array.from(byDay.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entries, filter, showDaily, closingRegendo, month, searchIndex, searchQuery]);
+  }, [entries, filter, showDaily, closingRegendo, searchIndex, searchQuery]);
 
   // ---------- v86: linhas da lista virtualizada ----------
   // Cada linha é OU o cabeçalho de um dia, o divisor "Hoje" OU um lançamento.
@@ -1094,7 +1137,7 @@ export default function FluxoScreen() {
   const flowRows = React.useMemo<FlowRow[]>(() => {
     const rows: FlowRow[] = [];
     // Na busca o divisor "Hoje" sai: só ficam os dias com resultado.
-    const showToday = month === monthOf(today) && !searchQuery;
+    const showToday = (paintedMonth ?? month) === monthOf(today) && !searchQuery;
     let insertedToday = false;
     const pushToday = () => {
       if (!showToday || insertedToday) return;
@@ -1115,7 +1158,7 @@ export default function FluxoScreen() {
     }
     pushToday();
     return rows;
-  }, [days, dailyShown, month, today, searchQuery]);
+  }, [days, dailyShown, paintedMonth, today, searchQuery]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Chave da 1ª linha que recebe a dica automática de swipe (1× por mês, v131). */
   const demoKey = React.useMemo(() => {

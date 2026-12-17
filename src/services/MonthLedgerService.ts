@@ -616,10 +616,18 @@ export class MonthLedgerService {
     ]);
 
     if (opts.shouldContinue && !opts.shouldContinue()) throw new LedgerRecalcAborted();
+    // Abort por navegação GRAVA o parcial: antes o throw dentro da
+    // transação desfazia TODOS os meses já calculados e a carga
+    // seguinte refazia a cadeia inteira — clicar durante o recálculo
+    // virava livelock (abort → rollback → recalcula → abort...), a
+    // lista nunca alcançava o destino. Agora os meses prontos ficam,
+    // a marca suja aponta o primeiro não calculado e a próxima carga
+    // retoma dali. Número não muda: mesma conta, só não se joga fora.
+    let abortedAt: Ym | null = null;
     await this.db.transactionAsync(async () => {
       let m = fromMonth;
       while (m <= target) {
-        if (opts.shouldContinue && !opts.shouldContinue()) throw new LedgerRecalcAborted();
+        if (opts.shouldContinue && !opts.shouldContinue()) { abortedAt = m; break; }
         const rec = await this.computeMonth(m, {
           todayMonth,
           scope,
@@ -644,6 +652,24 @@ export class MonthLedgerService {
         m = monthAdd(m, 1);
       }
     });
+
+    const abortedMonth = abortedAt as Ym | null;
+    if (abortedMonth) {
+      const currentDirty = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+      const fingerprintDepois = await this.ledgerFingerprint();
+      // Gravação no meio: nem o parcial vale — suja desde o começo.
+      // Sem gravação: parcial vale, retoma do mês abortado.
+      await this.setSetting(
+        'dirtyFrom',
+        fingerprintDepois !== fingerprintAntes
+          ? minDirty(currentDirty, fromMonth)
+          : minDirty(currentDirty, abortedMonth)
+      );
+      for (let m = fromMonth; m < abortedMonth; m = monthAdd(m, 1)) {
+        this.memCache.delete(m);
+      }
+      throw new LedgerRecalcAborted();
+    }
 
     // v17 — MARCA D'ÁGUA sempre sobe para target + 1: o livro é válido
     // para meses < marca. A regra anterior (`if (current !== DIRTY_ALL`)
