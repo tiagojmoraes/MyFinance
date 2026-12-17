@@ -29,8 +29,8 @@
  *    bolinha branca. Toque no chip e setas continuam iguais.
  *  - v201.1 (ideia do Tiago, 2026-12-17): com o histórico de muitos anos,
  *    SEGURAR o mês do centro por 3 segundos (barrinha de progresso embaixo
- *    dele) vira o MESMO carrossel para ANO — arrasta pelos anos e, ao
- *    segurar o ano do centro por 3 segundos, volta para MÊS naquele ano
+ *    dele) vira o MESMO carrossel para ANO — arrasta pelos anos e TOCA
+ *    num ano (sem segurar de novo) para aparecerem os MESES daquele ano
  *    (mesmo mês do ano, limitado ao primeiro/último mês navegável), aí
  *    escolhe o mês. Sem calendáriozinho. Só onde enableYearMode (Fluxo).
  *  - Correção (2026-12-17, print do Tiago): o style do chip virou FUNÇÃO
@@ -83,8 +83,9 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
    *  Fluxo, incluindo histórico arquivado): a barra começa NELE, sem teto
    *  de meses no passado. Sem ele, volta 18 meses como antes. */
   minMonth?: Ym;
-  /** v201.1 — segurar o chip do centro por 3s alterna mês ↔ ano no mesmo
-   *  carrossel (ideia do Tiago para o histórico longo). Só o Fluxo liga. */
+  /** v201.1 — segurar o mês do centro por 3s vira ano no mesmo
+   *  carrossel; tocar num ano volta para os meses dele (ideia do Tiago
+   *  para o histórico longo). Só o Fluxo liga. */
   enableYearMode?: boolean;
 }) {
   const current = monthOf(todaySP());
@@ -131,7 +132,7 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
   // Sinal de toque sem style-função (ver correção no topo): estado guarda
   // o que está apertado e o style continua OBJETO estático com a largura.
   const [pressedKey, setPressedKey] = React.useState<string | null>(null);
-  // Segurar 3s o chip do centro alterna o modo; barrinha mostra o progresso.
+  // Segurar 3s o mês do centro vira ano; barrinha mostra o progresso.
   const [holding, setHolding] = React.useState(false);
   const holdProgress = React.useRef(new Animated.Value(0)).current;
   const lastLongPressAt = React.useRef(0);
@@ -151,22 +152,25 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
     holdProgress.setValue(0);
     setHolding(false);
   };
-  const toggleMode = () => {
+  // Segurar o mês do centro por 3s vira ANO (só na ida).
+  const enterYearMode = () => {
     lastLongPressAt.current = Date.now();
     modeSwitchRef.current = true;
     stopHold();
-    if (mode === 'month') {
-      setYearCursor(value.slice(0, 4));
-      setMode('year');
-    } else {
-      // Volta para MÊS no ano escolhido: mesmo mês do ano, limitado ao
-      // primeiro/último mês navegável (ex.: ano do histórico que começa
-      // em outubro não volta para janeiro daquele ano).
-      const target = `${yearCursor}-${value.slice(5, 7)}`;
-      const clamped = target < months[0] ? months[0] : target > months[months.length - 1] ? months[months.length - 1] : target;
-      setMode('month');
-      if (clamped !== value) onChange(clamped as Ym);
-    }
+    setYearCursor(value.slice(0, 4));
+    setMode('year');
+  };
+  // Na volta NÃO segura de novo (Tiago, 2026-12-17): TOCAR num ano já
+  // mostra os MESES daquele ano — mesmo mês do ano, limitado ao
+  // primeiro/último mês navegável (ex.: ano do histórico que começa
+  // em outubro não volta para janeiro daquele ano).
+  const exitYearMode = (year: string) => {
+    modeSwitchRef.current = true;
+    setYearCursor(year);
+    const target = `${year}-${value.slice(5, 7)}`;
+    const clamped = target < months[0] ? months[0] : target > months[months.length - 1] ? months[months.length - 1] : target;
+    setMode('month');
+    if (clamped !== value) onChange(clamped as Ym);
   };
 
   const scrollerRef = React.useRef<ScrollViewInstance | null>(null);
@@ -323,16 +327,19 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
         {items.map((item) => {
           const active = item === activeItem;
           const isCurrent = mode === 'year' ? item === currentYear : item === current;
-          const holdable = enableYearMode && active;
+          // Segurar 3s só no MÊS do centro (vira ano). No ano, toque
+          // simples já volta para os meses daquele ano.
+          const holdable = enableYearMode && active && mode === 'month';
           return (
             <Pressable
               key={item}
               onPress={() => {
                 // Toque que soltou depois do segurar de 3s não seleciona de novo.
                 if (Date.now() - lastLongPressAt.current < 600) return;
-                selectItem(item);
+                if (mode === 'year') exitYearMode(item);
+                else selectItem(item);
               }}
-              onLongPress={holdable ? toggleMode : undefined}
+              onLongPress={holdable ? enterYearMode : undefined}
               delayLongPress={3000}
               onPressIn={() => { setPressedKey(item); if (holdable) startHold(); }}
               onPressOut={() => { setPressedKey(null); if (holdable) stopHold(); }}
