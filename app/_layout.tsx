@@ -33,6 +33,14 @@ export default function RootLayout() {
   // 'locked' atrás da digital, 'open' liberado.
   const [lock, setLock] = React.useState<'checking' | 'locked' | 'open'>('checking');
   const lockEnabledRef = React.useRef(false);
+  // A capivara da abertura fica pelo menos 1s na tela: sem isso ela só
+  // pisca quando o banco abre rápido, antes de jogar para a próxima tela.
+  const [splashMinDone, setSplashMinDone] = React.useState(false);
+
+  React.useEffect(() => {
+    const timer = setTimeout(() => setSplashMinDone(true), 1000);
+    return () => clearTimeout(timer);
+  }, []);
 
   React.useEffect(() => {
     // v81 (DESEMPENHO): as rotinas do arranque (recorrências vencidas, previsão
@@ -141,7 +149,7 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <StatusBar style="dark" />
         <GlobalErrorBoundary>
-        {!ready || lock === 'checking' ? carga : lock === 'locked' ? (
+        {!splashMinDone || !ready || lock === 'checking' ? carga : lock === 'locked' ? (
           <BiometricLock onUnlocked={handleUnlocked} onNotAvailable={handleBioNotAvailable} />
         ) : (
           <View style={{ flex: 1 }}>
