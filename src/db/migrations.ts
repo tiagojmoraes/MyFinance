@@ -8,6 +8,7 @@ import { SCHEMA_V1_SQL, PRESET_CATEGORIES } from './schema';
 import { productKey } from '../lib/productName';
 import { spDateOfIso } from '../lib/dates';
 import { distributeProportional } from '../parsers/nfceTotals';
+import { HISTORICAL_CONSTRUCTION } from './historicalConstruction';
 
 export interface Migration {
   version: number;
@@ -1852,6 +1853,84 @@ CREATE INDEX IF NOT EXISTS idx_transitory_tx ON budget_transitory_entries(transa
 CREATE INDEX IF NOT EXISTS idx_transitory_plan ON budget_transitory_entries(plan_id);
 INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','0000-00');
 `,
+    },
+    {
+      // Histórico Construção do app antigo (autorizado 2026-12-16): 838
+      // linhas nas datas originais, categoria Construção com 9
+      // subcategorias aprovadas, sem consolidado inventado. Conta de
+      // origem histórica ARQUIVADA e fora do saldo geral
+      // (include_in_general_balance=0): aparece no Fluxo antigo ao
+      // navegar para trás, mas não mexe no saldo atual (dez em diante).
+      // Linha de R$ 0,00 não vira lançamento (amount_cents > 0); o
+      // estorno positivo entra como INCOME para o líquido fechar.
+      version: 89,
+      name: 'v202_historico_construcao',
+      sql: '',
+      fn: async (driver) => {
+        const now = '2026-12-16T12:00:00.000Z';
+        const categoryId = async (name: string, parentId: string | null, icon: string) => {
+          const found = await driver.getFirstAsync<{ id: string }>(
+            parentId
+              ? 'SELECT id FROM categories WHERE name = ? AND parent_id = ?'
+              : 'SELECT id FROM categories WHERE name = ? AND parent_id IS NULL',
+            (parentId ? [name, parentId] : [name]) as never);
+          if (found) return found.id;
+          const id = `hist-cat-${name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-')}`;
+          await driver.runAsync(
+            'INSERT OR IGNORE INTO categories (id, name, parent_id, icon, direction) VALUES (?, ?, ?, ?, ?)',
+            [id, name, parentId, icon, 'DEBIT'] as never);
+          return id;
+        };
+        const parentId = await categoryId('Construção', null, '🏗️');
+        const subIcons: Record<string, string> = {
+          'Estrutura': '🧱', 'Serviços/mão de obra': '👷', 'Alvenaria': '🧱',
+          'Acabamento': '🎨', 'Hidráulica': '🚿', 'Equipamentos/ferramentas': '🛠️',
+          'Elétrica': '⚡', 'Projeto/documentação': '📐', 'Outros': '📦',
+        };
+        const subIds = new Map<string, string>();
+        for (const name of Object.keys(subIcons)) {
+          subIds.set(name, await categoryId(name, parentId, subIcons[name]));
+        }
+        const accountIds = new Map<string, string>();
+        const accountId = async (origin: string) => {
+          const cached = accountIds.get(origin);
+          if (cached) return cached;
+          const name = `Histórico • ${origin}`;
+          const found = await driver.getFirstAsync<{ id: string }>(
+            'SELECT id FROM accounts WHERE name = ?', [name] as never);
+          const id = found?.id ?? `hist-acc-${origin.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-')}`;
+          if (!found) {
+            await driver.runAsync(
+              `INSERT OR IGNORE INTO accounts
+                 (id, name, type, initial_balance_cents, initial_balance_date,
+                  include_in_general_balance, archived_at)
+               VALUES (?, ?, 'CHECKING', 0, '2026-12-01', 0, ?)`,
+              [id, name, now] as never);
+          }
+          accountIds.set(origin, id);
+          return id;
+        };
+        let seq = 0;
+        for (const [date, description, cents, origin, sub] of HISTORICAL_CONSTRUCTION) {
+          seq += 1;
+          if (cents === 0) continue;
+          const txId = `hist-construcao-${String(seq).padStart(4, '0')}`;
+          const accId = await accountId(origin);
+          await driver.runAsync(
+            `INSERT OR IGNORE INTO transactions
+               (id, kind, type, amount_cents, occurred_on, occurred_at, description,
+                category_id, account_id, source_system, external_ref_id, status)
+             VALUES (?, 'SIMPLE', ?, ?, ?, ?, ?, ?, ?, 'MANUAL', ?, 'CONFIRMED')`,
+            [txId, cents > 0 ? 'INCOME' : 'EXPENSE', Math.abs(cents), date,
+             `${date}T12:00:00.000Z`, description, subIds.get(sub), accId, txId] as never);
+          await driver.runAsync(
+            `INSERT OR IGNORE INTO financial_moves
+               (id, transaction_id, account_id, direction, amount_cents, effective_date, status)
+             VALUES (?, ?, ?, ?, ?, ?, 'CONFIRMED')`,
+            [`${txId}-move`, txId, accId, cents > 0 ? 'CREDIT' : 'DEBIT',
+             Math.abs(cents), date] as never);
+        }
+      },
     },
 
 ];
