@@ -386,6 +386,10 @@ export default function FluxoScreen() {
     const perf = startLoad('Fluxo');
     // v24: `isCurrent` em TODOS os estágios - carga antiga nunca sobrescreve
     // carga nova (era a fonte do saldo do dia instável ao editar datas).
+    // Carga que já nasceu substituída (cliques repetidos na seta do
+    // carrossel) nem começa a manutenção: ela escrevia previsão/parcela
+    // do mês intermediário e segurava a fila global atrás dela.
+    if (!isCurrent()) return;
     try {
       // v21 (bug 2): previsões à vista vencidas viram efetivadas na abertura do Fluxo
       // v50 - promote + ensureForecast em PARALELO (independentes: tabelas diferentes).
@@ -496,6 +500,7 @@ export default function FluxoScreen() {
         // v26/v34: SALDO DO DIA — extrato escopado ao mês (abertura +
         // 1 consulta de deltas ≤ 31 dias). v49: mesma versão=cache.
         (async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!(showDailyFlag || wishlistFlag)) {
             return [() => setDailyBal({ efetivado: {}, previsto: {} })];
           }
@@ -526,6 +531,7 @@ export default function FluxoScreen() {
         // v16: LIVRO-RAZÃO — a linha do mês entra no state para uso no
         // `dailyShown` e no saldo passado à Programação de Compra.
         (async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!(showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag)) {
             return [() => setMonthLedgerRow(null)];
           }
@@ -536,8 +542,16 @@ export default function FluxoScreen() {
           // a tela mostra a base pura (delta zero em dailyShown).
           let ultimoErro: unknown = null;
           for (let tentativa = 0; tentativa < 40; tentativa++) {
+            // Carga substituída (usuário já clicou para outro mês)
+            // abandona o laço NA HORA: sem isto ela ocupava a fila
+            // global de cargas por até 40 tentativas (resumo + 300 ms)
+            // e a tela congelava no mês velho, sem ir para frente —
+            // clicar várias vezes na seta enfileirava cargas atrás
+            // dela (2026-12-17). A carga nova recalcula e pinta.
+            if (!isCurrent()) return [];
             try {
               const row = await svc.monthLedger.getMonthLedgerSummary(month);
+              if (!isCurrent()) return [];
               const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
               if (!dirtyFrom || dirtyFrom > month || tentativa === 39) {
                 return [() => setMonthLedgerRow(row?.month === month ? row : null)];
@@ -553,6 +567,7 @@ export default function FluxoScreen() {
         })(),
         // v42: cards de ORÇAMENTO e POUPANÇA (só quando a flag está ligada).
         (async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           try {
             const [bSum, sSum] = await Promise.all([
               budgetsFlag ? svc.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
@@ -566,6 +581,7 @@ export default function FluxoScreen() {
         })(),
         // v70: Programação de Compra — itens abertos.
         (async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!wishlistFlag) return [() => setWishMethod(null), () => setWishClasses([])];
           try {
             const items = await svc.wishlist.listOpen(dataVersion);
@@ -577,6 +593,7 @@ export default function FluxoScreen() {
         // v68: ajustes do SALDO DO DIA — dependem do escopo (v98: o escopo
         // do saldo mora no AccountRepo).
         (async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!(budgetsFlag || savingsFlag)) return [() => setBudAdj(null), () => setSavAdj(null)];
           try {
             const scopeIds = await new AccountRepo(svc.db).listScopeIds();
@@ -593,6 +610,7 @@ export default function FluxoScreen() {
         // v17: metodologia da Programação de Compra — lê direto do
         // `MonthLedgerService` (o livro é a fonte única).
         (async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!wishlistFlag) return [];
           try {
             const wm = await svc.wishlist.getMethodology(month, { dataVersion });
@@ -603,6 +621,7 @@ export default function FluxoScreen() {
         })(),
         // v17: projeção mês a mês — lê entries de `month_ledger_wishlist`.
         (async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!wishlistFlag) return [];
           try {
             const wp = await svc.wishlist.getProjection(month, { dataVersion });
@@ -616,6 +635,9 @@ export default function FluxoScreen() {
       for (const fns of stageCommits) for (const fn of fns) commits.push(fn);
       perf.lap('cards');
 
+      // Substituída durante os estágios: não espera a lista do mês
+      // intermediário (ela só lê; quem pinta é a carga nova).
+      if (!isCurrent()) return;
       const { allRows, invRows, instRows, built } = await listPromise;
       if (!isCurrent()) return;
       const { gm, occIds, instIds, childrenByGroup } = built;
