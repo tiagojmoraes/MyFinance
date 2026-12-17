@@ -126,10 +126,13 @@ import { startLoad } from '../src/lib/perf';
 import { MonthScroller } from '../src/components/MonthScroller';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
+import { AccountRepo } from '../src/repos/accounts';
 import { orcadoPrevistoGastoLinha, orcadoGastoLinha } from '../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../src/lib/monthEndBalance';
+import { diffExtrato } from '../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
 import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf, normalizeYmd, wasShiftedToBusinessDay, dayInMonth, monthAdd, addDays, daysBetween, addMonths } from '../src/lib/dates';
 import {
+  buildGroupMonths,
   groupMonthDate,
   groupMonthTotals,
   groupStatusInfo,
@@ -146,12 +149,23 @@ import type { SavingsMonthOverview } from '../src/services/SavingsService';
 import type { WishlistClassView, WishlistMethodology, WishlistProjection } from '../src/services/WishlistService';
 import { projectionMonthPlan } from '../src/services/WishlistService'; // v95: plano do mês visto (card fixo + Saldo do dia)
 import { ICONS } from '../src/theme/icons';
-import {
-  loadFluxoSnapshot, getFluxoSnapshot, pruneFluxoCache, fluxoMaintenanceDone,
-  type FluxoSnapshot, type InvoiceAgg,
-} from '../src/lib/fluxoPreload';
 
 type Filter = 'ALL' | 'INCOME' | 'EXPENSE';
+
+interface InvoiceAgg {
+  invoiceId: string;
+  cardId: string;
+  cardName: string;
+  dueDate: string;
+  displayDate: string;
+  paidOn: string | null;
+  paidCents: number;
+  totalCents: number;
+  referenceMonth: string;
+  dueCents: number;
+  liveStatus: string;
+  items: Array<{ description: string; date: string | null; amountCents: number; sequenceNumber: number | null; totalInstallments: number | null; sourceSystem: string | null }>;
+}
 
 type Entry =
   | { kind: 'tx'; date: string; tx: FlowTx }
@@ -165,7 +179,47 @@ type FlowRow =
   | { kind: 'today'; key: string; day: string }
   | { kind: 'entry'; key: string; entry: Entry };
 
+type DailyBalState = {
+  efetivado: Record<string, number>;
+  previsto: Record<string, number>;
+  openingPrevisto?: number;
+  openingEfetivado?: number;
+};
+type DayAdjustState = { previsto: Record<string, number>; efetivado: Record<string, number> };
 
+/**
+ * Foto completa de um mês já carregado (lista + derivados), para pintar
+ * NA HORA ao voltar a um mês visitado sem tocar no banco. A chave leva
+ * o dataVersion: qualquer gravação (bump) invalida a foto, então número
+ * velho nunca volta. Voltar o foco à tela revalida em segundo plano.
+ */
+interface FluxoSnapshot {
+  txs: FlowTx[];
+  invoicesDue: InvoiceAgg[];
+  accountInst: InstAgg[];
+  groupMonths: Record<string, GroupMonth>;
+  childrenMap: Record<string, FlowTx[]>;
+  dailyBal: DailyBalState;
+  monthLedgerRow: import('../src/services/MonthLedgerService').MonthLedgerRow | null;
+  budgetSum: BudgetMonthSummary | null;
+  savingsSum: SavingsMonthOverview | null;
+  budAdj: DayAdjustState | null;
+  savAdj: DayAdjustState | null;
+  wishMethod: WishlistMethodology | null;
+  wishProjection: WishlistProjection | null;
+  wishClasses: WishlistClassView[];
+  showDaily: boolean;
+  budgetsOn: boolean;
+  savingsOn: boolean;
+  wishlistOn: boolean;
+  lastActivityDate: string | null;
+  swipeHintSeen: boolean;
+  /** focusTick em que a foto foi validada; foco novo revalida. */
+  focusTick: number;
+}
+
+const fluxoSnapshotCache = new Map<string, FluxoSnapshot>();
+const FLUXO_CACHE_MAX = 24;
 /** Navegação assenta antes da carga pesada: clicar várias vezes na seta
  *  move só o carrossel; a carga roda UMA vez, para o mês final. Render
  *  demorar é aceitável (Tiago, 2026-12-17); travar o toque, não. */
@@ -364,7 +418,7 @@ export default function FluxoScreen() {
   // ir jan→fev→jan não refaz previsão/parcela de janeiro de novo — era
   // escrita no banco a cada volta do carrossel, sujando o livro e
   // segurando a pintura da lista (2026-12-17).
-  const maintenanceRef = React.useRef<Set<string>>(fluxoMaintenanceDone);
+  const maintenanceRef = React.useRef<Set<string>>(new Set());
   /** Último mês cuja LISTA já pintou — trocar de mês limpa os derivados
    *  (cards/saldo/livro do mês anterior) junto com a lista nova. */
   const paintedMonthRef = React.useRef<string | null>(null);
@@ -380,7 +434,7 @@ export default function FluxoScreen() {
       const hoje = todaySP();
       if (hoje !== todayRef.current) {
         todayRef.current = hoje;
-        fluxoMaintenanceDone.clear(); // dia virou: refaz a manutenção
+        maintenanceRef.current = new Set(); // dia virou: refaz a manutenção
       }
       if (jaFocouRef.current) {
         setFocusTick((t) => t + 1);
@@ -431,8 +485,12 @@ export default function FluxoScreen() {
       if (paintedMonthRef.current === month) setLoading(false);
       return;
     }
-    const snap = getFluxoSnapshot(month, dataVersion);
+    const snap = fluxoSnapshotCache.get(`${month}|${dataVersion}`);
     if (snap) {
+      // LRU: página usada volta para o fim da fila — o despejo tira a
+      // menos usada, não a que o usuário acabou de revisitar.
+      fluxoSnapshotCache.delete(`${month}|${dataVersion}`);
+      fluxoSnapshotCache.set(`${month}|${dataVersion}`, snap);
       paintSnapshot(month, snap);
       setLoadMonth(month);
       return;
@@ -486,73 +544,446 @@ export default function FluxoScreen() {
   const todayScrolledRef = React.useRef<string | null>(null);
 
   // v86 (DESEMPENHO): a manutenção roda uma vez por mês (ver maintenanceRef).
-  // Carga do mês pelo módulo compartilhado com a pré-carga da abertura
-  // (src/lib/fluxoPreload.ts): mês pré-carregado pinta da memória, sem
-  // banco; mês fora do cache carrega pelo mesmo caminho e entra no cache.
-  const focusHandledRef = React.useRef(0);
   useDataEffect(async (svc, isCurrentRaw, dataVersion) => {
+    // A carga persegue o mês ASSENTADO, não cada clique do carrossel.
     const month = loadMonth;
+    // Cancelamento REAL ao navegar: vale enquanto esta for a carga
+    // mais nova E o carrossel ainda estiver neste mês. Clicar adiante
+    // abandona os estágios na hora, mesmo antes de a próxima carga
+    // existir — era o empilhamento: estágio pesado de mês abandonado
+    // rodava inteiro porque `isCurrent` só caía na carga seguinte.
     const isCurrent = () => isCurrentRaw() && monthRef.current === month;
-    pruneFluxoCache(dataVersion);
-    const cachedSnap = getFluxoSnapshot(month, dataVersion);
-    // Foto em cache do mesmo dataVersion: navegação é só memória.
-    // Revalida UMA vez quando o foco volta à tela (nunca informação
-    // errada depois de salvar em outra tela — salvar também muda o
-    // dataVersion e invalida a foto), não a cada troca de mês.
-    if (cachedSnap && paintedMonthRef.current === month && focusHandledRef.current === focusTick) {
+    // Mês em cache já pintou na navegação e o foco não voltou: nada a
+    // buscar no banco (a foto é do mesmo dataVersion). Foco novo cai
+    // aqui com focusTick maior e revalida tudo, como sempre.
+    const cachedSnap = fluxoSnapshotCache.get(`${month}|${dataVersion}`);
+    if (cachedSnap && cachedSnap.focusTick === focusTick && paintedMonthRef.current === month) {
       return;
     }
-    focusHandledRef.current = focusTick;
+    // Foto sendo montada estágio a estágio; guardada no fim da carga.
+    const snap: Partial<FluxoSnapshot> = { focusTick };
+    // v86: cronômetro por estágio — em desenvolvimento sai uma linha
+    // `[perf] Fluxo · …` no terminal do Metro (em produção é no-op).
     const perf = startLoad('Fluxo');
+    // v24: `isCurrent` em TODOS os estágios - carga antiga nunca sobrescreve
+    // carga nova (era a fonte do saldo do dia instável ao editar datas).
+    // Carga que já nasceu substituída (cliques repetidos na seta do
+    // carrossel) nem começa a manutenção: ela escrevia previsão/parcela
+    // do mês intermediário e segurava a fila global atrás dela.
+    if (!isCurrent()) return;
     try {
-      const snap = await loadFluxoSnapshot(svc, month, dataVersion, focusTick, {
-        isCurrent,
-        onListPainted: (part) => {
-          if (!isCurrent()) return;
-          if (paintedMonthRef.current !== month) {
-            paintedMonthRef.current = month;
-            setPaintedMonth(month);
-            setBudgetSum(null);
-            setSavingsSum(null);
-            setDailyBal({ efetivado: {}, previsto: {} });
-            setMonthLedgerRow(null);
-            setBudAdj(null);
-            setSavAdj(null);
-            setWishMethod(null);
-            setWishProjection(null);
-            setWishClasses([]);
-            setLoading(true);
+      // v21 (bug 2): previsões à vista vencidas viram efetivadas na abertura do Fluxo
+      // v50 - promote + ensureForecast em PARALELO (independentes: tabelas diferentes).
+      // v90 — savings.generateForecast entra na manutenção do Fluxo também:
+      //   antes a previsão dos planos MENSAL ficava dependente da rotina de
+      //   arranque terminar antes da tela pintar (a janela MONTHLY podia
+      //   aparecer sem o lançamento do mês corrente no primeiro render).
+      //   Agora, trocar de mês no Fluxo também REGERA as previsões.
+      if (!maintenanceRef.current.has(month)) {
+        maintenanceRef.current.add(month);
+        // SEQUENCIAL, não Promise.all (2026-12-17): o driver do aparelho
+        // é síncrono — "paralelo" aqui só intercala microtasks sem ceder
+        // a thread ao toque e mistura transações concorrentes na mesma
+        // conexão (txDepth global). Uma rotina por vez, com o respiro
+        // cooperativo do driver entre as consultas.
+        await svc.transactions.promoteDuePendings().catch(() => undefined);
+        if (!isCurrent()) return;
+        await svc.recurrences.ensureForecastThrough(month).catch(() => undefined);
+        if (!isCurrent()) return;
+        // só roda se o módulo Poupança estiver ligado (a própria rotina é
+        // idempotente e filtra por planos ativos).
+        await svc.savings.generateForecast().catch(() => undefined);
+        if (!isCurrent()) return;
+        await svc.installments.ensureYearlyCycles(month).then(() => svc.installments.ensureThrough(month)).catch(() => undefined);
+      }
+      if (!isCurrent()) return;
+      perf.lap('manutenção');
+      // v41 (DESEMPENHO): a LISTA (lançamentos, faturas, parcelas e grupos) não
+      // depende dos cards — carrega EM PARALELO com a cadeia de cards/saldo, em
+      // vez de esperar todas as etapas dela. Só depende da manutenção acima.
+      const listPromise = (async () => {
+        const [rows, invRows, instRows] = await Promise.all([
+          svc.transactions.listFlow(month),
+          svc.invoices.listInvoicesDueInMonth(month),
+          svc.installments.listAccountInstallmentsDueInMonth(month),
+        ]);
+        const allRows = rows as unknown as FlowTx[];
+        // v13 (bug 1.A): agregação mensal dos consolidados
+        const built = await buildGroupMonths(svc.db, month, allRows);
+        return { allRows, invRows, instRows, built };
+      })();
+      listPromise.catch(() => undefined); // o erro (se houver) sobe no await abaixo
+      // v41: nada é pintado pela metade — as etapas abaixo só ENFILEIRAM os
+      // setState e tudo é aplicado de uma vez quando a lista também chegou
+      // (antes: cards apareciam um a um e empurravam a lista; valores pulavam).
+      const commits: Array<() => void> = [];
+      // v86 (DESEMPENHO): as preferências são lidas PRIMEIRO (leituras baratas) e
+      // o saldo por dia só é calculado quando vai ser exibido — ou quando a
+      // Programação de Compra depende dele. Antes, a rotina pesada (5 agregações
+      // sobre o histórico inteiro) rodava em toda abertura do Fluxo, mesmo com a
+      // opção "Exibir saldo por dia" desligada.
+      type DailyDual = {
+        efetivado: Record<string, number>;
+        previsto: Record<string, number>;
+        openingPrevisto?: number;
+      };
+      let showDailyFlag = false;
+      let budgetsFlag = false;
+      let savingsFlag = false;
+      let wishlistFlag = false;
+      try {
+        const [show, lastDate, bFlag, sFlag, wFlag, swipeFlag, swipeMes] = await Promise.all([
+          svc.settings.getBool(SETTING_KEYS.fluxoSaldoPorDia, false),
+          svc.balance.getLastActivityDate(month),
+          svc.settings.getBool(SETTING_KEYS.budgetsAtivado, false),
+          svc.settings.getBool(SETTING_KEYS.poupancaAtivado, false),
+          svc.settings.getBool(SETTING_KEYS.wishlistNaHome, false),
+          svc.settings.getBool(SETTING_KEYS.fluxoSwipeDicaVista, false),
+          svc.settings.get(SETTING_KEYS.fluxoSwipeDicaVistaEm),
+        ]);
+        if (!isCurrent()) return;
+        showDailyFlag = show;
+        budgetsFlag = bFlag;
+        savingsFlag = sFlag;
+        wishlistFlag = wFlag;
+        commits.push(() => setShowDaily(show));
+        commits.push(() => setBudgetsOn(bFlag));
+        commits.push(() => setSavingsOn(sFlag));
+        // v131: a dica de swipe reaparece 1× por mês — vista só vale no mês em que foi exibida.
+        commits.push(() => setSwipeHintSeen(swipeFlag && swipeMes === monthOf(todaySP())));
+        commits.push(() => setWishlistOn(wFlag));
+        commits.push(() => setLastActivityDate(lastDate));
+        snap.showDaily = show;
+        snap.budgetsOn = bFlag;
+        snap.savingsOn = sFlag;
+        snap.wishlistOn = wFlag;
+        snap.lastActivityDate = lastDate;
+        snap.swipeHintSeen = swipeFlag && swipeMes === monthOf(todaySP());
+      } catch (err) {
+        console.warn('[Fluxo] preferências falharam:', err);
+      }
+      perf.lap('preferências');
+
+      // LISTA PINTA PRIMEIRO (2026-12-17): a lista do mês visto não espera
+      // transitória, livro-razão, saldo do dia nem cards. Antes tudo era
+      // aplicado de uma vez no fim (v41) e o estágio mais lento — o
+      // recálculo do livro do mês futuro, sujo pela própria manutenção —
+      // segurava a lista no mês anterior com o carrossel já no mês novo
+      // (seta jan→fev/2027, lista travada em janeiro). Cards/saldo/livro
+      // continuam na mesma carga, logo abaixo, e pintam quando chegam;
+      // na troca de mês os derivados do mês anterior são limpos junto
+      // (resumo some até os novos chegarem — nunca número do mês errado).
+      if (!isCurrent()) return;
+      const { allRows, invRows, instRows, built } = await listPromise;
+      if (!isCurrent()) return;
+      const { gm, occIds, instIds, childrenByGroup } = built;
+      commits.forEach((fn) => fn());
+      commits.length = 0;
+      if (paintedMonthRef.current !== month) {
+        paintedMonthRef.current = month;
+        setPaintedMonth(month);
+        setBudgetSum(null);
+        setSavingsSum(null);
+        setDailyBal({ efetivado: {}, previsto: {} });
+        setMonthLedgerRow(null);
+        setBudAdj(null);
+        setSavAdj(null);
+        setWishMethod(null);
+        setWishProjection(null);
+        setWishClasses([]);
+        setLoading(true); // resumo do mês some até os estágios chegarem
+      }
+      const isGroupHeader = (t: FlowTx) => t.kind === 'CONSOLIDATED' && t.source_system !== 'INSTALLMENT';
+      snap.txs = allRows.filter((t) => !t.card_id && t.source_system !== 'INSTALLMENT' && !occIds.has(t.id) && !isGroupHeader(t));
+      setTxs(snap.txs);
+      snap.invoicesDue =
+        (invRows as Array<{
+          invoice: { id: string; card_id: string; reference_month: string; due_date: string | null };
+          cardId: string; cardName: string; dueDate: string; displayDate: string;
+          paidOn: string | null; paidCents: number; totalCents: number;
+          dueCents: number; liveStatus: string;
+          items: InvoiceAgg['items'];
+        }>).map((i) => ({
+          invoiceId: i.invoice.id,
+          cardId: i.cardId,
+          cardName: i.cardName,
+          dueDate: i.dueDate,
+          displayDate: i.displayDate ?? i.dueDate,
+          paidOn: i.paidOn ?? null,
+          paidCents: i.paidCents ?? 0,
+          totalCents: i.totalCents ?? i.dueCents,
+          referenceMonth: i.invoice.reference_month,
+          dueCents: i.dueCents,
+          liveStatus: i.liveStatus,
+          items: i.items,
+        }));
+      setInvoicesDue(snap.invoicesDue);
+      snap.accountInst = (instRows as unknown as InstAgg[]).filter((i) => !instIds.has(i.installmentId));
+      setAccountInst(snap.accountInst);
+      snap.groupMonths = gm;
+      snap.childrenMap = childrenByGroup;
+      setGroupMonths(gm);
+      setChildrenMap(childrenByGroup);
+      if (mesExpandidoRef.current !== month) {
+        mesExpandidoRef.current = month;
+        setExpanded({});
+        setExpandedInv({});
+        setExpansaoTick((t) => t + 1);
+      }
+      perf.lap('lista+grupos');
+
+      // Transitória sincronizada ANTES dos estágios paralelos: ela é o link
+      // compra-no-crédito → fechamento do mês. Sincronizar como efeito
+      // colateral de um estágio paralelo fazia o estágio do livro ler a
+      // linha velha (orçamento novo, Previsto do último dia velho) e só
+      // acertar na carga seguinte. Aqui a linha nasce e a marca do livro
+      // baixa antes de qualquer leitura de saldo.
+      if (budgetsFlag) {
+        await svc.budgets.syncTransitoryEntries().catch((err) => {
+          console.error('[Fluxo] sincronização da transitória falhou:', err);
+        });
+        if (!isCurrent()) return;
+      }
+
+      // v26: o SALDO DO DIA é calculado e pintado PRIMEIRO, isolado do resto da
+      // carga - uma falha na lista/grupos/faturas não deixa mais o saldo parado
+      // com o valor antigo (as etapas seguintes escreviam o saldo por último).
+      // v189 (DESEMPENHO): as etapas independentes da troca de mês arrancam
+      // TODAS JUNTAS aqui (em vez de uma esperar a outra terminar) e os
+      // commits continuam sendo aplicados no final, na mesma ordem. Cada
+      // etapa isola o próprio erro como antes; só os ajustes dependem do
+      // escopo, que também entra no lote.
+      // Buffer de página: derivados pesados (livro, saldo, cards) só
+      // rodam para a página ASSENTADA — 450 ms sem navegar. A lista já
+      // pintou; se o usuário seguir clicando, esta carga abandona aqui
+      // e nenhum estágio pesado do mês intermediário entra na ponte do
+      // banco. O destino final paga os derivados uma vez só.
+      for (let i = 0; i < 40; i++) {
+        if (!isCurrent()) return;
+        if (Date.now() - lastNavAtRef.current >= 450) break;
+        await new Promise((r) => setTimeout(r, 90));
+      }
+      if (!isCurrent()) return;
+      // Derivados SEQUENCIAIS (2026-12-17): com driver síncrono,
+      // Promise.all só intercala microtasks sem ceder a thread ao
+      // toque e mistura a transação do livro com consultas dos
+      // outros estágios na mesma conexão. Um estágio por vez,
+      // conferindo isCurrent entre eles; o respiro cooperativo do
+      // driver cede a thread a cada 12 consultas.
+      const stageFns: Array<() => Promise<Array<() => void>>> = [
+        // v26/v34: SALDO DO DIA — extrato escopado ao mês (abertura +
+        // 1 consulta de deltas ≤ 31 dias). v49: mesma versão=cache.
+        async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+          if (!(showDailyFlag || wishlistFlag)) {
+            snap.dailyBal = { efetivado: {}, previsto: {} };
+            return [() => setDailyBal({ efetivado: {}, previsto: {} })];
           }
-          setTxs(part.txs);
-          setInvoicesDue(part.invoicesDue);
-          setAccountInst(part.accountInst);
-          setGroupMonths(part.groupMonths);
-          setChildrenMap(part.childrenMap);
-          setShowDaily(part.showDaily);
-          setBudgetsOn(part.budgetsOn);
-          setSavingsOn(part.savingsOn);
-          setWishlistOn(part.wishlistOn);
-          setLastActivityDate(part.lastActivityDate);
-          setSwipeHintSeen(part.swipeHintSeen);
-          if (mesExpandidoRef.current !== month) {
-            mesExpandidoRef.current = month;
-            setExpanded({});
-            setExpandedInv({});
-            setExpansaoTick((t) => t + 1);
+          try {
+            let dd: DailyDual | null = (await svc.statement.getDailyBalancesDual(month, dataVersion)) ?? null;
+            if (__DEV__ && dd) {
+              // v34 — PARIDADE (temporário): compara com o caminho antigo e, em
+              // qualquer divergência, MANTÉM o número antigo na tela. Zero
+              // diferença no log = pode remover este bloco.
+              try {
+                const legacy = await svc.balance.getDailyBalancesDual(month, dataVersion);
+                const diffs = diffExtrato(dd, legacy);
+                if (diffs.length > 0) {
+                  console.warn(`[paridade] ${month}: extrato != balance`, diffs);
+                  dd = legacy;
+                }
+              } catch {
+                // diagnóstico best-effort: nunca derruba a carga da tela
+              }
+            }
+            const out = dd ?? { efetivado: {}, previsto: {} };
+            snap.dailyBal = out;
+            return [() => setDailyBal(out)];
+          } catch (err) {
+            console.warn('[Fluxo] saldo do dia falhou:', err);
+            return [];
           }
         },
-        // Derivados pesados só para a página assentada (450 ms sem navegar).
-        waitDerivedUntil: async () => {
-          for (let i = 0; i < 40; i++) {
-            if (!isCurrent()) return false;
-            if (Date.now() - lastNavAtRef.current >= 450) return true;
-            await new Promise((r) => setTimeout(r, 90));
+        // v16: LIVRO-RAZÃO — a linha do mês entra no state para uso no
+        // `dailyShown` e no saldo passado à Programação de Compra.
+        async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+          if (!(showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag)) {
+            snap.monthLedgerRow = null;
+            return [() => setMonthLedgerRow(null)];
           }
-          return isCurrent();
+          // Recálculo em andamento em outra carga devolve a linha velha
+          // (guarda de reentrância do livro): enquanto a marca estiver
+          // suja até o mês visto, tenta de novo em vez de congelar a tela
+          // no livro velho. Erro não é engolido: loga e, sem linha do mês,
+          // a tela mostra a base pura (delta zero em dailyShown).
+          let ultimoErro: unknown = null;
+          for (let tentativa = 0; tentativa < 3; tentativa++) {
+            // Carga substituída (usuário já clicou para outro mês)
+            // abandona o laço NA HORA: sem isto ela ocupava a fila
+            // global de cargas repetindo o resumo (agora no máximo 3 tentativas)
+            // e a tela congelava no mês velho, sem ir para frente —
+            // clicar várias vezes na seta enfileirava cargas atrás
+            // dela (2026-12-17). A carga nova recalcula e pinta.
+            if (!isCurrent()) return [];
+            try {
+              // A manutenção desta carga já materializou regra até o mês
+              // (ou em visita anterior da sessão): o livro não repete.
+              const row = await svc.monthLedger.getMonthLedgerSummary(month, {
+                skipEnsureMaterialized: maintenanceRef.current.has(month),
+                shouldContinue: isCurrent,
+              });
+              if (!isCurrent()) return [];
+              const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
+              if (!dirtyFrom || dirtyFrom > month || tentativa === 2) {
+                snap.monthLedgerRow = row?.month === month ? row : null;
+                return [() => setMonthLedgerRow(snap.monthLedgerRow ?? null)];
+              }
+            } catch (err) {
+              if (!isCurrent()) return []; // navegação mudou: abandona sem esperar
+              ultimoErro = err;
+              console.error('[Fluxo] livro-razão falhou, tentando de novo:', err);
+            }
+            await new Promise((r) => setTimeout(r, 300));
+          }
+          if (ultimoErro) console.error('[Fluxo] livro-razão sem recálculo:', ultimoErro);
+          snap.monthLedgerRow = null;
+          return [() => setMonthLedgerRow(null)];
         },
-      });
-      if (snap && isCurrent()) paintSnapshot(month, snap);
+        // v42: cards de ORÇAMENTO e POUPANÇA (só quando a flag está ligada).
+        async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+          try {
+            const [bSum, sSum] = await Promise.all([
+              budgetsFlag ? svc.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
+              savingsFlag ? svc.savings.getMonthOverview(month, dataVersion) : Promise.resolve(null),
+            ]);
+            snap.budgetSum = bSum;
+            snap.savingsSum = sSum;
+            return [() => setBudgetSum(bSum), () => setSavingsSum(sSum)];
+          } catch (err) {
+            console.warn('[Fluxo] orçamentos/poupança falharam:', err);
+            return [];
+          }
+        },
+        // v70: Programação de Compra — itens abertos.
+        async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+          if (!wishlistFlag) {
+            snap.wishMethod = null;
+            snap.wishClasses = [];
+            snap.wishProjection = null;
+            return [() => setWishMethod(null), () => setWishClasses([])];
+          }
+          try {
+            const items = await svc.wishlist.listOpen(dataVersion);
+            snap.wishClasses = items;
+            return [() => setWishClasses(items)];
+          } catch {
+            snap.wishMethod = null;
+            snap.wishClasses = [];
+            return [() => setWishMethod(null), () => setWishClasses([])];
+          }
+        },
+        // v68: ajustes do SALDO DO DIA — dependem do escopo (v98: o escopo
+        // do saldo mora no AccountRepo).
+        async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+          if (!(budgetsFlag || savingsFlag)) {
+            snap.budAdj = null;
+            snap.savAdj = null;
+            return [() => setBudAdj(null), () => setSavAdj(null)];
+          }
+          try {
+            const scopeIds = await new AccountRepo(svc.db).listScopeIds();
+            const [ba, sa] = await Promise.all([
+              budgetsFlag ? svc.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
+              savingsFlag ? svc.savings.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
+            ]);
+            snap.budAdj = ba;
+            snap.savAdj = sa;
+            return [() => setBudAdj(ba), () => setSavAdj(sa)];
+          } catch (err) {
+            console.warn('[Fluxo] orçamentos/poupança falharam:', err);
+            return [];
+          }
+        },
+        // v17: metodologia da Programação de Compra — lê direto do
+        // `MonthLedgerService` (o livro é a fonte única).
+        async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+          if (!wishlistFlag) return [];
+          try {
+            const wm = await svc.wishlist.getMethodology(month, { dataVersion });
+            snap.wishMethod = wm;
+            return [() => setWishMethod(wm)];
+          } catch {
+            snap.wishMethod = null;
+            return [() => setWishMethod(null)];
+          }
+        },
+        // v17: projeção mês a mês — lê entries de `month_ledger_wishlist`.
+        async (): Promise<Array<() => void>> => {
+          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+          if (!wishlistFlag) return [];
+          try {
+            const wp = await svc.wishlist.getProjection(month, { dataVersion });
+            snap.wishProjection = wp;
+            return [() => setWishProjection(wp)];
+          } catch {
+            return [];
+          }
+        },
+
+      ];
+      const stageCommits: Array<Array<() => void>> = [];
+      for (const stageFn of stageFns) {
+        if (!isCurrent()) return;
+        stageCommits.push(await stageFn());
+      }
+      if (!isCurrent()) return;
+      for (const fns of stageCommits) for (const fn of fns) commits.push(fn);
+      perf.lap('cards');
+
+      // Lista já pintou acima; aqui só os derivados (cards/saldo/livro).
+      commits.forEach((fn) => fn());
+      // Guarda a foto completa: voltar a este mês pinta sem banco.
+      if (isCurrent() && snap.txs && snap.invoicesDue && snap.accountInst && snap.groupMonths && snap.childrenMap) {
+        const full: FluxoSnapshot = {
+          txs: snap.txs,
+          invoicesDue: snap.invoicesDue,
+          accountInst: snap.accountInst,
+          groupMonths: snap.groupMonths,
+          childrenMap: snap.childrenMap,
+          dailyBal: snap.dailyBal ?? { efetivado: {}, previsto: {} },
+          monthLedgerRow: snap.monthLedgerRow ?? null,
+          budgetSum: snap.budgetSum ?? null,
+          savingsSum: snap.savingsSum ?? null,
+          budAdj: snap.budAdj ?? null,
+          savAdj: snap.savAdj ?? null,
+          wishMethod: snap.wishMethod ?? null,
+          wishProjection: snap.wishProjection ?? null,
+          wishClasses: snap.wishClasses ?? [],
+          showDaily: snap.showDaily ?? false,
+          budgetsOn: snap.budgetsOn ?? false,
+          savingsOn: snap.savingsOn ?? false,
+          wishlistOn: snap.wishlistOn ?? false,
+          lastActivityDate: snap.lastActivityDate ?? null,
+          swipeHintSeen: snap.swipeHintSeen ?? true,
+          focusTick,
+        };
+        const cacheKey = `${month}|${dataVersion}`;
+        fluxoSnapshotCache.delete(cacheKey);
+        fluxoSnapshotCache.set(cacheKey, full);
+        while (fluxoSnapshotCache.size > FLUXO_CACHE_MAX) {
+          const oldest = fluxoSnapshotCache.keys().next().value;
+          if (oldest === undefined) break;
+          fluxoSnapshotCache.delete(oldest);
+        }
+      }
     } finally {
+      // v24: qualquer que seja o desfecho (erro incluído), a tela nunca fica
+      // presa no "Carregando..." — e uma carga abandonada não mexe no loading.
       if (isCurrent()) setLoading(false);
       perf.end();
     }
