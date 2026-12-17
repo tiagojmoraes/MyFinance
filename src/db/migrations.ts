@@ -11,6 +11,7 @@ import { distributeProportional } from '../parsers/nfceTotals';
 import { HISTORICAL_CONSTRUCTION } from './historicalConstruction';
 import { HISTORICAL_FINANCING } from './historicalFinancing';
 import { HISTORICAL_INSTALLMENTS } from './historicalInstallments';
+import { HISTORICAL_CONDO_CLOSED } from './historicalCondoClosed';
 
 export interface Migration {
   version: number;
@@ -2127,6 +2128,84 @@ BEGIN
   WHERE key = 'ledger_dirty_from';
 END;
 `,
+    },
+    {
+      // Histórico Condomínio + encerrados grandes (autorizado
+      // 2026-12-17): 718 lançamentos soltos nas datas originais
+      // (719 linhas da fonte; 1 zerada do condomínio não vira
+      // lançamento). Condomínio inteiro, componentes com os nomes
+      // atuais do app; encerrados só débito (Acordo C6, Dívida
+      // Nubank, Joaquim, ITBI 10-79/79, Escritura Terra Nova IV),
+      // sem compensações nem entradas. Origem histórica ARQUIVADA
+      // e fora do saldo geral: não mexe no saldo atual (dez em
+      // diante).
+      version: 93,
+      name: 'v202_historico_condominio_encerrados',
+      sql: '',
+      fn: async (driver) => {
+        const now = '2026-12-17T12:00:00.000Z';
+        const categoryId = async (name: string, parentId: string | null) => {
+          const found = await driver.getFirstAsync<{ id: string }>(
+            parentId
+              ? 'SELECT id FROM categories WHERE name = ? AND parent_id = ?'
+              : 'SELECT id FROM categories WHERE name = ? AND parent_id IS NULL',
+            (parentId ? [name, parentId] : [name]) as never);
+          if (found) return found.id;
+          const id = `hist-cat-${name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-')}`;
+          await driver.runAsync(
+            'INSERT OR IGNORE INTO categories (id, name, parent_id, direction) VALUES (?, ?, ?, ?)',
+            [id, name, parentId, 'DEBIT'] as never);
+          return id;
+        };
+        const bancoId = await categoryId('Banco', await categoryId('Financiamento', null));
+        const catIds: Record<string, string | null> = {
+          COND: null,
+          C6: bancoId,
+          NUBANK: bancoId,
+          JOAQUIM: await categoryId('Pessoa Física', await categoryId('Empréstimo', null)),
+          ITBI: await categoryId('ITBI', await categoryId('Imposto', null)),
+          ESCRITURA: await categoryId('Projeto/documentação', await categoryId('Construção', null)),
+        };
+        const accountIds = new Map<string, string>();
+        const accountId = async (origin: string) => {
+          const cached = accountIds.get(origin);
+          if (cached) return cached;
+          const name = `Histórico • ${origin}`;
+          const found = await driver.getFirstAsync<{ id: string }>(
+            'SELECT id FROM accounts WHERE name = ?', [name] as never);
+          const id = found?.id ?? `hist-acc-${origin.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-')}`;
+          if (!found) {
+            await driver.runAsync(
+              `INSERT OR IGNORE INTO accounts
+                 (id, name, type, initial_balance_cents, initial_balance_date,
+                  include_in_general_balance, archived_at)
+               VALUES (?, ?, 'CHECKING', 0, '2026-12-01', 0, ?)`,
+              [id, name, now] as never);
+          }
+          accountIds.set(origin, id);
+          return id;
+        };
+        let seq = 0;
+        for (const [date, description, cents, origin, group] of HISTORICAL_CONDO_CLOSED) {
+          seq += 1;
+          if (cents === 0) continue;
+          const txId = `hist-condo-${String(seq).padStart(4, '0')}`;
+          const accId = await accountId(origin);
+          await driver.runAsync(
+            `INSERT OR IGNORE INTO transactions
+               (id, kind, type, amount_cents, occurred_on, occurred_at, description,
+                category_id, account_id, source_system, external_ref_id, status)
+             VALUES (?, 'SIMPLE', ?, ?, ?, ?, ?, ?, ?, 'MANUAL', ?, 'CONFIRMED')`,
+            [txId, cents > 0 ? 'INCOME' : 'EXPENSE', Math.abs(cents), date,
+             `${date}T12:00:00.000Z`, description, catIds[group] ?? null, accId, txId] as never);
+          await driver.runAsync(
+            `INSERT OR IGNORE INTO financial_moves
+               (id, transaction_id, account_id, direction, amount_cents, effective_date, status)
+             VALUES (?, ?, ?, ?, ?, ?, 'CONFIRMED')`,
+            [`${txId}-move`, txId, accId, cents > 0 ? 'CREDIT' : 'DEBIT',
+             Math.abs(cents), date] as never);
+        }
+      },
     },
 ];
 
