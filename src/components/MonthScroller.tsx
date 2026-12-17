@@ -1,45 +1,49 @@
 /**
- * MonthScroller (v9/v10/v11) — seletor horizontal de Mês/Ano para o Fluxo.
- *  - REGRA (v10): mês do ANO CORRENTE mostra apenas o NOME do mês ("out");
- *    mês de outro ano mostra MÊS/ANO ("out/2026").
- *  - Inicia no MÊS ATUAL e permite avançar/retroceder rolando a barra
- *    horizontal ou usando as setas das pontas.
- *  - v11: ao TOCAR em um mês (ou usar as setas), o chip selecionado ANIMA e
- *    se move AUTOMATICAMENTE para o CENTRO da barra — sempre, a cada seleção.
- *    O cálculo usa o passo real entre chips (largura + margem), então o chip
- *    selecionado fica exatamente no centro em qualquer posição da lista.
- *  - v156: chips maiores e mais espaçados (120px, vão de 10px, texto maior),
- *    no estilo do carrossel que o usuário mandou — mês atual em destaque,
- *    vizinhos aparecendo nas bordas. Rolagem, centro automático e setas iguais.
- *  - v160: chips menores de novo (96px, vão de 8px, texto menor) — os de 120px
- *    ficaram grandes demais e o nome do mês vizinho saía cortado no meio da
- *    palavra; setas maiores e redondas, com toque de 44px.
- *  - v164: a barra já nasce centralizada — o deslocamento inicial vai no
- *    contentOffset (primeira pintura), em vez do scrollTo 60 ms depois de
- *    montar, que sobrepunha a animação de navegação e duplicava os chips
- *    ("dez dez atual atual") ao voltar para a Fatura. O efeito da v11
- *    continua cuidando das MUDANÇAS de mês (rolagem animada até o centro).
- *  - v185: ARRASTAR a barra também troca o mês — ao soltar, o mês cujo chip
- *    ficou mais perto do CENTRO vira o selecionado (mesmo gesto do vídeo
- *    de referência). Toque no chip e setas continuam iguais.
- *  - v188: seletor FIXO no centro — pílula clara atrás dos meses, como no
- *    vídeo de referência; os chips viram só texto, sem caixa. Ao arrastar,
- *    o mês que passa por baixo da pílula já vira o selecionado NA HORA
- *    (seleção ao vivo); ao soltar, encaixa o mês no centro. Setas em
- *    bolinha branca. Toque no chip e setas continuam iguais.
- *  - v201.1 (ideia do Tiago, 2026-12-17): com o histórico de muitos anos,
- *    SEGURAR o mês do centro por 3 segundos (barrinha de progresso embaixo
- *    dele) vira o MESMO carrossel para ANO — arrasta pelos anos e TOCA
- *    num ano (sem segurar de novo) para aparecerem os MESES daquele ano
- *    (mesmo mês do ano, limitado ao primeiro/último mês navegável), aí
- *    escolhe o mês. Sem calendáriozinho. Só onde enableYearMode (Fluxo).
- *  - Correção (2026-12-17, print do Tiago): o style do chip virou FUNÇÃO
- *    (pressed) e, junto do className, o NativeWind descartou a largura
- *    fixa — os chips encolheram para o tamanho do texto, os anos colaram
- *    ("'20272027") e o centro calculado pelo passo de 104px caiu longe.
- *    Chip volta a style OBJETO estático (largura + flexShrink 0) e o sinal
- *    de toque vem de estado. Mês/ano numa LINHA SÓ ("jul/2027", "2026"),
- *    sem a segunda linha do ano.
+ * MonthScroller — seletor horizontal de Mês/Ano para o Fluxo.
+ *  - Mês do ANO CORRENTE mostra apenas o NOME do mês ("out"); mês de
+ *    outro ano mostra MÊS/ANO ("out/2026"). Uma linha só, sem "atual".
+ *  - Pílula FIXA no centro, atrás dos chips (só texto, sem caixa): o
+ *    item do centro é o selecionado, em negrito. Toque no chip, setas
+ *    e arrastar selecionam e centralizam o item na pílula.
+ *  - Sem teto no passado nem no futuro: com minMonth (primeiro mês com
+ *    lançamento, incluindo histórico arquivado) a barra começa nele;
+ *    para frente sempre há meses além do selecionado.
+ *  - Ideia do Tiago (2026-12-17): SEGURAR o mês do centro por 3s
+ *    (barrinha de progresso embaixo dele) vira o MESMO carrossel para
+ *    ANO; TOCAR num ano (sem segurar de novo) mostra os MESES daquele
+ *    ano (mesmo mês do ano, limitado ao primeiro/último navegável).
+ *    Sem calendáriozinho. Só onde enableYearMode (Fluxo).
+ *  - Correção (2026-12-17, vídeo do Tiago — "filtro lento, tem que
+ *    tocar várias vezes, não centraliza"):
+ *    · CENTRO: ao sair do modo ano para um ano antigo, o scrollTo do
+ *      mês-alvo era CORTADO pelo tamanho da barra de anos (conteúdo
+ *      curto) e nunca recentralizava — o mês certo carregava, mas o
+ *      chip parado era outro (jul/2020 no centro, lista de dez/2020).
+ *      Agora a barra REMONTA a cada troca mês↔ano já nascendo no
+ *      deslocamento do item do centro (contentOffset), e o
+ *      onContentSizeChange + rAF conferem o centro depois da
+ *      montagem. Arrastar encaixa no passo exato (snapToInterval =
+ *      passo entre chips = deslocamento que centraliza).
+ *    · TOQUE IMEDIATO: a seleção visual é LOCAL e síncrona (ref +
+ *      estado) — seta/toque repetido avança a cada toque mesmo com a
+ *      tela ainda carregando o mês anterior (antes cada toque lia o
+ *      índice do render anterior e vários toques viravam um só). O
+ *      onChange para a tela é COALESCIDO (140 ms após o último
+ *      toque): tocar 5× na seta carrega UM mês, o último, em vez de
+ *      disparar 5 cargas pesadas do Fluxo disputando a thread.
+ *      Arrastar idem: o mês do centro muda na hora no carrossel e só
+ *      comita para a tela ao soltar (antes cada mês cruzado no
+ *      arrasto disparava uma carga completa do Fluxo).
+ *    · RENDER: chips memoizados com estado próprio de toque/segurar
+ *      (apertar um chip não repinta os ~100 chips), nome do mês de
+ *      tabela fixa (antes um Intl.DateTimeFormat novo por chip a
+ *      cada render) e o componente inteiro memoizado (a carga do
+ *      Fluxo repintando a tela não repinta o carrossel).
+ *    · Chip com style OBJETO estático e largura fixa (style-função +
+ *      className fazia o NativeWind descartar a largura e os anos
+ *      colarem — print de 2026-12-17). Altura travada igual para
+ *      pílula/barra/chip e um Text só com lineHeight fixo +
+ *      includeFontPadding false: mês e ano no mesmo centro vertical.
  */
 
 import React from 'react';
@@ -49,25 +53,27 @@ import { ICONS } from '../theme/icons';
 
 const PAST_MONTHS = 18;
 // Sem teto fixo para o futuro (Tiago, 2026-12-13): a barra sempre tem
-// 12 meses além do mês selecionado — foi indo para frente, tem data lá.
+// meses além do mês selecionado — foi indo para frente, tem data lá.
 const FUTURE_MONTHS = 18;
-const CHIP_W = 96; // px — largura fixa do chip (v160: menor que os 120px da v156)
+const CHIP_W = 96; // px — largura fixa do chip
 const CHIP_H = 48; // px — altura fixa do chip E da pílula (mês e ano iguais)
-const CHIP_GAP = 8; // px — mr-2 entre chips (passo real = 104)
+const CHIP_GAP = 8; // px — vão entre chips (passo real = 104)
 const PITCH = CHIP_W + CHIP_GAP;
-const PAD_X = 4; // paddingHorizontal do conteúdo
+const PAD_X = 4; // respiro mínimo nas pontas
+// Espera após o ÚLTIMO toque para comitar o mês na tela: toques
+// repetidos na seta/chip viram uma carga só, a do mês final. O
+// carrossel responde na hora (seleção local); a lista segue atrás.
+const COMMIT_DELAY_MS = 140;
 
-/** Mês curto pt-BR sem ponto ("out"). */
+const MONTH_NAMES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+/** Mês curto pt-BR sem ponto ("out") — tabela fixa, sem Intl por chip. */
 export function shortMonthName(ym: Ym): string {
-  const [y, m] = ym.split('-').map((x) => parseInt(x, 10));
-  const raw = new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' }).format(
-    new Date(Date.UTC(y, m - 1, 1))
-  );
-  return raw.replace('.', '');
+  return MONTH_NAMES[parseInt(ym.slice(5, 7), 10) - 1] ?? '';
 }
 
 /**
- * Rótulo do chip (v10): ANO CORRENTE -> só o nome do mês ("out");
+ * Rótulo do chip: ANO CORRENTE -> só o nome do mês ("out");
  * outro ano -> Mês/Ano ("out/2026").
  */
 export function shortMonthLabel(ym: Ym): string {
@@ -76,67 +82,41 @@ export function shortMonthLabel(ym: Ym): string {
   return ym.slice(0, 4) === currentYear ? name : `${name}/${ym.slice(0, 4)}`;
 }
 
-export function MonthScroller({ value, onChange, minMonth, enableYearMode = false }: {
-  value: Ym;
-  onChange: (ym: Ym) => void;
-  /** v201.1 — mês mais antigo navegável (primeiro mês com lançamento no
-   *  Fluxo, incluindo histórico arquivado): a barra começa NELE, sem teto
-   *  de meses no passado. Sem ele, volta 18 meses como antes. */
-  minMonth?: Ym;
-  /** v201.1 — segurar o mês do centro por 3s vira ano no mesmo
-   *  carrossel; tocar num ano volta para os meses dele (ideia do Tiago
-   *  para o histórico longo). Só o Fluxo liga. */
-  enableYearMode?: boolean;
-}) {
-  const current = monthOf(todaySP());
-  const currentYear = current.slice(0, 4);
-  const months: Ym[] = [];
-  const aheadOfValue = (() => {
-    const [vy, vm] = value.split('-').map(Number);
-    const [cy, cm] = current.split('-').map(Number);
-    return (vy - cy) * 12 + (vm - cm) + 12;
-  })();
-  // Sem teto no passado (histórico importado, ex.: Construção 2019): a
-  // barra começa no minMonth (primeiro mês com lançamento, incluindo
-  // conta histórica arquivada), não 18 meses atrás do mês atual. Sem
-  // minMonth, volta 18 meses como antes.
-  const behindCurrent = (() => {
-    if (!minMonth) return PAST_MONTHS;
-    const [my, mm] = minMonth.split('-').map(Number);
-    const [cy, cm] = current.split('-').map(Number);
-    return Math.max(PAST_MONTHS, (cy - my) * 12 + (cm - mm));
-  })();
-  for (let i = -behindCurrent; i <= Math.max(FUTURE_MONTHS, aheadOfValue); i++) {
-    const ym = monthAdd(current, i);
-    if (minMonth && ym < minMonth) continue;
-    months.push(ym);
-  }
-  // v201.1: modo ANO no mesmo carrossel — anos do primeiro ao último mês
-  // navegável. yearCursor é só navegação: o mês visto (value) só muda ao
-  // voltar para o modo mês, no ano escolhido.
-  const [mode, setMode] = React.useState<'month' | 'year'>('month');
-  const [yearCursor, setYearCursor] = React.useState(value.slice(0, 4));
-  const years: string[] = [];
-  if (months.length > 0) {
-    const firstYear = parseInt(months[0].slice(0, 4), 10);
-    const lastYear = parseInt(months[months.length - 1].slice(0, 4), 10);
-    for (let y = firstYear; y <= lastYear; y++) years.push(String(y));
-  }
-  const items: string[] = mode === 'year' ? years : months;
-  const activeItem = mode === 'year' ? yearCursor : value;
-  const selectedIndex = items.indexOf(activeItem);
-  const selectItem = (item: string) => {
-    if (mode === 'year') setYearCursor(item);
-    else onChange(item as Ym);
-  };
-  // Sinal de toque sem style-função (ver correção no topo): estado guarda
-  // o que está apertado e o style continua OBJETO estático com a largura.
-  const [pressedKey, setPressedKey] = React.useState<string | null>(null);
-  // Segurar 3s o mês do centro vira ano; barrinha mostra o progresso.
+/** Respiro nas pontas para o PRIMEIRO e o ÚLTIMO item também
+ *  centralizarem na pílula. Com ele, o deslocamento que centraliza o
+ *  item idx é idx * PITCH (para largura visível >= CHIP_W). */
+function padXFor(viewW: number): number {
+  return viewW > 0 ? Math.max(PAD_X, viewW / 2 - CHIP_W / 2) : PAD_X;
+}
+
+/** Deslocamento que deixa o item idx EXATAMENTE no centro da pílula. */
+function centerOffsetFor(idx: number, viewW: number): number {
+  return Math.max(0, Math.round(padXFor(viewW) + idx * PITCH + CHIP_W / 2 - viewW / 2));
+}
+
+type ChipProps = {
+  item: string;
+  label: string;
+  active: boolean;
+  isCurrent: boolean;
+  mode: 'month' | 'year';
+  /** Segurar 3s só no MÊS do centro (vira ano). */
+  holdable: boolean;
+  onPressItem: (item: string) => void;
+  onLongPressItem: (item: string) => void;
+};
+
+/**
+ * Chip memoizado com estado PRÓPRIO de toque/segurar: apertar ou
+ * segurar um chip repinta só ele, nunca os ~100 chips da barra.
+ */
+const ScrollerChip = React.memo(function ScrollerChip({
+  item, label, active, isCurrent, mode, holdable, onPressItem, onLongPressItem,
+}: ChipProps) {
+  const [pressed, setPressed] = React.useState(false);
   const [holding, setHolding] = React.useState(false);
   const holdProgress = React.useRef(new Animated.Value(0)).current;
-  const lastLongPressAt = React.useRef(0);
-  const modeSwitchRef = React.useRef(false); // troca mês↔ano centraliza sem varrer a barra
+
   const startHold = () => {
     setHolding(true);
     holdProgress.setValue(0);
@@ -152,146 +132,375 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
     holdProgress.setValue(0);
     setHolding(false);
   };
+
+  return (
+    <Pressable
+      onPress={() => onPressItem(item)}
+      onLongPress={holdable ? () => { stopHold(); onLongPressItem(item); } : undefined}
+      delayLongPress={3000}
+      onPressIn={() => { setPressed(true); if (holdable) startHold(); }}
+      onPressOut={() => { setPressed(false); if (holdable) stopHold(); }}
+      accessibilityRole="button"
+      accessibilityLabel={mode === 'year' ? `Ano ${item}` : `Mês ${label}`}
+      // Style OBJETO estático: com style-função + className o
+      // NativeWind descartava a largura e o chip encolhia para o
+      // texto (anos colados no print de 2026-12-17). flexShrink 0
+      // trava o passo real de 104px que o centro usa na conta.
+      style={{
+        width: CHIP_W,
+        height: CHIP_H,
+        flexShrink: 0,
+        flexGrow: 0,
+        marginRight: CHIP_GAP,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: pressed ? 0.55 : 1,
+        transform: [{ scale: pressed ? 0.94 : 1 }],
+      }}
+    >
+      {/* UMA linha só: "jul/2027" / "dez" / "2026", sem a palavra
+          "atual". Chip sem caixa; o destaque é a pílula fixa atrás
+          do item do centro, com o texto em negrito. UM Text só nos
+          dois modos, mesma caixa de linha: includeFontPadding false
+          tira o respiro extra que o Android soma em cima da fonte e
+          empurrava o ano (fonte maior) para baixo dentro da pílula. */}
+      <Text
+        numberOfLines={1}
+        className={active ? (mode === 'year' ? 'text-emerald-900' : 'text-slate-900') : isCurrent ? 'text-emerald-700' : 'text-slate-500'}
+        style={{
+          fontSize: mode === 'year' ? 18 : 16,
+          lineHeight: 22,
+          fontWeight: '700',
+          textAlign: 'center',
+          textAlignVertical: 'center',
+          includeFontPadding: false,
+        }}
+      >
+        {label}
+      </Text>
+      {/* Sinal do segurar: barrinha enche em 3s e vira o modo. */}
+      {holding ? (
+        <Animated.View
+          style={{
+            position: 'absolute',
+            bottom: 1,
+            left: 8,
+            height: 3,
+            borderRadius: 2,
+            backgroundColor: '#047857',
+            width: holdProgress.interpolate({ inputRange: [0, 1], outputRange: [0, CHIP_W - 16] }),
+          }}
+        />
+      ) : null}
+    </Pressable>
+  );
+});
+
+type ArrowProps = {
+  dir: -1 | 1;
+  label: string;
+  dimmed: boolean;
+  onNudge: (dir: -1 | 1) => void;
+};
+
+/** Seta com estado próprio de toque: apertar não repinta a barra. */
+const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, onNudge }: ArrowProps) {
+  const [pressed, setPressed] = React.useState(false);
+  return (
+    <Pressable
+      onPress={() => onNudge(dir)}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+      accessibilityLabel={label}
+      className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
+      style={{
+        elevation: 2,
+        opacity: dimmed ? 0.35 : pressed ? 0.55 : 1,
+        transform: [{ scale: pressed ? 0.92 : 1 }],
+      }}
+    >
+      <Text className="text-xl font-bold text-slate-600">{dir < 0 ? ICONS.voltar : ICONS.avancar}</Text>
+    </Pressable>
+  );
+});
+
+function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }: {
+  value: Ym;
+  onChange: (ym: Ym) => void;
+  /** Mês mais antigo navegável (primeiro mês com lançamento no
+   *  Fluxo, incluindo histórico arquivado): a barra começa NELE, sem
+   *  teto de meses no passado. Sem ele, volta 18 meses como antes. */
+  minMonth?: Ym;
+  /** Segurar o mês do centro por 3s vira ano no mesmo carrossel;
+   *  tocar num ano volta para os meses dele (ideia do Tiago para o
+   *  histórico longo). Só o Fluxo liga. */
+  enableYearMode?: boolean;
+}) {
+  const current = monthOf(todaySP());
+  const currentYear = current.slice(0, 4);
+
+  const months = React.useMemo<Ym[]>(() => {
+    const [vy, vm] = value.split('-').map(Number);
+    const [cy, cm] = current.split('-').map(Number);
+    const aheadOfValue = (vy - cy) * 12 + (vm - cm) + 12;
+    // Sem teto no passado (histórico importado, ex.: Construção
+    // 2019): a barra começa no minMonth, não 18 meses atrás do mês
+    // atual. Sem minMonth, volta 18 meses como antes.
+    let behindCurrent = PAST_MONTHS;
+    if (minMonth) {
+      const [my, mm] = minMonth.split('-').map(Number);
+      behindCurrent = Math.max(PAST_MONTHS, (cy - my) * 12 + (cm - mm));
+    }
+    const list: Ym[] = [];
+    for (let i = -behindCurrent; i <= Math.max(FUTURE_MONTHS, aheadOfValue); i++) {
+      const ym = monthAdd(current, i);
+      if (minMonth && ym < minMonth) continue;
+      list.push(ym);
+    }
+    return list;
+  }, [current, minMonth, value]);
+
+  const years = React.useMemo<string[]>(() => {
+    if (months.length === 0) return [];
+    const firstYear = parseInt(months[0].slice(0, 4), 10);
+    const lastYear = parseInt(months[months.length - 1].slice(0, 4), 10);
+    const list: string[] = [];
+    for (let y = firstYear; y <= lastYear; y++) list.push(String(y));
+    return list;
+  }, [months]);
+
+  const [mode, setMode] = React.useState<'month' | 'year'>('month');
+  // Seleção LOCAL do carrossel: responde ao toque na hora, antes de a
+  // tela terminar de carregar o mês. `value` (prop) é o mês já
+  // comitado na tela; os dois se encontram no commit coalescido.
+  const [localMonth, setLocalMonth] = React.useState<Ym>(value);
+  const [yearCursor, setYearCursor] = React.useState(value.slice(0, 4));
+  const [viewW, setViewW] = React.useState(0);
+
+  const items: string[] = mode === 'year' ? years : months;
+  const activeItem = mode === 'year' ? yearCursor : localMonth;
+  const selectedIndex = items.indexOf(activeItem);
+  const padX = padXFor(viewW);
+
+  // Refs espelho: os handlers leem/escrevem AQUI, de forma síncrona —
+  // toque repetido avança a cada toque mesmo sem render no meio.
+  const modeRef = React.useRef(mode);
+  const localMonthRef = React.useRef(localMonth);
+  const yearCursorRef = React.useRef(yearCursor);
+  const monthsRef = React.useRef(months);
+  const yearsRef = React.useRef(years);
+  const itemsRef = React.useRef(items);
+  const viewWRef = React.useRef(0);
+  const onChangeRef = React.useRef(onChange);
+  modeRef.current = mode;
+  monthsRef.current = months;
+  yearsRef.current = years;
+  itemsRef.current = items;
+  onChangeRef.current = onChange;
+  // localMonthRef/yearCursorRef/modeRef são escritos nos handlers
+  // (antes do setState) e aqui só na montagem — não espelhar no
+  // render, senão um render atrasado desfaz o toque seguinte.
+
+  const scrollerRef = React.useRef<ScrollViewInstance | null>(null);
+  const scrollX = React.useRef(0);
+  const draggingRef = React.useRef(false);
+  const lastLongPressAt = React.useRef(0);
+  const didFirstCenterRef = React.useRef(false);
+  // Deslocamento com que a barra (re)monta: na troca mês↔ano ela
+  // nasce já no item do centro, sem depender de scrollTo sobre um
+  // conteúdo ainda do tamanho do modo anterior (era o corte que
+  // deixava o chip fora do centro ao voltar de um ano antigo).
+  const mountOffsetRef = React.useRef(Math.max(0, months.indexOf(value)) * PITCH);
+  // Centro a conferir depois da remontagem da troca de modo.
+  const pendingCenterRef = React.useRef<{ mode: 'month' | 'year'; idx: number } | null>(null);
+
+  // Commit coalescido para a tela (ver COMMIT_DELAY_MS).
+  const commitTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingCommitRef = React.useRef<Ym | null>(null);
+  const lastCommittedRef = React.useRef<Ym>(value);
+
+  const scrollToIndex = React.useCallback((idx: number, animated: boolean) => {
+    if (idx < 0) return;
+    const x = centerOffsetFor(idx, viewWRef.current);
+    if (!animated) scrollX.current = x;
+    scrollerRef.current?.scrollTo({ x, animated });
+  }, []);
+
+  const flushCommit = React.useCallback(() => {
+    if (commitTimerRef.current) {
+      clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    const target = pendingCommitRef.current;
+    pendingCommitRef.current = null;
+    if (target && target !== lastCommittedRef.current) {
+      lastCommittedRef.current = target;
+      onChangeRef.current(target);
+    }
+  }, []);
+
+  const scheduleCommit = React.useCallback((ym: Ym) => {
+    if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
+    if (ym === lastCommittedRef.current) {
+      // Voltou para o mês que a tela já mostra: nada a carregar.
+      pendingCommitRef.current = null;
+      commitTimerRef.current = null;
+      return;
+    }
+    pendingCommitRef.current = ym;
+    commitTimerRef.current = setTimeout(flushCommit, COMMIT_DELAY_MS);
+  }, [flushCommit]);
+
+  // Sair da tela com commit pendente não perde a escolha do mês.
+  React.useEffect(() => () => { flushCommit(); }, [flushCommit]);
+
+  /** Seleciona o mês no carrossel NA HORA; a tela recebe coalescido. */
+  const selectMonth = React.useCallback((ym: Ym, opts: { commit: 'debounce' | 'now' | 'none'; center: boolean }) => {
+    localMonthRef.current = ym;
+    setLocalMonth(ym);
+    if (opts.center) scrollToIndex(monthsRef.current.indexOf(ym), true);
+    if (opts.commit === 'debounce') scheduleCommit(ym);
+    else if (opts.commit === 'now') {
+      pendingCommitRef.current = ym;
+      flushCommit();
+    }
+  }, [scheduleCommit, flushCommit, scrollToIndex]);
+
+  const selectYear = React.useCallback((year: string, center: boolean) => {
+    yearCursorRef.current = year;
+    setYearCursor(year);
+    if (center) scrollToIndex(yearsRef.current.indexOf(year), true);
+  }, [scrollToIndex]);
+
+  /** Depois da remontagem da troca de modo, confere o centro. */
+  const queueCenterCheck = React.useCallback((targetMode: 'month' | 'year', idx: number) => {
+    pendingCenterRef.current = { mode: targetMode, idx };
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const pending = pendingCenterRef.current;
+        if (pending && pending.mode === targetMode && pending.idx === idx) {
+          pendingCenterRef.current = null;
+          scrollToIndex(idx, false);
+        }
+      });
+    });
+  }, [scrollToIndex]);
+
   // Segurar o mês do centro por 3s vira ANO (só na ida).
-  const enterYearMode = () => {
+  const enterYearMode = React.useCallback(() => {
     lastLongPressAt.current = Date.now();
-    modeSwitchRef.current = true;
-    stopHold();
-    setYearCursor(value.slice(0, 4));
+    const year = localMonthRef.current.slice(0, 4);
+    const idx = yearsRef.current.indexOf(year);
+    yearCursorRef.current = year;
+    setYearCursor(year);
+    modeRef.current = 'year';
+    mountOffsetRef.current = Math.max(0, idx) * PITCH;
     setMode('year');
-  };
+    queueCenterCheck('year', idx);
+  }, [queueCenterCheck]);
+
   // Na volta NÃO segura de novo (Tiago, 2026-12-17): TOCAR num ano já
   // mostra os MESES daquele ano — mesmo mês do ano, limitado ao
   // primeiro/último mês navegável (ex.: ano do histórico que começa
   // em outubro não volta para janeiro daquele ano).
-  const exitYearMode = (year: string) => {
-    modeSwitchRef.current = true;
+  const exitYearMode = React.useCallback((year: string) => {
+    const list = monthsRef.current;
+    if (list.length === 0) return;
+    const target = `${year}-${localMonthRef.current.slice(5, 7)}`;
+    const clamped = target < list[0] ? list[0] : target > list[list.length - 1] ? list[list.length - 1] : target;
+    const idx = list.indexOf(clamped);
+    yearCursorRef.current = year;
     setYearCursor(year);
-    const target = `${year}-${value.slice(5, 7)}`;
-    const clamped = target < months[0] ? months[0] : target > months[months.length - 1] ? months[months.length - 1] : target;
+    modeRef.current = 'month';
+    mountOffsetRef.current = Math.max(0, idx) * PITCH;
     setMode('month');
-    if (clamped !== value) onChange(clamped as Ym);
-  };
+    queueCenterCheck('month', idx);
+    // A barra remonta já centrada (contentOffset); comita na hora —
+    // é um toque deliberado, a lista do mês escolhido carrega já.
+    selectMonth(clamped, { commit: 'now', center: false });
+  }, [queueCenterCheck, selectMonth]);
 
-  const scrollerRef = React.useRef<ScrollViewInstance | null>(null);
-  const didInitialScroll = React.useRef(false);
-  // v185: posição atual da barra (para achar o mês do centro ao soltar).
-  const scrollX = React.useRef(0);
-  // v188: arrasto em andamento — enquanto arrasta, a seleção é AO VIVO
-  // (o mês do centro vira o selecionado) e o efeito da v11 não re-centra
-  // por cima do gesto do usuário.
-  const draggingRef = React.useRef(false);
-  // v10: largura visível da barra — necessária para CENTRAR o chip selecionado
-  const [viewW, setViewW] = React.useState(0);
+  const pressItem = React.useCallback((item: string) => {
+    // Toque que soltou depois do segurar de 3s não seleciona de novo.
+    if (Date.now() - lastLongPressAt.current < 600) return;
+    if (modeRef.current === 'year') exitYearMode(item);
+    else selectMonth(item as Ym, { commit: 'debounce', center: true });
+  }, [exitYearMode, selectMonth]);
 
-  /**
-   * v164: deslocamento central da PRIMEIRA pintura — a barra já nasce no mês
-   * selecionado, sem o salto do scrollTo depois de montar. A largura da barra
-   * é exata: janela − px-4 do headerArea (32) − 2 setas de 44px (88) − 2 vãos
-   * de 6px (12) = janela − 132. Vale para o Fluxo e para a Fatura — os dois
-   * usam o carrossel dentro do headerArea do Screen.
-   */
-  // v201.1 — respiro nas pontas para o PRIMEIRO e o ÚLTIMO mês também
-  // centralizarem na pílula (antes quem dava esse espaço eram os 18 meses
-  // passados; com o carrossel começando no mês atual, dez ficava colado
-  // na esquerda, fora do centro). Com esse respiro, o deslocamento que
-  // centraliza o chip idx é simplesmente idx * PITCH.
-  const padX = viewW > 0 ? Math.max(PAD_X, viewW / 2 - CHIP_W / 2) : PAD_X;
-  const initialOffset = React.useMemo(() => {
-    if (selectedIndex < 0) return 0;
-    return selectedIndex * PITCH;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const longPressItem = React.useCallback(() => {
+    enterYearMode();
+  }, [enterYearMode]);
+
+  const nudge = React.useCallback((dir: -1 | 1) => {
+    const list = itemsRef.current;
+    const active = modeRef.current === 'year' ? yearCursorRef.current : localMonthRef.current;
+    const idx = list.indexOf(active);
+    const next = Math.min(Math.max(0, idx + dir), list.length - 1);
+    if (next === idx) {
+      scrollToIndex(idx, true); // ponta: só recentraliza
+      return;
+    }
+    if (modeRef.current === 'year') selectYear(list[next], true);
+    else selectMonth(list[next] as Ym, { commit: 'debounce', center: true });
+  }, [selectYear, selectMonth, scrollToIndex]);
+
+  // Mudança de mês vinda de FORA (ex.: voltar do Alterar com mês no
+  // endereço): adota e centraliza. Eco do nosso próprio commit é
+  // ignorado — o usuário pode já ter tocado adiante no carrossel.
+  React.useEffect(() => {
+    if (value === localMonthRef.current) {
+      lastCommittedRef.current = value;
+      return;
+    }
+    if (value === lastCommittedRef.current) return;
+    if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
+    pendingCommitRef.current = null;
+    lastCommittedRef.current = value;
+    localMonthRef.current = value;
+    setLocalMonth(value);
+    if (modeRef.current === 'year') {
+      const year = value.slice(0, 4);
+      yearCursorRef.current = year;
+      setYearCursor(year);
+      scrollToIndex(yearsRef.current.indexOf(year), true);
+    } else {
+      scrollToIndex(monthsRef.current.indexOf(value), true);
+    }
+  }, [value, scrollToIndex]);
+
+  /** Índice do item mais perto do CENTRO da área visível. */
+  const nearestIndex = React.useCallback(() => {
+    const vw = viewWRef.current;
+    if (vw === 0) return -1;
+    const centerX = scrollX.current + vw / 2;
+    return Math.min(
+      Math.max(0, Math.round((centerX - padXFor(vw) - CHIP_W / 2) / PITCH)),
+      itemsRef.current.length - 1
+    );
   }, []);
 
-  /**
-   * v11: deslocamento que deixa o chip do índice informado EXATAMENTE NO CENTRO:
-   * centro do chip (PAD_X + idx*PITCH + CHIP_W/2) menos metade da largura visível.
-   */
-  const centerOffset = (idx: number) =>
-    Math.max(0, Math.round(padX + idx * PITCH + CHIP_W / 2 - viewW / 2));
-
-  React.useEffect(() => {
-    if (selectedIndex < 0 || viewW === 0) return;
-    if (!didInitialScroll.current) {
-      // v164: a primeira montagem já nasce centralizada (contentOffset) — sem salto.
-      // Correção (2026-12-08): o contentOffset usa uma largura ESTIMADA e no
-      // aparelho o mês abria fora do centro; ao medir a largura real, corrige
-      // o deslocamento sem animação (uma única vez, na primeira pintura).
-      didInitialScroll.current = true;
-      scrollerRef.current?.scrollTo({ x: centerOffset(selectedIndex), animated: false });
-      return;
-    }
-    // v188: durante o arrasto, NÃO re-centra — o dedo manda; o encaixe
-    // acontece ao soltar (endDrag).
-    if (draggingRef.current) return;
-    if (modeSwitchRef.current) {
-      modeSwitchRef.current = false;
-      scrollerRef.current?.scrollTo({ x: centerOffset(selectedIndex), animated: false });
-      return;
-    }
-    // v11: mudança de seleção (toque no chip ou setas) — ANIMA até o CENTRO
-    const target = centerOffset(selectedIndex);
-    const t = setTimeout(() => scrollerRef.current?.scrollTo({ x: target, animated: true }), 0);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedIndex, viewW, mode]);
-
-  const nudge = (dir: -1 | 1) => {
-    const nextIndex = Math.min(Math.max(0, selectedIndex + dir), items.length - 1);
-    selectItem(items[nextIndex]); // o efeito acima re-centra sozinho (animado)
-  };
-
-  /**
-   * v185: ao SOLTAR a barra depois de arrastar, seleciona o mês cujo chip
-   * está mais perto do CENTRO da área visível. Se já for o selecionado,
-   * não faz nada (o efeito da v11 re-centra sozinho, animado).
-   */
-  /** v188: índice do mês mais perto do CENTRO da área visível. */
-  const nearestIndex = () => {
-    if (viewW === 0) return -1;
-    const centerX = scrollX.current + viewW / 2;
-    return Math.min(
-      Math.max(0, Math.round((centerX - padX - CHIP_W / 2) / PITCH)),
-      items.length - 1
-    );
-  };
-
-  const selectNearestToCenter = () => {
-    const idx = nearestIndex();
-    if (idx < 0) return;
-    if (items[idx] !== activeItem) selectItem(items[idx]);
-  };
-
-  /**
-   * v188: ao SOLTAR a barra, seleciona o mês do centro e ENCAIXA ele no
-   * centro da pílula (se já for o selecionado, só centraliza).
-   */
-  const endDrag = () => {
+  const endDrag = React.useCallback(() => {
     draggingRef.current = false;
     const idx = nearestIndex();
     if (idx < 0) return;
-    if (items[idx] !== activeItem) selectItem(items[idx]);
-    else scrollerRef.current?.scrollTo({ x: centerOffset(idx), animated: true });
-  };
+    const item = itemsRef.current[idx];
+    if (modeRef.current === 'year') selectYear(item, true);
+    else selectMonth(item as Ym, { commit: 'debounce', center: true });
+  }, [nearestIndex, selectYear, selectMonth]);
 
   return (
     <View className="flex-row items-center gap-1.5">
-      <Pressable
-        onPress={() => nudge(-1)}
-        onPressIn={() => setPressedKey('seta-esq')}
-        onPressOut={() => setPressedKey(null)}
-        accessibilityLabel={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
-        className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
-        style={{ elevation: 2, opacity: selectedIndex <= 0 ? 0.35 : pressedKey === 'seta-esq' ? 0.55 : 1, transform: [{ scale: pressedKey === 'seta-esq' ? 0.92 : 1 }] }}
-      >
-        <Text className="text-xl font-bold text-slate-600">{ICONS.voltar}</Text>
-      </Pressable>
-      {/* v188: a pílula fica FIXA no centro, ATRÁS dos meses — pointerEvents
-          none para não roubar o toque; os meses deslizam por trás dela. */}
-      {/* Altura travada em CHIP_H nos dois modos: pílula, barra e chips
-          têm exatamente a mesma altura e o texto centraliza nela —
-          no modo ano o 2026 aparecia para baixo dentro da pílula
-          (print do Tiago, 2026-12-17). */}
+      <ScrollerArrow
+        dir={-1}
+        label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
+        dimmed={selectedIndex <= 0}
+        onNudge={nudge}
+      />
+      {/* A pílula fica FIXA no centro, ATRÁS dos itens — pointerEvents
+          none para não roubar o toque; os itens deslizam por trás.
+          Altura travada em CHIP_H nos dois modos: pílula, barra e
+          chips têm exatamente a mesma altura e o texto centraliza
+          nela (no modo ano o 2026 aparecia para baixo na pílula). */}
       <View className="flex-1 relative" style={{ height: CHIP_H, justifyContent: 'center' }}>
         <View
           pointerEvents="none"
@@ -307,113 +516,92 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
           }}
         />
         <ScrollView
+          // Remonta na troca mês↔ano: nasce no deslocamento do item
+          // do centro (contentOffset), sem scrollTo cortado pelo
+          // tamanho do conteúdo do modo anterior.
+          key={mode}
           ref={scrollerRef}
           horizontal
           showsHorizontalScrollIndicator={false}
           style={{ height: CHIP_H }}
           contentContainerStyle={{ paddingHorizontal: padX, height: CHIP_H, alignItems: 'center' }}
-          contentOffset={{ x: initialOffset, y: 0 }}
+          contentOffset={{ x: mountOffsetRef.current, y: 0 }}
           className="flex-1"
-          onLayout={(e) => setViewW(e.nativeEvent.layout.width)}
+          // Encaixe no passo exato entre chips: ao soltar o arrasto,
+          // um item para exatamente no centro da pílula.
+          snapToInterval={PITCH}
+          decelerationRate="fast"
+          onLayout={(e) => {
+            const w = e.nativeEvent.layout.width;
+            if (Math.abs(w - viewWRef.current) > 0.5) {
+              viewWRef.current = w;
+              setViewW(w);
+            }
+            if (!didFirstCenterRef.current && w > 0) {
+              // Primeira pintura já centrada no mês selecionado,
+              // agora com a largura real medida.
+              didFirstCenterRef.current = true;
+              const active = modeRef.current === 'year' ? yearCursorRef.current : localMonthRef.current;
+              scrollToIndex(itemsRef.current.indexOf(active), false);
+            }
+          }}
+          onContentSizeChange={() => {
+            const pending = pendingCenterRef.current;
+            if (pending && pending.mode === modeRef.current) {
+              scrollToIndex(pending.idx, false);
+            }
+          }}
           scrollEventThrottle={16}
           onScroll={(e) => {
             scrollX.current = e.nativeEvent.contentOffset.x;
-            if (draggingRef.current) selectNearestToCenter();
+            if (!draggingRef.current) return;
+            // Seleção AO VIVO só no carrossel (local): o item do
+            // centro vira o selecionado na hora, sem disparar a
+            // carga da tela a cada mês cruzado. Comita ao soltar.
+            const idx = nearestIndex();
+            if (idx < 0) return;
+            const item = itemsRef.current[idx];
+            if (modeRef.current === 'year') {
+              if (item !== yearCursorRef.current) {
+                yearCursorRef.current = item;
+                setYearCursor(item);
+              }
+            } else if (item !== localMonthRef.current) {
+              localMonthRef.current = item as Ym;
+              setLocalMonth(item as Ym);
+            }
           }}
           onScrollBeginDrag={() => { draggingRef.current = true; }}
           onScrollEndDrag={endDrag}
           onMomentumScrollEnd={endDrag}
         >
-        {items.map((item) => {
-          const active = item === activeItem;
-          const isCurrent = mode === 'year' ? item === currentYear : item === current;
-          // Segurar 3s só no MÊS do centro (vira ano). No ano, toque
-          // simples já volta para os meses daquele ano.
-          const holdable = enableYearMode && active && mode === 'month';
-          return (
-            <Pressable
+          {items.map((item) => (
+            <ScrollerChip
               key={item}
-              onPress={() => {
-                // Toque que soltou depois do segurar de 3s não seleciona de novo.
-                if (Date.now() - lastLongPressAt.current < 600) return;
-                if (mode === 'year') exitYearMode(item);
-                else selectItem(item);
-              }}
-              onLongPress={holdable ? enterYearMode : undefined}
-              delayLongPress={3000}
-              onPressIn={() => { setPressedKey(item); if (holdable) startHold(); }}
-              onPressOut={() => { setPressedKey(null); if (holdable) stopHold(); }}
-              accessibilityRole="button"
-              accessibilityLabel={mode === 'year' ? `Ano ${item}` : `Mês ${shortMonthLabel(item as Ym)}`}
-              // Style OBJETO estático: com style-função + className o
-              // NativeWind descartava a largura e o chip encolhia para o
-              // texto (anos colados no print de 2026-12-17). flexShrink 0
-              // trava o passo real de 104px que o centro usa na conta.
-              style={{
-                width: CHIP_W,
-                height: CHIP_H,
-                flexShrink: 0,
-                flexGrow: 0,
-                marginRight: CHIP_GAP,
-                alignItems: 'center',
-                justifyContent: 'center',
-                opacity: pressedKey === item ? 0.55 : 1,
-                transform: [{ scale: pressedKey === item ? 0.94 : 1 }],
-              }}
-            >
-              {/* UMA linha só: "jul/2027" / "dez" / "2026" — sem segunda
-                  linha de ano colando nos vizinhos e sem a palavra
-                  "atual" (pedido do Tiago em 2026-12-17). Chip sem
-                  caixa; o destaque é a pílula fixa atrás do item do
-                  centro, com o texto em negrito. */}
-              {/* UM Text só nos dois modos, mesma caixa de linha:
-                  includeFontPadding false tira o respiro extra que o
-                  Android soma em cima da fonte e empurrava o ano
-                  (fonte maior) para baixo dentro da pílula; lineHeight
-                  fixo igual mantém mês e ano no mesmo centro vertical. */}
-              <Text
-                numberOfLines={1}
-                className={active ? (mode === 'year' ? 'text-emerald-900' : 'text-slate-900') : isCurrent ? 'text-emerald-700' : 'text-slate-500'}
-                style={{
-                  fontSize: mode === 'year' ? 18 : 16,
-                  lineHeight: 22,
-                  fontWeight: '700',
-                  textAlign: 'center',
-                  textAlignVertical: 'center',
-                  includeFontPadding: false,
-                }}
-              >
-                {mode === 'year' ? item : shortMonthLabel(item as Ym)}
-              </Text>
-              {/* Sinal do segurar: barrinha enche em 3s e vira o modo. */}
-              {holdable && holding ? (
-                <Animated.View
-                  style={{
-                    position: 'absolute',
-                    bottom: 1,
-                    left: 8,
-                    height: 3,
-                    borderRadius: 2,
-                    backgroundColor: '#047857',
-                    width: holdProgress.interpolate({ inputRange: [0, 1], outputRange: [0, CHIP_W - 16] }),
-                  }}
-                />
-              ) : null}
-            </Pressable>
-          );
-        })}
+              item={item}
+              label={mode === 'year' ? item : item.slice(0, 4) === currentYear ? shortMonthName(item as Ym) : `${shortMonthName(item as Ym)}/${item.slice(0, 4)}`}
+              active={item === activeItem}
+              isCurrent={mode === 'year' ? item === currentYear : item === current}
+              mode={mode}
+              holdable={enableYearMode && mode === 'month' && item === activeItem}
+              onPressItem={pressItem}
+              onLongPressItem={longPressItem}
+            />
+          ))}
         </ScrollView>
       </View>
-      <Pressable
-        onPress={() => nudge(1)}
-        onPressIn={() => setPressedKey('seta-dir')}
-        onPressOut={() => setPressedKey(null)}
-        accessibilityLabel={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
-        className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
-        style={{ elevation: 2, opacity: pressedKey === 'seta-dir' ? 0.55 : 1, transform: [{ scale: pressedKey === 'seta-dir' ? 0.92 : 1 }] }}
-      >
-        <Text className="text-xl font-bold text-slate-600">{ICONS.avancar}</Text>
-      </Pressable>
+      <ScrollerArrow
+        dir={1}
+        label={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
+        dimmed={selectedIndex >= items.length - 1}
+        onNudge={nudge}
+      />
     </View>
   );
 }
+
+/**
+ * Memoizado: a tela repintando durante a carga do mês não repinta o
+ * carrossel (props do Fluxo são estáveis entre cargas).
+ */
+export const MonthScroller = React.memo(MonthScrollerBase);
