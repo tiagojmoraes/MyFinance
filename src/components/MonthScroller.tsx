@@ -11,7 +11,7 @@
  *    (mês ou ano) — enquanto ele quiser ir, tem data lá (2026-12-17:
  *    o modo ano parava em 2028 porque o futuro era fixo em 18 meses
  *    e selecionar ano não estendia nada).
- *  - Ideia do Tiago (2026-12-17): SEGURAR o mês do centro por 2s (era 3s; Tiago achou muito e mandou baixar)
+ *  - Ideia do Tiago (2026-12-17): SEGURAR o mês do centro por 1,2s (era 3s, depois 2s; Tiago mandou baixar)
  *    (barrinha de progresso embaixo dele) vira o MESMO carrossel para
  *    ANO; TOCAR num ano (sem segurar de novo) vai direto para
  *    JANEIRO daquele ano, centralizado (limitado só ao primeiro mês
@@ -124,7 +124,7 @@ const PAD_X = 4; // respiro mínimo nas pontas
 // repetidos na seta/chip viram uma carga só, a do mês final. O
 // carrossel responde na hora (seleção local); a lista segue atrás.
 const COMMIT_DELAY_MS = 140;
-// Segurar o mês do centro por 2s vira ano (era ~3s; Tiago achou muito). Quem mede o tempo é o
+// Segurar o mês do centro por 1,2s vira ano (era ~3s, depois 2s; Tiago mandou baixar). Quem mede o tempo é o
 // gesto NATIVO (Gesture.LongPress do gesture-handler), não timer JS
 // nem o responder do Pressable: nas tentativas de 2026-12-17 a
 // primeira segurada depois de abrir/setar mês-ano morria (pressIn
@@ -132,7 +132,7 @@ const COMMIT_DELAY_MS = 140;
 // tela na thread JS) e só a segunda virava ano. O gesto nativo
 // reconhece o dedo parado fora da thread JS e dispara onStart com
 // o dedo ainda na tela; a barrinha só desenha o progresso.
-const HOLD_MS = 2000;
+const HOLD_MS = 1200;
 // Alvo do segurar mais largo que a pílula: o dedo do Tiago pousa à
 // direita do rótulo (vídeos de 2026-12-17) e alvo de 96px fazia a
 // primeira segurada cair fora. 176px cobre o centro com folga sem
@@ -202,7 +202,7 @@ const ScrollerChip = React.memo(function ScrollerChip({
   return (
     <Pressable
       onPress={() => onPressItem(item)}
-      // SEM onLongPress aqui: o segurar de 2s é um gesto só, o do
+      // SEM onLongPress aqui: o segurar de 1,2s é um gesto só, o do
       // toque no container do pai. Um segundo timer independente
       // no chip é outro jeito de virar ano sem o dedo na tela se
       // o pressOut dele se perder (vídeo de 2026-12-17).
@@ -313,7 +313,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
    *  Fluxo, incluindo histórico arquivado): a barra começa NELE, sem
    *  teto de meses no passado. Sem ele, volta 18 meses como antes. */
   minMonth?: Ym;
-  /** Segurar o mês do centro por 2s vira ano no mesmo carrossel;
+  /** Segurar o mês do centro por 1,2s vira ano no mesmo carrossel;
    *  tocar num ano volta para os meses dele (ideia do Tiago para o
    *  histórico longo). Só o Fluxo liga. */
   enableYearMode?: boolean;
@@ -524,7 +524,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     setHoldingCenter(false);
   }, [holdProgress]);
 
-  // Segurar o mês do centro por 2s vira ANO (só na ida).
+  // Segurar o mês do centro por 1,2s vira ANO (só na ida).
   const enterYearMode = React.useCallback(() => {
     if (modeRef.current !== 'month') return;
     cancelHold();
@@ -609,7 +609,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     // Ano já confirmado no pressOut: o onPress que vem atrás não
     // seleciona "2023" como se fosse mês.
     if (!item.includes('-') && modeRef.current !== 'year') return;
-    // Toque que soltou depois do segurar de 2s não seleciona de novo.
+    // Toque que soltou depois do segurar de 1,2s não seleciona de novo.
     if (Date.now() - lastLongPressAt.current < 600) return;
     if (modeRef.current === 'year') exitYearMode(item);
     else selectMonth(item as Ym, { commit: 'debounce', center: true });
@@ -858,7 +858,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
             />
           </GestureDetector>
         ) : null}
-        {/* Sinal do segurar: barrinha sobre a pílula enche em 2s e
+        {/* Sinal do segurar: barrinha sobre a pílula enche em 1,2s e
             vira o modo. Mora no pai (não no chip) porque o segurar
             é medido pelo toque no container. */}
         {holdingCenter ? (
