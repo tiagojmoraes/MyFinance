@@ -27,10 +27,16 @@
  *    o mês que passa por baixo da pílula já vira o selecionado NA HORA
  *    (seleção ao vivo); ao soltar, encaixa o mês no centro. Setas em
  *    bolinha branca. Toque no chip e setas continuam iguais.
+ *  - v201.1 (ideia do Tiago, 2026-12-17): com o histórico de muitos anos,
+ *    SEGURAR o mês do centro por 3 segundos (barrinha de progresso embaixo
+ *    dele) vira o MESMO carrossel para ANO — arrasta pelos anos e, ao
+ *    segurar o ano do centro por 3 segundos, volta para MÊS naquele ano
+ *    (mesmo mês do ano, limitado ao primeiro/último mês navegável), aí
+ *    escolhe o mês. Sem calendáriozinho. Só onde enableYearMode (Fluxo).
  */
 
 import React from 'react';
-import { View, Text, Pressable, ScrollView, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, ScrollView, Animated, Easing, type ScrollViewInstance } from 'react-native';
 import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
 import { ICONS } from '../theme/icons';
 
@@ -62,13 +68,16 @@ export function shortMonthLabel(ym: Ym): string {
   return ym.slice(0, 4) === currentYear ? name : `${name}/${ym.slice(0, 4)}`;
 }
 
-export function MonthScroller({ value, onChange, minMonth }: {
+export function MonthScroller({ value, onChange, minMonth, enableYearMode = false }: {
   value: Ym;
   onChange: (ym: Ym) => void;
   /** v201.1 — mês mais antigo navegável (primeiro mês com lançamento no
    *  Fluxo, incluindo histórico arquivado): a barra começa NELE, sem teto
    *  de meses no passado. Sem ele, volta 18 meses como antes. */
   minMonth?: Ym;
+  /** v201.1 — segurar o chip do centro por 3s alterna mês ↔ ano no mesmo
+   *  carrossel (ideia do Tiago para o histórico longo). Só o Fluxo liga. */
+  enableYearMode?: boolean;
 }) {
   const current = monthOf(todaySP());
   const currentYear = current.slice(0, 4);
@@ -93,7 +102,61 @@ export function MonthScroller({ value, onChange, minMonth }: {
     if (minMonth && ym < minMonth) continue;
     months.push(ym);
   }
-  const selectedIndex = months.indexOf(value);
+  // v201.1: modo ANO no mesmo carrossel — anos do primeiro ao último mês
+  // navegável. yearCursor é só navegação: o mês visto (value) só muda ao
+  // voltar para o modo mês, no ano escolhido.
+  const [mode, setMode] = React.useState<'month' | 'year'>('month');
+  const [yearCursor, setYearCursor] = React.useState(value.slice(0, 4));
+  const years: string[] = [];
+  if (months.length > 0) {
+    const firstYear = parseInt(months[0].slice(0, 4), 10);
+    const lastYear = parseInt(months[months.length - 1].slice(0, 4), 10);
+    for (let y = firstYear; y <= lastYear; y++) years.push(String(y));
+  }
+  const items: string[] = mode === 'year' ? years : months;
+  const activeItem = mode === 'year' ? yearCursor : value;
+  const selectedIndex = items.indexOf(activeItem);
+  const selectItem = (item: string) => {
+    if (mode === 'year') setYearCursor(item);
+    else onChange(item as Ym);
+  };
+  // Segurar 3s o chip do centro alterna o modo; barrinha mostra o progresso.
+  const [holding, setHolding] = React.useState(false);
+  const holdProgress = React.useRef(new Animated.Value(0)).current;
+  const lastLongPressAt = React.useRef(0);
+  const modeSwitchRef = React.useRef(false); // troca mês↔ano centraliza sem varrer a barra
+  const startHold = () => {
+    setHolding(true);
+    holdProgress.setValue(0);
+    Animated.timing(holdProgress, {
+      toValue: 1,
+      duration: 3000,
+      easing: Easing.linear,
+      useNativeDriver: false,
+    }).start();
+  };
+  const stopHold = () => {
+    holdProgress.stopAnimation();
+    holdProgress.setValue(0);
+    setHolding(false);
+  };
+  const toggleMode = () => {
+    lastLongPressAt.current = Date.now();
+    modeSwitchRef.current = true;
+    stopHold();
+    if (mode === 'month') {
+      setYearCursor(value.slice(0, 4));
+      setMode('year');
+    } else {
+      // Volta para MÊS no ano escolhido: mesmo mês do ano, limitado ao
+      // primeiro/último mês navegável (ex.: ano do histórico que começa
+      // em outubro não volta para janeiro daquele ano).
+      const target = `${yearCursor}-${value.slice(5, 7)}`;
+      const clamped = target < months[0] ? months[0] : target > months[months.length - 1] ? months[months.length - 1] : target;
+      setMode('month');
+      if (clamped !== value) onChange(clamped as Ym);
+    }
+  };
 
   const scrollerRef = React.useRef<ScrollViewInstance | null>(null);
   const didInitialScroll = React.useRef(false);
@@ -146,16 +209,21 @@ export function MonthScroller({ value, onChange, minMonth }: {
     // v188: durante o arrasto, NÃO re-centra — o dedo manda; o encaixe
     // acontece ao soltar (endDrag).
     if (draggingRef.current) return;
+    if (modeSwitchRef.current) {
+      modeSwitchRef.current = false;
+      scrollerRef.current?.scrollTo({ x: centerOffset(selectedIndex), animated: false });
+      return;
+    }
     // v11: mudança de seleção (toque no chip ou setas) — ANIMA até o CENTRO
     const target = centerOffset(selectedIndex);
     const t = setTimeout(() => scrollerRef.current?.scrollTo({ x: target, animated: true }), 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedIndex, viewW]);
+  }, [selectedIndex, viewW, mode]);
 
   const nudge = (dir: -1 | 1) => {
-    const nextIndex = Math.min(Math.max(0, selectedIndex + dir), months.length - 1);
-    onChange(months[nextIndex]); // o efeito acima re-centra sozinho (animado)
+    const nextIndex = Math.min(Math.max(0, selectedIndex + dir), items.length - 1);
+    selectItem(items[nextIndex]); // o efeito acima re-centra sozinho (animado)
   };
 
   /**
@@ -169,14 +237,14 @@ export function MonthScroller({ value, onChange, minMonth }: {
     const centerX = scrollX.current + viewW / 2;
     return Math.min(
       Math.max(0, Math.round((centerX - padX - CHIP_W / 2) / PITCH)),
-      months.length - 1
+      items.length - 1
     );
   };
 
   const selectNearestToCenter = () => {
     const idx = nearestIndex();
     if (idx < 0) return;
-    if (months[idx] !== value) onChange(months[idx]);
+    if (items[idx] !== activeItem) selectItem(items[idx]);
   };
 
   /**
@@ -187,7 +255,7 @@ export function MonthScroller({ value, onChange, minMonth }: {
     draggingRef.current = false;
     const idx = nearestIndex();
     if (idx < 0) return;
-    if (months[idx] !== value) onChange(months[idx]);
+    if (items[idx] !== activeItem) selectItem(items[idx]);
     else scrollerRef.current?.scrollTo({ x: centerOffset(idx), animated: true });
   };
 
@@ -195,9 +263,9 @@ export function MonthScroller({ value, onChange, minMonth }: {
     <View className="flex-row items-center gap-1.5">
       <Pressable
         onPress={() => nudge(-1)}
-        accessibilityLabel="Mês anterior"
+        accessibilityLabel={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
         className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
-        style={{ elevation: 2, opacity: selectedIndex <= 0 ? 0.35 : 1 }}
+        style={({ pressed }) => ({ elevation: 2, opacity: selectedIndex <= 0 ? 0.35 : pressed ? 0.55 : 1, transform: [{ scale: pressed ? 0.92 : 1 }] })}
       >
         <Text className="text-xl font-bold text-slate-600">{ICONS.voltar}</Text>
       </Pressable>
@@ -213,7 +281,7 @@ export function MonthScroller({ value, onChange, minMonth }: {
             left: '50%',
             width: CHIP_W,
             transform: [{ translateX: -CHIP_W / 2 }],
-            backgroundColor: '#ECEFF1',
+            backgroundColor: mode === 'year' ? '#D1FAE5' : '#ECEFF1', // ano: pílula verde, sinal do modo
             borderRadius: 14,
           }}
         />
@@ -234,30 +302,71 @@ export function MonthScroller({ value, onChange, minMonth }: {
           onScrollEndDrag={endDrag}
           onMomentumScrollEnd={endDrag}
         >
-        {months.map((ym) => {
-          const active = ym === value;
-          const isCurrent = ym === current;
+        {items.map((item) => {
+          const active = item === activeItem;
+          const isCurrent = mode === 'year' ? item === currentYear : item === current;
+          const holdable = enableYearMode && active;
           return (
             <Pressable
-              key={ym}
-              onPress={() => onChange(ym)}
+              key={item}
+              onPress={() => {
+                // Toque que soltou depois do segurar de 3s não seleciona de novo.
+                if (Date.now() - lastLongPressAt.current < 600) return;
+                selectItem(item);
+              }}
+              onLongPress={holdable ? toggleMode : undefined}
+              delayLongPress={3000}
+              onPressIn={holdable ? startHold : undefined}
+              onPressOut={holdable ? stopHold : undefined}
               accessibilityRole="button"
-              accessibilityLabel={`Mês ${shortMonthLabel(ym)}`}
-              style={{ width: CHIP_W, marginRight: CHIP_GAP }}
+              accessibilityLabel={mode === 'year' ? `Ano ${item}` : `Mês ${shortMonthLabel(item as Ym)}`}
+              style={({ pressed }) => ({
+                width: CHIP_W,
+                marginRight: CHIP_GAP,
+                opacity: pressed ? 0.55 : 1,
+                transform: [{ scale: pressed ? 0.94 : 1 }],
+              })}
               className="items-center justify-center py-2"
             >
-              {/* v48: mês numa linha e, embaixo, "atual" ou o ANO (outro ano) —
-                  "jan/2027" numa linha só não cabia no chip e o Android quebrava
-                  depois da barra, deixando só "jan/" visível. */}
-              {/* v188: chip sem caixa — só o texto; o destaque é a pílula
-                  fixa atrás do mês do centro. */}
-              <Text numberOfLines={1} className={`text-sm font-bold ${active ? 'text-slate-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
-                {shortMonthName(ym)}
-              </Text>
-              {isCurrent || ym.slice(0, 4) !== currentYear ? (
-                <Text numberOfLines={1} className={`text-xs font-semibold ${active ? 'text-slate-500' : isCurrent ? 'text-emerald-600' : 'text-slate-400'}`}>
-                  {isCurrent ? 'atual' : ym.slice(0, 4)}
-                </Text>
+              {mode === 'year' ? (
+                <>
+                  <Text numberOfLines={1} className={`text-lg font-bold ${active ? 'text-emerald-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
+                    {item}
+                  </Text>
+                  {isCurrent ? (
+                    <Text numberOfLines={1} className={`text-xs font-semibold ${active ? 'text-emerald-700' : 'text-emerald-600'}`}>atual</Text>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {/* v48: mês numa linha e, embaixo, "atual" ou o ANO (outro ano) —
+                      "jan/2027" numa linha só não cabia no chip e o Android quebrava
+                      depois da barra, deixando só "jan/" visível. */}
+                  {/* v188: chip sem caixa — só o texto; o destaque é a pílula
+                      fixa atrás do mês do centro. */}
+                  <Text numberOfLines={1} className={`text-sm font-bold ${active ? 'text-slate-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
+                    {shortMonthName(item as Ym)}
+                  </Text>
+                  {isCurrent || item.slice(0, 4) !== currentYear ? (
+                    <Text numberOfLines={1} className={`text-xs font-semibold ${active ? 'text-slate-500' : isCurrent ? 'text-emerald-600' : 'text-slate-400'}`}>
+                      {isCurrent ? 'atual' : item.slice(0, 4)}
+                    </Text>
+                  ) : null}
+                </>
+              )}
+              {/* Sinal do segurar: barrinha enche em 3s e vira o modo. */}
+              {holdable && holding ? (
+                <Animated.View
+                  style={{
+                    position: 'absolute',
+                    bottom: 1,
+                    left: 8,
+                    height: 3,
+                    borderRadius: 2,
+                    backgroundColor: '#047857',
+                    width: holdProgress.interpolate({ inputRange: [0, 1], outputRange: [0, CHIP_W - 16] }),
+                  }}
+                />
               ) : null}
             </Pressable>
           );
@@ -266,9 +375,9 @@ export function MonthScroller({ value, onChange, minMonth }: {
       </View>
       <Pressable
         onPress={() => nudge(1)}
-        accessibilityLabel="Próximo mês"
+        accessibilityLabel={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
         className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
-        style={{ elevation: 2 }}
+        style={({ pressed }) => ({ elevation: 2, opacity: pressed ? 0.55 : 1, transform: [{ scale: pressed ? 0.92 : 1 }] })}
       >
         <Text className="text-xl font-bold text-slate-600">{ICONS.avancar}</Text>
       </Pressable>
