@@ -65,6 +65,15 @@
  *    depender de pressIn/pressOut chegarem no meio da carga da
  *    tela. Alvo alargado para 176px (dedo pousa à direita do
  *    rótulo nos vídeos). Sem timer JS: onStart nativo vira ano.
+ *  - DOIS TOQUES rápidos no centro voltam ao MÊS ATUAL,
+ *    centralizado, nos dois modos (ideia do Tiago, 2026-12-17:
+ *    voltar na mão arrastando/seta é chato). Gesto NATIVO
+ *    Gesture.Tap numberOfTaps=2 na mesma camada sobre a pílula,
+ *    em Race com o segurar de 1,2s (quem completar primeiro
+ *    ganha) e em Exclusive com o toque simples do modo ano
+ *    (toque simples no ano continua indo para janeiro dele; ele
+ *    só espera o toque duplo falhar para não entrar no primeiro
+ *    toque de um duplo). Arrastar/setas não mudam.
  *  - Correção (2026-12-17, vídeo do Tiago — "filtro lento, tem que
  *    tocar várias vezes, não centraliza"):
  *    · CENTRO: ao sair do modo ano para um ano antigo, o scrollTo do
@@ -138,6 +147,13 @@ const HOLD_MS = 1200;
 // primeira segurada cair fora. 176px cobre o centro com folga sem
 // cobrir o centro dos chips vizinhos (passo de 104px).
 const HOLD_TARGET_W = 176;
+// Dois toques rápidos no centro voltam ao mês atual (Tiago,
+// 2026-12-17). Janela generosa para o segundo toque, mas curta o
+// bastante para o toque simples no ano (janeiro) não demorar a
+// entrar: ele espera este prazo falhar antes de confirmar.
+const DOUBLE_TAP_MAX_DELAY_MS = 300;
+const TAP_MAX_DURATION_MS = 300;
+const TAP_MAX_DISTANCE = 24;
 
 /** Meses de `from` até `to` (positivo se `to` é depois). */
 function diffMonths(from: Ym, to: Ym): number {
@@ -556,29 +572,6 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     }).start();
   }, [enableYearMode, holdProgress]);
 
-  // Gesto NATIVO de segurar o centro (ver HOLD_MS): onBegin no
-  // pouso do dedo, onStart ao completar o tempo segurando,
-  // onFinalize sempre ao soltar/falhar. maxDistance largo tolera
-  // a deriva natural do dedo parado; shouldCancelWhenOutside
-  // false porque o alvo é uma camada sobre a pílula, não um botão.
-  const holdGesture = React.useMemo(
-    () =>
-      Gesture.LongPress()
-        .minDuration(HOLD_MS)
-        .maxDistance(90)
-        .shouldCancelWhenOutside(false)
-        .onBegin(() => {
-          runOnJS(armHoldVisual)();
-        })
-        .onStart(() => {
-          runOnJS(enterYearMode)();
-        })
-        .onFinalize(() => {
-          runOnJS(cancelHold)();
-        }),
-    [armHoldVisual, enterYearMode, cancelHold]
-  );
-
   // Na volta NÃO segura de novo (Tiago, 2026-12-17): TOCAR num ano
   // vai direto para JANEIRO daquele ano, centralizado — limitado só
   // no passado (ex.: histórico que começa em abril não volta para
@@ -604,6 +597,87 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     // é um toque deliberado, a lista do mês escolhido carrega já.
     selectMonth(clamped, { commit: 'now', center: false });
   }, [queueCenterCheck, selectMonth, ensureFutureYear, indexOfMonth, cancelHold]);
+
+  // DOIS TOQUES rápidos no centro voltam ao MÊS ATUAL (Tiago,
+  // 2026-12-17), centralizado, nos dois modos: no modo ano sai do
+  // ano direto para o mês corrente (não para janeiro); no modo mês
+  // salta de qualquer passado/futuro para ele, sem arrastar/seta.
+  const goCurrentMonth = React.useCallback(() => {
+    if (!enableYearMode) return;
+    cancelHold();
+    yearTapCandidateRef.current = null;
+    draggingRef.current = false;
+    ensureFutureThrough(current);
+    if (modeRef.current === 'year') {
+      const idx = indexOfMonth(current);
+      yearCursorRef.current = currentYear;
+      setYearCursor(currentYear);
+      modeRef.current = 'month';
+      mountOffsetRef.current = Math.max(0, idx) * PITCH;
+      setMode('month');
+      queueCenterCheck('month', idx);
+      // Barra remonta já centrada no mês atual; comita na hora.
+      selectMonth(current, { commit: 'now', center: false });
+    } else {
+      selectMonth(current, { commit: 'now', center: true });
+    }
+  }, [enableYearMode, cancelHold, current, currentYear, ensureFutureThrough, indexOfMonth, queueCenterCheck, selectMonth]);
+
+  // Toque SIMPLES no centro: no modo ano é o toque no ano do
+  // centro (janeiro dele); no modo mês não faz nada (já é o
+  // selecionado). Ele existe na camada do centro porque ela cobre
+  // o chip do centro nos dois modos — sem ele, tocar o ano do
+  // centro não entraria mais.
+  const centerSingleTap = React.useCallback(() => {
+    if (modeRef.current === 'year') exitYearMode(yearCursorRef.current);
+  }, [exitYearMode]);
+
+  // Gestos NATIVOS do centro, compostos (ver HOLD_MS):
+  //  - Race: segurar 1,2s (vira ano) disputa com os toques — quem
+  //    completar primeiro cancela o outro. Segurar não vira toque
+  //    duplo ao soltar, e toque duplo rápido não completa a segurada.
+  //  - Exclusive(toque duplo, toque simples): o simples só confirma
+  //    depois que o duplo falha, senão o primeiro toque de um duplo
+  //    no modo ano cairia em janeiro antes do segundo toque.
+  // maxDistance largo no segurar tolera a deriva do dedo parado;
+  // nos toques é curto para arrasto curto no centro não contar
+  // como toque. shouldCancelWhenOutside false porque o alvo é uma
+  // camada sobre a pílula, não um botão.
+  const centerGesture = React.useMemo(() => {
+    const doubleTap = Gesture.Tap()
+      .numberOfTaps(2)
+      .maxDuration(TAP_MAX_DURATION_MS)
+      .maxDelay(DOUBLE_TAP_MAX_DELAY_MS)
+      .maxDistance(TAP_MAX_DISTANCE)
+      .shouldCancelWhenOutside(false)
+      .onStart(() => {
+        runOnJS(goCurrentMonth)();
+      });
+    const singleTap = Gesture.Tap()
+      .numberOfTaps(1)
+      // Mais folgado que o duplo: apertar o ano do centro por mais
+      // tempo e soltar continua entrando em janeiro, como antes.
+      .maxDuration(1000)
+      .maxDistance(TAP_MAX_DISTANCE)
+      .shouldCancelWhenOutside(false)
+      .onStart(() => {
+        runOnJS(centerSingleTap)();
+      });
+    const hold = Gesture.LongPress()
+      .minDuration(HOLD_MS)
+      .maxDistance(90)
+      .shouldCancelWhenOutside(false)
+      .onBegin(() => {
+        runOnJS(armHoldVisual)();
+      })
+      .onStart(() => {
+        runOnJS(enterYearMode)();
+      })
+      .onFinalize(() => {
+        runOnJS(cancelHold)();
+      });
+    return Gesture.Race(Gesture.Exclusive(doubleTap, singleTap), hold);
+  }, [goCurrentMonth, centerSingleTap, armHoldVisual, enterYearMode, cancelHold]);
 
   const pressItem = React.useCallback((item: string) => {
     // Ano já confirmado no pressOut: o onPress que vem atrás não
@@ -830,23 +904,32 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
             />
           ))}
         </ScrollView>
-        {/* Dona do toque no centro (modo mês): camada transparente
+        {/* Dona do toque no centro (mês E ano): camada transparente
             sobre a pílula, ACIMA da barra rolável. O chip do centro
             dentro do ScrollView perdia o primeiro toque para o
             giro/arrasto da barra e a segurada morria — precisava
-            tocar 2 vezes (vídeo de 2026-12-17). Aqui pressIn arma
-            e pressOut resolve, sem ninguém roubar o gesto; a
-            retenção larga tolera a deriva natural do dedo parado.
-            Toque curto no centro não faz nada (já é o selecionado);
-            arrastar vale a partir dos outros chips e das setas. */}
-        {enableYearMode && mode === 'month' ? (
-          <GestureDetector gesture={holdGesture}>
+            tocar 2 vezes (vídeo de 2026-12-17). Aqui os gestos
+            nativos resolvem sem ninguém roubar: segurar 1,2s vira
+            ano, dois toques voltam ao mês atual, toque simples no
+            ano entra em janeiro dele. Arrastar vale a partir dos
+            outros chips e das setas. */}
+        {enableYearMode ? (
+          <GestureDetector gesture={centerGesture}>
             <View
               accessible
               accessibilityRole="button"
-              accessibilityLabel={`Mês ${shortMonthLabel(localMonth)}. Segurar para escolher o ano`}
-              accessibilityActions={[{ name: 'activate', label: 'Escolher o ano' }]}
-              onAccessibilityAction={enterYearMode}
+              accessibilityLabel={mode === 'year'
+                ? `Ano ${yearCursor}. Tocar para janeiro. Dois toques para voltar ao mês atual`
+                : `Mês ${shortMonthLabel(localMonth)}. Segurar para escolher o ano. Dois toques para voltar ao mês atual`}
+              accessibilityActions={[
+                { name: 'activate', label: mode === 'year' ? 'Ir para janeiro' : 'Escolher o ano' },
+                { name: 'voltarMesAtual', label: 'Voltar ao mês atual' },
+              ]}
+              onAccessibilityAction={(e) => {
+                if (e.nativeEvent.actionName === 'voltarMesAtual') goCurrentMonth();
+                else if (mode === 'year') exitYearMode(yearCursor);
+                else enterYearMode();
+              }}
               style={{
                 position: 'absolute',
                 top: 0,
