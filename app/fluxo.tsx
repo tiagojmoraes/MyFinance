@@ -487,6 +487,10 @@ export default function FluxoScreen() {
     }
     const snap = fluxoSnapshotCache.get(`${month}|${dataVersion}`);
     if (snap) {
+      // LRU: página usada volta para o fim da fila — o despejo tira a
+      // menos usada, não a que o usuário acabou de revisitar.
+      fluxoSnapshotCache.delete(`${month}|${dataVersion}`);
+      fluxoSnapshotCache.set(`${month}|${dataVersion}`, snap);
       paintSnapshot(month, snap);
       setLoadMonth(month);
       return;
@@ -500,6 +504,26 @@ export default function FluxoScreen() {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month, dataVersion]);
+  // PRÉ-CÁLCULO DO LIVRO (2026-12-17, autorizado): página assentada e
+  // ociosa, calcula em segundo plano a cadeia do livro até 12 meses à
+  // frente. Navegar dentro do pré-calculado só LÊ o livro pronto —
+  // medição na cópia do banco real: mês pré-calculado = 10 consultas,
+  // salto sem pré-cálculo = 292. Cancela sozinho se o usuário navegar
+  // ou gravar algo (dataVersion muda); número nenhum muda, é o mesmo
+  // cálculo feito antes da hora.
+  React.useEffect(() => {
+    if (loading || paintedMonth !== month) return;
+    const alvo = month;
+    const t = setTimeout(() => {
+      if (monthRef.current !== alvo) return;
+      void services.monthLedger
+        .getMonthLedgerSummary(monthAdd(alvo, 12), {
+          shouldContinue: () => monthRef.current === alvo,
+        })
+        .catch(() => undefined);
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [month, paintedMonth, loading, dataVersion, services]);
   // v21 (bug 4): CONFIRMAÇÃO antes de excluir/alterar — regra pedida pelo usuário
   type ConfirmState =
     | { kind: 'tx'; tx: FlowTx }
@@ -2461,6 +2485,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           // têm alturas/árvores diferentes — sem separar, a lista
           // remonta linha errada na troca de mês e a pintura engasga.
           getItemType={(row) => row.kind}
+          drawDistance={600}
           keyExtractor={(row) => row.key}
           renderItem={renderRow}
           onScroll={(e) => {

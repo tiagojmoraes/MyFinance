@@ -5,27 +5,42 @@
  * `databases/myfinance.db`; o expo-sqlite guarda em `files/SQLite/myfinance.db`
  * (ver ExpoSQLiteModule.defaultDatabaseDirectory e app/ajustes.tsx:158).
  * Por isso `open` recebe o diretório do chamador — sem ele, o app abriria
- * um banco VAZIO e os dados "sumiriam". As leituras usam `executeSync`
- * (JSI direto, sem ponte) — é o ganho desta versão.
+ * um banco VAZIO e os dados "sumiriam".
+ *
+ * BANCO EM THREAD SEPARADA (2026-12-17, autorizado por Tiago): toda
+ * consulta roda pelo `execute` ASSÍNCRONO do op-sqlite, fora da thread
+ * JS — a thread do toque/render nunca executa SQL. Antes era
+ * `executeSync` (JSI na thread JS) com respiro cooperativo a cada 12
+ * consultas; mesmo assim cada consulta bloqueava o toque pelo seu
+ * custo, e a carga do Fluxo empilhava segundos. A ORDEM é garantida
+ * por fila própria (uma operação de topo por vez, na ordem de
+ * emissão); transação de topo entra na fila como unidade e as
+ * consultas de dentro dela executam direto, sem reentrar na fila.
  */
 
 import { open } from '@op-engineering/op-sqlite';
 import type { DB } from '@op-engineering/op-sqlite';
 import type { DbDriver, RunResult, SqlValue } from './types';
-import { cooperativeYield } from './cooperativeYield';
 
 export class OpSQLiteDriver implements DbDriver {
   private db: DB;
   private txDepth = 0;
   /**
-   * v87 (BUG MÉDIA): fila das transações de TOPO. Antes, duas transações de
-   * topo que começavam juntas se misturavam: a segunda via SAVEPOINT dentro da
-   * primeira e, se a primeira falhasse, o ROLLBACK dela levava junto o trabalho
-   * da segunda (já "confirmado"). Agora as transações de topo rodam uma por
-   * vez; as ANINHADAS (chamadas de dentro do corpo de outra transação)
-   * continuam usando SAVEPOINT, como sempre.
+   * v87 (BUG MÉDIA): transações de TOPO rodam uma por vez (fila de
+   * ordem abaixo); as ANINHADAS continuam usando SAVEPOINT.
    */
-  private filaTop: Promise<unknown> = Promise.resolve();
+  /** Fila de ordem das operações de topo (ver cabeçalho). */
+  private fila: Promise<unknown> = Promise.resolve();
+
+  /** Enfileira uma operação de topo preservando a ordem de emissão. */
+  private enfileirar<T>(fn: () => Promise<T>): Promise<T> {
+    const resultado = this.fila.then(fn, fn);
+    this.fila = resultado.then(
+      () => undefined,
+      () => undefined
+    );
+    return resultado;
+  }
 
   private constructor(db: DB) {
     this.db = db;
@@ -57,43 +72,44 @@ export class OpSQLiteDriver implements DbDriver {
   }
 
   async execAsync(sql: string): Promise<void> {
-    await cooperativeYield();
-    this.db.executeSync(sql);
+    if (this.txDepth > 0) {
+      await this.db.execute(sql);
+      return;
+    }
+    await this.enfileirar(() => this.db.execute(sql));
   }
 
   async runAsync(sql: string, params: SqlValue[] = []): Promise<RunResult> {
-    await cooperativeYield();
-    const res = this.db.executeSync(sql, params);
-    return { changes: res.rowsAffected };
+    const executar = async (): Promise<RunResult> => {
+      const res = await this.db.execute(sql, params);
+      return { changes: res.rowsAffected };
+    };
+    return this.txDepth > 0 ? executar() : this.enfileirar(executar);
   }
 
   async getAllAsync<T>(sql: string, params: SqlValue[] = []): Promise<T[]> {
-    await cooperativeYield();
-    const res = this.db.executeSync(sql, params);
-    return res.rows as unknown as T[];
+    const executar = async (): Promise<T[]> => {
+      const res = await this.db.execute(sql, params);
+      return res.rows as unknown as T[];
+    };
+    return this.txDepth > 0 ? executar() : this.enfileirar(executar);
   }
 
   async getFirstAsync<T>(sql: string, params: SqlValue[] = []): Promise<T | null> {
-    await cooperativeYield();
-    const res = this.db.executeSync(sql, params);
-    return (res.rows[0] as unknown as T) ?? null;
+    const executar = async (): Promise<T | null> => {
+      const res = await this.db.execute(sql, params);
+      return (res.rows[0] as unknown as T) ?? null;
+    };
+    return this.txDepth > 0 ? executar() : this.enfileirar(executar);
   }
 
   async transactionAsync<T>(fn: () => Promise<T>): Promise<T> {
     // NESTADA (depth > 0): SAVEPOINT — como sempre.
     if (this.txDepth > 0) return this.execTransaction(fn);
-    // TOPO: entra na FILA (uma por vez) — v87.
-    const anterior = this.filaTop;
-    let liberar!: () => void;
-    this.filaTop = new Promise<void>((resolve) => {
-      liberar = resolve;
-    });
-    await anterior;
-    try {
-      return await this.execTransaction(fn);
-    } finally {
-      liberar();
-    }
+    // TOPO: entra na fila de ordem como UNIDADE — nenhuma consulta de
+    // fora intercala entre BEGIN e COMMIT, e a ordem de emissão é a
+    // ordem de execução mesmo com o banco em outra thread.
+    return this.enfileirar(() => this.execTransaction(fn));
   }
 
   /** Execução da transação (BEGIN/SAVEPOINT … COMMIT/ROLLBACK). */
@@ -101,24 +117,24 @@ export class OpSQLiteDriver implements DbDriver {
     this.txDepth++;
     try {
       if (this.txDepth === 1) {
-        this.db.executeSync('BEGIN IMMEDIATE');
+        await this.db.execute('BEGIN IMMEDIATE');
       } else {
-        this.db.executeSync(`SAVEPOINT sp_${this.txDepth}`);
+        await this.db.execute(`SAVEPOINT sp_${this.txDepth}`);
       }
       const result = await fn();
       if (this.txDepth === 1) {
-        this.db.executeSync('COMMIT');
+        await this.db.execute('COMMIT');
       } else {
-        this.db.executeSync(`RELEASE SAVEPOINT sp_${this.txDepth}`);
+        await this.db.execute(`RELEASE SAVEPOINT sp_${this.txDepth}`);
       }
       return result;
     } catch (err) {
       try {
         if (this.txDepth === 1) {
-          this.db.executeSync('ROLLBACK');
+          await this.db.execute('ROLLBACK');
         } else {
-          this.db.executeSync(`ROLLBACK TO SAVEPOINT sp_${this.txDepth}`);
-          this.db.executeSync(`RELEASE SAVEPOINT sp_${this.txDepth}`);
+          await this.db.execute(`ROLLBACK TO SAVEPOINT sp_${this.txDepth}`);
+          await this.db.execute(`RELEASE SAVEPOINT sp_${this.txDepth}`);
         }
       } catch {
         // rollback já efetivado ou conexão abortada — segue com erro original
@@ -133,8 +149,10 @@ export class OpSQLiteDriver implements DbDriver {
     await this.db.closeAsync();
   }
 
-  /** VACUUM INTO para backup seguro (Fase 6). */
+  /** VACUUM INTO para backup seguro (Fase 6) — na fila, fora da thread JS. */
   async vacuumInto(targetPath: string): Promise<void> {
-    this.db.executeSync(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`);
+    await this.enfileirar(() =>
+      this.db.execute(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`)
+    );
   }
 }
