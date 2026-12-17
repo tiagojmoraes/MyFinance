@@ -7,7 +7,10 @@
  *    e arrastar selecionam e centralizam o item na pílula.
  *  - Sem teto no passado nem no futuro: com minMonth (primeiro mês com
  *    lançamento, incluindo histórico arquivado) a barra começa nele;
- *    para frente sempre há meses além do selecionado.
+ *    para frente a barra se ESTENDE sozinha conforme o usuário avança
+ *    (mês ou ano) — enquanto ele quiser ir, tem data lá (2026-12-17:
+ *    o modo ano parava em 2028 porque o futuro era fixo em 18 meses
+ *    e selecionar ano não estendia nada).
  *  - Ideia do Tiago (2026-12-17): SEGURAR o mês do centro por 3s
  *    (barrinha de progresso embaixo dele) vira o MESMO carrossel para
  *    ANO; TOCAR num ano (sem segurar de novo) mostra os MESES daquele
@@ -52,9 +55,15 @@ import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
 import { ICONS } from '../theme/icons';
 
 const PAST_MONTHS = 18;
-// Sem teto fixo para o futuro (Tiago, 2026-12-13): a barra sempre tem
-// meses além do mês selecionado — foi indo para frente, tem data lá.
-const FUTURE_MONTHS = 18;
+// Futuro SEM teto (Tiago, 2026-12-13/17): a barra nasce com
+// INITIAL_FUTURE_MONTHS à frente e se estende sozinha — sempre com
+// folga além do mês/ano selecionado (FUTURE_BUFFER_MONTHS /
+// FUTURE_BUFFER_YEARS) — conforme o usuário avança por toque, seta
+// ou arrasto. Estender só ACRESCENTA no fim: índices e centro dos
+// itens existentes não mudam.
+const INITIAL_FUTURE_MONTHS = 36;
+const FUTURE_BUFFER_MONTHS = 36;
+const FUTURE_BUFFER_YEARS = 5;
 const CHIP_W = 96; // px — largura fixa do chip
 const CHIP_H = 48; // px — altura fixa do chip E da pílula (mês e ano iguais)
 const CHIP_GAP = 8; // px — vão entre chips (passo real = 104)
@@ -64,6 +73,13 @@ const PAD_X = 4; // respiro mínimo nas pontas
 // repetidos na seta/chip viram uma carga só, a do mês final. O
 // carrossel responde na hora (seleção local); a lista segue atrás.
 const COMMIT_DELAY_MS = 140;
+
+/** Meses de `from` até `to` (positivo se `to` é depois). */
+function diffMonths(from: Ym, to: Ym): number {
+  const [fy, fm] = from.split('-').map(Number);
+  const [ty, tm] = to.split('-').map(Number);
+  return (ty - fy) * 12 + (tm - fm);
+}
 
 const MONTH_NAMES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
@@ -211,15 +227,37 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
       onPress={() => onNudge(dir)}
       onPressIn={() => setPressed(true)}
       onPressOut={() => setPressed(false)}
+      accessibilityRole="button"
       accessibilityLabel={label}
-      className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
+      // Área de toque MAIOR que o círculo desenhado (Tiago,
+      // 2026-12-17: setas mais sensíveis e afastadas da borda):
+      // alvo de 54x54 + hitSlop, círculo visual de 44 no centro.
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
       style={{
-        elevation: 2,
+        width: 54,
+        height: 54,
+        flexShrink: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
         opacity: dimmed ? 0.35 : pressed ? 0.55 : 1,
         transform: [{ scale: pressed ? 0.92 : 1 }],
       }}
     >
-      <Text className="text-xl font-bold text-slate-600">{dir < 0 ? ICONS.voltar : ICONS.avancar}</Text>
+      <View
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: 22,
+          backgroundColor: '#ffffff',
+          borderWidth: 1,
+          borderColor: '#e2e8f0',
+          alignItems: 'center',
+          justifyContent: 'center',
+          elevation: 2,
+        }}
+      >
+        <Text className="text-xl font-bold text-slate-600">{dir < 0 ? ICONS.voltar : ICONS.avancar}</Text>
+      </View>
     </Pressable>
   );
 });
@@ -238,11 +276,26 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
 }) {
   const current = monthOf(todaySP());
   const currentYear = current.slice(0, 4);
+  // Horizonte do futuro (meses à frente do mês corrente): cresce
+  // conforme o usuário avança, sem teto. O ref espelha de forma
+  // síncrona para toque repetido rápido nunca bater numa ponta velha.
+  const [futureMonths, setFutureMonths] = React.useState(INITIAL_FUTURE_MONTHS);
+  const futureMonthsRef = React.useRef(INITIAL_FUTURE_MONTHS);
+  const ensureFutureThrough = React.useCallback((ym: Ym) => {
+    const needed = diffMonths(current, ym) + FUTURE_BUFFER_MONTHS;
+    if (needed > futureMonthsRef.current) {
+      futureMonthsRef.current = needed;
+      setFutureMonths(needed);
+    }
+  }, [current]);
+  const ensureFutureYear = React.useCallback((year: string) => {
+    ensureFutureThrough(`${parseInt(year, 10) + FUTURE_BUFFER_YEARS}-12` as Ym);
+  }, [ensureFutureThrough]);
 
   const months = React.useMemo<Ym[]>(() => {
     const [vy, vm] = value.split('-').map(Number);
     const [cy, cm] = current.split('-').map(Number);
-    const aheadOfValue = (vy - cy) * 12 + (vm - cm) + 12;
+    const aheadOfValue = (vy - cy) * 12 + (vm - cm) + FUTURE_BUFFER_MONTHS;
     // Sem teto no passado (histórico importado, ex.: Construção
     // 2019): a barra começa no minMonth, não 18 meses atrás do mês
     // atual. Sem minMonth, volta 18 meses como antes.
@@ -252,13 +305,13 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
       behindCurrent = Math.max(PAST_MONTHS, (cy - my) * 12 + (cm - mm));
     }
     const list: Ym[] = [];
-    for (let i = -behindCurrent; i <= Math.max(FUTURE_MONTHS, aheadOfValue); i++) {
+    for (let i = -behindCurrent; i <= Math.max(futureMonths, aheadOfValue); i++) {
       const ym = monthAdd(current, i);
       if (minMonth && ym < minMonth) continue;
       list.push(ym);
     }
     return list;
-  }, [current, minMonth, value]);
+  }, [current, minMonth, value, futureMonths]);
 
   const years = React.useMemo<string[]>(() => {
     if (months.length === 0) return [];
@@ -279,7 +332,12 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
 
   const items: string[] = mode === 'year' ? years : months;
   const activeItem = mode === 'year' ? yearCursor : localMonth;
-  const selectedIndex = items.indexOf(activeItem);
+  // Índice por conta, não indexOf: o item ativo pode estar além da
+  // lista já renderizada por um instante (futuro estendendo).
+  const selectedIndex = months.length === 0 ? -1
+    : mode === 'year'
+      ? parseInt(yearCursor, 10) - parseInt(months[0].slice(0, 4), 10)
+      : diffMonths(months[0], localMonth);
   const padX = padXFor(viewW);
 
   // Refs espelho: os handlers leem/escrevem AQUI, de forma síncrona —
@@ -300,6 +358,16 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   // localMonthRef/yearCursorRef/modeRef são escritos nos handlers
   // (antes do setState) e aqui só na montagem — não espelhar no
   // render, senão um render atrasado desfaz o toque seguinte.
+
+  /** Índice do mês na barra por conta (vale além da lista renderizada). */
+  const indexOfMonth = React.useCallback((ym: Ym) => {
+    const first = monthsRef.current[0];
+    return first ? diffMonths(first, ym) : -1;
+  }, []);
+  const indexOfYear = React.useCallback((year: string) => {
+    const first = monthsRef.current[0];
+    return first ? parseInt(year, 10) - parseInt(first.slice(0, 4), 10) : -1;
+  }, []);
 
   const scrollerRef = React.useRef<ScrollViewInstance | null>(null);
   const scrollX = React.useRef(0);
@@ -356,21 +424,33 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
 
   /** Seleciona o mês no carrossel NA HORA; a tela recebe coalescido. */
   const selectMonth = React.useCallback((ym: Ym, opts: { commit: 'debounce' | 'now' | 'none'; center: boolean }) => {
+    ensureFutureThrough(ym);
     localMonthRef.current = ym;
     setLocalMonth(ym);
-    if (opts.center) scrollToIndex(monthsRef.current.indexOf(ym), true);
+    if (opts.center) {
+      const idx = indexOfMonth(ym);
+      // Além da lista renderizada (extensão a caminho): o centro é
+      // conferido quando o conteúdo crescer (onContentSizeChange).
+      if (idx >= monthsRef.current.length) pendingCenterRef.current = { mode: 'month', idx };
+      scrollToIndex(idx, true);
+    }
     if (opts.commit === 'debounce') scheduleCommit(ym);
     else if (opts.commit === 'now') {
       pendingCommitRef.current = ym;
       flushCommit();
     }
-  }, [scheduleCommit, flushCommit, scrollToIndex]);
+  }, [scheduleCommit, flushCommit, scrollToIndex, ensureFutureThrough, indexOfMonth]);
 
   const selectYear = React.useCallback((year: string, center: boolean) => {
+    ensureFutureYear(year);
     yearCursorRef.current = year;
     setYearCursor(year);
-    if (center) scrollToIndex(yearsRef.current.indexOf(year), true);
-  }, [scrollToIndex]);
+    if (center) {
+      const idx = indexOfYear(year);
+      if (idx >= yearsRef.current.length) pendingCenterRef.current = { mode: 'year', idx };
+      scrollToIndex(idx, true);
+    }
+  }, [scrollToIndex, ensureFutureYear, indexOfYear]);
 
   /** Depois da remontagem da troca de modo, confere o centro. */
   const queueCenterCheck = React.useCallback((targetMode: 'month' | 'year', idx: number) => {
@@ -390,25 +470,29 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   const enterYearMode = React.useCallback(() => {
     lastLongPressAt.current = Date.now();
     const year = localMonthRef.current.slice(0, 4);
-    const idx = yearsRef.current.indexOf(year);
+    ensureFutureYear(year);
+    const idx = indexOfYear(year);
     yearCursorRef.current = year;
     setYearCursor(year);
     modeRef.current = 'year';
     mountOffsetRef.current = Math.max(0, idx) * PITCH;
     setMode('year');
     queueCenterCheck('year', idx);
-  }, [queueCenterCheck]);
+  }, [queueCenterCheck, ensureFutureYear, indexOfYear]);
 
   // Na volta NÃO segura de novo (Tiago, 2026-12-17): TOCAR num ano já
-  // mostra os MESES daquele ano — mesmo mês do ano, limitado ao
-  // primeiro/último mês navegável (ex.: ano do histórico que começa
-  // em outubro não volta para janeiro daquele ano).
+  // mostra os MESES daquele ano — mesmo mês do ano, limitado só no
+  // passado (ex.: ano do histórico que começa em outubro não volta
+  // para janeiro daquele ano); para o futuro não há teto.
   const exitYearMode = React.useCallback((year: string) => {
     const list = monthsRef.current;
     if (list.length === 0) return;
-    const target = `${year}-${localMonthRef.current.slice(5, 7)}`;
-    const clamped = target < list[0] ? list[0] : target > list[list.length - 1] ? list[list.length - 1] : target;
-    const idx = list.indexOf(clamped);
+    ensureFutureYear(year);
+    const target = `${year}-${localMonthRef.current.slice(5, 7)}` as Ym;
+    // Só limita no PASSADO (primeiro mês navegável); futuro não tem
+    // teto — a barra se estende até o ano tocado e além.
+    const clamped = target < list[0] ? list[0] : target;
+    const idx = indexOfMonth(clamped);
     yearCursorRef.current = year;
     setYearCursor(year);
     modeRef.current = 'month';
@@ -418,7 +502,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     // A barra remonta já centrada (contentOffset); comita na hora —
     // é um toque deliberado, a lista do mês escolhido carrega já.
     selectMonth(clamped, { commit: 'now', center: false });
-  }, [queueCenterCheck, selectMonth]);
+  }, [queueCenterCheck, selectMonth, ensureFutureYear, indexOfMonth]);
 
   const pressItem = React.useCallback((item: string) => {
     // Toque que soltou depois do segurar de 3s não seleciona de novo.
@@ -432,17 +516,27 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   }, [enterYearMode]);
 
   const nudge = React.useCallback((dir: -1 | 1) => {
-    const list = itemsRef.current;
-    const active = modeRef.current === 'year' ? yearCursorRef.current : localMonthRef.current;
-    const idx = list.indexOf(active);
-    const next = Math.min(Math.max(0, idx + dir), list.length - 1);
-    if (next === idx) {
-      scrollToIndex(idx, true); // ponta: só recentraliza
-      return;
+    // Para frente NÃO há ponta: o próximo mês/ano é calculado e a
+    // barra se estende até ele (antes a seta morria no último item
+    // renderizado — 2028 no modo ano). Para trás, para no primeiro.
+    if (modeRef.current === 'year') {
+      const active = yearCursorRef.current;
+      const firstYear = monthsRef.current[0]?.slice(0, 4);
+      if (dir < 0 && firstYear && active <= firstYear) {
+        scrollToIndex(indexOfYear(active), true);
+        return;
+      }
+      selectYear(String(parseInt(active, 10) + dir), true);
+    } else {
+      const active = localMonthRef.current;
+      const first = monthsRef.current[0];
+      if (dir < 0 && first && active <= first) {
+        scrollToIndex(indexOfMonth(active), true);
+        return;
+      }
+      selectMonth(monthAdd(active, dir), { commit: 'debounce', center: true });
     }
-    if (modeRef.current === 'year') selectYear(list[next], true);
-    else selectMonth(list[next] as Ym, { commit: 'debounce', center: true });
-  }, [selectYear, selectMonth, scrollToIndex]);
+  }, [selectYear, selectMonth, scrollToIndex, indexOfYear, indexOfMonth]);
 
   // Mudança de mês vinda de FORA (ex.: voltar do Alterar com mês no
   // endereço): adota e centraliza. Eco do nosso próprio commit é
@@ -458,15 +552,16 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     lastCommittedRef.current = value;
     localMonthRef.current = value;
     setLocalMonth(value);
+    ensureFutureThrough(value);
     if (modeRef.current === 'year') {
       const year = value.slice(0, 4);
       yearCursorRef.current = year;
       setYearCursor(year);
-      scrollToIndex(yearsRef.current.indexOf(year), true);
+      scrollToIndex(indexOfYear(year), true);
     } else {
-      scrollToIndex(monthsRef.current.indexOf(value), true);
+      scrollToIndex(indexOfMonth(value), true);
     }
-  }, [value, scrollToIndex]);
+  }, [value, scrollToIndex, ensureFutureThrough, indexOfYear, indexOfMonth]);
 
   /** Índice do item mais perto do CENTRO da área visível. */
   const nearestIndex = React.useCallback(() => {
@@ -489,7 +584,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   }, [nearestIndex, selectYear, selectMonth]);
 
   return (
-    <View className="flex-row items-center gap-1.5">
+    <View className="flex-row items-center" style={{ paddingHorizontal: 6 }}>
       <ScrollerArrow
         dir={-1}
         label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
@@ -542,12 +637,17 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
               // agora com a largura real medida.
               didFirstCenterRef.current = true;
               const active = modeRef.current === 'year' ? yearCursorRef.current : localMonthRef.current;
-              scrollToIndex(itemsRef.current.indexOf(active), false);
+              scrollToIndex(modeRef.current === 'year' ? indexOfYear(active) : indexOfMonth(active as Ym), false);
             }
           }}
           onContentSizeChange={() => {
             const pending = pendingCenterRef.current;
             if (pending && pending.mode === modeRef.current) {
+              // Limpa ao aplicar: conteúdo crescendo de novo (nova
+              // extensão do futuro) não pode puxar de volta para um
+              // centro velho. Na troca de modo o rAF do
+              // queueCenterCheck confere o centro final.
+              pendingCenterRef.current = null;
               scrollToIndex(pending.idx, false);
             }
           }}
@@ -561,6 +661,12 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
             const idx = nearestIndex();
             if (idx < 0) return;
             const item = itemsRef.current[idx];
+            // Chegando perto da ponta no arrasto, estende o futuro
+            // na hora: o conteúdo cresce e dá para continuar indo.
+            if (idx >= itemsRef.current.length - 12) {
+              if (modeRef.current === 'year') ensureFutureYear(item);
+              else ensureFutureThrough(item as Ym);
+            }
             if (modeRef.current === 'year') {
               if (item !== yearCursorRef.current) {
                 yearCursorRef.current = item;
@@ -593,7 +699,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
       <ScrollerArrow
         dir={1}
         label={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
-        dimmed={selectedIndex >= items.length - 1}
+        dimmed={false /* futuro sem teto: a seta nunca morre */}
         onNudge={nudge}
       />
     </View>
