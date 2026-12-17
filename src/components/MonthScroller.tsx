@@ -52,6 +52,7 @@ const PAST_MONTHS = 18;
 // 12 meses além do mês selecionado — foi indo para frente, tem data lá.
 const FUTURE_MONTHS = 18;
 const CHIP_W = 96; // px — largura fixa do chip (v160: menor que os 120px da v156)
+const CHIP_H = 48; // px — altura fixa do chip E da pílula (mês e ano iguais)
 const CHIP_GAP = 8; // px — mr-2 entre chips (passo real = 104)
 const PITCH = CHIP_W + CHIP_GAP;
 const PAD_X = 4; // paddingHorizontal do conteúdo
@@ -283,13 +284,17 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
       </Pressable>
       {/* v188: a pílula fica FIXA no centro, ATRÁS dos meses — pointerEvents
           none para não roubar o toque; os meses deslizam por trás dela. */}
-      <View className="flex-1 relative">
+      {/* Altura travada em CHIP_H nos dois modos: pílula, barra e chips
+          têm exatamente a mesma altura e o texto centraliza nela —
+          no modo ano o 2026 aparecia para baixo dentro da pílula
+          (print do Tiago, 2026-12-17). */}
+      <View className="flex-1 relative" style={{ height: CHIP_H, justifyContent: 'center' }}>
         <View
           pointerEvents="none"
           style={{
             position: 'absolute',
             top: 0,
-            bottom: 0,
+            height: CHIP_H,
             left: '50%',
             width: CHIP_W,
             transform: [{ translateX: -CHIP_W / 2 }],
@@ -301,7 +306,8 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
           ref={scrollerRef}
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: padX }}
+          style={{ height: CHIP_H }}
+          contentContainerStyle={{ paddingHorizontal: padX, height: CHIP_H, alignItems: 'center' }}
           contentOffset={{ x: initialOffset, y: 0 }}
           className="flex-1"
           onLayout={(e) => setViewW(e.nativeEvent.layout.width)}
@@ -338,7 +344,7 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
               // trava o passo real de 104px que o centro usa na conta.
               style={{
                 width: CHIP_W,
-                height: 48,
+                height: CHIP_H,
                 flexShrink: 0,
                 flexGrow: 0,
                 marginRight: CHIP_GAP,
@@ -353,15 +359,25 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
                   "atual" (pedido do Tiago em 2026-12-17). Chip sem
                   caixa; o destaque é a pílula fixa atrás do item do
                   centro, com o texto em negrito. */}
-              {mode === 'year' ? (
-                <Text numberOfLines={1} className={`text-lg font-bold ${active ? 'text-emerald-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
-                  {item}
-                </Text>
-              ) : (
-                <Text numberOfLines={1} className={`text-base font-bold ${active ? 'text-slate-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
-                  {shortMonthLabel(item as Ym)}
-                </Text>
-              )}
+              {/* UM Text só nos dois modos, mesma caixa de linha:
+                  includeFontPadding false tira o respiro extra que o
+                  Android soma em cima da fonte e empurrava o ano
+                  (fonte maior) para baixo dentro da pílula; lineHeight
+                  fixo igual mantém mês e ano no mesmo centro vertical. */}
+              <Text
+                numberOfLines={1}
+                className={active ? (mode === 'year' ? 'text-emerald-900' : 'text-slate-900') : isCurrent ? 'text-emerald-700' : 'text-slate-500'}
+                style={{
+                  fontSize: mode === 'year' ? 18 : 16,
+                  lineHeight: 22,
+                  fontWeight: '700',
+                  textAlign: 'center',
+                  textAlignVertical: 'center',
+                  includeFontPadding: false,
+                }}
+              >
+                {mode === 'year' ? item : shortMonthLabel(item as Ym)}
+              </Text>
               {/* Sinal do segurar: barrinha enche em 3s e vira o modo. */}
               {holdable && holding ? (
                 <Animated.View
