@@ -349,18 +349,17 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
               }}
             >
               {/* UMA linha só: "jul/2027" / "dez" / "2026" — sem segunda
-                  linha de ano colando nos vizinhos. Chip sem caixa; o
-                  destaque é a pílula fixa atrás do item do centro. O
-                  mês/ano atual ganha "atual" pequeno na mesma linha. */}
+                  linha de ano colando nos vizinhos e sem a palavra
+                  "atual" (pedido do Tiago em 2026-12-17). Chip sem
+                  caixa; o destaque é a pílula fixa atrás do item do
+                  centro, com o texto em negrito. */}
               {mode === 'year' ? (
                 <Text numberOfLines={1} className={`text-lg font-bold ${active ? 'text-emerald-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
                   {item}
-                  {isCurrent ? <Text className="text-xs font-semibold text-emerald-600">{' atual'}</Text> : null}
                 </Text>
               ) : (
                 <Text numberOfLines={1} className={`text-base font-bold ${active ? 'text-slate-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
                   {shortMonthLabel(item as Ym)}
-                  {isCurrent ? <Text className="text-xs font-semibold text-emerald-600">{' atual'}</Text> : null}
                 </Text>
               )}
               {/* Sinal do segurar: barrinha enche em 3s e vira o modo. */}
