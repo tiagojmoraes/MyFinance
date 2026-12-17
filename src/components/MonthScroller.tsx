@@ -13,8 +13,13 @@
  *    e selecionar ano não estendia nada).
  *  - Ideia do Tiago (2026-12-17): SEGURAR o mês do centro por 3s
  *    (barrinha de progresso embaixo dele) vira o MESMO carrossel para
- *    ANO; TOCAR num ano (sem segurar de novo) mostra os MESES daquele
- *    ano (mesmo mês do ano, limitado ao primeiro/último navegável).
+ *    ANO; TOCAR num ano (sem segurar de novo) vai direto para
+ *    JANEIRO daquele ano, centralizado (limitado só ao primeiro mês
+ *    navegável, se janeiro for antes dele). Um toque só basta: o
+ *    toque vale ao SOLTAR o dedo (pressOut com candidato registrado
+ *    no pressIn e cancelado se começar arrasto), porque o primeiro
+ *    toque num ano com o carrossel ainda em movimento só parava o
+ *    giro e o onPress se perdia — precisava clicar de novo.
  *    Sem calendáriozinho. Só onde enableYearMode (Fluxo).
  *  - Correção (2026-12-17, vídeo do Tiago — "filtro lento, tem que
  *    tocar várias vezes, não centraliza"):
@@ -120,6 +125,10 @@ type ChipProps = {
   holdable: boolean;
   onPressItem: (item: string) => void;
   onLongPressItem: (item: string) => void;
+  /** Toque no ano vale ao soltar o dedo (ver cabeçalho): pressIn
+   *  registra o candidato, pressOut confirma se não virou arrasto. */
+  onPressInItem: (item: string) => void;
+  onPressOutItem: (item: string) => void;
 };
 
 /**
@@ -127,7 +136,7 @@ type ChipProps = {
  * segurar um chip repinta só ele, nunca os ~100 chips da barra.
  */
 const ScrollerChip = React.memo(function ScrollerChip({
-  item, label, active, isCurrent, mode, holdable, onPressItem, onLongPressItem,
+  item, label, active, isCurrent, mode, holdable, onPressItem, onLongPressItem, onPressInItem, onPressOutItem,
 }: ChipProps) {
   const [pressed, setPressed] = React.useState(false);
   const [holding, setHolding] = React.useState(false);
@@ -154,8 +163,8 @@ const ScrollerChip = React.memo(function ScrollerChip({
       onPress={() => onPressItem(item)}
       onLongPress={holdable ? () => { stopHold(); onLongPressItem(item); } : undefined}
       delayLongPress={3000}
-      onPressIn={() => { setPressed(true); if (holdable) startHold(); }}
-      onPressOut={() => { setPressed(false); if (holdable) stopHold(); }}
+      onPressIn={() => { setPressed(true); if (holdable) startHold(); onPressInItem(item); }}
+      onPressOut={() => { setPressed(false); if (holdable) stopHold(); onPressOutItem(item); }}
       accessibilityRole="button"
       accessibilityLabel={mode === 'year' ? `Ano ${item}` : `Mês ${label}`}
       // Style OBJETO estático: com style-função + className o
@@ -373,6 +382,10 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   const scrollX = React.useRef(0);
   const draggingRef = React.useRef(false);
   const lastLongPressAt = React.useRef(0);
+  // Candidato a toque no ano: registrado no pressIn, cancelado se o
+  // gesto virar arrasto (onScrollBeginDrag) e confirmado no
+  // pressOut — um toque só entra, mesmo parando o carrossel em giro.
+  const yearTapCandidateRef = React.useRef<{ item: string; at: number } | null>(null);
   const didFirstCenterRef = React.useRef(false);
   // Deslocamento com que a barra (re)monta: na troca mês↔ano ela
   // nasce já no item do centro, sem depender de scrollTo sobre um
@@ -480,15 +493,16 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     queueCenterCheck('year', idx);
   }, [queueCenterCheck, ensureFutureYear, indexOfYear]);
 
-  // Na volta NÃO segura de novo (Tiago, 2026-12-17): TOCAR num ano já
-  // mostra os MESES daquele ano — mesmo mês do ano, limitado só no
-  // passado (ex.: ano do histórico que começa em outubro não volta
-  // para janeiro daquele ano); para o futuro não há teto.
+  // Na volta NÃO segura de novo (Tiago, 2026-12-17): TOCAR num ano
+  // vai direto para JANEIRO daquele ano, centralizado — limitado só
+  // no passado (ex.: histórico que começa em abril não volta para
+  // janeiro daquele ano); para o futuro não há teto.
   const exitYearMode = React.useCallback((year: string) => {
+    if (modeRef.current !== 'year') return;
     const list = monthsRef.current;
     if (list.length === 0) return;
     ensureFutureYear(year);
-    const target = `${year}-${localMonthRef.current.slice(5, 7)}` as Ym;
+    const target = `${year}-01` as Ym;
     // Só limita no PASSADO (primeiro mês navegável); futuro não tem
     // teto — a barra se estende até o ano tocado e além.
     const clamped = target < list[0] ? list[0] : target;
@@ -505,11 +519,31 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   }, [queueCenterCheck, selectMonth, ensureFutureYear, indexOfMonth]);
 
   const pressItem = React.useCallback((item: string) => {
+    // Ano já confirmado no pressOut: o onPress que vem atrás não
+    // seleciona "2023" como se fosse mês.
+    if (!item.includes('-') && modeRef.current !== 'year') return;
     // Toque que soltou depois do segurar de 3s não seleciona de novo.
     if (Date.now() - lastLongPressAt.current < 600) return;
     if (modeRef.current === 'year') exitYearMode(item);
     else selectMonth(item as Ym, { commit: 'debounce', center: true });
   }, [exitYearMode, selectMonth]);
+
+  const pressInItem = React.useCallback((item: string) => {
+    yearTapCandidateRef.current =
+      modeRef.current === 'year' && !item.includes('-')
+        ? { item, at: Date.now() }
+        : null;
+  }, []);
+
+  const pressOutItem = React.useCallback((item: string) => {
+    const candidate = yearTapCandidateRef.current;
+    yearTapCandidateRef.current = null;
+    if (!candidate || candidate.item !== item) return;
+    if (modeRef.current !== 'year') return;
+    // Toque curto e sem arrasto: entra já, num toque só. Segurar o
+    // ano por mais tempo cai no onPress normal, que também entra.
+    if (Date.now() - candidate.at < 800) exitYearMode(item);
+  }, [exitYearMode]);
 
   const longPressItem = React.useCallback(() => {
     enterYearMode();
@@ -677,7 +711,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
               setLocalMonth(item as Ym);
             }
           }}
-          onScrollBeginDrag={() => { draggingRef.current = true; }}
+          onScrollBeginDrag={() => { draggingRef.current = true; yearTapCandidateRef.current = null; }}
           onScrollEndDrag={endDrag}
           onMomentumScrollEnd={endDrag}
         >
@@ -692,6 +726,8 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
               holdable={enableYearMode && mode === 'month' && item === activeItem}
               onPressItem={pressItem}
               onLongPressItem={longPressItem}
+              onPressInItem={pressInItem}
+              onPressOutItem={pressOutItem}
             />
           ))}
         </ScrollView>
