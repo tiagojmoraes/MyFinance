@@ -1,7 +1,7 @@
 /** Layout raiz — bootstrap do banco, migrações e navegação (expo-router). */
 
 import React from 'react';
-import { View, ActivityIndicator, Text, AppState } from 'react-native';
+import { View, Image, Text, AppState } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Updates from 'expo-updates';
@@ -117,24 +117,22 @@ export default function RootLayout() {
     };
   }, []);
 
-  // v70 (MELHORIA 2.2): a abertura NUNCA fica em branco — tela de carga com a
-  // marca (o splash nativo já cobre o 1º instante via app.json › splash.image).
+  // Abertura: se precisar carregar, só a capivara — sem mensagem, sem
+  // progresso e sem nome. O texto só aparece se o banco falhar de verdade,
+  // para a tela não ficar muda num erro que impede o app de abrir.
   const carga = (
     <View className="flex-1 items-center justify-center gap-5 bg-hero">
-      <View className="items-center gap-3">
-        <Text className="text-6xl">🪙</Text>
-        <Text className="text-3xl font-bold text-white">MyFinance</Text>
-      </View>
+      <Image
+        source={require('../assets/icon.png')}
+        style={{ width: 176, height: 176, borderRadius: 40 }}
+        resizeMode="contain"
+        accessibilityIgnoresInvertColors
+      />
       {bootstrapError ? (
         <Text className="text-sm text-rose-100 text-center px-6">
           Não foi possível preparar o banco de dados: {bootstrapError}
         </Text>
-      ) : (
-        <>
-          <ActivityIndicator size="large" color="#a7f3d0" />
-          <Text className="text-sm text-emerald-200">Preparando seus dados...</Text>
-        </>
-      )}
+      ) : null}
     </View>
   );
 
