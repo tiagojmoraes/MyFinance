@@ -27,9 +27,21 @@
  *    o carrossel ainda assentando para o giro e o Pressable perde
  *    o long press, mesmo com o dedo parado no centro. Agora o
  *    onTouchStart na área da pílula arma o timer de 3s e só soltar
- *    o dedo (onTouchEnd/Cancel) ou arrastar para longe cancela —
- *    a primeira segurada sempre vira ano. Barrinha de progresso
- *    mora no pai, sobre a pílula, pelo mesmo motivo.
+ *    o dedo ou arrastar para longe cancela — a primeira segurada
+ *    sempre vira ano. Barrinha de progresso mora no pai, sobre a
+ *    pílula, pelo mesmo motivo.
+ *  - Cancelar ao soltar NÃO pode depender de um caminho só
+ *    (2026-12-17, vídeo do Tiago: toque curto no mês, barrinha
+ *    continuou rodando depois de tirar o dedo e virou ano sozinha
+ *    — o onTouchEnd do container não chegou, o toque nasceu no
+ *    chip/ScrollView filho). Agora TODO sinal de soltar cancela:
+ *    onTouchEnd/Cancel do container, da barra e da linha externa,
+ *    onPressOut e onPress do chip e o começo de arrasto. O chip
+ *    não tem mais onLongPress de reserva (segundo timer de 3s
+ *    independente, outro jeito de virar ano sem dedo), e o timer
+ *    carrega uma geração: callback de segurada já cancelada é
+ *    ignorado mesmo se algum cancelamento se perder no caminho.
+ *    Segurar 3s só vira ano com o dedo ainda na tela.
  *  - Correção (2026-12-17, vídeo do Tiago — "filtro lento, tem que
  *    tocar várias vezes, não centraliza"):
  *    · CENTRO: ao sair do modo ano para um ano antigo, o scrollTo do
@@ -130,14 +142,13 @@ type ChipProps = {
   active: boolean;
   isCurrent: boolean;
   mode: 'month' | 'year';
-  /** Segurar 3s só no MÊS do centro (vira ano). */
-  holdable: boolean;
   onPressItem: (item: string) => void;
-  onLongPressItem: (item: string) => void;
   /** Toque no ano vale ao soltar o dedo (ver cabeçalho): pressIn
    *  registra o candidato, pressOut confirma se não virou arrasto. */
   onPressInItem: (item: string) => void;
-  onPressOutItem: (item: string) => void;
+  /** released=false é terminação do toque (carrossel parando o
+   *  giro) com o dedo AINDA na tela: não cancela a segurada. */
+  onPressOutItem: (item: string, released: boolean) => void;
 };
 
 /**
@@ -145,21 +156,25 @@ type ChipProps = {
  * segurar um chip repinta só ele, nunca os ~100 chips da barra.
  */
 const ScrollerChip = React.memo(function ScrollerChip({
-  item, label, active, isCurrent, mode, holdable, onPressItem, onLongPressItem, onPressInItem, onPressOutItem,
+  item, label, active, isCurrent, mode, onPressItem, onPressInItem, onPressOutItem,
 }: ChipProps) {
   const [pressed, setPressed] = React.useState(false);
 
   return (
     <Pressable
       onPress={() => onPressItem(item)}
-      // Reserva: o segurar que manda é o timer de toque do pai (o
-      // onLongPress daqui se perde no primeiro toque que para o
-      // giro do carrossel). Se os dois dispararem, o segundo é
-      // ignorado pela guarda de modo em enterYearMode.
-      onLongPress={holdable ? () => onLongPressItem(item) : undefined}
-      delayLongPress={3000}
+      // SEM onLongPress aqui: o segurar de 3s é um timer só, o do
+      // toque no container do pai. Um segundo timer independente
+      // no chip é outro jeito de virar ano sem o dedo na tela se
+      // o pressOut dele se perder (vídeo de 2026-12-17).
       onPressIn={() => { setPressed(true); onPressInItem(item); }}
-      onPressOut={() => { setPressed(false); onPressOutItem(item); }}
+      onPressOut={(e) => {
+        setPressed(false);
+        // touches vazio = dedo saiu da tela. Com dedo ainda nela
+        // é terminação (primeiro toque parando o giro): a segurada
+        // do container continua valendo até soltar de verdade.
+        onPressOutItem(item, (e.nativeEvent.touches?.length ?? 0) === 0);
+      }}
       accessibilityRole="button"
       accessibilityLabel={mode === 'year' ? `Ano ${item}` : `Mês ${label}`}
       // Style OBJETO estático: com style-função + className o
@@ -374,6 +389,11 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   // para o giro do carrossel cancela.
   const holdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdStartRef = React.useRef<{ x: number; y: number } | null>(null);
+  // Geração da segurada: armar e cancelar avançam a geração; o
+  // callback do timer só vira ano se a geração dele ainda for a
+  // atual E o dedo ainda estiver registrado — timer de segurada
+  // já solta nunca dispara, mesmo se um cancelamento se perder.
+  const holdGenRef = React.useRef(0);
   // Posição do container na tela: o toque é localizado por pageX
   // menos ela (locationX de toque nascido no chip vem relativo ao
   // chip, não ao container — não serve para achar a pílula).
@@ -475,6 +495,9 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   }, [scrollToIndex]);
 
   const cancelHold = React.useCallback(() => {
+    // Invalida qualquer timer já armado, mesmo que o clearTimeout
+    // abaixo não alcance um callback já enfileirado.
+    holdGenRef.current += 1;
     if (holdTimerRef.current) {
       clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
@@ -506,6 +529,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   // no passado (ex.: histórico que começa em abril não volta para
   // janeiro daquele ano); para o futuro não há teto.
   const exitYearMode = React.useCallback((year: string) => {
+    cancelHold();
     if (modeRef.current !== 'year') return;
     const list = monthsRef.current;
     if (list.length === 0) return;
@@ -524,9 +548,14 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     // A barra remonta já centrada (contentOffset); comita na hora —
     // é um toque deliberado, a lista do mês escolhido carrega já.
     selectMonth(clamped, { commit: 'now', center: false });
-  }, [queueCenterCheck, selectMonth, ensureFutureYear, indexOfMonth]);
+  }, [queueCenterCheck, selectMonth, ensureFutureYear, indexOfMonth, cancelHold]);
 
   const pressItem = React.useCallback((item: string) => {
+    // onPress só existe depois de soltar o dedo: cancela qualquer
+    // segurada armada ANTES de qualquer retorno — é um dos caminhos
+    // de cancelamento (o onTouchEnd do container já se perdeu uma
+    // vez e a barrinha seguiu sem dedo, vídeo de 2026-12-17).
+    cancelHold();
     // Ano já confirmado no pressOut: o onPress que vem atrás não
     // seleciona "2023" como se fosse mês.
     if (!item.includes('-') && modeRef.current !== 'year') return;
@@ -534,7 +563,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     if (Date.now() - lastLongPressAt.current < 600) return;
     if (modeRef.current === 'year') exitYearMode(item);
     else selectMonth(item as Ym, { commit: 'debounce', center: true });
-  }, [exitYearMode, selectMonth]);
+  }, [exitYearMode, selectMonth, cancelHold]);
 
   const pressInItem = React.useCallback((item: string) => {
     yearTapCandidateRef.current =
@@ -543,7 +572,18 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
         : null;
   }, []);
 
-  const pressOutItem = React.useCallback((item: string) => {
+  const pressOutItem = React.useCallback((item: string, released: boolean) => {
+    if (!released) {
+      // Terminação com o dedo ainda na tela (parando o giro): não
+      // cancela a segurada — quem cancela é soltar de verdade.
+      yearTapCandidateRef.current = null;
+      return;
+    }
+    // Soltou o dedo: a segurada morre aqui, SEMPRE, antes de
+    // qualquer retorno — no modo mês o candidato de ano é null e
+    // o retorno abaixo era justamente o caminho que deixava a
+    // barrinha rodando sem dedo (vídeo de 2026-12-17).
+    cancelHold();
     const candidate = yearTapCandidateRef.current;
     yearTapCandidateRef.current = null;
     if (!candidate || candidate.item !== item) return;
@@ -551,11 +591,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     // Toque curto e sem arrasto: entra já, num toque só. Segurar o
     // ano por mais tempo cai no onPress normal, que também entra.
     if (Date.now() - candidate.at < 800) exitYearMode(item);
-  }, [exitYearMode]);
-
-  const longPressItem = React.useCallback(() => {
-    enterYearMode();
-  }, [enterYearMode]);
+  }, [exitYearMode, cancelHold]);
 
   // Toque sobre a pílula (mês do centro) arma o segurar de 3s já
   // na PRIMEIRA vez, mesmo que esse toque só pare o giro do
@@ -568,6 +604,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
     const { pageX, pageY } = e.nativeEvent;
     if (Math.abs(pageX - origin.x - vw / 2) > CHIP_W / 2) return;
     cancelHold();
+    const gen = holdGenRef.current;
     holdStartRef.current = { x: pageX, y: pageY };
     setHoldingCenter(true);
     holdProgress.setValue(0);
@@ -577,7 +614,13 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
       easing: Easing.linear,
       useNativeDriver: false,
     }).start();
-    holdTimerRef.current = setTimeout(() => { enterYearMode(); }, 3000);
+    holdTimerRef.current = setTimeout(() => {
+      // Só vira ano com o dedo AINDA na tela: se qualquer caminho
+      // de soltar cancelou (geração avançou / dedo desregistrado),
+      // este callback é de uma segurada morta e não faz nada.
+      if (holdGenRef.current !== gen || !holdStartRef.current) return;
+      enterYearMode();
+    }, 3000);
   }, [enableYearMode, cancelHold, enterYearMode, holdProgress]);
 
   const holdTouchMove = React.useCallback((e: { nativeEvent: { pageX: number; pageY: number } }) => {
@@ -593,6 +636,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   React.useEffect(() => () => { cancelHold(); }, [cancelHold]);
 
   const nudge = React.useCallback((dir: -1 | 1) => {
+    cancelHold();
     // Para frente NÃO há ponta: o próximo mês/ano é calculado e a
     // barra se estende até ele (antes a seta morria no último item
     // renderizado — 2028 no modo ano). Para trás, para no primeiro.
@@ -613,7 +657,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
       }
       selectMonth(monthAdd(active, dir), { commit: 'debounce', center: true });
     }
-  }, [selectYear, selectMonth, scrollToIndex, indexOfYear, indexOfMonth]);
+  }, [selectYear, selectMonth, scrollToIndex, indexOfYear, indexOfMonth, cancelHold]);
 
   // Mudança de mês vinda de FORA (ex.: voltar do Alterar com mês no
   // endereço): adota e centraliza. Eco do nosso próprio commit é
@@ -661,7 +705,15 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
   }, [nearestIndex, selectYear, selectMonth]);
 
   return (
-    <View className="flex-row items-center" style={{ paddingHorizontal: 6 }}>
+    // Soltar o dedo em QUALQUER ponto da linha cancela a segurada:
+    // caminhos redundantes de propósito (container, barra, chip e
+    // aqui) porque o onTouchEnd de um nível só já se perdeu.
+    <View
+      className="flex-row items-center"
+      style={{ paddingHorizontal: 6 }}
+      onTouchEnd={cancelHold}
+      onTouchCancel={cancelHold}
+    >
       <ScrollerArrow
         dir={-1}
         label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
@@ -769,7 +821,9 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
               setLocalMonth(item as Ym);
             }
           }}
-          onScrollBeginDrag={() => { draggingRef.current = true; yearTapCandidateRef.current = null; }}
+          onTouchEnd={cancelHold}
+          onTouchCancel={cancelHold}
+          onScrollBeginDrag={() => { draggingRef.current = true; yearTapCandidateRef.current = null; cancelHold(); }}
           onScrollEndDrag={endDrag}
           onMomentumScrollEnd={endDrag}
         >
@@ -781,9 +835,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
               active={item === activeItem}
               isCurrent={mode === 'year' ? item === currentYear : item === current}
               mode={mode}
-              holdable={enableYearMode && mode === 'month' && item === activeItem}
               onPressItem={pressItem}
-              onLongPressItem={longPressItem}
               onPressInItem={pressInItem}
               onPressOutItem={pressOutItem}
             />
