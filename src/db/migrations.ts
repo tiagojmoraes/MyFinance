@@ -2080,6 +2080,54 @@ INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','00
         }
       },
     },
+    {
+      // Gatilho do livro × materialized_through (2026-12-17): a coluna é
+      // só controle da janela física (ninguém lê para decidir número) e
+      // era reescrita em TODA navegação de mês (ensureThrough, um UPDATE
+      // por plano). O gatilho de UPDATE do plano baixava a marca do
+      // livro para o mês do plano mais antigo (jun/2026) — cada troca de
+      // mês recalculava a cadeia inteira jun→mês visto (400-900
+      // consultas) e a lista ficava presa no mês anterior atrás da fila
+      // de cargas. Agora o gatilho só suja quando uma coluna que afeta
+      // número muda; escrever só materialized_through não suja nada.
+      version: 92,
+      name: 'v202_gatilho_plano_ignora_materialized_through',
+      sql: `
+DROP TRIGGER IF EXISTS trg_ledger_dirty_installment_plans_upd;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_installment_plans_update;
+CREATE TRIGGER trg_ledger_dirty_installment_plans_upd
+AFTER UPDATE ON installment_plans
+FOR EACH ROW
+WHEN OLD.original_transaction_id IS NOT NEW.original_transaction_id
+  OR OLD.total_installments IS NOT NEW.total_installments
+  OR OLD.mode IS NOT NEW.mode
+  OR OLD.total_cents IS NOT NEW.total_cents
+  OR OLD.fixed_amount_cents IS NOT NEW.fixed_amount_cents
+  OR OLD.first_due_date IS NOT NEW.first_due_date
+  OR OLD.card_id IS NOT NEW.card_id
+  OR OLD.account_id IS NOT NEW.account_id
+  OR OLD.group_transaction_id IS NOT NEW.group_transaction_id
+  OR OLD.step_months IS NOT NEW.step_months
+  OR OLD.step_days IS NOT NEW.step_days
+  OR OLD.repeat_yearly IS NOT NEW.repeat_yearly
+  OR OLD.repeat_root_id IS NOT NEW.repeat_root_id
+  OR OLD.anchor_sequence IS NOT NEW.anchor_sequence
+  OR OLD.anchor_due_date IS NOT NEW.anchor_due_date
+  OR OLD.anchor_amount_cents IS NOT NEW.anchor_amount_cents
+  OR OLD.last_amount_cents IS NOT NEW.last_amount_cents
+  OR OLD.anchor_invoice_month IS NOT NEW.anchor_invoice_month
+BEGIN
+  UPDATE app_settings
+  SET value = CASE
+    WHEN value = '0000-00' THEN value
+    WHEN substr(NEW.first_due_date,1,7) IS NOT NULL AND substr(NEW.first_due_date,1,7) < value THEN substr(NEW.first_due_date,1,7)
+    WHEN substr(OLD.first_due_date,1,7) IS NOT NULL AND substr(OLD.first_due_date,1,7) < value THEN substr(OLD.first_due_date,1,7)
+    ELSE value
+  END
+  WHERE key = 'ledger_dirty_from';
+END;
+`,
+    },
 ];
 
 /**

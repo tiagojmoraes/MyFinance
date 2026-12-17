@@ -620,7 +620,11 @@ export default function FluxoScreen() {
             // dela (2026-12-17). A carga nova recalcula e pinta.
             if (!isCurrent()) return [];
             try {
-              const row = await svc.monthLedger.getMonthLedgerSummary(month);
+              // A manutenção desta carga já materializou regra até o mês
+              // (ou em visita anterior da sessão): o livro não repete.
+              const row = await svc.monthLedger.getMonthLedgerSummary(month, {
+                skipEnsureMaterialized: maintenanceRef.current.has(month),
+              });
               if (!isCurrent()) return [];
               const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
               if (!dirtyFrom || dirtyFrom > month || tentativa === 39) {

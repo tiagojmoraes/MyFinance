@@ -251,6 +251,26 @@ export class RecurrenceService {
     const result: RunForecastResult = { processedRules: 0, createdForecast: 0 };
     const active = await this.rules.getActive();
     const horizon = monthAdd(monthOf(todayYmd), monthsAhead);
+    // Em lote (2026-12-17): o que já existe e as exclusões de TODAS as
+    // regras em 2 consultas. Antes eram 2 consultas por regra (25 regras
+    // = 47 idas ao banco) em toda troca de mês do Fluxo, mesmo sem criar
+    // previsão nenhuma — a lista esperava isso pintar.
+    const [allRefRows, allExcludedRows] = await Promise.all([
+      this.db.getAllAsync<{ external_ref_id: string }>(
+        `SELECT external_ref_id FROM transactions
+          WHERE source_system = 'RECURRENCE' AND external_ref_id IS NOT NULL`
+      ),
+      this.db.getAllAsync<{ rule_id: string; occurred_month: string }>(
+        'SELECT rule_id, occurred_month FROM recurrence_exclusions'
+      ),
+    ]);
+    const allExisting = new Set(allRefRows.map((r) => r.external_ref_id));
+    const excludedByRule = new Map<string, Set<string>>();
+    for (const r of allExcludedRows) {
+      const set = excludedByRule.get(r.rule_id) ?? new Set<string>();
+      set.add(r.occurred_month);
+      excludedByRule.set(r.rule_id, set);
+    }
 
     for (const rule of active) {
       if (!this.hasTarget(rule)) continue;
@@ -310,16 +330,9 @@ export class RecurrenceService {
       }
       if (candidates.length === 0) continue;
 
-      // ---------- 2) O QUE JÁ EXISTE (2 leituras por regra) ----------
-      const [existingRows, excludedRows] = await Promise.all([
-        this.transactions.listRecurrenceRefs(rule.id),
-        this.db.getAllAsync<{ occurred_month: string }>(
-          'SELECT occurred_month FROM recurrence_exclusions WHERE rule_id = ?',
-          [rule.id]
-        ),
-      ]);
-      const existing = new Set(existingRows.map((r) => r.external_ref_id));
-      const excluded = new Set(excludedRows.map((r) => r.occurred_month));
+      // ---------- 2) O QUE JÁ EXISTE (lote lido antes do laço) ----------
+      const existing = allExisting;
+      const excluded = excludedByRule.get(rule.id) ?? new Set<string>();
       const pendentes = candidates.filter((c) => !existing.has(c.ref) && !excluded.has(c.month));
       if (pendentes.length === 0) continue;
 

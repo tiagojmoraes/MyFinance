@@ -127,9 +127,42 @@ export class InstallmentService {
   /** Materializa as parcelas da regra até o mês pedido (inclusive). Idempotente,
    * sem teto histórico: navegar para 2050 nasce lá; voltar poda na rotina. */
   async ensureThrough(throughMonth: string): Promise<number> {
+    // Em lote (2026-12-17): planos + parcelas existentes + tipo de TODOS
+    // os planos em 3 consultas. Antes eram 2 consultas e 1 transação por
+    // plano (21 planos = 64 idas ao banco) em toda troca de mês do Fluxo,
+    // mesmo sem criar parcela nenhuma — a lista esperava isso pintar.
     const plans = await this.db.getAllAsync<InstallmentPlanRow>('SELECT * FROM installment_plans');
+    if (plans.length === 0) return 0;
+    const [existingRows, typeRows] = await Promise.all([
+      this.db.getAllAsync<{ plan_id: string; sequence_number: number }>(
+        'SELECT plan_id, sequence_number FROM installments'
+      ),
+      this.db.getAllAsync<{ id: string; type: string }>(
+        `SELECT p.id, t.type FROM installment_plans p
+           JOIN transactions t ON t.id = p.original_transaction_id`
+      ),
+    ]);
+    const existingByPlan = new Map<string, Set<number>>();
+    for (const r of existingRows) {
+      const set = existingByPlan.get(r.plan_id) ?? new Set<number>();
+      set.add(r.sequence_number);
+      existingByPlan.set(r.plan_id, set);
+    }
+    const incomePlans = new Set(typeRows.filter((r) => r.type === 'INCOME').map((r) => r.id));
     let created = 0;
-    for (const plan of plans) created += await this.materializePlanThrough(plan, throughMonth);
+    for (const plan of plans) {
+      created += await this.materializePlanThrough(plan, throughMonth, {
+        existing: existingByPlan.get(plan.id) ?? new Set<number>(),
+        income: incomePlans.has(plan.id),
+      });
+    }
+    // Controle da janela avança em UMA escrita (nunca regride ao voltar
+    // de mês); o gatilho do livro ignora esta coluna (migração v92).
+    await this.db.runAsync(
+      `UPDATE installment_plans SET materialized_through = ?
+        WHERE materialized_through IS NULL OR materialized_through < ?`,
+      [throughMonth, throughMonth]
+    );
     return created;
   }
 
@@ -139,18 +172,31 @@ export class InstallmentService {
     return this.materializePlanThrough(plan, '9999-12');
   }
 
-  private async materializePlanThrough(plan: InstallmentPlanRow, throughMonth: string): Promise<number> {
+  private async materializePlanThrough(
+    plan: InstallmentPlanRow,
+    throughMonth: string,
+    preloaded?: { existing: Set<number>; income: boolean }
+  ): Promise<number> {
     if (plan.anchor_sequence == null || !plan.anchor_due_date) return 0;
-    const existing = new Set((await this.installments.getByPlan(plan.id)).map((i) => i.sequence_number));
-    const income = (await this.planTypeOf(plan)) === 'INCOME';
+    const existing = preloaded?.existing
+      ?? new Set((await this.installments.getByPlan(plan.id)).map((i) => i.sequence_number));
+    const income = preloaded ? preloaded.income : (await this.planTypeOf(plan)) === 'INCOME';
+    // O que falta nascer é decidido ANTES de abrir transação: plano sem
+    // parcela nova não abre BEGIN/COMMIT nem reescreve o plano (era 1
+    // transação + 1 UPDATE por plano em toda troca de mês).
+    const missing: Array<{ seq: number; dueDate: string; amount: number }> = [];
+    for (let seq = plan.anchor_sequence!; seq <= plan.total_installments; seq++) {
+      const dueDate = this.dueForSequence(plan, seq);
+      if (dueDate.slice(0, 7) > throughMonth) break;
+      if (existing.has(seq)) continue;
+      const amount = this.amountForSequence(plan, seq);
+      if (amount <= 0) continue;
+      missing.push({ seq, dueDate, amount });
+    }
+    if (missing.length === 0) return 0;
     let created = 0;
     await this.db.transactionAsync(async () => {
-      for (let seq = plan.anchor_sequence!; seq <= plan.total_installments; seq++) {
-        const dueDate = this.dueForSequence(plan, seq);
-        if (dueDate.slice(0, 7) > throughMonth) break;
-        if (existing.has(seq)) continue;
-        const amount = this.amountForSequence(plan, seq);
-        if (amount <= 0) continue;
+      for (const { seq, dueDate, amount } of missing) {
         const instId = genId();
         await this.installments.insert({
           id: instId, plan_id: plan.id, sequence_number: seq,
@@ -169,9 +215,6 @@ export class InstallmentService {
           });
         }
         created++;
-      }
-      if (throughMonth !== '9999-12') {
-        await this.db.runAsync('UPDATE installment_plans SET materialized_through = ? WHERE id = ?', [throughMonth, plan.id]);
       }
     });
     return created;
@@ -195,11 +238,19 @@ export class InstallmentService {
         'SELECT reference_month FROM invoices WHERE id = ?', [anchor.invoice_id]);
       invoiceMonth = inv?.reference_month ?? invoiceMonth;
     }
+    const lastAmount = last?.amount_cents ?? anchor.amount_cents;
+    if (
+      plan.anchor_sequence === anchor.sequence_number &&
+      plan.anchor_due_date === anchor.due_date &&
+      plan.anchor_amount_cents === anchor.amount_cents &&
+      plan.last_amount_cents === lastAmount &&
+      (plan.anchor_invoice_month ?? null) === invoiceMonth
+    ) return;
     await this.db.runAsync(
       `UPDATE installment_plans SET anchor_sequence = ?, anchor_due_date = ?,
               anchor_amount_cents = ?, last_amount_cents = ?, anchor_invoice_month = ? WHERE id = ?`,
       [anchor.sequence_number, anchor.due_date, anchor.amount_cents,
-       last?.amount_cents ?? anchor.amount_cents, invoiceMonth, planId]);
+       lastAmount, invoiceMonth, planId]);
   }
 
   /** Poda a janela física: pendência regenerável além do horizonte sai;
@@ -247,7 +298,10 @@ export class InstallmentService {
         if (plan.original_transaction_id) await this.transactions.delete(plan.original_transaction_id);
       });
     }
-    await this.db.runAsync('UPDATE installment_plans SET materialized_through = ?', [horizon]);
+    await this.db.runAsync(
+      'UPDATE installment_plans SET materialized_through = ? WHERE materialized_through IS NULL OR materialized_through <> ?',
+      [horizon, horizon]
+    );
     return removed;
   }
 

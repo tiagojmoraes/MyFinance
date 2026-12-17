@@ -99,6 +99,9 @@ export interface MonthLedgerWishRow {
 export interface GetMonthOpts {
   /** pula cache em memória; sempre relê do banco. */
   bypassMemCache?: boolean;
+  /** quem chamou já materializou regra até o mês (manutenção do Fluxo):
+   *  não repetir forecast/parcelas dentro da leitura do livro. */
+  skipEnsureMaterialized?: boolean;
   /** meses passados que recebem registro "na ordem" — ignora m0 quando true. */
   includePriorMonths?: boolean;
 }
@@ -246,7 +249,7 @@ export class MonthLedgerService {
     }
     await this.syncDirty();
     let dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
-    if (this.ensureMaterialized && dirtyFrom <= target) {
+    if (this.ensureMaterialized && !opts.skipEnsureMaterialized && dirtyFrom <= target) {
       await this.ensureMaterialized(target).catch((err) => {
         console.error('[livro] materialização antes do recálculo falhou:', err);
       });
