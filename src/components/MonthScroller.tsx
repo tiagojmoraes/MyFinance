@@ -1,7 +1,8 @@
 /**
  * MonthScroller — seletor horizontal de Mês/Ano para o Fluxo.
- *  - Mês do ANO CORRENTE mostra apenas o NOME do mês ("out"); mês de
- *    outro ano mostra MÊS/ANO ("out/2026"). Uma linha só, sem "atual".
+ *  - Mês mostra MÊS/ANO numéricos curtos ("01/26", "02/27"), sempre
+ *    no mesmo formato: poupa espaço e cabem mais chips visíveis
+ *    (Tiago, 2026-12-17). Uma linha só, sem "atual".
  *  - Pílula FIXA no centro, atrás dos chips (só texto, sem caixa): o
  *    item do centro é o selecionado, em negrito. Toque no chip, setas
  *    e arrastar selecionam e centralizam o item na pílula.
@@ -63,8 +64,8 @@
  *    virou Gesture.LongPress do gesture-handler — reconhecimento
  *    fora da thread JS, sem disputar responder com a barra nem
  *    depender de pressIn/pressOut chegarem no meio da carga da
- *    tela. Alvo alargado para 176px (dedo pousa à direita do
- *    rótulo nos vídeos). Sem timer JS: onStart nativo vira ano.
+ *    tela. Alvo alargado (dedo pousa à direita do rótulo nos
+ *    vídeos). Sem timer JS: onStart nativo vira ano.
  *  - DOIS TOQUES rápidos no centro voltam ao MÊS ATUAL,
  *    centralizado, nos dois modos (ideia do Tiago, 2026-12-17:
  *    voltar na mão arrastando/seta é chato). Gesto NATIVO
@@ -124,9 +125,9 @@ const PAST_MONTHS = 18;
 const INITIAL_FUTURE_MONTHS = 36;
 const FUTURE_BUFFER_MONTHS = 36;
 const FUTURE_BUFFER_YEARS = 5;
-const CHIP_W = 96; // px — largura fixa do chip
+const CHIP_W = 64; // px — largura fixa do chip ("01/26"/"2026" cabem; mais chips visíveis)
 const CHIP_H = 48; // px — altura fixa do chip E da pílula (mês e ano iguais)
-const CHIP_GAP = 8; // px — vão entre chips (passo real = 104)
+const CHIP_GAP = 8; // px — vão entre chips (passo real = 72)
 const PITCH = CHIP_W + CHIP_GAP;
 const PAD_X = 4; // respiro mínimo nas pontas
 // Espera após o ÚLTIMO toque para comitar o mês na tela: toques
@@ -143,10 +144,9 @@ const COMMIT_DELAY_MS = 140;
 // o dedo ainda na tela; a barrinha só desenha o progresso.
 const HOLD_MS = 1200;
 // Alvo do segurar mais largo que a pílula: o dedo do Tiago pousa à
-// direita do rótulo (vídeos de 2026-12-17) e alvo de 96px fazia a
-// primeira segurada cair fora. 176px cobre o centro com folga sem
-// cobrir o centro dos chips vizinhos (passo de 104px).
-const HOLD_TARGET_W = 176;
+// direita do rótulo (vídeos de 2026-12-17). 128px cobre o centro
+// com folga sem cobrir o centro dos chips vizinhos (passo de 72px).
+const HOLD_TARGET_W = 128;
 // Dois toques rápidos no centro voltam ao mês atual (Tiago,
 // 2026-12-17). Janela generosa para o segundo toque, mas curta o
 // bastante para o toque simples no ano (janeiro) não demorar a
@@ -170,13 +170,10 @@ export function shortMonthName(ym: Ym): string {
 }
 
 /**
- * Rótulo do chip: ANO CORRENTE -> só o nome do mês ("out");
- * outro ano -> Mês/Ano ("out/2026").
+ * Rótulo do chip: mês/ano numéricos curtos, sempre ("01/26").
  */
 export function shortMonthLabel(ym: Ym): string {
-  const currentYear = monthOf(todaySP()).slice(0, 4);
-  const name = shortMonthName(ym);
-  return ym.slice(0, 4) === currentYear ? name : `${name}/${ym.slice(0, 4)}`;
+  return `${ym.slice(5, 7)}/${ym.slice(2, 4)}`;
 }
 
 /** Respiro nas pontas para o PRIMEIRO e o ÚLTIMO item também
@@ -235,7 +232,7 @@ const ScrollerChip = React.memo(function ScrollerChip({
       // Style OBJETO estático: com style-função + className o
       // NativeWind descartava a largura e o chip encolhia para o
       // texto (anos colados no print de 2026-12-17). flexShrink 0
-      // trava o passo real de 104px que o centro usa na conta.
+      // trava o passo real de 72px que o centro usa na conta.
       style={{
         width: CHIP_W,
         height: CHIP_H,
@@ -248,7 +245,7 @@ const ScrollerChip = React.memo(function ScrollerChip({
         transform: [{ scale: pressed ? 0.94 : 1 }],
       }}
     >
-      {/* UMA linha só: "jul/2027" / "dez" / "2026", sem a palavra
+      {/* UMA linha só: "07/27" / "12/26" / "2026", sem a palavra
           "atual". Chip sem caixa; o destaque é a pílula fixa atrás
           do item do centro, com o texto em negrito. UM Text só nos
           dois modos, mesma caixa de linha: includeFontPadding false
@@ -894,7 +891,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
             <ScrollerChip
               key={item}
               item={item}
-              label={mode === 'year' ? item : item.slice(0, 4) === currentYear ? shortMonthName(item as Ym) : `${shortMonthName(item as Ym)}/${item.slice(0, 4)}`}
+              label={mode === 'year' ? item : shortMonthLabel(item as Ym)}
               active={item === activeItem}
               isCurrent={mode === 'year' ? item === currentYear : item === current}
               mode={mode}
