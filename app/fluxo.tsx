@@ -338,7 +338,14 @@ export default function FluxoScreen() {
   // A manutenção também roda UMA vez por mês por sessão: antes rodava em toda
   // carga - inclusive depois de cada gravação - reescrevendo o banco antes de
   // pintar a lista.
-  const maintenanceRef = React.useRef<string | null>(null);
+  // Manutenção UMA vez por mês na sessão (conjunto, não só o último mês):
+  // ir jan→fev→jan não refaz previsão/parcela de janeiro de novo — era
+  // escrita no banco a cada volta do carrossel, sujando o livro e
+  // segurando a pintura da lista (2026-12-17).
+  const maintenanceRef = React.useRef<Set<string>>(new Set());
+  /** Último mês cuja LISTA já pintou — trocar de mês limpa os derivados
+   *  (cards/saldo/livro do mês anterior) junto com a lista nova. */
+  const paintedMonthRef = React.useRef<string | null>(null);
   const todayRef = React.useRef(todaySP());
   // NUNCA informação errada: voltar ao Fluxo de QUALQUER tela recarrega e
   // recalcula (orçamento, transitória e livro juntos) — salvar a NFC-e no
@@ -351,7 +358,7 @@ export default function FluxoScreen() {
       const hoje = todaySP();
       if (hoje !== todayRef.current) {
         todayRef.current = hoje;
-        maintenanceRef.current = null; // dia virou: refaz a manutenção
+        maintenanceRef.current = new Set(); // dia virou: refaz a manutenção
       }
       if (jaFocouRef.current) {
         setFocusTick((t) => t + 1);
@@ -398,8 +405,8 @@ export default function FluxoScreen() {
       //   arranque terminar antes da tela pintar (a janela MONTHLY podia
       //   aparecer sem o lançamento do mês corrente no primeiro render).
       //   Agora, trocar de mês no Fluxo também REGERA as previsões.
-      if (maintenanceRef.current !== month) {
-        maintenanceRef.current = month;
+      if (!maintenanceRef.current.has(month)) {
+        maintenanceRef.current.add(month);
         try {
           await Promise.all([
             svc.transactions.promoteDuePendings().catch(() => undefined),
@@ -474,6 +481,69 @@ export default function FluxoScreen() {
         console.warn('[Fluxo] preferências falharam:', err);
       }
       perf.lap('preferências');
+
+      // LISTA PINTA PRIMEIRO (2026-12-17): a lista do mês visto não espera
+      // transitória, livro-razão, saldo do dia nem cards. Antes tudo era
+      // aplicado de uma vez no fim (v41) e o estágio mais lento — o
+      // recálculo do livro do mês futuro, sujo pela própria manutenção —
+      // segurava a lista no mês anterior com o carrossel já no mês novo
+      // (seta jan→fev/2027, lista travada em janeiro). Cards/saldo/livro
+      // continuam na mesma carga, logo abaixo, e pintam quando chegam;
+      // na troca de mês os derivados do mês anterior são limpos junto
+      // (resumo some até os novos chegarem — nunca número do mês errado).
+      if (!isCurrent()) return;
+      const { allRows, invRows, instRows, built } = await listPromise;
+      if (!isCurrent()) return;
+      const { gm, occIds, instIds, childrenByGroup } = built;
+      commits.forEach((fn) => fn());
+      commits.length = 0;
+      if (paintedMonthRef.current !== month) {
+        paintedMonthRef.current = month;
+        setBudgetSum(null);
+        setSavingsSum(null);
+        setDailyBal({ efetivado: {}, previsto: {} });
+        setMonthLedgerRow(null);
+        setBudAdj(null);
+        setSavAdj(null);
+        setWishMethod(null);
+        setWishProjection(null);
+        setWishClasses([]);
+        setLoading(true); // resumo do mês some até os estágios chegarem
+      }
+      const isGroupHeader = (t: FlowTx) => t.kind === 'CONSOLIDATED' && t.source_system !== 'INSTALLMENT';
+      setTxs(allRows.filter((t) => !t.card_id && t.source_system !== 'INSTALLMENT' && !occIds.has(t.id) && !isGroupHeader(t)));
+      setInvoicesDue(
+        (invRows as Array<{
+          invoice: { id: string; card_id: string; reference_month: string; due_date: string | null };
+          cardId: string; cardName: string; dueDate: string; displayDate: string;
+          paidOn: string | null; paidCents: number; totalCents: number;
+          dueCents: number; liveStatus: string;
+          items: InvoiceAgg['items'];
+        }>).map((i) => ({
+          invoiceId: i.invoice.id,
+          cardId: i.cardId,
+          cardName: i.cardName,
+          dueDate: i.dueDate,
+          displayDate: i.displayDate ?? i.dueDate,
+          paidOn: i.paidOn ?? null,
+          paidCents: i.paidCents ?? 0,
+          totalCents: i.totalCents ?? i.dueCents,
+          referenceMonth: i.invoice.reference_month,
+          dueCents: i.dueCents,
+          liveStatus: i.liveStatus,
+          items: i.items,
+        }))
+      );
+      setAccountInst((instRows as unknown as InstAgg[]).filter((i) => !instIds.has(i.installmentId)));
+      setGroupMonths(gm);
+      setChildrenMap(childrenByGroup);
+      if (mesExpandidoRef.current !== month) {
+        mesExpandidoRef.current = month;
+        setExpanded({});
+        setExpandedInv({});
+        setExpansaoTick((t) => t + 1);
+      }
+      perf.lap('lista+grupos');
 
       // Transitória sincronizada ANTES dos estágios paralelos: ela é o link
       // compra-no-crédito → fechamento do mês. Sincronizar como efeito
@@ -635,63 +705,8 @@ export default function FluxoScreen() {
       for (const fns of stageCommits) for (const fn of fns) commits.push(fn);
       perf.lap('cards');
 
-      // Substituída durante os estágios: não espera a lista do mês
-      // intermediário (ela só lê; quem pinta é a carga nova).
-      if (!isCurrent()) return;
-      const { allRows, invRows, instRows, built } = await listPromise;
-      if (!isCurrent()) return;
-      const { gm, occIds, instIds, childrenByGroup } = built;
-      // v41: aplica TUDO de uma vez (um único render) — setState síncronos em
-      // sequência são agrupados pelo React.
+      // Lista já pintou acima; aqui só os derivados (cards/saldo/livro).
       commits.forEach((fn) => fn());
-    const isGroupHeader = (t: FlowTx) => t.kind === 'CONSOLIDATED' && t.source_system !== 'INSTALLMENT';
-    // v11 (bug 3.3): lançamentos no CARTÃO (à vista, fixa ou parcela) ficam
-    // ESTRITAMENTE atrelados à fatura — não aparecem como despesa comum.
-    // v12: ocorrências/parcelas de grupos saem da raiz (entram no card do grupo);
-    // cabeçalhos de grupo também (viram entrada própria).
-    // v14 (bug 3): a ÂNCORA INTERNA do parcelamento (kind CONSOLIDATED + source
-    // INSTALLMENT) NÃO é um lançamento consolidado do usuário — sai da raiz.
-    // Era ela que aparecia como um "Consolidado" extra ao criar um parcelado
-    // normal (o parcelado em conta já aparece pela própria parcela no mês).
-    setTxs(allRows.filter((t) => !t.card_id && t.source_system !== 'INSTALLMENT' && !occIds.has(t.id) && !isGroupHeader(t)));
-    setInvoicesDue(
-      (invRows as Array<{
-        invoice: { id: string; card_id: string; reference_month: string; due_date: string | null };
-        cardId: string; cardName: string; dueDate: string; displayDate: string;
-        paidOn: string | null; paidCents: number; totalCents: number;
-        dueCents: number; liveStatus: string;
-        items: InvoiceAgg['items'];
-      }>).map((i) => ({
-        invoiceId: i.invoice.id,
-        cardId: i.cardId,
-        cardName: i.cardName,
-        dueDate: i.dueDate,
-        displayDate: i.displayDate ?? i.dueDate,
-        paidOn: i.paidOn ?? null,
-        paidCents: i.paidCents ?? 0,
-        totalCents: i.totalCents ?? i.dueCents,
-        referenceMonth: i.invoice.reference_month,
-        dueCents: i.dueCents,
-        liveStatus: i.liveStatus,
-        items: i.items,
-      }))
-    );
-    setAccountInst((instRows as unknown as InstAgg[]).filter((i) => !instIds.has(i.installmentId)));
-    if (!isCurrent()) return;
-    setGroupMonths(gm);
-    // v13 (2.B): filhos já carregados — o chip de status funciona RECOLHIDO
-    setChildrenMap(childrenByGroup);
-    // v87 (BUG): antes a_expansão era LIMPA em TODA recarga — recarregar o
-    // Fluxo (bump, foco, mudança de dados) fechava o grupo que o usuário
-    // tinha acabado de abrir. Agora a limpeza acontece só quando o MÊS
-    // muda (o grupo de outro mês não existe).
-    if (mesExpandidoRef.current !== month) {
-      mesExpandidoRef.current = month;
-      setExpanded({});
-      setExpandedInv({});
-      setExpansaoTick((t) => t + 1);
-    }
-    perf.lap('lista+grupos');
     } finally {
       // v24: qualquer que seja o desfecho (erro incluído), a tela nunca fica
       // presa no "Carregando..." — e uma carga abandonada não mexe no loading.
@@ -2089,7 +2104,9 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
           tocar em um mês ANIMA o chip até o CENTRO da barra */}
       <MonthScroller key={minMonth ?? 'sem-minimo'} value={month} onChange={setMonth} minMonth={minMonth} enableYearMode />
-      {searchOpen ? null : resumoMes}
+      {/* Na troca de mês, resumo some até os estágios do mês novo chegarem
+          (lista já pintou; nunca número do mês anterior). */}
+      {searchOpen || loading ? null : resumoMes}
     </View>
   );
 
@@ -2190,6 +2207,10 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           // expansão (Consolidado/Fatura) é estado visual. O extraData avisa
           // a lista de que o desenho mudou.
           extraData={expansaoTick}
+          // Reciclagem por tipo: cabeçalho de dia, divisor e lançamento
+          // têm alturas/árvores diferentes — sem separar, a lista
+          // remonta linha errada na troca de mês e a pintura engasga.
+          getItemType={(row) => row.kind}
           keyExtractor={(row) => row.key}
           renderItem={renderRow}
           onScroll={(e) => {
