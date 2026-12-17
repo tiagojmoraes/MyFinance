@@ -117,6 +117,13 @@ interface ComputeMonthCtx {
   openingEfet: number;
   closingActive: boolean;
   closingSinceMonth: Ym | null;
+  /** Faixa pré-carregada (salto de ano): flags, dual e última
+   *  atividade lidos UMA vez para a cadeia inteira, não por mês. */
+  budgetsOn?: boolean;
+  savingsOn?: boolean;
+  wishOn?: boolean;
+  dualByMonth?: Map<string, Awaited<ReturnType<BalanceService['getDailyBalancesDual']>>>;
+  lastActivityByMonth?: Map<string, string | null>;
 }
 
 export class MonthLedgerService {
@@ -579,6 +586,21 @@ export class MonthLedgerService {
       }
     }
 
+    // Faixa pré-carregada (2026-12-17, salto de ano travava): flags,
+    // dual, última atividade e sync da transitória UMA vez para a
+    // cadeia — antes cada mês relia flags, dual (6 consultas varrendo
+    // o histórico), última atividade e sincronizava a transitória 2x.
+    const [budgetsOn, savingsOn, wishOn] = await Promise.all([
+      this.settings.getBool('orcamentos_ativado'),
+      this.settings.getBool('poupanca_ativado'),
+      this.settings.getBool('wishlist_na_home'),
+    ]);
+    if (budgetsOn) await this.budgets.syncTransitoryEntries().catch(() => undefined);
+    const [dualByMonth, lastActivityByMonth] = await Promise.all([
+      this.balance.getDailyBalancesDualRange(fromMonth, target),
+      this.balance.getLastActivityDateRange(fromMonth, target),
+    ]);
+
     await this.db.transactionAsync(async () => {
       let m = fromMonth;
       while (m <= target) {
@@ -589,6 +611,11 @@ export class MonthLedgerService {
           openingEfet,
           closingActive,
           closingSinceMonth,
+          budgetsOn,
+          savingsOn,
+          wishOn,
+          dualByMonth,
+          lastActivityByMonth,
         });
         await this.persistRow(rec.row);
         // Persistir a cascade da wishlist (cada item coberto/restante).
@@ -692,8 +719,11 @@ export class MonthLedgerService {
   ): Promise<{ row: MonthLedgerRow; wishlist: WishItemResult[] }> {
     const isCurrentOrFuture = month >= ctx.todayMonth;
     // 1) dual + last activity (UMA chamada por mês).
-    const dual = await this.balance.getDailyBalancesDual(month, undefined);
-    const lastActivity = await this.balance.getLastActivityDate(month);
+    const dual = ctx.dualByMonth?.get(month)
+      ?? await this.balance.getDailyBalancesDual(month, undefined);
+    const lastActivity = ctx.lastActivityByMonth
+      ? (ctx.lastActivityByMonth.get(month) ?? null)
+      : await this.balance.getLastActivityDate(month);
     const lastDay = (() => {
       const [yy, mm] = month.split('-').map((x) => Number(x));
       return new Date(Date.UTC(yy, mm, 0)).getUTCDate();
@@ -701,12 +731,12 @@ export class MonthLedgerService {
     const targetDate: Ymd = lastActivity ?? `${month}-${String(lastDay).padStart(2, '0')}`;
 
     // 2) orçamentos — summary + adjust.
-    const budgetsOn = await this.settings.getBool('orcamentos_ativado');
+    const budgetsOn = ctx.budgetsOn ?? await this.settings.getBool('orcamentos_ativado');
     let budgetSummary = null;
     let budgetAdjust: { previsto: Record<string, number>; efetivado: Record<string, number> } | null = null;
     if (budgetsOn) {
       budgetSummary = await this.budgets.getMonthSummary(month, undefined);
-      budgetAdjust = await this.budgets.getMonthFluxAdjust(month, ctx.scope.scopeIds, undefined);
+      budgetAdjust = await this.budgets.getMonthFluxAdjust(month, ctx.scope.scopeIds, undefined, { skipTransitorySync: !!ctx.dualByMonth });
     }
 
     // 3) poupança — savAdj diário. (v19.1: o `savings.getMonthOverview`
@@ -716,7 +746,7 @@ export class MonthLedgerService {
     //    O efeito colateral desejado, recalcClosing da estimativa pendente,
     //    continua garantido: o Fluxo chama getMonthOverview logo após a
     //    leitura do livro, fora da transação do recálculo.)
-    const savingsOn = await this.settings.getBool('poupanca_ativado');
+    const savingsOn = ctx.savingsOn ?? await this.settings.getBool('poupanca_ativado');
     const savingsAdjust = savingsOn
       ? await this.savings.getMonthFluxAdjust(month, ctx.scope.scopeIds, undefined)
       : null;
@@ -732,7 +762,7 @@ export class MonthLedgerService {
     // saldo do orçamento — dias intermediários não descontam. Mês fechado
     // não carrega reserva de orçamento (mesma regra do remaining abaixo).
     const transitoryClosingAdjust = budgetsOn && isCurrentOrFuture
-      ? await this.budgets.getTransitoryClosingAdjustCents(month)
+      ? await this.budgets.getTransitoryClosingAdjustCents(month, { skipTransitorySync: !!ctx.dualByMonth })
       : 0;
     const balancePrev =
       ctx.openingPrev +
@@ -859,7 +889,7 @@ export class MonthLedgerService {
     for (const r of prevAlloc) prevByItem.set(r.itemId, r.shortageEndCents);
 
     // Itens abertos HOJE.
-    const wishOn = await this.settings.getBool('wishlist_na_home');
+    const wishOn = ctx.wishOn ?? await this.settings.getBool('wishlist_na_home');
     if (!wishOn) return [];
 
     const classes = await this.wishlist.listOpen(undefined);

@@ -194,6 +194,32 @@ export class InstallmentService {
       missing.push({ seq, dueDate, amount });
     }
     if (missing.length === 0) return 0;
+    // Salto de ano (2026-12-17): janeiro do ano tocado materializa os
+    // meses intermediários de uma vez — plano em conta grava parcelas
+    // e movimentos em LOTE multi-linha, não 2 INSERT por parcela.
+    if (!plan.card_id && plan.account_id) {
+      const rows = missing.map((m) => ({ ...m, instId: genId() }));
+      await this.db.transactionAsync(async () => {
+        for (let i = 0; i < rows.length; i += 100) {
+          const chunk = rows.slice(i, i + 100);
+          await this.db.runAsync(
+            `INSERT INTO installments (id, plan_id, sequence_number, amount_cents, due_date, invoice_id, status)
+             VALUES ${chunk.map(() => '(?,?,?,?,?,?,?)').join(',')}`,
+            chunk.flatMap((r) => [r.instId, plan.id, r.seq, r.amount, r.dueDate, null, 'PENDING']) as never
+          );
+          await this.db.runAsync(
+            `INSERT INTO financial_moves
+              (id, transaction_id, installment_id, invoice_payment_id, account_id, direction, amount_cents, effective_date, status)
+             VALUES ${chunk.map(() => '(?,?,?,?,?,?,?,?,?)').join(',')}`,
+            chunk.flatMap((r) => [
+              genId(), null, r.instId, null, plan.account_id,
+              income ? 'CREDIT' : 'DEBIT', r.amount, r.dueDate, 'CONFIRMED',
+            ]) as never
+          );
+        }
+      });
+      return rows.length;
+    }
     let created = 0;
     await this.db.transactionAsync(async () => {
       for (const { seq, dueDate, amount } of missing) {

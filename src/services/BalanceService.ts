@@ -253,38 +253,70 @@ export class BalanceService {
   }
   private async computeDailyBalancesDual(month: string): Promise<DailyBalancesDual> {
     const [ys, ms] = month.split('-');
-    const lastDay = lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10));
-    const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
+    const endDate = `${month}-${String(lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10))).padStart(2, '0')}`;
+    const data = await this.fetchDualRows(endDate);
+    return this.buildDual(month, data);
+  }
 
+  /** Faixa inteira numa leitura só (salto de ano no Fluxo): as 6
+   *  consultas rodam UMA vez até o fim da faixa e cada mês acumula
+   *  em memória — antes eram 6 consultas por mês da cadeia do livro
+   *  (jan/2028 = 13 meses = 78 idas ao banco só do dual). */
+  async getDailyBalancesDualRange(fromMonth: string, toMonth: string): Promise<Map<string, DailyBalancesDual>> {
+    const [ys, ms] = toMonth.split('-');
+    const endDate = `${toMonth}-${String(lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10))).padStart(2, '0')}`;
+    const data = await this.fetchDualRows(endDate);
+    const out = new Map<string, DailyBalancesDual>();
+    let m = fromMonth;
+    for (let guard = 0; guard < 1200 && m <= toMonth; guard++) {
+      out.set(m, this.buildDual(m, data));
+      const [y, mm] = m.split('-').map(Number);
+      m = mm === 12 ? `${y + 1}-01` : `${y}-${String(mm + 1).padStart(2, '0')}`;
+    }
+    return out;
+  }
+
+  /** Última atividade de cada mês da faixa numa consulta só. */
+  async getLastActivityDateRange(fromMonth: string, toMonth: string): Promise<Map<string, string | null>> {
+    const start = `${fromMonth}-01`;
+    const [ty, tm] = toMonth.split('-').map(Number);
+    const end = tm === 12 ? `${ty + 1}-01-01` : `${ty}-${String(tm + 1).padStart(2, '0')}-01`;
+    const rows = await this.db.getAllAsync<{ month: string; date: string | null }>(
+      `SELECT substr(activity_date, 1, 7) AS month, MAX(activity_date) AS date
+         FROM (
+           SELECT occurred_on AS activity_date FROM transactions
+            WHERE occurred_on >= ? AND occurred_on < ? AND status != 'VOIDED' AND card_id IS NULL
+           UNION ALL
+           SELECT CASE
+                    WHEN MAX(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents) = 0
+                         AND inv.paid_cents > 0 AND pay.last_paid_on IS NOT NULL
+                    THEN pay.last_paid_on ELSE inv.due_date END AS activity_date
+             FROM invoices inv
+             LEFT JOIN (
+               SELECT invoice_id, MAX(paid_on) AS last_paid_on
+                 FROM invoice_payments WHERE status = 'CONFIRMED' GROUP BY invoice_id
+             ) pay ON pay.invoice_id = inv.id
+           UNION ALL
+           SELECT effective_date AS activity_date FROM financial_moves
+            WHERE effective_date >= ? AND effective_date < ? AND status != 'VOIDED'
+         )
+        WHERE activity_date >= ? AND activity_date < ?
+        GROUP BY month`,
+      [start, end, start, end, start, end]
+    );
+    const out = new Map<string, string | null>();
+    for (const r of rows) out.set(r.month, r.date);
+    return out;
+  }
+
+  private async fetchDualRows(endDate: string) {
     // ---------- ESCOPO: contas ativadas para o saldo do Fluxo ----------
     const contas = await this.db.getAllAsync<{ id: string; initial_balance_cents: number; initial_balance_date: string | null }>(
       `SELECT id, initial_balance_cents, initial_balance_date FROM accounts
         WHERE include_in_general_balance = 1 AND archived_at IS NULL`
     );
-    // v20: o saldo inicial entra na CONTAGEM só a partir da âncora da conta.
-    //  · s0Pre: âncoras nulas ("desde sempre") ou anteriores ao mês visto;
-    //  · s0ByDay: âncoras DENTRO do mês — entram no dia delas;
-    //  · âncora depois do fim do mês: a conta não compõe este mês.
-    const monthStart = `${month}-01`;
-    let s0Pre = 0;
-    const s0ByDay = new Map<string, number>();
-    for (const c of contas) {
-      if (!c.initial_balance_date || c.initial_balance_date < monthStart) {
-        s0Pre += c.initial_balance_cents;
-      } else if (c.initial_balance_date <= endDate) {
-        s0ByDay.set(c.initial_balance_date, (s0ByDay.get(c.initial_balance_date) ?? 0) + c.initial_balance_cents);
-      }
-    }
-    const outEfetivado: Record<string, number> = {};
-    const outPrevisto: Record<string, number> = {};
     if (contas.length === 0) {
-      // Sem conta no escopo: os dois saldos ficam em 0,00 em todos os dias
-      for (let d = 1; d <= lastDay; d++) {
-        const ymd = `${month}-${String(d).padStart(2, '0')}`;
-        outEfetivado[ymd] = 0;
-        outPrevisto[ymd] = 0;
-      }
-      return { efetivado: outEfetivado, previsto: outPrevisto, openingEfetivado: 0, openingPrevisto: 0 };
+      return { contas, movesRows: [], pendTxRows: [], pendTransfRows: [], pendInstRows: [], pendInvRows: [] };
     }
     const marks = contas.map(() => '?').join(',');
     // v98 — DESEMPENHO DO FLUXO: as 5 consultas rodam EM PARALELO
@@ -378,6 +410,39 @@ export class BalanceService {
       ),
     ]);
 
+    return { contas, movesRows, pendTxRows, pendTransfRows, pendInstRows, pendInvRows };
+  }
+
+  private buildDual(month: string, data: Awaited<ReturnType<BalanceService['fetchDualRows']>>): DailyBalancesDual {
+    const { contas, movesRows, pendTxRows, pendTransfRows, pendInstRows, pendInvRows } = data;
+    const [ys, ms] = month.split('-');
+    const lastDay = lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10));
+    const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
+    // v20: o saldo inicial entra na CONTAGEM só a partir da âncora da conta.
+    //  · s0Pre: âncoras nulas ("desde sempre") ou anteriores ao mês visto;
+    //  · s0ByDay: âncoras DENTRO do mês — entram no dia delas;
+    //  · âncora depois do fim do mês: a conta não compõe este mês.
+    const monthStart = `${month}-01`;
+    let s0Pre = 0;
+    const s0ByDay = new Map<string, number>();
+    for (const c of contas) {
+      if (!c.initial_balance_date || c.initial_balance_date < monthStart) {
+        s0Pre += c.initial_balance_cents;
+      } else if (c.initial_balance_date <= endDate) {
+        s0ByDay.set(c.initial_balance_date, (s0ByDay.get(c.initial_balance_date) ?? 0) + c.initial_balance_cents);
+      }
+    }
+    const outEfetivado: Record<string, number> = {};
+    const outPrevisto: Record<string, number> = {};
+    if (contas.length === 0) {
+      // Sem conta no escopo: os dois saldos ficam em 0,00 em todos os dias
+      for (let d = 1; d <= lastDay; d++) {
+        const ymd = `${month}-${String(d).padStart(2, '0')}`;
+        outEfetivado[ymd] = 0;
+        outPrevisto[ymd] = 0;
+      }
+      return { efetivado: outEfetivado, previsto: outPrevisto, openingEfetivado: 0, openingPrevisto: 0 };
+    }
     // ---------- 1) REALIZADO → mapa por dia ----------
     const netByDate = new Map<string, number>();
     for (const r of movesRows) netByDate.set(r.d, r.net);

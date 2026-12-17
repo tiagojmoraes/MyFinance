@@ -623,7 +623,8 @@ export class BudgetService {
   async getMonthFluxAdjust(
     month: string,
     scopeAccountIds: string[],
-    dataVersion?: number
+    dataVersion?: number,
+    opts?: { skipTransitorySync?: boolean }
   ): Promise<{
     previsto: Record<string, number>;
     efetivado: Record<string, number>;
@@ -634,7 +635,7 @@ export class BudgetService {
     return this.adjustCache.get(
       `adjust|${month}|${scopeKey}`,
       dataVersion,
-      async () => this.computeMonthFluxAdjust(month, scopeAccountIds)
+      async () => this.computeMonthFluxAdjust(month, scopeAccountIds, opts?.skipTransitorySync)
     );
   }
 
@@ -876,8 +877,10 @@ export class BudgetService {
    * está no saldo base pela fatura). Excluir o lançamento limpa a linha e
    * reverte aqui. Despesa negativa, receita positiva. Efetivado intocado.
    */
-  async getTransitoryClosingAdjustCents(month: string): Promise<number> {
-    await this.syncTransitoryEntries();
+  async getTransitoryClosingAdjustCents(month: string, opts?: { skipTransitorySync?: boolean }): Promise<number> {
+    // Faixa do livro (salto de ano): sincroniza UMA vez antes da faixa,
+    // não 2x por mês dentro dela.
+    if (!opts?.skipTransitorySync) await this.syncTransitoryEntries();
     const endDate = `${month}-${String(lastDayNumberOf(month)).padStart(2, '0')}`;
     const row = await this.db.getFirstAsync<{ total: number | null }>(
       `SELECT SUM(open_cents) AS total
@@ -892,8 +895,9 @@ export class BudgetService {
   private async computeMonthFluxAdjust(
     month: string,
     scopeAccountIds: string[],
+    skipTransitorySync?: boolean
       ): Promise<{ previsto: Record<string, number>; efetivado: Record<string, number> }> {
-    await this.syncTransitoryEntries();
+    if (!skipTransitorySync) await this.syncTransitoryEntries();
     const budgets = (await this.list()).filter((b) => b.is_active === 1);
     const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
     if (budgets.length === 0) return out;

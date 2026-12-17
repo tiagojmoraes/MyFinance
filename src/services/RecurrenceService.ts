@@ -108,6 +108,12 @@ export class RecurrenceService {
     const result: RunRecurrencesResult = { processedRules: 0, createdTransactions: 0, skippedMonths: 0 };
 
     const active = await this.rules.getActive();
+    // Salto de ano (2026-12-17): tocar num ano carrega janeiro dele e a
+    // manutenção materializa TODOS os meses intermediários de uma vez
+    // (jan/2028 = 13 meses x 25 regras = centenas de INSERT um a um,
+    // tela travada). Regra em conta grava em LOTE multi-linha numa
+    // transação só; regra em cartão segue o caminho da fatura.
+    const batchRows: Array<{ rule: RecurrenceRuleRow; ymd: string; ref: string }> = [];
     for (const rule of active) {
       if (!this.hasTarget(rule)) continue;
       result.processedRules++;
@@ -272,6 +278,12 @@ export class RecurrenceService {
       excludedByRule.set(r.rule_id, set);
     }
 
+    // Salto de ano (2026-12-17): tocar num ano carrega janeiro dele e a
+    // manutenção materializa TODOS os meses intermediários de uma vez
+    // (jan/2028 = 13 meses x 25 regras = centenas de INSERT um a um,
+    // tela travada). Regra em conta grava em LOTE multi-linha numa
+    // transação só; regra em cartão segue o caminho da fatura.
+    const batchRows: Array<{ rule: RecurrenceRuleRow; ymd: string; ref: string }> = [];
     for (const rule of active) {
       if (!this.hasTarget(rule)) continue;
       result.processedRules++;
@@ -336,15 +348,45 @@ export class RecurrenceService {
       const pendentes = candidates.filter((c) => !existing.has(c.ref) && !excluded.has(c.month));
       if (pendentes.length === 0) continue;
 
-      // ---------- 3) GRAVAÇÃO: 1 BEGIN/COMMIT POR REGRA ----------
-      let criadas = 0;
+      // ---------- 3) GRAVAÇÃO ----------
+      if (rule.card_id) {
+        let criadas = 0;
+        await this.db.transactionAsync(async () => {
+          for (const c of pendentes) {
+            await this.insertForecast(rule, c.ymd, c.ref);
+            criadas++;
+          }
+        });
+        result.createdForecast += criadas;
+      } else {
+        for (const c of pendentes) batchRows.push({ rule, ymd: c.ymd, ref: c.ref });
+      }
+    }
+    if (batchRows.length > 0) {
       await this.db.transactionAsync(async () => {
-        for (const c of pendentes) {
-          await this.insertForecast(rule, c.ymd, c.ref);
-          criadas++;
+        // 18 colunas x 50 linhas = 900 parâmetros (limite SQLite 999).
+        for (let i = 0; i < batchRows.length; i += 50) {
+          const chunk = batchRows.slice(i, i + 50);
+          const values = chunk.map(() => '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').join(',');
+          const params: unknown[] = [];
+          for (const { rule, ymd, ref } of chunk) {
+            params.push(
+              genId(), 'SIMPLE', rule.type, rule.amount_cents, ymd, noonUtcIsoOf(ymd),
+              rule.description, rule.category_id ?? null, rule.account_id, null,
+              null, 'RECURRENCE', ref, rule.id, 'PENDING', null, null, null
+            );
+          }
+          await this.db.runAsync(
+            `INSERT INTO transactions
+              (id, kind, type, amount_cents, occurred_on, occurred_at, description, category_id,
+               account_id, transfer_account_id, card_id, source_system, external_ref_id, recurrence_rule_id, status, parent_transaction_id,
+               anticipated_installments, anticipated_discount_cents)
+             VALUES ${values}`,
+            params as never
+          );
         }
       });
-      result.createdForecast += criadas;
+      result.createdForecast += batchRows.length;
     }
     return result;
   }
