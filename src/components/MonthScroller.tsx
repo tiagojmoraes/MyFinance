@@ -33,6 +33,13 @@
  *    segurar o ano do centro por 3 segundos, volta para MÊS naquele ano
  *    (mesmo mês do ano, limitado ao primeiro/último mês navegável), aí
  *    escolhe o mês. Sem calendáriozinho. Só onde enableYearMode (Fluxo).
+ *  - Correção (2026-12-17, print do Tiago): o style do chip virou FUNÇÃO
+ *    (pressed) e, junto do className, o NativeWind descartou a largura
+ *    fixa — os chips encolheram para o tamanho do texto, os anos colaram
+ *    ("'20272027") e o centro calculado pelo passo de 104px caiu longe.
+ *    Chip volta a style OBJETO estático (largura + flexShrink 0) e o sinal
+ *    de toque vem de estado. Mês/ano numa LINHA SÓ ("jul/2027", "2026"),
+ *    sem a segunda linha do ano.
  */
 
 import React from 'react';
@@ -120,6 +127,9 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
     if (mode === 'year') setYearCursor(item);
     else onChange(item as Ym);
   };
+  // Sinal de toque sem style-função (ver correção no topo): estado guarda
+  // o que está apertado e o style continua OBJETO estático com a largura.
+  const [pressedKey, setPressedKey] = React.useState<string | null>(null);
   // Segurar 3s o chip do centro alterna o modo; barrinha mostra o progresso.
   const [holding, setHolding] = React.useState(false);
   const holdProgress = React.useRef(new Animated.Value(0)).current;
@@ -263,9 +273,11 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
     <View className="flex-row items-center gap-1.5">
       <Pressable
         onPress={() => nudge(-1)}
+        onPressIn={() => setPressedKey('seta-esq')}
+        onPressOut={() => setPressedKey(null)}
         accessibilityLabel={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
         className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
-        style={({ pressed }) => ({ elevation: 2, opacity: selectedIndex <= 0 ? 0.35 : pressed ? 0.55 : 1, transform: [{ scale: pressed ? 0.92 : 1 }] })}
+        style={{ elevation: 2, opacity: selectedIndex <= 0 ? 0.35 : pressedKey === 'seta-esq' ? 0.55 : 1, transform: [{ scale: pressedKey === 'seta-esq' ? 0.92 : 1 }] }}
       >
         <Text className="text-xl font-bold text-slate-600">{ICONS.voltar}</Text>
       </Pressable>
@@ -316,43 +328,40 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
               }}
               onLongPress={holdable ? toggleMode : undefined}
               delayLongPress={3000}
-              onPressIn={holdable ? startHold : undefined}
-              onPressOut={holdable ? stopHold : undefined}
+              onPressIn={() => { setPressedKey(item); if (holdable) startHold(); }}
+              onPressOut={() => { setPressedKey(null); if (holdable) stopHold(); }}
               accessibilityRole="button"
               accessibilityLabel={mode === 'year' ? `Ano ${item}` : `Mês ${shortMonthLabel(item as Ym)}`}
-              style={({ pressed }) => ({
+              // Style OBJETO estático: com style-função + className o
+              // NativeWind descartava a largura e o chip encolhia para o
+              // texto (anos colados no print de 2026-12-17). flexShrink 0
+              // trava o passo real de 104px que o centro usa na conta.
+              style={{
                 width: CHIP_W,
+                height: 48,
+                flexShrink: 0,
+                flexGrow: 0,
                 marginRight: CHIP_GAP,
-                opacity: pressed ? 0.55 : 1,
-                transform: [{ scale: pressed ? 0.94 : 1 }],
-              })}
-              className="items-center justify-center py-2"
+                alignItems: 'center',
+                justifyContent: 'center',
+                opacity: pressedKey === item ? 0.55 : 1,
+                transform: [{ scale: pressedKey === item ? 0.94 : 1 }],
+              }}
             >
+              {/* UMA linha só: "jul/2027" / "dez" / "2026" — sem segunda
+                  linha de ano colando nos vizinhos. Chip sem caixa; o
+                  destaque é a pílula fixa atrás do item do centro. O
+                  mês/ano atual ganha "atual" pequeno na mesma linha. */}
               {mode === 'year' ? (
-                <>
-                  <Text numberOfLines={1} className={`text-lg font-bold ${active ? 'text-emerald-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
-                    {item}
-                  </Text>
-                  {isCurrent ? (
-                    <Text numberOfLines={1} className={`text-xs font-semibold ${active ? 'text-emerald-700' : 'text-emerald-600'}`}>atual</Text>
-                  ) : null}
-                </>
+                <Text numberOfLines={1} className={`text-lg font-bold ${active ? 'text-emerald-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
+                  {item}
+                  {isCurrent ? <Text className="text-xs font-semibold text-emerald-600">{' atual'}</Text> : null}
+                </Text>
               ) : (
-                <>
-                  {/* v48: mês numa linha e, embaixo, "atual" ou o ANO (outro ano) —
-                      "jan/2027" numa linha só não cabia no chip e o Android quebrava
-                      depois da barra, deixando só "jan/" visível. */}
-                  {/* v188: chip sem caixa — só o texto; o destaque é a pílula
-                      fixa atrás do mês do centro. */}
-                  <Text numberOfLines={1} className={`text-sm font-bold ${active ? 'text-slate-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
-                    {shortMonthName(item as Ym)}
-                  </Text>
-                  {isCurrent || item.slice(0, 4) !== currentYear ? (
-                    <Text numberOfLines={1} className={`text-xs font-semibold ${active ? 'text-slate-500' : isCurrent ? 'text-emerald-600' : 'text-slate-400'}`}>
-                      {isCurrent ? 'atual' : item.slice(0, 4)}
-                    </Text>
-                  ) : null}
-                </>
+                <Text numberOfLines={1} className={`text-base font-bold ${active ? 'text-slate-900' : isCurrent ? 'text-emerald-700' : 'text-slate-500'}`}>
+                  {shortMonthLabel(item as Ym)}
+                  {isCurrent ? <Text className="text-xs font-semibold text-emerald-600">{' atual'}</Text> : null}
+                </Text>
               )}
               {/* Sinal do segurar: barrinha enche em 3s e vira o modo. */}
               {holdable && holding ? (
@@ -375,9 +384,11 @@ export function MonthScroller({ value, onChange, minMonth, enableYearMode = fals
       </View>
       <Pressable
         onPress={() => nudge(1)}
+        onPressIn={() => setPressedKey('seta-dir')}
+        onPressOut={() => setPressedKey(null)}
         accessibilityLabel={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
         className="w-11 h-11 rounded-full bg-white border border-slate-200 items-center justify-center"
-        style={({ pressed }) => ({ elevation: 2, opacity: pressed ? 0.55 : 1, transform: [{ scale: pressed ? 0.92 : 1 }] })}
+        style={{ elevation: 2, opacity: pressedKey === 'seta-dir' ? 0.55 : 1, transform: [{ scale: pressedKey === 'seta-dir' ? 0.92 : 1 }] }}
       >
         <Text className="text-xl font-bold text-slate-600">{ICONS.avancar}</Text>
       </Pressable>
