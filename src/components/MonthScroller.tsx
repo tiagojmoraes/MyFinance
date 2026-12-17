@@ -65,8 +65,9 @@ export function shortMonthLabel(ym: Ym): string {
 export function MonthScroller({ value, onChange, minMonth }: {
   value: Ym;
   onChange: (ym: Ym) => void;
-  /** v201.1 — mês mais antigo navegável (ex.: primeiro mês com lançamento
-   *  no Fluxo). Sem ele, volta 18 meses como antes. */
+  /** v201.1 — mês mais antigo navegável (primeiro mês com lançamento no
+   *  Fluxo, incluindo histórico arquivado): a barra começa NELE, sem teto
+   *  de meses no passado. Sem ele, volta 18 meses como antes. */
   minMonth?: Ym;
 }) {
   const current = monthOf(todaySP());
@@ -77,7 +78,17 @@ export function MonthScroller({ value, onChange, minMonth }: {
     const [cy, cm] = current.split('-').map(Number);
     return (vy - cy) * 12 + (vm - cm) + 12;
   })();
-  for (let i = -PAST_MONTHS; i <= Math.max(FUTURE_MONTHS, aheadOfValue); i++) {
+  // Sem teto no passado (histórico importado, ex.: Construção 2019): a
+  // barra começa no minMonth (primeiro mês com lançamento, incluindo
+  // conta histórica arquivada), não 18 meses atrás do mês atual. Sem
+  // minMonth, volta 18 meses como antes.
+  const behindCurrent = (() => {
+    if (!minMonth) return PAST_MONTHS;
+    const [my, mm] = minMonth.split('-').map(Number);
+    const [cy, cm] = current.split('-').map(Number);
+    return Math.max(PAST_MONTHS, (cy - my) * 12 + (cm - mm));
+  })();
+  for (let i = -behindCurrent; i <= Math.max(FUTURE_MONTHS, aheadOfValue); i++) {
     const ym = monthAdd(current, i);
     if (minMonth && ym < minMonth) continue;
     months.push(ym);
