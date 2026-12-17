@@ -104,6 +104,19 @@ export interface GetMonthOpts {
   skipEnsureMaterialized?: boolean;
   /** meses passados que recebem registro "na ordem" — ignora m0 quando true. */
   includePriorMonths?: boolean;
+  /** Navegação já foi para outro mês: abandona o recálculo entre meses
+   *  (transação aborta, marca continua suja, próxima leitura recalcula).
+   *  Sem isto, o salto de ano segurava a fila de cargas até o fim da
+   *  cadeia mesmo com o usuário já clicando para outro destino. */
+  shouldContinue?: () => boolean;
+}
+
+/** Recálculo abandonado por navegação — não é erro, não tenta de novo. */
+export class LedgerRecalcAborted extends Error {
+  constructor() {
+    super('[livro] recálculo abandonado: navegação mudou');
+    this.name = 'LedgerRecalcAborted';
+  }
 }
 
 interface BalanceScope {
@@ -326,6 +339,7 @@ export class MonthLedgerService {
         try {
           await this.recalcRange(fromMonth, target, opts, dirtyFrom, opening);
         } catch (err) {
+          if (err instanceof LedgerRecalcAborted) throw err;
           console.error('[livro] recálculo falhou, tentando de novo:', err);
           await this.recalcRange(fromMonth, target, opts, dirtyFrom, opening);
         }
@@ -551,7 +565,7 @@ export class MonthLedgerService {
   private async recalcRange(
     fromMonth: Ym,
     target: Ym,
-    _opts: GetMonthOpts,
+    opts: GetMonthOpts,
     dirtyAtStart: string,
     initialOpening: { openingPrev: number; openingEfet: number } | null
   ): Promise<void> {
@@ -601,9 +615,11 @@ export class MonthLedgerService {
       this.balance.getLastActivityDateRange(fromMonth, target),
     ]);
 
+    if (opts.shouldContinue && !opts.shouldContinue()) throw new LedgerRecalcAborted();
     await this.db.transactionAsync(async () => {
       let m = fromMonth;
       while (m <= target) {
+        if (opts.shouldContinue && !opts.shouldContinue()) throw new LedgerRecalcAborted();
         const rec = await this.computeMonth(m, {
           todayMonth,
           scope,

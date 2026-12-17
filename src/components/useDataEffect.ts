@@ -96,6 +96,8 @@ export function useDataEffect(
 
     // v86: agrupa pedidos que chegam juntos (bump + foco) numa carga só.
     const timer = setTimeout(() => {
+      // Chave = nome da tela: carga pendente da mesma tela é substituída
+      // pela mais nova (navegação rápida não enfileira mês intermediário).
       enqueueLoad(async () => {
         const perf = startLoad(label ?? 'tela');
         try {
@@ -115,7 +117,7 @@ export function useDataEffect(
             console.warn('[useDataEffect] carga de dados falhou:', err);
           }
         }
-      });
+      }, label);
     }, 30);
 
     return () => {

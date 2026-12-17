@@ -179,6 +179,52 @@ type FlowRow =
   | { kind: 'today'; key: string; day: string }
   | { kind: 'entry'; key: string; entry: Entry };
 
+type DailyBalState = {
+  efetivado: Record<string, number>;
+  previsto: Record<string, number>;
+  openingPrevisto?: number;
+  openingEfetivado?: number;
+};
+type DayAdjustState = { previsto: Record<string, number>; efetivado: Record<string, number> };
+
+/**
+ * Foto completa de um mês já carregado (lista + derivados), para pintar
+ * NA HORA ao voltar a um mês visitado sem tocar no banco. A chave leva
+ * o dataVersion: qualquer gravação (bump) invalida a foto, então número
+ * velho nunca volta. Voltar o foco à tela revalida em segundo plano.
+ */
+interface FluxoSnapshot {
+  txs: FlowTx[];
+  invoicesDue: InvoiceAgg[];
+  accountInst: InstAgg[];
+  groupMonths: Record<string, GroupMonth>;
+  childrenMap: Record<string, FlowTx[]>;
+  dailyBal: DailyBalState;
+  monthLedgerRow: import('../src/services/MonthLedgerService').MonthLedgerRow | null;
+  budgetSum: BudgetMonthSummary | null;
+  savingsSum: SavingsMonthOverview | null;
+  budAdj: DayAdjustState | null;
+  savAdj: DayAdjustState | null;
+  wishMethod: WishlistMethodology | null;
+  wishProjection: WishlistProjection | null;
+  wishClasses: WishlistClassView[];
+  showDaily: boolean;
+  budgetsOn: boolean;
+  savingsOn: boolean;
+  wishlistOn: boolean;
+  lastActivityDate: string | null;
+  swipeHintSeen: boolean;
+  /** focusTick em que a foto foi validada; foco novo revalida. */
+  focusTick: number;
+}
+
+const fluxoSnapshotCache = new Map<string, FluxoSnapshot>();
+const FLUXO_CACHE_MAX = 24;
+/** Navegação assenta antes da carga pesada: clicar várias vezes na seta
+ *  move só o carrossel; a carga roda UMA vez, para o mês final. Render
+ *  demorar é aceitável (Tiago, 2026-12-17); travar o toque, não. */
+const NAV_SETTLE_MS = 320;
+
 /** Busca do Fluxo (v68) — texto sem acento/caixa e valor por dígitos. */
 function foldSearch(s: string): string {
   return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -254,6 +300,12 @@ export default function FluxoScreen() {
     const m = params.month ? String(params.month) : '';
     if (/^\d{4}-\d{2}$/.test(m)) setMonth(m);
   }, [params.month]);
+  // Navegação DESACOPLADA da carga (2026-12-17): `month` é o mês do
+  // carrossel (muda no toque); `loadMonth` é o mês que a carga pesada
+  // persegue, e só anda quando a navegação assenta ou o mês já está
+  // em cache. Clicar várias vezes move só o carrossel — nenhuma carga
+  // de mês intermediário entra na fila do banco.
+  const [loadMonth, setLoadMonth] = React.useState(month);
   const [filter, setFilter] = React.useState<Filter>('ALL');
   // v201.1 — carrossel começa no primeiro mês com lançamento de conta:
   // meses vazios de antes de começar a usar não aparecem para rolar.
@@ -367,6 +419,58 @@ export default function FluxoScreen() {
       }
     }, [])
   );
+  /** Pinta a foto de um mês em cache de uma vez (sem banco). */
+  const paintSnapshot = React.useCallback((m: string, snap: FluxoSnapshot) => {
+    paintedMonthRef.current = m;
+    setTxs(snap.txs);
+    setInvoicesDue(snap.invoicesDue);
+    setAccountInst(snap.accountInst);
+    setGroupMonths(snap.groupMonths);
+    setChildrenMap(snap.childrenMap);
+    setDailyBal(snap.dailyBal);
+    setMonthLedgerRow(snap.monthLedgerRow);
+    setBudgetSum(snap.budgetSum);
+    setSavingsSum(snap.savingsSum);
+    setBudAdj(snap.budAdj);
+    setSavAdj(snap.savAdj);
+    setWishMethod(snap.wishMethod);
+    setWishProjection(snap.wishProjection);
+    setWishClasses(snap.wishClasses);
+    setShowDaily(snap.showDaily);
+    setBudgetsOn(snap.budgetsOn);
+    setSavingsOn(snap.savingsOn);
+    setWishlistOn(snap.wishlistOn);
+    setLastActivityDate(snap.lastActivityDate);
+    setSwipeHintSeen(snap.swipeHintSeen);
+    if (mesExpandidoRef.current !== m) {
+      mesExpandidoRef.current = m;
+      setExpanded({});
+      setExpandedInv({});
+      setExpansaoTick((t) => t + 1);
+    }
+    setLoading(false);
+  }, []);
+  // Assentamento da navegação: mês em cache pinta na hora e a carga só
+  // revalida se o foco voltou; mês novo espera NAV_SETTLE_MS de quietude
+  // — clique repetido reseta o relógio e nenhuma carga intermediária
+  // começa. Resumo some enquanto o mês visto não pintou (nunca número
+  // do mês anterior sob o carrossel novo).
+  React.useEffect(() => {
+    if (month === loadMonth) {
+      if (paintedMonthRef.current === month) setLoading(false);
+      return;
+    }
+    const snap = fluxoSnapshotCache.get(`${month}|${dataVersion}`);
+    if (snap) {
+      paintSnapshot(month, snap);
+      setLoadMonth(month);
+      return;
+    }
+    setLoading(true);
+    const t = setTimeout(() => setLoadMonth(month), NAV_SETTLE_MS);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [month, dataVersion]);
   // v21 (bug 4): CONFIRMAÇÃO antes de excluir/alterar — regra pedida pelo usuário
   type ConfirmState =
     | { kind: 'tx'; tx: FlowTx }
@@ -388,6 +492,17 @@ export default function FluxoScreen() {
 
   // v86 (DESEMPENHO): a manutenção roda uma vez por mês (ver maintenanceRef).
   useDataEffect(async (svc, isCurrent, dataVersion) => {
+    // A carga persegue o mês ASSENTADO, não cada clique do carrossel.
+    const month = loadMonth;
+    // Mês em cache já pintou na navegação e o foco não voltou: nada a
+    // buscar no banco (a foto é do mesmo dataVersion). Foco novo cai
+    // aqui com focusTick maior e revalida tudo, como sempre.
+    const cachedSnap = fluxoSnapshotCache.get(`${month}|${dataVersion}`);
+    if (cachedSnap && cachedSnap.focusTick === focusTick && paintedMonthRef.current === month) {
+      return;
+    }
+    // Foto sendo montada estágio a estágio; guardada no fim da carga.
+    const snap: Partial<FluxoSnapshot> = { focusTick };
     // v86: cronômetro por estágio — em desenvolvimento sai uma linha
     // `[perf] Fluxo · …` no terminal do Metro (em produção é no-op).
     const perf = startLoad('Fluxo');
@@ -477,6 +592,12 @@ export default function FluxoScreen() {
         commits.push(() => setSwipeHintSeen(swipeFlag && swipeMes === monthOf(todaySP())));
         commits.push(() => setWishlistOn(wFlag));
         commits.push(() => setLastActivityDate(lastDate));
+        snap.showDaily = show;
+        snap.budgetsOn = bFlag;
+        snap.savingsOn = sFlag;
+        snap.wishlistOn = wFlag;
+        snap.lastActivityDate = lastDate;
+        snap.swipeHintSeen = swipeFlag && swipeMes === monthOf(todaySP());
       } catch (err) {
         console.warn('[Fluxo] preferências falharam:', err);
       }
@@ -511,8 +632,9 @@ export default function FluxoScreen() {
         setLoading(true); // resumo do mês some até os estágios chegarem
       }
       const isGroupHeader = (t: FlowTx) => t.kind === 'CONSOLIDATED' && t.source_system !== 'INSTALLMENT';
-      setTxs(allRows.filter((t) => !t.card_id && t.source_system !== 'INSTALLMENT' && !occIds.has(t.id) && !isGroupHeader(t)));
-      setInvoicesDue(
+      snap.txs = allRows.filter((t) => !t.card_id && t.source_system !== 'INSTALLMENT' && !occIds.has(t.id) && !isGroupHeader(t));
+      setTxs(snap.txs);
+      snap.invoicesDue =
         (invRows as Array<{
           invoice: { id: string; card_id: string; reference_month: string; due_date: string | null };
           cardId: string; cardName: string; dueDate: string; displayDate: string;
@@ -532,9 +654,12 @@ export default function FluxoScreen() {
           dueCents: i.dueCents,
           liveStatus: i.liveStatus,
           items: i.items,
-        }))
-      );
-      setAccountInst((instRows as unknown as InstAgg[]).filter((i) => !instIds.has(i.installmentId)));
+        }));
+      setInvoicesDue(snap.invoicesDue);
+      snap.accountInst = (instRows as unknown as InstAgg[]).filter((i) => !instIds.has(i.installmentId));
+      setAccountInst(snap.accountInst);
+      snap.groupMonths = gm;
+      snap.childrenMap = childrenByGroup;
       setGroupMonths(gm);
       setChildrenMap(childrenByGroup);
       if (mesExpandidoRef.current !== month) {
@@ -566,12 +691,17 @@ export default function FluxoScreen() {
       // commits continuam sendo aplicados no final, na mesma ordem. Cada
       // etapa isola o próprio erro como antes; só os ajustes dependem do
       // escopo, que também entra no lote.
+      // Respiro para o toque/render antes dos estágios pesados: a lista
+      // já pintou; o carrossel continua respondendo durante os derivados.
+      await new Promise((r) => setTimeout(r, 0));
+      if (!isCurrent()) return;
       const stageCommits = await Promise.all([
         // v26/v34: SALDO DO DIA — extrato escopado ao mês (abertura +
         // 1 consulta de deltas ≤ 31 dias). v49: mesma versão=cache.
         (async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!(showDailyFlag || wishlistFlag)) {
+            snap.dailyBal = { efetivado: {}, previsto: {} };
             return [() => setDailyBal({ efetivado: {}, previsto: {} })];
           }
           try {
@@ -591,7 +721,8 @@ export default function FluxoScreen() {
                 // diagnóstico best-effort: nunca derruba a carga da tela
               }
             }
-            const out = dd;
+            const out = dd ?? { efetivado: {}, previsto: {} };
+            snap.dailyBal = out;
             return [() => setDailyBal(out)];
           } catch (err) {
             console.warn('[Fluxo] saldo do dia falhou:', err);
@@ -603,6 +734,7 @@ export default function FluxoScreen() {
         (async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
           if (!(showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag)) {
+            snap.monthLedgerRow = null;
             return [() => setMonthLedgerRow(null)];
           }
           // Recálculo em andamento em outra carga devolve a linha velha
@@ -624,19 +756,23 @@ export default function FluxoScreen() {
               // (ou em visita anterior da sessão): o livro não repete.
               const row = await svc.monthLedger.getMonthLedgerSummary(month, {
                 skipEnsureMaterialized: maintenanceRef.current.has(month),
+                shouldContinue: isCurrent,
               });
               if (!isCurrent()) return [];
               const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
               if (!dirtyFrom || dirtyFrom > month || tentativa === 39) {
-                return [() => setMonthLedgerRow(row?.month === month ? row : null)];
+                snap.monthLedgerRow = row?.month === month ? row : null;
+                return [() => setMonthLedgerRow(snap.monthLedgerRow ?? null)];
               }
             } catch (err) {
+              if (!isCurrent()) return []; // navegação mudou: abandona sem esperar
               ultimoErro = err;
               console.error('[Fluxo] livro-razão falhou, tentando de novo:', err);
             }
             await new Promise((r) => setTimeout(r, 300));
           }
           if (ultimoErro) console.error('[Fluxo] livro-razão sem recálculo:', ultimoErro);
+          snap.monthLedgerRow = null;
           return [() => setMonthLedgerRow(null)];
         })(),
         // v42: cards de ORÇAMENTO e POUPANÇA (só quando a flag está ligada).
@@ -647,6 +783,8 @@ export default function FluxoScreen() {
               budgetsFlag ? svc.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
               savingsFlag ? svc.savings.getMonthOverview(month, dataVersion) : Promise.resolve(null),
             ]);
+            snap.budgetSum = bSum;
+            snap.savingsSum = sSum;
             return [() => setBudgetSum(bSum), () => setSavingsSum(sSum)];
           } catch (err) {
             console.warn('[Fluxo] orçamentos/poupança falharam:', err);
@@ -656,11 +794,19 @@ export default function FluxoScreen() {
         // v70: Programação de Compra — itens abertos.
         (async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
-          if (!wishlistFlag) return [() => setWishMethod(null), () => setWishClasses([])];
+          if (!wishlistFlag) {
+            snap.wishMethod = null;
+            snap.wishClasses = [];
+            snap.wishProjection = null;
+            return [() => setWishMethod(null), () => setWishClasses([])];
+          }
           try {
             const items = await svc.wishlist.listOpen(dataVersion);
+            snap.wishClasses = items;
             return [() => setWishClasses(items)];
           } catch {
+            snap.wishMethod = null;
+            snap.wishClasses = [];
             return [() => setWishMethod(null), () => setWishClasses([])];
           }
         })(),
@@ -668,13 +814,19 @@ export default function FluxoScreen() {
         // do saldo mora no AccountRepo).
         (async (): Promise<Array<() => void>> => {
           if (!isCurrent()) return []; // carga substituída não paga estágio pesado
-          if (!(budgetsFlag || savingsFlag)) return [() => setBudAdj(null), () => setSavAdj(null)];
+          if (!(budgetsFlag || savingsFlag)) {
+            snap.budAdj = null;
+            snap.savAdj = null;
+            return [() => setBudAdj(null), () => setSavAdj(null)];
+          }
           try {
             const scopeIds = await new AccountRepo(svc.db).listScopeIds();
             const [ba, sa] = await Promise.all([
               budgetsFlag ? svc.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
               savingsFlag ? svc.savings.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
             ]);
+            snap.budAdj = ba;
+            snap.savAdj = sa;
             return [() => setBudAdj(ba), () => setSavAdj(sa)];
           } catch (err) {
             console.warn('[Fluxo] orçamentos/poupança falharam:', err);
@@ -688,8 +840,10 @@ export default function FluxoScreen() {
           if (!wishlistFlag) return [];
           try {
             const wm = await svc.wishlist.getMethodology(month, { dataVersion });
+            snap.wishMethod = wm;
             return [() => setWishMethod(wm)];
           } catch {
+            snap.wishMethod = null;
             return [() => setWishMethod(null)];
           }
         })(),
@@ -699,6 +853,7 @@ export default function FluxoScreen() {
           if (!wishlistFlag) return [];
           try {
             const wp = await svc.wishlist.getProjection(month, { dataVersion });
+            snap.wishProjection = wp;
             return [() => setWishProjection(wp)];
           } catch {
             return [];
@@ -711,13 +866,47 @@ export default function FluxoScreen() {
 
       // Lista já pintou acima; aqui só os derivados (cards/saldo/livro).
       commits.forEach((fn) => fn());
+      // Guarda a foto completa: voltar a este mês pinta sem banco.
+      if (isCurrent() && snap.txs && snap.invoicesDue && snap.accountInst && snap.groupMonths && snap.childrenMap) {
+        const full: FluxoSnapshot = {
+          txs: snap.txs,
+          invoicesDue: snap.invoicesDue,
+          accountInst: snap.accountInst,
+          groupMonths: snap.groupMonths,
+          childrenMap: snap.childrenMap,
+          dailyBal: snap.dailyBal ?? { efetivado: {}, previsto: {} },
+          monthLedgerRow: snap.monthLedgerRow ?? null,
+          budgetSum: snap.budgetSum ?? null,
+          savingsSum: snap.savingsSum ?? null,
+          budAdj: snap.budAdj ?? null,
+          savAdj: snap.savAdj ?? null,
+          wishMethod: snap.wishMethod ?? null,
+          wishProjection: snap.wishProjection ?? null,
+          wishClasses: snap.wishClasses ?? [],
+          showDaily: snap.showDaily ?? false,
+          budgetsOn: snap.budgetsOn ?? false,
+          savingsOn: snap.savingsOn ?? false,
+          wishlistOn: snap.wishlistOn ?? false,
+          lastActivityDate: snap.lastActivityDate ?? null,
+          swipeHintSeen: snap.swipeHintSeen ?? true,
+          focusTick,
+        };
+        const cacheKey = `${month}|${dataVersion}`;
+        fluxoSnapshotCache.delete(cacheKey);
+        fluxoSnapshotCache.set(cacheKey, full);
+        while (fluxoSnapshotCache.size > FLUXO_CACHE_MAX) {
+          const oldest = fluxoSnapshotCache.keys().next().value;
+          if (oldest === undefined) break;
+          fluxoSnapshotCache.delete(oldest);
+        }
+      }
     } finally {
       // v24: qualquer que seja o desfecho (erro incluído), a tela nunca fica
       // presa no "Carregando..." — e uma carga abandonada não mexe no loading.
       if (isCurrent()) setLoading(false);
       perf.end();
     }
-  }, [month, focusTick], 'Fluxo');
+  }, [loadMonth, focusTick], 'Fluxo');
 
   const isGroup = (t: FlowTx) => t.child_count > 0;
 
