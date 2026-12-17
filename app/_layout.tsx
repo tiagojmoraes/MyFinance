@@ -24,6 +24,8 @@ import { NfceWebEngineView } from '../src/components/NfceWebEngineView';
 // boundary global montado na raiz, cobre a carga E a árvore de telas.
 import { GlobalErrorBoundary } from '../src/components/ErrorBoundary';
 import { Footer } from '../src/components/Footer';
+import { preloadFluxoPages } from '../src/lib/fluxoPreload';
+import { useAppStore } from '../src/store/appStore';
 
 export default function RootLayout() {
   const services = getServices();
@@ -32,6 +34,11 @@ export default function RootLayout() {
   // v201.1: bloqueio por digital — 'checking' enquanto lê a preferência,
   // 'locked' atrás da digital, 'open' liberado.
   const [lock, setLock] = React.useState<'checking' | 'locked' | 'open'>('checking');
+  // Pré-carga do Fluxo na abertura (Tiago, 2026-12-17): esperar na tela
+  // inicial, páginas dos meses em cache na memória, navegar só pela
+  // memória. Fechar o app limpa; gravação invalida pelo dataVersion.
+  const [preloaded, setPreloaded] = React.useState(false);
+  const [preloadProgress, setPreloadProgress] = React.useState<{ done: number; total: number } | null>(null);
   const lockEnabledRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -79,6 +86,21 @@ export default function RootLayout() {
   }, []);
 
   const handleUnlocked = React.useCallback(() => setLock('open'), []);
+
+  React.useEffect(() => {
+    if (!ready || lock !== 'open' || preloaded) return;
+    let cancelled = false;
+    void preloadFluxoPages(services, useAppStore.getState().dataVersion, (done, total) => {
+      if (!cancelled) setPreloadProgress({ done, total });
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setPreloaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, lock, preloaded, services]);
   const handleBioNotAvailable = React.useCallback(() => {
     setLock('open');
     showToast('Nenhuma digital cadastrada — cadastre uma nas configurações do celular para o bloqueio valer');
@@ -132,7 +154,11 @@ export default function RootLayout() {
       ) : (
         <>
           <ActivityIndicator size="large" color="#a7f3d0" />
-          <Text className="text-sm text-emerald-200">Preparando seus dados...</Text>
+          <Text className="text-sm text-emerald-200">
+            {preloadProgress && preloadProgress.total > 0
+              ? `Preparando seus dados... ${preloadProgress.done}/${preloadProgress.total} meses`
+              : 'Preparando seus dados...'}
+          </Text>
         </>
       )}
     </View>
@@ -143,7 +169,7 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <StatusBar style="dark" />
         <GlobalErrorBoundary>
-        {!ready || lock === 'checking' ? carga : lock === 'locked' ? (
+        {!ready || lock === 'checking' || (lock === 'open' && !preloaded) ? carga : lock === 'locked' ? (
           <BiometricLock onUnlocked={handleUnlocked} onNotAvailable={handleBioNotAvailable} />
         ) : (
           <View style={{ flex: 1 }}>
