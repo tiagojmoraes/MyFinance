@@ -127,6 +127,10 @@ import { FlowSwipeRow, type SwipeAction } from '../src/components/FlowSwipeRow';
 import { showToast } from '../lib/toast';
 import { startLoad } from '../src/lib/perf';
 import { MonthScroller } from '../src/components/MonthScroller';
+import {
+  resumoMesInitial, resumoMesPress, resumoMesScroll, resumoMesResetScroll,
+  resumoMesHeight, type ResumoMesState,
+} from '../src/lib/resumoMes';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { AccountRepo } from '../src/repos/accounts';
@@ -240,8 +244,9 @@ const BURST_SETTLE_MS = 900;
 /** Recolhimento do Resumo do mês ao rolar (pedido 2026-12-17, igual ao
  *  cartão de crédito): sensível — 160px de rolagem recolhem os módulos
  *  inteiros até sobrar só a linha "Resumo do mês"; voltar ao topo
- *  expande de volta, gradual, acompanhando o dedo. */
-const RESUMO_COLLAPSE_PX = 160;
+ *  expande de volta, gradual, acompanhando o dedo. A máquina de
+ *  estados (abrir pelo toque sem depender de medição nem da posição
+ *  da lista) vive em src/lib/resumoMes.ts. */
 
 /** Busca do Fluxo (v68) — texto sem acento/caixa e valor por dígitos. */
 function foldSearch(s: string): string {
@@ -414,44 +419,41 @@ export default function FluxoScreen() {
   const [budgetOpen, setBudgetOpen] = React.useState(false);
   const [budgetCatOpen, setBudgetCatOpen] = React.useState<Record<string, boolean>>({});
   const [resumoOpen, setResumoOpen] = React.useState(false);
-  // Recolhimento gradual do Resumo pela rolagem da lista: a posição
-  // (shared value) manda na altura/opacidade dos módulos na thread
-  // de UI; o estado JS só vira no cruzamento do limiar, para
-  // desligar o toque dos módulos recolhidos e virar a setinha.
-  const resumoScrollY = useSharedValue(0);
-  const resumoModulosH = useSharedValue(0);
-  // Toque na linha manda abrir NA HORA, sem depender de a lista
-  // voltar ao topo (ela nasce posicionada em hoje, com rolagem
-  // grande — depender do scrollToOffset deixava a altura em zero
-  // e o toque parecia morto, vídeo 2026-12-18). 1 = aberto pelo
-  // toque; a próxima rolagem de verdade devolve o comando à lista.
-  const resumoManual = useSharedValue(0);
-  const resumoManualBaseY = React.useRef(0);
   const [resumoRecolhido, setResumoRecolhido] = React.useState(false);
-  const resumoModulosStyle = useAnimatedStyle(() => {
-    const y = resumoManual.value ? 0 : resumoScrollY.value;
-    return {
-      height: interpolate(
-        y, [0, RESUMO_COLLAPSE_PX],
-        [resumoModulosH.value, 0], Extrapolation.CLAMP
+  // Estado do Resumo num ref (fonte única, síncrono — toque rápido
+  // repetido não lê estado velho) + progresso no shared value para
+  // altura/opacidade na thread de UI. Ver src/lib/resumoMes.ts:
+  // abrir pelo toque NÃO depende de medição de altura nem da
+  // posição da lista (duas tentativas anteriores falharam nisso).
+  const resumoStateRef = React.useRef<ResumoMesState>(resumoMesInitial());
+  const resumoProgress = useSharedValue(0);
+  const resumoModulosH = useSharedValue(0);
+  const applyResumoState = React.useCallback((next: ResumoMesState) => {
+    const prev = resumoStateRef.current;
+    resumoStateRef.current = next;
+    resumoProgress.value = next.progress;
+    if (next.open !== prev.open) setResumoOpen(next.open);
+    if (next.recolhido !== prev.recolhido) setResumoRecolhido(next.recolhido);
+  }, [resumoProgress]);
+  // Troca de mês: a lista se reposiciona sozinha (vai para "hoje");
+  // esse reposicionamento não pode recolher o Resumo aberto.
+  React.useEffect(() => {
+    applyResumoState(resumoMesResetScroll(resumoStateRef.current, Date.now()));
+  }, [month, applyResumoState]);
+  const resumoModulosStyle = useAnimatedStyle(() => ({
+    // Expandido: altura natural — abrir nunca depende de medição.
+    height: resumoMesHeight(resumoProgress.value, resumoModulosH.value),
+    opacity: interpolate(
+      resumoProgress.value, [0, 0.75], [1, 0], Extrapolation.CLAMP
+    ),
+  }));
+  const resumoModulosInnerStyle = useAnimatedStyle(() => ({
+    transform: [{
+      translateY: interpolate(
+        resumoProgress.value, [0, 1], [0, -24], Extrapolation.CLAMP
       ),
-      opacity: interpolate(
-        y, [0, RESUMO_COLLAPSE_PX * 0.75],
-        [1, 0], Extrapolation.CLAMP
-      ),
-    };
-  });
-  const resumoModulosInnerStyle = useAnimatedStyle(() => {
-    const y = resumoManual.value ? 0 : resumoScrollY.value;
-    return {
-      transform: [{
-        translateY: interpolate(
-          y, [0, RESUMO_COLLAPSE_PX],
-          [0, -24], Extrapolation.CLAMP
-        ),
-      }],
-    };
-  });
+    }],
+  }));
   const [savingsOpen, setSavingsOpen] = React.useState(false);
   // v86 (DESEMPENHO): o foco só força recarga quando o DIA virou (o app pode
   // ficar aberto de um dia para o outro: promoção de vencidas e previsão das
@@ -2392,23 +2394,13 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
    *  Poupança) o topo do Fluxo mostra UMA linha recolhida "Resumo do mês";
    *  com 1 só, o card aparece direto. */
   const modulosMes = [budgetCard, wishlistCard, savingsCard].filter(Boolean);
-  // Toque na linha: fechado abre (e volta ao topo, senão a rolagem
-  // manteria recolhido); aberto e recolhido pela rolagem, volta ao
-  // topo expandindo; aberto no topo, fecha na mão, como antes.
+  // Toque na linha: fechado ou recolhido abre NA HORA (altura
+  // natural, sem depender de medição nem da posição da lista);
+  // expandido fecha na mão, como antes.
   const onPressResumo = () => {
-    if (!resumoOpen || resumoRecolhido) {
-      // Abre pelo toque mesmo com a lista rolada: altura/opacidade
-      // ignoram a rolagem até o usuário rolar de novo (aí o
-      // recolhimento gradual reassume). Sem depender de a lista
-      // conseguir voltar ao topo.
-      setResumoOpen(true);
-      resumoManualBaseY.current = scrollOffsetRef.current;
-      resumoManual.value = 1;
-      setResumoRecolhido(false);
-    } else {
-      resumoManual.value = 0;
-      setResumoOpen(false);
-    }
+    applyResumoState(
+      resumoMesPress(resumoStateRef.current, scrollOffsetRef.current, Date.now())
+    );
   };
   const resumoExpandido = resumoOpen && !resumoRecolhido;
   const resumoMes =
@@ -2416,8 +2408,10 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       <View>
         <Pressable
           onPress={onPressResumo}
-          hitSlop={6}
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          hitSlop={8}
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44 })}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: resumoExpandido }}
           accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
         >
           <Card className="!py-3 flex-row items-center justify-between">
@@ -2435,11 +2429,22 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             style={[{ overflow: 'hidden' }, resumoModulosStyle]}
             pointerEvents={resumoRecolhido ? 'none' : 'auto'}
           >
-            <Animated.View
-              style={resumoModulosInnerStyle}
-              onLayout={(e) => { resumoModulosH.value = e.nativeEvent.layout.height; }}
-            >
-              <View className="gap-3 pt-3">{modulosMes}</View>
+            <Animated.View style={resumoModulosInnerStyle}>
+              <View
+                className="gap-3 pt-3"
+                onLayout={(e) => {
+                  // Mede só expandido (altura natural); recolhendo, o
+                  // contêiner limita o filho e a medição viria menor,
+                  // corrompendo a altura da próxima abertura.
+                  if (resumoProgress.value > 0.05) return;
+                  const h = e.nativeEvent.layout.height;
+                  if (h > 0 && Math.abs(h - resumoModulosH.value) > 1) {
+                    resumoModulosH.value = h;
+                  }
+                }}
+              >
+                {modulosMes}
+              </View>
             </Animated.View>
           </Animated.View>
         ) : null}
@@ -2570,15 +2575,11 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           onScroll={(e) => {
             const y = e.nativeEvent.contentOffset.y;
             scrollOffsetRef.current = y;
-            resumoScrollY.value = y;
-            // Aberto pelo toque: rolagem de verdade (>48px do ponto
-            // do toque, ou chegada ao topo) devolve o comando ao
-            // recolhimento gradual pela lista.
-            if (resumoManual.value && (y <= 4 || Math.abs(y - resumoManualBaseY.current) > 48)) {
-              resumoManual.value = 0;
-            }
-            const recolhido = !resumoManual.value && y > RESUMO_COLLAPSE_PX * 0.5;
-            if (recolhido !== resumoRecolhido) setResumoRecolhido(recolhido);
+            // Máquina de estados do Resumo: evento sintético logo
+            // após abrir/trocar de mês só reancora; rolagem de
+            // verdade recolhe gradual a partir da âncora; topo
+            // expande. Ver src/lib/resumoMes.ts.
+            applyResumoState(resumoMesScroll(resumoStateRef.current, y, Date.now()));
           }}
           scrollEventThrottle={16}
           keyboardDismissMode="on-drag"
