@@ -65,7 +65,9 @@ export class BalanceService {
    *  poupança que ajusta o valor da transferência do fechamento). */
   invalidateDaily(month: string): void {
     this.dailyCache.delete(month);
-    this.dailyInFlight.delete(month);
+    for (const k of Array.from(this.dailyInFlight.keys())) {
+      if (k.startsWith(`${month}|`)) this.dailyInFlight.delete(k);
+    }
   }
 
   /** Saldo de uma conta até a data (inclusive), no fuso America/Sao_Paulo.
@@ -243,10 +245,15 @@ export class BalanceService {
     if (typeof dataVersion === 'number') {
       const hit = this.dailyCache.get(month);
       if (hit && hit.version === dataVersion) return this.cloneDual(hit.dual);
-      const inflight = this.dailyInFlight.get(month);
+      // Em voo SÓ dedupica na MESMA versão: juntar-se ao cálculo anterior
+      // ao bump devolvia o saldo velho para a carga nova (e a foto do
+      // Fluxo guardava o velho como se fosse da versão nova — Previsto
+      // congelado após editar o valor, 2026-12-18).
+      const inflightKey = `${month}|${dataVersion}`;
+      const inflight = this.dailyInFlight.get(inflightKey);
       if (inflight) return inflight.then((v) => this.cloneDual(v));
-      const promise = this.computeDailyBalancesDual(month).then((v) => { this.dailyCache.set(month, { version: dataVersion, dual: this.cloneDual(v) }); this.dailyInFlight.delete(month); return v; }).catch((e) => { this.dailyInFlight.delete(month); throw e; });
-      this.dailyInFlight.set(month, promise);
+      const promise = this.computeDailyBalancesDual(month).then((v) => { this.dailyCache.set(month, { version: dataVersion, dual: this.cloneDual(v) }); this.dailyInFlight.delete(inflightKey); return v; }).catch((e) => { this.dailyInFlight.delete(inflightKey); throw e; });
+      this.dailyInFlight.set(inflightKey, promise);
       return promise.then((v) => this.cloneDual(v));
     }
     return this.computeDailyBalancesDual(month);

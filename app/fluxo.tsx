@@ -342,6 +342,13 @@ export default function FluxoScreen() {
   // pesados do mês já abandonado rodavam inteiros na ponte do banco.
   const monthRef = React.useRef(month);
   monthRef.current = month;
+  // Versão dos dados em ref síncrono: o pré-cálculo do livro confere
+  // contra ela e abandona na hora se algo foi gravado (bump) — sem isso
+  // a cadeia de +12 meses iniciada antes da edição segurava o estágio
+  // do livro da carga nova e o Previsto ficava velho por segundos
+  // depois de salvar (2026-12-18, Reajuste 715 → 0,12).
+  const dataVersionRef = React.useRef(dataVersion);
+  dataVersionRef.current = dataVersion;
   const lastNavAtRef = React.useRef(0);
   const navBurstRef = React.useRef(false);
   // Página pintada (buffer): lista/resumo/render pertencem a ELA, não
@@ -637,11 +644,16 @@ export default function FluxoScreen() {
   React.useEffect(() => {
     if (loading || paintedMonth !== month) return;
     const alvo = month;
+    const versao = dataVersion;
     const t = setTimeout(() => {
-      if (monthRef.current !== alvo) return;
+      if (monthRef.current !== alvo || dataVersionRef.current !== versao) return;
       void services.monthLedger
         .getMonthLedgerSummary(monthAdd(alvo, 12), {
-          shouldContinue: () => monthRef.current === alvo,
+          // Gravar qualquer coisa (bump) cancela a cadeia na hora: o
+          // recálculo do mês visto pela carga nova não espera +12 meses
+          // de pré-cálculo velho para o Previsto acompanhar a edição.
+          shouldContinue: () =>
+            monthRef.current === alvo && dataVersionRef.current === versao,
         })
         .catch(() => undefined);
     }, 1500);
@@ -1058,17 +1070,18 @@ export default function FluxoScreen() {
         },
 
       ];
-      const stageCommits: Array<Array<() => void>> = [];
+      // Cada estágio pinta ASSIM QUE termina (saldo e livro primeiro):
+      // aplicar tudo só no fim deixava o Previsto velho na tela enquanto
+      // cards/metodologia ainda calculavam — editar o valor e voltar
+      // mostrava a lista nova com a previsão antiga (2026-12-18).
+      // Qualquer valor, a qualquer momento, recalcula e pinta na hora.
       for (const stageFn of stageFns) {
         if (!isCurrent()) return;
-        stageCommits.push(await stageFn());
+        const fns = await stageFn();
+        if (!isCurrent()) return;
+        fns.forEach((fn) => fn());
       }
-      if (!isCurrent()) return;
-      for (const fns of stageCommits) for (const fn of fns) commits.push(fn);
       perf.lap('cards');
-
-      // Lista já pintou acima; aqui só os derivados (cards/saldo/livro).
-      commits.forEach((fn) => fn());
       // Guarda a foto completa: voltar a este mês pinta sem banco.
       if (isCurrent() && snap.txs && snap.invoicesDue && snap.accountInst && snap.groupMonths && snap.childrenMap) {
         const full: FluxoSnapshot = {

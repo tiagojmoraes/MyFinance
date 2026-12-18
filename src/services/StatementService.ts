@@ -64,7 +64,9 @@ export class StatementService {
 
   invalidate(month: string): void {
     this.cache.delete(month);
-    this.inFlight.delete(month);
+    for (const k of Array.from(this.inFlight.keys())) {
+      if (k.startsWith(`${month}|`)) this.inFlight.delete(k);
+    }
   }
 
   /** Saldo por dia do mês (Previsto/Efetivado) + abertura. */
@@ -72,19 +74,23 @@ export class StatementService {
     if (typeof dataVersion === 'number') {
       const hit = this.cache.get(month);
       if (hit && hit.version === dataVersion) return this.clone(hit.dual);
-      const inflight = this.inFlight.get(month);
+      // Em voo SÓ dedupica na MESMA versão (mesma regra do BalanceService):
+      // juntar-se ao cálculo anterior ao bump devolvia o saldo velho para
+      // a carga nova e congelava o Previsto após editar o valor.
+      const inflightKey = `${month}|${dataVersion}`;
+      const inflight = this.inFlight.get(inflightKey);
       if (inflight) return inflight.then((v) => this.clone(v));
       const promise = this.compute(month)
         .then((v) => {
           this.cache.set(month, { version: dataVersion, dual: this.clone(v) });
-          this.inFlight.delete(month);
+          this.inFlight.delete(inflightKey);
           return v;
         })
         .catch((e) => {
-          this.inFlight.delete(month);
+          this.inFlight.delete(inflightKey);
           throw e;
         });
-      this.inFlight.set(month, promise);
+      this.inFlight.set(inflightKey, promise);
       return promise.then((v) => this.clone(v));
     }
     return this.compute(month);
