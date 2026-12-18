@@ -113,7 +113,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput, Keyboard } from 'react-native';
+import { View, Text, Pressable, TextInput, Keyboard, ScrollView, useWindowDimensions } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, {
@@ -129,7 +129,7 @@ import { startLoad } from '../src/lib/perf';
 import { MonthScroller } from '../src/components/MonthScroller';
 import {
   resumoMesInitial, resumoMesPress, resumoMesScroll, resumoMesResetScroll,
-  resumoMesHeight, type ResumoMesState,
+  resumoMesHeight, resumoMesCap, type ResumoMesState,
 } from '../src/lib/resumoMes';
 import { useDataEffect } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
@@ -440,9 +440,15 @@ export default function FluxoScreen() {
   React.useEffect(() => {
     applyResumoState(resumoMesResetScroll(resumoStateRef.current, Date.now()));
   }, [month, applyResumoState]);
+  // Teto da área dos módulos: expandidos no cabeçalho fixo, sem
+  // teto tomavam a tela inteira e a lista sumia (vídeo 2026-12-18).
+  // Com teto, os módulos rolam por dentro e a lista sobra embaixo.
+  const { height: windowHeight } = useWindowDimensions();
+  const resumoCapH = resumoMesCap(windowHeight);
   const resumoModulosStyle = useAnimatedStyle(() => ({
-    // Expandido: altura natural — abrir nunca depende de medição.
-    height: resumoMesHeight(resumoProgress.value, resumoModulosH.value),
+    // Expandido: menor entre natural e teto; sem medição, o teto
+    // — abrir nunca depende de medição nem esconde a lista.
+    height: resumoMesHeight(resumoProgress.value, resumoModulosH.value, resumoCapH),
     opacity: interpolate(
       resumoProgress.value, [0, 0.75], [1, 0], Extrapolation.CLAMP
     ),
@@ -2429,9 +2435,15 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             style={[{ overflow: 'hidden' }, resumoModulosStyle]}
             pointerEvents={resumoRecolhido ? 'none' : 'auto'}
           >
+            <ScrollView
+              style={{ flex: 1 }}
+              nestedScrollEnabled
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
             <Animated.View style={resumoModulosInnerStyle}>
               <View
-                className="gap-3 pt-3"
+                className="gap-3 pt-3 pb-1"
                 onLayout={(e) => {
                   // Mede só expandido (altura natural); recolhendo, o
                   // contêiner limita o filho e a medição viria menor,
@@ -2446,11 +2458,21 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                 {modulosMes}
               </View>
             </Animated.View>
+            </ScrollView>
           </Animated.View>
         ) : null}
       </View>
     ) : (
-      modulosMes
+      // Um módulo só também tem teto e rola por dentro: expandido
+      // alto no cabeçalho fixo, escondia a lista do mesmo jeito.
+      <ScrollView
+        style={{ maxHeight: resumoCapH }}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {modulosMes}
+      </ScrollView>
     );
 
   // ---------- v11 (Req 2): topo SEM "Saldo Consolidado" e SEM os textos

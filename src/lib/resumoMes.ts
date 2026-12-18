@@ -5,10 +5,11 @@
  *  aparelho. As fragilidades eram três, todas eliminadas aqui:
  *  1. Altura dos módulos dependia de medição (onLayout) dentro de
  *     contêiner com altura 0 — se a medição não viesse, altura
- *     ficava 0 para sempre e o toque parecia morto. Agora, aberto
- *     (progresso 0) a altura é NATURAL (undefined): os módulos
- *     aparecem sem depender de medição nenhuma. A altura medida só
- *     é usada para recolher gradual durante a rolagem.
+ *     ficava 0 para sempre e o toque parecia morto. Depois, altura
+ *     natural sem limite tomava a tela inteira e a lista sumia.
+ *     Agora a área tem teto (resumoMesCap) e rola por dentro:
+ *     sem medição vale o teto, com medição vale a menor das duas
+ *     — abrir nunca depende de medição nem esconde a lista.
  *  2. Abrir o Resumo expande o cabeçalho fixo e encolhe a lista;
  *     a FlashList emite evento de rolagem sintético (reancoragem)
  *     que cancelava a abertura no mesmo instante. Agora, por
@@ -106,10 +107,27 @@ export function resumoMesScroll(s: ResumoMesState, y: number, now: number): Resu
   return { ...s, progress, recolhido: progress > 0.5 };
 }
 
-/** Altura do contêiner dos módulos. Expandido ou sem medição:
- *  natural (undefined) — abrir NUNCA depende de medição. */
-export function resumoMesHeight(progress: number, measuredH: number): number | undefined {
+/** Teto da área dos módulos expandidos (2026-12-18): os módulos
+ *  vivem no cabeçalho FIXO, fora da lista. Com altura natural eles
+ *  ocupavam a tela inteira (Orçamento + Programação + Poupança),
+ *  a lista sumia e arrastar sobre os módulos não rolava nada —
+ *  sem acesso à tela. Agora a área tem teto e rola por dentro;
+ *  a lista sempre sobra visível embaixo. */
+export function resumoMesCap(windowH: number): number {
+  // 44% da janela, mas sempre sobrando ~380px para hero +
+  // carrossel + linha do Resumo + um pedaço da lista + rodapé,
+  // mesmo em aparelho baixo.
+  return Math.max(180, Math.min(520, Math.round(windowH * 0.44), windowH - 380));
+}
+
+/** Altura do contêiner dos módulos: a menor entre a natural e o
+ *  teto, encolhendo com o progresso do recolhimento. Sem medição
+ *  ainda, vale o teto (nunca 0 nem natural sem limite): abrir
+ *  NUNCA depende de medição e nunca toma a tela inteira. A
+ *  medição vem do onLayout do conteúdo dentro da rolagem
+ *  interna, que dispara mesmo com o contêiner limitado. */
+export function resumoMesHeight(progress: number, measuredH: number, capH: number): number {
   'worklet';
-  if (progress <= 0.001 || measuredH <= 0) return undefined;
-  return Math.max(0, measuredH * (1 - progress));
+  const base = measuredH > 0 ? Math.min(measuredH, capH) : capH;
+  return Math.max(0, base * (1 - progress));
 }
