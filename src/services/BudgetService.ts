@@ -217,7 +217,9 @@ export class BudgetService {
     const budgetCats = new Set(budgets.map((b) => b.category_id));
     let target: string[];
     if (cat?.name === 'Restante' && cat.parent_id) {
-      target = cats.filter((c) => c.parent_id === cat.parent_id && (c.id === categoryId || !budgetCats.has(c.id))).map((c) => c.id);
+      // Mesma composição do resumo: subcategorias sem orçamento + resíduo
+      // da categoria-pai (lançamento direto no pai).
+      target = [cat.parent_id, ...cats.filter((c) => c.parent_id === cat.parent_id && (c.id === categoryId || !budgetCats.has(c.id))).map((c) => c.id)];
     } else if (cat && !cat.parent_id) {
       target = [categoryId, ...cats.filter((c) => c.parent_id === categoryId).map((c) => c.id)];
     } else {
@@ -235,15 +237,18 @@ export class BudgetService {
       [...target, range.start, range.end] as never);
     const items = await this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number }>(
       `SELECT COALESCE(p.name, i.description) AS name, t.occurred_on AS date,
-              i.total_cents - COALESCE(i.discount_cents,0) AS cents, c.name AS categoryName, COALESCE(i.qty,1) AS qty
+              i.total_cents - COALESCE(i.discount_cents,0) AS cents,
+              COALESCE(c.name, tc.name) AS categoryName, COALESCE(i.qty,1) AS qty
          FROM nfce_items i
          JOIN nfce_documents d ON d.access_key=i.access_key
          JOIN transactions t ON t.id=d.transaction_id
          LEFT JOIN products_catalog p ON p.id=i.product_id
          LEFT JOIN categories c ON c.id=p.category_id
+         LEFT JOIN categories tc ON tc.id=t.category_id
         WHERE t.status!='VOIDED' AND t.occurred_on>=? AND t.occurred_on<?
-          AND p.category_id IN (${ph})`,
-      [range.start, range.end, ...target] as never);
+          AND (p.category_id IN (${ph})
+               OR (p.category_id IS NULL AND t.category_id IN (${ph})))`,
+      [range.start, range.end, ...target, ...target] as never);
     const merged = new Map<string, { name: string; date: string; cents: number; categoryName: string; qty: number }>();
     for (const it of [...tx, ...items]) {
       const key = `${it.date}|${it.categoryName}|${it.name}`;
@@ -428,22 +433,28 @@ export class BudgetService {
       // Gasto do pai = próprio + gasto de toda a subárvore (os lançamentos
       // moram nas categorias — com ou sem orçamento próprio)
       let spentCents = ownSpent + subSpent;
-      // Restante = tudo das subcategorias sem orçamento próprio da categoria.
-      if (b.category_name === 'Restante' && pid) {
-        const semBudget = subtreeOf(pid)
-          .filter((cid) => cid !== b.category_id && !budgetByCat.has(cid))
-          .reduce((a, c) => a + (spentByCat.get(c) ?? 0), 0);
-        spentCents += semBudget;
+      let previstoCents = (prevByCat.get(b.category_id) ?? 0) + subPrev;
+      let efetivadoCents = (efetByCat.get(b.category_id) ?? 0) + subEfet;
+      // Restante = tudo das subcategorias sem orçamento próprio da categoria
+      // + o resíduo que caiu na categoria-pai (item de nota sem
+      // classificação/inativo/excluído e lançamento direto no pai). Sem o
+      // resíduo, a falta das subcategorias não somava a falta do pai e o
+      // valor só "aparecia" no Restante ao classificar — já estava contado
+      // no total e na previsão (caso SAC R$ 1,50, 2026-12-17).
+      const restanteCats = b.category_name === 'Restante' && pid
+        ? [pid, ...subtreeOf(pid).filter((cid) => cid !== b.category_id && !budgetByCat.has(cid))]
+        : [];
+      if (restanteCats.length > 0) {
+        spentCents += restanteCats.reduce((a, c) => a + (spentByCat.get(c) ?? 0), 0);
+        previstoCents += restanteCats.reduce((a, c) => a + (prevByCat.get(c) ?? 0), 0);
+        efetivadoCents += restanteCats.reduce((a, c) => a + (efetByCat.get(c) ?? 0), 0);
       }
       const restanteBreakdown = b.category_name === 'Restante' && pid
-        ? subtreeOf(pid)
-            .filter((cid) => cid === b.category_id || !budgetByCat.has(cid))
+        ? [b.category_id, ...restanteCats]
             .map((cid) => ({ categoryId: cid, name: catRows.find((c) => c.id === cid)?.name ?? '', spentCents: spentByCat.get(cid) ?? 0 }))
             .filter((x) => x.spentCents > 0)
             .sort((a, b2) => b2.spentCents - a.spentCents)
         : undefined;
-      const previstoCents = (prevByCat.get(b.category_id) ?? 0) + subPrev;
-      const efetivadoCents = (efetByCat.get(b.category_id) ?? 0) + subEfet;
       if (!partOfParent) {
         budgeted += amountCents;
         spent += spentCents;
@@ -497,8 +508,8 @@ export class BudgetService {
         remainingCents: amountCents - spentCents,
         pct: amountCents > 0 ? Math.round((spentCents / amountCents) * 100) : 0,
         active: true,
-        previstoCents: subtree.reduce((a, c) => a + (prevByCat.get(c) ?? 0), 0),
-        efetivadoCents: subtree.reduce((a, c) => a + (efetByCat.get(c) ?? 0), 0),
+        previstoCents: (prevByCat.get(pid) ?? 0) + subtree.reduce((a, c) => a + (prevByCat.get(c) ?? 0), 0),
+        efetivadoCents: (efetByCat.get(pid) ?? 0) + subtree.reduce((a, c) => a + (efetByCat.get(c) ?? 0), 0),
         composedFromSubs: true,
         createdMonth: '',
         subBreakdown: subtree
