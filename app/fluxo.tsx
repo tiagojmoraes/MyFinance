@@ -420,25 +420,38 @@ export default function FluxoScreen() {
   // desligar o toque dos módulos recolhidos e virar a setinha.
   const resumoScrollY = useSharedValue(0);
   const resumoModulosH = useSharedValue(0);
+  // Toque na linha manda abrir NA HORA, sem depender de a lista
+  // voltar ao topo (ela nasce posicionada em hoje, com rolagem
+  // grande — depender do scrollToOffset deixava a altura em zero
+  // e o toque parecia morto, vídeo 2026-12-18). 1 = aberto pelo
+  // toque; a próxima rolagem de verdade devolve o comando à lista.
+  const resumoManual = useSharedValue(0);
+  const resumoManualBaseY = React.useRef(0);
   const [resumoRecolhido, setResumoRecolhido] = React.useState(false);
-  const resumoModulosStyle = useAnimatedStyle(() => ({
-    height: interpolate(
-      resumoScrollY.value, [0, RESUMO_COLLAPSE_PX],
-      [resumoModulosH.value, 0], Extrapolation.CLAMP
-    ),
-    opacity: interpolate(
-      resumoScrollY.value, [0, RESUMO_COLLAPSE_PX * 0.75],
-      [1, 0], Extrapolation.CLAMP
-    ),
-  }));
-  const resumoModulosInnerStyle = useAnimatedStyle(() => ({
-    transform: [{
-      translateY: interpolate(
-        resumoScrollY.value, [0, RESUMO_COLLAPSE_PX],
-        [0, -24], Extrapolation.CLAMP
+  const resumoModulosStyle = useAnimatedStyle(() => {
+    const y = resumoManual.value ? 0 : resumoScrollY.value;
+    return {
+      height: interpolate(
+        y, [0, RESUMO_COLLAPSE_PX],
+        [resumoModulosH.value, 0], Extrapolation.CLAMP
       ),
-    }],
-  }));
+      opacity: interpolate(
+        y, [0, RESUMO_COLLAPSE_PX * 0.75],
+        [1, 0], Extrapolation.CLAMP
+      ),
+    };
+  });
+  const resumoModulosInnerStyle = useAnimatedStyle(() => {
+    const y = resumoManual.value ? 0 : resumoScrollY.value;
+    return {
+      transform: [{
+        translateY: interpolate(
+          y, [0, RESUMO_COLLAPSE_PX],
+          [0, -24], Extrapolation.CLAMP
+        ),
+      }],
+    };
+  });
   const [savingsOpen, setSavingsOpen] = React.useState(false);
   // v86 (DESEMPENHO): o foco só força recarga quando o DIA virou (o app pode
   // ficar aberto de um dia para o outro: promoção de vencidas e previsão das
@@ -2383,14 +2396,17 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   // manteria recolhido); aberto e recolhido pela rolagem, volta ao
   // topo expandindo; aberto no topo, fecha na mão, como antes.
   const onPressResumo = () => {
-    if (!resumoOpen) {
+    if (!resumoOpen || resumoRecolhido) {
+      // Abre pelo toque mesmo com a lista rolada: altura/opacidade
+      // ignoram a rolagem até o usuário rolar de novo (aí o
+      // recolhimento gradual reassume). Sem depender de a lista
+      // conseguir voltar ao topo.
       setResumoOpen(true);
-      if (scrollOffsetRef.current > 4) {
-        try { listRef.current?.scrollToOffset({ offset: 0, animated: true }); } catch { /* sem layout */ }
-      }
-    } else if (resumoRecolhido) {
-      try { listRef.current?.scrollToOffset({ offset: 0, animated: true }); } catch { /* sem layout */ }
+      resumoManualBaseY.current = scrollOffsetRef.current;
+      resumoManual.value = 1;
+      setResumoRecolhido(false);
     } else {
+      resumoManual.value = 0;
       setResumoOpen(false);
     }
   };
@@ -2400,6 +2416,8 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       <View>
         <Pressable
           onPress={onPressResumo}
+          hitSlop={6}
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
           accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
         >
           <Card className="!py-3 flex-row items-center justify-between">
@@ -2553,7 +2571,13 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             const y = e.nativeEvent.contentOffset.y;
             scrollOffsetRef.current = y;
             resumoScrollY.value = y;
-            const recolhido = y > RESUMO_COLLAPSE_PX * 0.5;
+            // Aberto pelo toque: rolagem de verdade (>48px do ponto
+            // do toque, ou chegada ao topo) devolve o comando ao
+            // recolhimento gradual pela lista.
+            if (resumoManual.value && (y <= 4 || Math.abs(y - resumoManualBaseY.current) > 48)) {
+              resumoManual.value = 0;
+            }
+            const recolhido = !resumoManual.value && y > RESUMO_COLLAPSE_PX * 0.5;
             if (recolhido !== resumoRecolhido) setResumoRecolhido(recolhido);
           }}
           scrollEventThrottle={16}
