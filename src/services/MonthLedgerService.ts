@@ -305,7 +305,7 @@ export class MonthLedgerService {
     // (ex.: salvou a NFC-e no cartão enquanto outra carga recalculava), a
     // marca continua suja ao fim — recalcula de novo NA MESMA leitura, em
     // vez de devolver a linha velha e só acertar ao sair e voltar da tela.
-    for (let tentativa = 0; tentativa < 4; tentativa++) {
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
       dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
       if (dirtyFrom > target) {
         const row = await this.readRow(target);
@@ -362,7 +362,7 @@ export class MonthLedgerService {
       // novo (a transitória sincroniza dentro do computeMonth).
       this.memCache.delete(target);
     }
-    // Escritas sem parar durante 4 recálculos: devolve a melhor linha e a
+    // Escritas sem parar durante 2 recálculos: devolve a melhor linha e a
     // marca segue suja — a próxima leitura (foco/bump) recalcula.
     console.error('[livro] escrita contínua durante o recálculo; marca segue suja');
     return this.readRow(target);

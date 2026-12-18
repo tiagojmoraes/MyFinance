@@ -60,7 +60,7 @@ export function useDataEffect(
   // As cargas de tela que conhecem (via Fluxo, Orçamento etc.) podem
   // passá-lo para os serviços memoizados de `versionedCache` em vez de
   // recalcular dados que não mudaram desde a última carga.
-  fn?: (services: Services, isCurrent: IsCurrent, dataVersion: number) => void | Promise<void>,
+  fn?: (services: Services, isCurrent: IsCurrent, dataVersion: number) => void | boolean | Promise<void | boolean>,
   deps: unknown[] = [],
   /** v86: nome da tela para a linha de tempo do `[perf]` em desenvolvimento. */
   label?: string
@@ -114,8 +114,11 @@ export function useDataEffect(
         try {
           await services.ready;
           if (!isCurrent()) return;
-          if (fnRef.current) await fnRef.current(services, isCurrent, dataVersion);
-          if (isCurrent()) {
+          const done = fnRef.current ? await fnRef.current(services, isCurrent, dataVersion) : undefined;
+          // Carga que abandonou no meio (return false) NÃO conta como
+          // carregada: marcar carregada congelava a tela no número velho
+          // (edição salva, lista nova, Previsto antigo — 2026-12-18).
+          if (isCurrent() && done !== false) {
             loadedVersionRef.current = dataVersion;
             loadedKeyRef.current = depsKey;
           }

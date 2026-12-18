@@ -342,13 +342,6 @@ export default function FluxoScreen() {
   // pesados do mês já abandonado rodavam inteiros na ponte do banco.
   const monthRef = React.useRef(month);
   monthRef.current = month;
-  // Versão dos dados em ref síncrono: o pré-cálculo do livro confere
-  // contra ela e abandona na hora se algo foi gravado (bump) — sem isso
-  // a cadeia de +12 meses iniciada antes da edição segurava o estágio
-  // do livro da carga nova e o Previsto ficava velho por segundos
-  // depois de salvar (2026-12-18, Reajuste 715 → 0,12).
-  const dataVersionRef = React.useRef(dataVersion);
-  dataVersionRef.current = dataVersion;
   const lastNavAtRef = React.useRef(0);
   const navBurstRef = React.useRef(false);
   // Página pintada (buffer): lista/resumo/render pertencem a ELA, não
@@ -634,31 +627,6 @@ export default function FluxoScreen() {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month, dataVersion]);
-  // PRÉ-CÁLCULO DO LIVRO (2026-12-17, autorizado): página assentada e
-  // ociosa, calcula em segundo plano a cadeia do livro até 12 meses à
-  // frente. Navegar dentro do pré-calculado só LÊ o livro pronto —
-  // medição na cópia do banco real: mês pré-calculado = 10 consultas,
-  // salto sem pré-cálculo = 292. Cancela sozinho se o usuário navegar
-  // ou gravar algo (dataVersion muda); número nenhum muda, é o mesmo
-  // cálculo feito antes da hora.
-  React.useEffect(() => {
-    if (loading || paintedMonth !== month) return;
-    const alvo = month;
-    const versao = dataVersion;
-    const t = setTimeout(() => {
-      if (monthRef.current !== alvo || dataVersionRef.current !== versao) return;
-      void services.monthLedger
-        .getMonthLedgerSummary(monthAdd(alvo, 12), {
-          // Gravar qualquer coisa (bump) cancela a cadeia na hora: o
-          // recálculo do mês visto pela carga nova não espera +12 meses
-          // de pré-cálculo velho para o Previsto acompanhar a edição.
-          shouldContinue: () =>
-            monthRef.current === alvo && dataVersionRef.current === versao,
-        })
-        .catch(() => undefined);
-    }, 1500);
-    return () => clearTimeout(t);
-  }, [month, paintedMonth, loading, dataVersion, services]);
   // v21 (bug 4): CONFIRMAÇÃO antes de excluir/alterar — regra pedida pelo usuário
   type ConfirmState =
     | { kind: 'tx'; tx: FlowTx }
@@ -687,13 +655,6 @@ export default function FluxoScreen() {
     // existir — era o empilhamento: estágio pesado de mês abandonado
     // rodava inteiro porque `isCurrent` só caía na carga seguinte.
     const isCurrent = () => isCurrentRaw() && monthRef.current === month;
-    // Mês em cache já pintou na navegação e o foco não voltou: nada a
-    // buscar no banco (a foto é do mesmo dataVersion). Foco novo cai
-    // aqui com focusTick maior e revalida tudo, como sempre.
-    const cachedSnap = fluxoSnapshotCache.get(`${month}|${dataVersion}`);
-    if (cachedSnap && cachedSnap.focusTick === focusTick && paintedMonthRef.current === month) {
-      return;
-    }
     // Foto sendo montada estágio a estágio; guardada no fim da carga.
     const snap: Partial<FluxoSnapshot> = { focusTick };
     // v86: cronômetro por estágio — em desenvolvimento sai uma linha
@@ -704,7 +665,7 @@ export default function FluxoScreen() {
     // Carga que já nasceu substituída (cliques repetidos na seta do
     // carrossel) nem começa a manutenção: ela escrevia previsão/parcela
     // do mês intermediário e segurava a fila global atrás dela.
-    if (!isCurrent()) return;
+    if (!isCurrent()) return false;
     try {
       // v21 (bug 2): previsões à vista vencidas viram efetivadas na abertura do Fluxo
       // v50 - promote + ensureForecast em PARALELO (independentes: tabelas diferentes).
@@ -721,16 +682,16 @@ export default function FluxoScreen() {
         // conexão (txDepth global). Uma rotina por vez, com o respiro
         // cooperativo do driver entre as consultas.
         await svc.transactions.promoteDuePendings().catch(() => undefined);
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         await svc.recurrences.ensureForecastThrough(month).catch(() => undefined);
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         // só roda se o módulo Poupança estiver ligado (a própria rotina é
         // idempotente e filtra por planos ativos).
         await svc.savings.generateForecast().catch(() => undefined);
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         await svc.installments.ensureYearlyCycles(month).then(() => svc.installments.ensureThrough(month)).catch(() => undefined);
       }
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       perf.lap('manutenção');
       // v41 (DESEMPENHO): a LISTA (lançamentos, faturas, parcelas e grupos) não
       // depende dos cards — carrega EM PARALELO com a cadeia de cards/saldo, em
@@ -775,7 +736,7 @@ export default function FluxoScreen() {
           svc.settings.getBool(SETTING_KEYS.fluxoSwipeDicaVista, false),
           svc.settings.get(SETTING_KEYS.fluxoSwipeDicaVistaEm),
         ]);
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         showDailyFlag = show;
         budgetsFlag = bFlag;
         savingsFlag = sFlag;
@@ -807,9 +768,9 @@ export default function FluxoScreen() {
       // continuam na mesma carga, logo abaixo, e pintam quando chegam;
       // na troca de mês os derivados do mês anterior são limpos junto
       // (resumo some até os novos chegarem — nunca número do mês errado).
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       const { allRows, invRows, instRows, built } = await listPromise;
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       const { gm, occIds, instIds, childrenByGroup } = built;
       commits.forEach((fn) => fn());
       commits.length = 0;
@@ -876,7 +837,7 @@ export default function FluxoScreen() {
         await svc.budgets.syncTransitoryEntries().catch((err) => {
           console.error('[Fluxo] sincronização da transitória falhou:', err);
         });
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
       }
 
       // v26: o SALDO DO DIA é calculado e pintado PRIMEIRO, isolado do resto da
@@ -893,11 +854,11 @@ export default function FluxoScreen() {
       // e nenhum estágio pesado do mês intermediário entra na ponte do
       // banco. O destino final paga os derivados uma vez só.
       for (let i = 0; i < 40; i++) {
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         if (Date.now() - lastNavAtRef.current >= 450) break;
         await new Promise((r) => setTimeout(r, 90));
       }
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       // Derivados SEQUENCIAIS (2026-12-17): com driver síncrono,
       // Promise.all só intercala microtasks sem ceder a thread ao
       // toque e mistura a transação do livro com consultas dos
@@ -952,7 +913,7 @@ export default function FluxoScreen() {
           // no livro velho. Erro não é engolido: loga e, sem linha do mês,
           // a tela mostra a base pura (delta zero em dailyShown).
           let ultimoErro: unknown = null;
-          for (let tentativa = 0; tentativa < 3; tentativa++) {
+          for (let tentativa = 0; tentativa < 10; tentativa++) {
             // Carga substituída (usuário já clicou para outro mês)
             // abandona o laço NA HORA: sem isto ela ocupava a fila
             // global de cargas repetindo o resumo (agora no máximo 3 tentativas)
@@ -969,7 +930,7 @@ export default function FluxoScreen() {
               });
               if (!isCurrent()) return [];
               const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
-              if (!dirtyFrom || dirtyFrom > month || tentativa === 2) {
+              if (!dirtyFrom || dirtyFrom > month) {
                 snap.monthLedgerRow = row?.month === month ? row : null;
                 return [() => setMonthLedgerRow(snap.monthLedgerRow ?? null)];
               }
@@ -1076,9 +1037,9 @@ export default function FluxoScreen() {
       // mostrava a lista nova com a previsão antiga (2026-12-18).
       // Qualquer valor, a qualquer momento, recalcula e pinta na hora.
       for (const stageFn of stageFns) {
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         const fns = await stageFn();
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         fns.forEach((fn) => fn());
       }
       perf.lap('cards');
@@ -1122,6 +1083,7 @@ export default function FluxoScreen() {
       if (isCurrent()) setLoading(false);
       perf.end();
     }
+    return true;
   }, [loadMonth, focusTick], 'Fluxo');
 
   const isGroup = (t: FlowTx) => t.child_count > 0;
