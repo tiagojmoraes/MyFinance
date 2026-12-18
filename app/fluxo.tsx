@@ -117,7 +117,8 @@ import { View, Text, Pressable, TextInput, Keyboard, ScrollView, useWindowDimens
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, {
-  Extrapolation, interpolate, useAnimatedStyle, useSharedValue,
+  runOnJS, useAnimatedScrollHandler,
+  useAnimatedStyle, useSharedValue,
 } from 'react-native-reanimated';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, InstallmentProgress, ProgressBar } from '../src/components/ui';
 import { Ionicons } from '@expo/vector-icons';
@@ -128,10 +129,15 @@ import { showToast } from '../lib/toast';
 import { startLoad } from '../src/lib/perf';
 import { MonthScroller } from '../src/components/MonthScroller';
 import {
-  resumoMesInitial, resumoMesPress, resumoMesScroll, resumoMesResetScroll,
+  resumoMesInitial, resumoMesPress, resumoMesResetScroll,
   resumoMesHeight, resumoMesCap, type ResumoMesState,
 } from '../src/lib/resumoMes';
 import { useDataEffect } from '../src/components/useDataEffect';
+
+// FlashList animada (Reanimated): handler de rolagem na thread
+// NATIVA, igual à Fatura — o progresso do Resumo é função contínua
+// da posição, sem ponte JS por evento (era o "brigando com a tela").
+const AnimatedFlashList = Animated.createAnimatedComponent(FlashList) as typeof FlashList;
 import { formatBRL } from '../src/lib/money';
 import { AccountRepo } from '../src/repos/accounts';
 import { orcadoPrevistoGastoLinha, orcadoGastoLinha } from '../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
@@ -436,13 +442,80 @@ export default function FluxoScreen() {
   // posição da lista (duas tentativas anteriores falharam nisso).
   const resumoStateRef = React.useRef<ResumoMesState>(resumoMesInitial());
   const resumoProgress = useSharedValue(0);
+  // Metamorfose igual à Fatura (2026-12-18, "fica brigando com a
+  // tela; o cartão de crédito é bem fluido"): progresso calculado
+  // na thread NATIVA a partir da posição da lista, 1px de altura
+  // por 1px rolado. Antes o progresso vinha do onScroll JS
+  // (throttle 16ms, thread ocupada pintando linhas) e o card
+  // vivia NO FLUXO acima da lista: cada px recolhido mudava o
+  // tamanho da FlashList, que se reancorava e devolvia evento de
+  // rolagem — realimentação brigando com o dedo, com fantasma do
+  // conteúdo desvanecendo sobre a lista. Agora o card é um
+  // container absoluto sobre a lista (fundo sólido), a reserva da
+  // lista é FIXA durante a rolagem e nada muda de geometria.
+  const resumoScrollY = useSharedValue(0);
+  const resumoAnchorY = useSharedValue(-1);
+  const resumoOpenSV = useSharedValue(0);
+  const resumoIgnoreSV = useSharedValue(1);
+  const resumoRecolhidoSV = useSharedValue(0);
+  /** Faixa do recolhimento = altura dos módulos (1:1 com o dedo,
+   *  igual ao delta da Fatura); atualizada quando a página mede. */
+  const resumoCollapsePx = useSharedValue(160);
+  const syncResumoRecolhido = React.useCallback((v: boolean) => {
+    resumoStateRef.current = { ...resumoStateRef.current, recolhido: v };
+    setResumoRecolhido(v);
+  }, []);
   const applyResumoState = React.useCallback((next: ResumoMesState) => {
     const prev = resumoStateRef.current;
     resumoStateRef.current = next;
     resumoProgress.value = next.progress;
+    resumoOpenSV.value = next.open ? 1 : 0;
+    resumoAnchorY.value = next.anchorY ?? -1;
+    // Evento sintético (abrir/fechar/trocar de mês reposiciona a
+    // lista) só reancora; quem libera o recolhimento é o dedo
+    // começar a arrastar (onBeginDrag), nunca o relógio.
+    resumoIgnoreSV.value = 1;
+    resumoRecolhidoSV.value = next.recolhido ? 1 : 0;
     if (next.open !== prev.open) setResumoOpen(next.open);
     if (next.recolhido !== prev.recolhido) setResumoRecolhido(next.recolhido);
-  }, [resumoProgress]);
+  }, [resumoProgress, resumoOpenSV, resumoAnchorY, resumoIgnoreSV, resumoRecolhidoSV]);
+  const resumoScrollHandler = useAnimatedScrollHandler({
+    onBeginDrag: (e) => {
+      resumoIgnoreSV.value = 0;
+      if (resumoOpenSV.value && resumoProgress.value === 0) {
+        resumoAnchorY.value = e.contentOffset.y;
+      }
+    },
+    onScroll: (e) => {
+      const y = e.contentOffset.y;
+      resumoScrollY.value = y;
+      if (!resumoOpenSV.value) {
+        resumoProgress.value = 0;
+        return;
+      }
+      if (resumoIgnoreSV.value) {
+        resumoAnchorY.value = y;
+        resumoProgress.value = 0;
+        return;
+      }
+      if (y <= 4) {
+        resumoAnchorY.value = 0;
+        resumoProgress.value = 0;
+      } else if (resumoAnchorY.value < 0 || y <= resumoAnchorY.value) {
+        // Voltando para cima: expande e a âncora acompanha.
+        resumoAnchorY.value = y;
+        resumoProgress.value = 0;
+      } else {
+        const range = Math.max(resumoCollapsePx.value, 1);
+        resumoProgress.value = Math.min(1, (y - resumoAnchorY.value) / range);
+      }
+      const recolhido = resumoProgress.value > 0.5 ? 1 : 0;
+      if (recolhido !== resumoRecolhidoSV.value) {
+        resumoRecolhidoSV.value = recolhido;
+        runOnJS(syncResumoRecolhido)(recolhido === 1);
+      }
+    },
+  });
   // Troca de mês: a lista se reposiciona sozinha (vai para "hoje");
   // esse reposicionamento não pode recolher o Resumo aberto.
   React.useEffect(() => {
@@ -453,13 +526,10 @@ export default function FluxoScreen() {
   // Com teto, os módulos rolam por dentro e a lista sobra embaixo.
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const resumoCapH = resumoMesCap(windowHeight);
-  const resumoModulosInnerStyle = useAnimatedStyle(() => ({
-    transform: [{
-      translateY: interpolate(
-        resumoProgress.value, [0, 1], [0, -24], Extrapolation.CLAMP
-      ),
-    }],
-  }));
+  // Sem translate/opacidade no conteúdo: recorte puro pela altura
+  // do container (fundo sólido) — nada de fantasma desvanecendo
+  // sobre a lista, igual ao recorte da Fatura.
+  const resumoModulosInnerStyle = useAnimatedStyle(() => ({}));
   // v86 (DESEMPENHO): o foco só força recarga quando o DIA virou (o app pode
   // ficar aberto de um dia para o outro: promoção de vencidas e previsão das
   // fixas dependem de "hoje"). Voltar ao Fluxo sem mudanças não refaz a carga:
@@ -592,7 +662,6 @@ export default function FluxoScreen() {
   const [swipeHintSeen, setSwipeHintSeen] = React.useState(true);
   const [rowMenu, setRowMenu] = React.useState<{ title: string; dupId: string } | null>(null);
   const listRef = React.useRef<FlashListRef<FlowRow> | null>(null);
-  const scrollOffsetRef = React.useRef(0);
   const preSearchOffsetRef = React.useRef(0);
   const todayScrolledRef = React.useRef<string | null>(null);
 
@@ -1294,7 +1363,7 @@ export default function FluxoScreen() {
   }, [loading, month, todayRowIndex, searchOpen]);
 
   const openSearch = () => {
-    preSearchOffsetRef.current = scrollOffsetRef.current;
+    preSearchOffsetRef.current = resumoScrollY.value;
     setSearchOpen(true);
   };
   const closeSearch = () => {
@@ -2413,11 +2482,6 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   // Toque no título: fechado ou recolhido abre NA HORA (altura
   // natural, sem depender de medição nem da posição da lista);
   // expandido fecha na mão, como antes.
-  const onPressResumo = () => {
-    applyResumoState(
-      resumoMesPress(resumoStateRef.current, scrollOffsetRef.current, Date.now())
-    );
-  };
   const resumoExpandido = resumoOpen && !resumoRecolhido;
   // Geometria do carrossel: área útil = janela menos o px-4 da
   // Screen; página recuada 16 (alinhada ao título), respiro de 12
@@ -2438,6 +2502,42 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   const resumoPagerH = Math.min(
     resumoMeasuredH > 0 ? resumoMeasuredH : resumoFallbackH, resumoCapH
   );
+  // Faixa do recolhimento = altura dos módulos: 1px por px rolado.
+  // Se a altura medida muda com o Resumo aberto (medição inicial,
+  // módulo expandindo por dentro), a reserva muda junto e a
+  // posição compensa na mesma medida — lançamento não pula.
+  const resumoPrevPagerHRef = React.useRef(resumoPagerH);
+  React.useEffect(() => {
+    resumoCollapsePx.value = resumoPagerH + 12;
+    const delta = resumoPagerH - resumoPrevPagerHRef.current;
+    resumoPrevPagerHRef.current = resumoPagerH;
+    if (delta !== 0 && resumoStateRef.current.open) {
+      resumoAnchorY.value += delta;
+      resumoIgnoreSV.value = 1;
+      const alvo = Math.max(0, resumoScrollY.value + delta);
+      setTimeout(() => {
+        try { listRef.current?.scrollToOffset({ offset: alvo, animated: false }); } catch {}
+      }, 0);
+    }
+  }, [resumoPagerH, resumoCollapsePx, resumoAnchorY, resumoIgnoreSV, resumoScrollY]);
+  const onPressResumo = () => {
+    const antes = resumoStateRef.current;
+    const y = resumoScrollY.value;
+    applyResumoState(resumoMesPress(antes, y, Date.now()));
+    // A reserva da lista muda só no toque (abrir do fechado /
+    // fechar na mão): compensa a posição na mesma medida para os
+    // lançamentos não pularem. Durante a rolagem a reserva é
+    // fixa — é isso que acaba com a briga (igual à Fatura).
+    const delta = resumoPagerH + 12;
+    const alvo = !antes.open ? y + delta
+      : antes.open && !antes.recolhido ? Math.max(0, y - delta)
+      : null;
+    if (alvo != null) {
+      setTimeout(() => {
+        try { listRef.current?.scrollToOffset({ offset: alvo, animated: false }); } catch {}
+      }, 0);
+    }
+  };
   const resumoModulosStyle = useAnimatedStyle(() => ({
     // Expandido: menor entre natural e teto; sem medição, a
     // estimativa — abrir nunca depende de medição nem esconde a
@@ -2447,9 +2547,6 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       resumoProgress.value,
       (resumoMeasuredH > 0 ? resumoMeasuredH : resumoFallbackH) + 12,
       resumoCapH + 12
-    ),
-    opacity: interpolate(
-      resumoProgress.value, [0, 0.75], [1, 0], Extrapolation.CLAMP
     ),
   }), [resumoMeasuredH, resumoFallbackH, resumoCapH]);
   // Página fora do alcance (módulo desligou): volta para a última.
@@ -2621,9 +2718,18 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       <MonthScroller key={minMonth ?? 'sem-minimo'} value={month} onChange={setMonth} minMonth={minMonth} enableYearMode />
       {/* Na troca de mês, resumo some até os estágios do mês novo chegarem
           (lista já pintou; nunca número do mês anterior). */}
-      {searchOpen || loading ? null : resumoMes}
+      {searchOpen || loading || modulosMes.length >= 2 ? null : resumoMes}
     </View>
   );
+
+  // Reserva FIXA da lista sob o container do Resumo (igual ao
+  // respiro fixo da Fatura): título 44 + módulos quando aberto.
+  // Não muda durante a rolagem — o card recolhe por cima, com
+  // fundo sólido, e os itens sobem por baixo sem vazio nem salto.
+  const resumoOverlayVisivel = !searchOpen && !loading && modulosMes.length >= 2;
+  const resumoReserva = resumoOverlayVisivel
+    ? 8 + 44 + (resumoOpen ? resumoPagerH + 12 : 0) + 16
+    : 16;
 
   const searchField = (
     <View className="flex-row items-center bg-slate-100 rounded-xl px-3 min-h-[44px]">
@@ -2715,7 +2821,8 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       // v86 (DESEMPENHO): LISTA VIRTUALIZADA — antes o mês inteiro (dias +
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
       body={
-        <FlashList
+        <View style={{ flex: 1, overflow: 'hidden' }}>
+        <AnimatedFlashList
           ref={listRef}
           data={flowRows}
           // v87: o FlashList só redesenha as linhas quando o `data` muda — a
@@ -2729,20 +2836,12 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           drawDistance={600}
           keyExtractor={(row) => row.key}
           renderItem={renderRow}
-          onScroll={(e) => {
-            const y = e.nativeEvent.contentOffset.y;
-            scrollOffsetRef.current = y;
-            // Máquina de estados do Resumo: evento sintético logo
-            // após abrir/trocar de mês só reancora; rolagem de
-            // verdade recolhe gradual a partir da âncora; topo
-            // expande. Ver src/lib/resumoMes.ts.
-            applyResumoState(resumoMesScroll(resumoStateRef.current, y, Date.now()));
-          }}
+          onScroll={resumoScrollHandler as never}
           scrollEventThrottle={16}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingHorizontal: 20, paddingTop: 16, paddingBottom: 32,
+            paddingHorizontal: 20, paddingTop: resumoReserva, paddingBottom: 32,
             // Resumo aberto: altura mínima rolável garante o
             // recolhimento completo mesmo com poucos lançamentos
             // (igual à Fatura) — sem isso a lista curta trava no
@@ -2774,6 +2873,21 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             </View>
           }
         />
+        {/* UM container sobre a lista, fundo sólido contínuo
+            (igual à Fatura): o card recolhe por cima e nenhum item
+            vaza por vão/lateral nem aparece através do conteúdo. */}
+        {resumoOverlayVisivel ? (
+          <View
+            style={{
+              position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2,
+              backgroundColor: '#f1f5f9',
+              paddingTop: 8, paddingHorizontal: 16, paddingBottom: 8,
+            }}
+          >
+            {resumoMes}
+          </View>
+        ) : null}
+        </View>
       }
     >
       <ConfirmDialog
