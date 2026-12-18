@@ -116,6 +116,9 @@ import React from 'react';
 import { View, Text, Pressable, TextInput, Keyboard } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import Animated, {
+  Extrapolation, interpolate, useAnimatedStyle, useSharedValue,
+} from 'react-native-reanimated';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, InstallmentProgress, ProgressBar } from '../src/components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
@@ -234,6 +237,11 @@ const NAV_SETTLE_MS = 320;
  *  destino é aceitável; travar empilhando, não (Tiago, 2026-12-17). */
 const BURST_WINDOW_MS = 1000;
 const BURST_SETTLE_MS = 900;
+/** Recolhimento do Resumo do mês ao rolar (pedido 2026-12-17, igual ao
+ *  cartão de crédito): sensível — 160px de rolagem recolhem os módulos
+ *  inteiros até sobrar só a linha "Resumo do mês"; voltar ao topo
+ *  expande de volta, gradual, acompanhando o dedo. */
+const RESUMO_COLLAPSE_PX = 160;
 
 /** Busca do Fluxo (v68) — texto sem acento/caixa e valor por dígitos. */
 function foldSearch(s: string): string {
@@ -406,6 +414,31 @@ export default function FluxoScreen() {
   const [budgetOpen, setBudgetOpen] = React.useState(false);
   const [budgetCatOpen, setBudgetCatOpen] = React.useState<Record<string, boolean>>({});
   const [resumoOpen, setResumoOpen] = React.useState(false);
+  // Recolhimento gradual do Resumo pela rolagem da lista: a posição
+  // (shared value) manda na altura/opacidade dos módulos na thread
+  // de UI; o estado JS só vira no cruzamento do limiar, para
+  // desligar o toque dos módulos recolhidos e virar a setinha.
+  const resumoScrollY = useSharedValue(0);
+  const resumoModulosH = useSharedValue(0);
+  const [resumoRecolhido, setResumoRecolhido] = React.useState(false);
+  const resumoModulosStyle = useAnimatedStyle(() => ({
+    height: interpolate(
+      resumoScrollY.value, [0, RESUMO_COLLAPSE_PX],
+      [resumoModulosH.value, 0], Extrapolation.CLAMP
+    ),
+    opacity: interpolate(
+      resumoScrollY.value, [0, RESUMO_COLLAPSE_PX * 0.75],
+      [1, 0], Extrapolation.CLAMP
+    ),
+  }));
+  const resumoModulosInnerStyle = useAnimatedStyle(() => ({
+    transform: [{
+      translateY: interpolate(
+        resumoScrollY.value, [0, RESUMO_COLLAPSE_PX],
+        [0, -24], Extrapolation.CLAMP
+      ),
+    }],
+  }));
   const [savingsOpen, setSavingsOpen] = React.useState(false);
   // v86 (DESEMPENHO): o foco só força recarga quando o DIA virou (o app pode
   // ficar aberto de um dia para o outro: promoção de vencidas e previsão das
@@ -2346,12 +2379,28 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
    *  Poupança) o topo do Fluxo mostra UMA linha recolhida "Resumo do mês";
    *  com 1 só, o card aparece direto. */
   const modulosMes = [budgetCard, wishlistCard, savingsCard].filter(Boolean);
+  // Toque na linha: fechado abre (e volta ao topo, senão a rolagem
+  // manteria recolhido); aberto e recolhido pela rolagem, volta ao
+  // topo expandindo; aberto no topo, fecha na mão, como antes.
+  const onPressResumo = () => {
+    if (!resumoOpen) {
+      setResumoOpen(true);
+      if (scrollOffsetRef.current > 4) {
+        try { listRef.current?.scrollToOffset({ offset: 0, animated: true }); } catch { /* sem layout */ }
+      }
+    } else if (resumoRecolhido) {
+      try { listRef.current?.scrollToOffset({ offset: 0, animated: true }); } catch { /* sem layout */ }
+    } else {
+      setResumoOpen(false);
+    }
+  };
+  const resumoExpandido = resumoOpen && !resumoRecolhido;
   const resumoMes =
     modulosMes.length >= 2 ? (
-      <View className="gap-3">
+      <View>
         <Pressable
-          onPress={() => setResumoOpen((v) => !v)}
-          accessibilityLabel={resumoOpen ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
+          onPress={onPressResumo}
+          accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
         >
           <Card className="!py-3 flex-row items-center justify-between">
             <Text className="font-semibold text-slate-900">Resumo do mês</Text>
@@ -2359,11 +2408,23 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
               {[budgetCard ? 'Orçamento' : null, wishlistCard ? 'Programação' : null, savingsCard ? 'Poupança' : null]
                 .filter(Boolean)
                 .join(' · ')}{' '}
-              {resumoOpen ? ICONS.recolher : ICONS.expandir}
+              {resumoExpandido ? ICONS.recolher : ICONS.expandir}
             </Text>
           </Card>
         </Pressable>
-        {resumoOpen ? modulosMes : null}
+        {resumoOpen ? (
+          <Animated.View
+            style={[{ overflow: 'hidden' }, resumoModulosStyle]}
+            pointerEvents={resumoRecolhido ? 'none' : 'auto'}
+          >
+            <Animated.View
+              style={resumoModulosInnerStyle}
+              onLayout={(e) => { resumoModulosH.value = e.nativeEvent.layout.height; }}
+            >
+              <View className="gap-3 pt-3">{modulosMes}</View>
+            </Animated.View>
+          </Animated.View>
+        ) : null}
       </View>
     ) : (
       modulosMes
@@ -2489,12 +2550,23 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           keyExtractor={(row) => row.key}
           renderItem={renderRow}
           onScroll={(e) => {
-            scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+            const y = e.nativeEvent.contentOffset.y;
+            scrollOffsetRef.current = y;
+            resumoScrollY.value = y;
+            const recolhido = y > RESUMO_COLLAPSE_PX * 0.5;
+            if (recolhido !== resumoRecolhido) setResumoRecolhido(recolhido);
           }}
           scrollEventThrottle={16}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 32 }}
+          contentContainerStyle={{
+            paddingHorizontal: 20, paddingTop: 16, paddingBottom: 32,
+            // Resumo aberto: altura mínima rolável garante o
+            // recolhimento completo mesmo com poucos lançamentos
+            // (igual à Fatura) — sem isso a lista curta trava no
+            // meio e o Resumo reabre sozinho.
+            ...(resumoOpen && modulosMes.length >= 2 ? { minHeight: 1600 } : null),
+          }}
           ListHeaderComponent={
             <View className="gap-3 pb-6">
               {loading ? (
