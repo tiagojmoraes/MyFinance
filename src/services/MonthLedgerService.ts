@@ -176,15 +176,32 @@ export class MonthLedgerService {
 
   // -------------------------------------------------------- helpers -------
 
-  /** Conta a chave suja em SQLite (DEFAULT '0000-00' se nunca leu). */
+  /**
+   * Chaves do livro são SÓ do SQLite, direto no banco — nunca pelo
+   * SettingsService. No aparelho ele lê do MMKV (preferências, v191) e
+   * os gatilhos que baixam `ledger_dirty_from` ao editar um lançamento
+   * escrevem só no SQLite: eram DUAS fontes para a mesma marca. O
+   * recálculo subia a marca no MMKV, a edição baixava só no SQLite, a
+   * leitura via a marca limpa do MMKV e devolvia o livro velho —
+   * editar o valor não mexia na previsão (vídeo 2026-12-18, Reajuste
+   * 715 -> 0,12 com Previsto congelado; reproduzido no backup dele
+   * simulando o MMKV do aparelho). Fonte única: `app_settings`.
+   */
   async getSetting(key: keyof typeof LEDGER_KEYS): Promise<string> {
-    const v = await this.settings.get(LEDGER_KEYS[key]);
-    return v ?? '';
+    const row = await this.db.getFirstAsync<{ value: string | null }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      [LEDGER_KEYS[key]]
+    );
+    return row?.value ?? '';
   }
 
-  /** Grava a chave suja (com comparação para não piorar a marca). */
+  /** Grava a chave do livro no SQLite (mesma fonte dos gatilhos). */
   async setSetting(key: keyof typeof LEDGER_KEYS, value: string): Promise<void> {
-    await this.settings.set(LEDGER_KEYS[key], value);
+    await this.db.runAsync(
+      `INSERT INTO app_settings (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [LEDGER_KEYS[key], value]
+    );
   }
 
   /** Versão das regras gravada no `app_settings`. */
