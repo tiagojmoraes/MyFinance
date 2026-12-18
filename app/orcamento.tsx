@@ -19,7 +19,7 @@
 
 import React from 'react';
 import { View, Text, Pressable, type ScrollViewInstance } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, Button, SectionTitle, EmptyState, ProgressBar, Select } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
@@ -55,7 +55,17 @@ export default function OrcamentoScreen() {
   /** v137 (60): orçamento em edição — Desativar/Excluir ficam no formulário. */
   const editingBudget = editingId ? list.find((b) => b.id === editingId) ?? null : null;
 
-  const month = monthOf(todaySP());
+  // Mês visto no Fluxo é a fonte única desta tela: título "como está",
+  // resumo e detalhe usam o MESMO mês do card que abriu a tela. Antes lia
+  // sempre o mês de hoje — vendo jan/2027 no Fluxo, a tela mostrava
+  // dez/2026 já preenchido, como se janeiro viesse gasto de dezembro.
+  // Sem parâmetro (ou inválido), cai no mês de hoje. O cadastro em si é
+  // mensal e se repete; só a leitura "como está" segue o mês visto.
+  const { month: fluxoMonthParam } = useLocalSearchParams<{ month?: string }>();
+  const month =
+    typeof fluxoMonthParam === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(fluxoMonthParam)
+      ? fluxoMonthParam
+      : monthOf(todaySP());
 
   /** v120 — categoria pai da escolhida (ou ela mesma, se já for pai). */
   const catPaiId = catId ? (catRows.find((c) => c.id === catId)?.parent_id ?? catId) : null;

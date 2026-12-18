@@ -2142,12 +2142,12 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                 LancamentoRow saiu — regra geral dos cards aqui). Vai para a
                 tela de configuração do plano do orçamento (cadastro/altera os
                 orçamentos do mês). */}
-            <Button label="Cadastrar / alterar orçamento ›" variant="outline" onPress={() => router.push('/orcamento')} />
+            <Button label="Cadastrar / alterar orçamento ›" variant="outline" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
           </View>
         ) : (
           <View className="gap-2">
             <Text className="text-xs text-slate-500">Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.</Text>
-            <Button label="Cadastrar / alterar orçamento ›" variant="outline" onPress={() => router.push('/orcamento')} />
+            <Button label="Cadastrar / alterar orçamento ›" variant="outline" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
           </View>
         )
       ) : null}
