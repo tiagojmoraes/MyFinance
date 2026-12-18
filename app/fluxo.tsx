@@ -113,7 +113,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput, Keyboard, ScrollView, useWindowDimensions } from 'react-native';
+import { View, Text, Pressable, TextInput, Keyboard, ScrollView, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, {
@@ -420,6 +420,15 @@ export default function FluxoScreen() {
   const [budgetCatOpen, setBudgetCatOpen] = React.useState<Record<string, boolean>>({});
   const [resumoOpen, setResumoOpen] = React.useState(false);
   const [resumoRecolhido, setResumoRecolhido] = React.useState(false);
+  const [savingsOpen, setSavingsOpen] = React.useState(false);
+  // Opção C (aprovada 2026-12-18): Orçamento/Programação/Poupança em
+  // cartões de lado dentro do card do Resumo — página atual do
+  // carrossel + altura natural medida de cada página (a maior manda
+  // na altura da área; abrir nunca depende da medição).
+  const [resumoPage, setResumoPage] = React.useState(0);
+  const [resumoPageH, setResumoPageH] = React.useState<Record<string, number>>({});
+  const resumoPagerRef = React.useRef<ScrollViewInstance | null>(null);
+  const resumoWasOpenRef = React.useRef(false);
   // Estado do Resumo num ref (fonte única, síncrono — toque rápido
   // repetido não lê estado velho) + progresso no shared value para
   // altura/opacidade na thread de UI. Ver src/lib/resumoMes.ts:
@@ -427,7 +436,6 @@ export default function FluxoScreen() {
   // posição da lista (duas tentativas anteriores falharam nisso).
   const resumoStateRef = React.useRef<ResumoMesState>(resumoMesInitial());
   const resumoProgress = useSharedValue(0);
-  const resumoModulosH = useSharedValue(0);
   const applyResumoState = React.useCallback((next: ResumoMesState) => {
     const prev = resumoStateRef.current;
     resumoStateRef.current = next;
@@ -443,16 +451,8 @@ export default function FluxoScreen() {
   // Teto da área dos módulos: expandidos no cabeçalho fixo, sem
   // teto tomavam a tela inteira e a lista sumia (vídeo 2026-12-18).
   // Com teto, os módulos rolam por dentro e a lista sobra embaixo.
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const resumoCapH = resumoMesCap(windowHeight);
-  const resumoModulosStyle = useAnimatedStyle(() => ({
-    // Expandido: menor entre natural e teto; sem medição, o teto
-    // — abrir nunca depende de medição nem esconde a lista.
-    height: resumoMesHeight(resumoProgress.value, resumoModulosH.value, resumoCapH),
-    opacity: interpolate(
-      resumoProgress.value, [0, 0.75], [1, 0], Extrapolation.CLAMP
-    ),
-  }));
   const resumoModulosInnerStyle = useAnimatedStyle(() => ({
     transform: [{
       translateY: interpolate(
@@ -460,7 +460,6 @@ export default function FluxoScreen() {
       ),
     }],
   }));
-  const [savingsOpen, setSavingsOpen] = React.useState(false);
   // v86 (DESEMPENHO): o foco só força recarga quando o DIA virou (o app pode
   // ficar aberto de um dia para o outro: promoção de vencidas e previsão das
   // fixas dependem de "hoje"). Voltar ao Fluxo sem mudanças não refaz a carga:
@@ -2396,11 +2395,22 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
     </View>
   ) : null;
 
-  /** v25 (menos é mais): com 2+ módulos ativos (Orçamento, Programação,
-   *  Poupança) o topo do Fluxo mostra UMA linha recolhida "Resumo do mês";
-   *  com 1 só, o card aparece direto. */
-  const modulosMes = [budgetCard, wishlistCard, savingsCard].filter(Boolean);
-  // Toque na linha: fechado ou recolhido abre NA HORA (altura
+  /** v25 (menos é mais) + opção C aprovada (2026-12-18): com 2+
+   *  módulos ativos (Orçamento, Programação, Poupança) o topo do
+   *  Fluxo mostra UM card "Resumo do mês" — título e pontinhos
+   *  DENTRO do card (ganha a linha que o título tomava fora) e os
+   *  módulos em cartões de lado, arrastando, com o próximo espiando
+   *  na borda. Acaba o "lista sob lista" embolado: um assunto por
+   *  vez, na mesma altura. Com 1 módulo só, o card aparece direto.
+   *  O desaparecer ao rolar a lista continua igual (máquina de
+   *  estados em src/lib/resumoMes.ts): rolar recolhe gradual até
+   *  sobrar só a linha do título dentro do card; voltar ao topo
+   *  expande; toque no título abre/fecha na hora. */
+  const modulosMes: Array<{ key: string; label: string; node: React.ReactNode }> = [];
+  if (budgetCard) modulosMes.push({ key: 'orcamento', label: 'Orçamento', node: budgetCard });
+  if (wishlistCard) modulosMes.push({ key: 'programacao', label: 'Programação', node: wishlistCard });
+  if (savingsCard) modulosMes.push({ key: 'poupanca', label: 'Poupança', node: savingsCard });
+  // Toque no título: fechado ou recolhido abre NA HORA (altura
   // natural, sem depender de medição nem da posição da lista);
   // expandido fecha na mão, como antes.
   const onPressResumo = () => {
@@ -2409,56 +2419,179 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
     );
   };
   const resumoExpandido = resumoOpen && !resumoRecolhido;
+  // Geometria do carrossel: área útil = janela menos o px-4 da
+  // Screen; página recuada 16 (alinhada ao título), respiro de 12
+  // e o próximo cartão espiando 28 na borda direita do card.
+  const resumoAvailW = Math.max(240, windowWidth - 32);
+  const resumoPageW = resumoAvailW - 56;
+  const resumoPageStep = resumoPageW + 12;
+  const resumoPageIdx = Math.min(resumoPage, Math.max(0, modulosMes.length - 1));
+  // Altura da área das páginas: a maior página manda (cartões na
+  // mesma altura, como no desenho), limitada ao teto — página mais
+  // alta que o teto rola por dentro, a lista sempre sobra embaixo.
+  // Sem medição ainda: cabeçalho fechado estima baixo (sem piscar
+  // alto e encolher); módulo aberto estima o teto.
+  const resumoMeasuredH = modulosMes.reduce(
+    (a, m) => Math.max(a, resumoPageH[m.key] ?? 0), 0
+  );
+  const resumoFallbackH = budgetOpen || wishOpen || savingsOpen ? resumoCapH : 76;
+  const resumoPagerH = Math.min(
+    resumoMeasuredH > 0 ? resumoMeasuredH : resumoFallbackH, resumoCapH
+  );
+  const resumoModulosStyle = useAnimatedStyle(() => ({
+    // Expandido: menor entre natural e teto; sem medição, a
+    // estimativa — abrir nunca depende de medição nem esconde a
+    // lista. Recolhendo ao rolar, encolhe gradual até zero.
+    // +12 = respiro embaixo das páginas, dentro do card.
+    height: resumoMesHeight(
+      resumoProgress.value,
+      (resumoMeasuredH > 0 ? resumoMeasuredH : resumoFallbackH) + 12,
+      resumoCapH + 12
+    ),
+    opacity: interpolate(
+      resumoProgress.value, [0, 0.75], [1, 0], Extrapolation.CLAMP
+    ),
+  }), [resumoMeasuredH, resumoFallbackH, resumoCapH]);
+  // Página fora do alcance (módulo desligou): volta para a última.
+  React.useEffect(() => {
+    if (resumoPage > modulosMes.length - 1) {
+      setResumoPage(Math.max(0, modulosMes.length - 1));
+    }
+  }, [resumoPage, modulosMes.length]);
+  // Fechou pelo toque e reabriu: o carrossel remonta — devolve a
+  // página onde estava, sem animar.
+  React.useEffect(() => {
+    if (resumoOpen && !resumoWasOpenRef.current && resumoPageIdx > 0) {
+      resumoPagerRef.current?.scrollTo({
+        x: resumoPageIdx * resumoPageStep, animated: false,
+      });
+    }
+    resumoWasOpenRef.current = resumoOpen;
+  }, [resumoOpen, resumoPageIdx, resumoPageStep]);
   const resumoMes =
     modulosMes.length >= 2 ? (
-      <View>
-        <Pressable
-          onPress={onPressResumo}
-          hitSlop={8}
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44 })}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: resumoExpandido }}
-          accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
-        >
-          <Card className="!py-3 flex-row items-center justify-between">
+      <View className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        {/* Título DENTRO do card, na mesma linha dos pontinhos e da
+            setinha — nenhuma linha fora do card. */}
+        <View className="flex-row items-center px-4 min-h-[44px]">
+          <Pressable
+            onPress={onPressResumo}
+            hitSlop={8}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+            className="flex-1 flex-row items-center min-h-[44px]"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: resumoExpandido }}
+            accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
+          >
             <Text className="font-semibold text-slate-900">Resumo do mês</Text>
-            <Text className="text-xs text-slate-500">
-              {[budgetCard ? 'Orçamento' : null, wishlistCard ? 'Programação' : null, savingsCard ? 'Poupança' : null]
-                .filter(Boolean)
-                .join(' · ')}{' '}
+            {!resumoOpen ? (
+              <Text className="text-xs text-slate-500 ml-2" numberOfLines={1}>
+                {modulosMes.map((m) => m.label).join(' · ')}
+              </Text>
+            ) : null}
+          </Pressable>
+          {resumoOpen ? (
+            <View className="flex-row items-center gap-1.5 px-2">
+              {modulosMes.map((m, i) => (
+                <Pressable
+                  key={m.key}
+                  hitSlop={8}
+                  onPress={() => {
+                    setResumoPage(i);
+                    resumoPagerRef.current?.scrollTo({
+                      x: i * resumoPageStep, animated: true,
+                    });
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Ver ${m.label}`}
+                  accessibilityState={{ selected: i === resumoPageIdx }}
+                >
+                  <View
+                    className={`rounded-full ${i === resumoPageIdx ? 'bg-emerald-800' : 'bg-slate-300'}`}
+                    style={{ width: i === resumoPageIdx ? 18 : 7, height: 7 }}
+                  />
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          <Pressable
+            onPress={onPressResumo}
+            hitSlop={8}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+            className="min-w-[32px] min-h-[44px] items-end justify-center"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: resumoExpandido }}
+            accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
+          >
+            <Text className="text-slate-500">
               {resumoExpandido ? ICONS.recolher : ICONS.expandir}
             </Text>
-          </Card>
-        </Pressable>
+          </Pressable>
+        </View>
         {resumoOpen ? (
           <Animated.View
             style={[{ overflow: 'hidden' }, resumoModulosStyle]}
             pointerEvents={resumoRecolhido ? 'none' : 'auto'}
           >
-            <ScrollView
-              style={{ flex: 1 }}
-              nestedScrollEnabled
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
             <Animated.View style={resumoModulosInnerStyle}>
-              <View
-                className="gap-3 pt-3 pb-1"
-                onLayout={(e) => {
-                  // Mede só expandido (altura natural); recolhendo, o
-                  // contêiner limita o filho e a medição viria menor,
-                  // corrompendo a altura da próxima abertura.
-                  if (resumoProgress.value > 0.05) return;
-                  const h = e.nativeEvent.layout.height;
-                  if (h > 0 && Math.abs(h - resumoModulosH.value) > 1) {
-                    resumoModulosH.value = h;
-                  }
+              <ScrollView
+                ref={resumoPagerRef}
+                horizontal
+                nestedScrollEnabled
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                decelerationRate="fast"
+                snapToInterval={resumoPageStep}
+                snapToAlignment="start"
+                contentContainerStyle={{
+                  paddingLeft: 16,
+                  // Folga no fim para a última página encostar no
+                  // mesmo alinhamento das outras ao parar.
+                  paddingRight: resumoAvailW - 16 - resumoPageW,
+                  gap: 12,
+                  paddingBottom: 12,
+                }}
+                scrollEventThrottle={16}
+                onScroll={(e) => {
+                  const i = Math.round(
+                    e.nativeEvent.contentOffset.x / resumoPageStep
+                  );
+                  const clamped = Math.max(
+                    0, Math.min(modulosMes.length - 1, i)
+                  );
+                  if (clamped !== resumoPage) setResumoPage(clamped);
                 }}
               >
-                {modulosMes}
-              </View>
+                {modulosMes.map((m) => (
+                  <View key={m.key} style={{ width: resumoPageW }}>
+                    {/* Página mais alta que o teto rola por dentro;
+                        as outras ficam na mesma altura do carrossel. */}
+                    <ScrollView
+                      style={{ height: resumoPagerH }}
+                      nestedScrollEnabled
+                      showsVerticalScrollIndicator={false}
+                      keyboardShouldPersistTaps="handled"
+                    >
+                      <View
+                        onLayout={(e) => {
+                          // Altura natural da página: dentro da
+                          // rolagem interna ela não encolhe com o
+                          // recolhimento do Resumo, então medir
+                          // sempre é seguro — inclusive abrindo um
+                          // módulo com o Resumo meio recolhido.
+                          const h = e.nativeEvent.layout.height;
+                          if (h > 0 && Math.abs(h - (resumoPageH[m.key] ?? 0)) > 1) {
+                            setResumoPageH((cur) => ({ ...cur, [m.key]: h }));
+                          }
+                        }}
+                      >
+                        {m.node}
+                      </View>
+                    </ScrollView>
+                  </View>
+                ))}
+              </ScrollView>
             </Animated.View>
-            </ScrollView>
           </Animated.View>
         ) : null}
       </View>
@@ -2471,7 +2604,9 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {modulosMes}
+        {modulosMes.map((m) => (
+          <View key={m.key}>{m.node}</View>
+        ))}
       </ScrollView>
     );
 
