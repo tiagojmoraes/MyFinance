@@ -62,6 +62,8 @@ export interface LancamentoRowProps {
   footerOpen?: boolean;
   /** Lançamento liquidado (pago/recebido): valor apagado (v70) — sem deixar a linha toda cinza. */
   settled?: boolean;
+  /** Fundo levemente cinza sem apagar texto/valor (subitens do Resumo do mês). */
+  muted?: boolean;
 }
 
 export function LancamentoRowBase(a: LancamentoRowProps) {
@@ -95,7 +97,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
       disabled={a.disabled}
     >
       <Card
-        muted={a.settled}
+        muted={a.settled || a.muted}
         className={`!py-2 overflow-hidden ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? '!pl-5' : ''}`}
       >
         {a.accentClass ? (

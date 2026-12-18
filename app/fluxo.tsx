@@ -1678,7 +1678,7 @@ export default function FluxoScreen() {
   };
 
   const txAccent = (tx: FlowTx, settled: boolean): string => {
-    if (settled) return 'bg-slate-300';
+    if (settled) return 'bg-emerald-300';
     if (tx.type === 'INCOME') return 'bg-emerald-500';
     if (tx.type === 'TRANSFER') return 'bg-slate-600';
     return 'bg-rose-500';
@@ -2188,6 +2188,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
     <View key="card-orcamento" className="gap-1.5">
       <LancamentoRow
         arrow={{ open: budgetOpen, onPress: () => setBudgetOpen((v) => !v), label: budgetOpen ? 'Recolher orçamento' : 'Expandir orçamento' }}
+        accentClass="bg-emerald-700"
         title={`${ICONS.orcamento} Orçamento`}
         subtitle={budgetSum && budgetSum.items.length > 0 ? `${budgetSum.items.length} orçamento(s) ativo(s) no mês` : 'Nenhum orçamento ativo'}
         amount={formatBRL(budgetSum?.remainingCents ?? 0)}
@@ -2200,7 +2201,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                 linha, com a MESMA regra de % por movimento do v69 (sem o
                 "Previsto": agora o denominador é orçado+gasto).
                 · falta (orçado − efetivado) segue ao lado, intacto. */}
-            <Text className="text-xs text-slate-500">
+            <Text className="text-xs text-center font-medium text-emerald-900/70 px-2">
               {orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.spentCents)} · falta {formatBRL(budgetSum.remainingCents)}
             </Text>
             {(() => {
@@ -2218,6 +2219,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                   <View key={cat} className="gap-1.5">
                     <LancamentoRow
                       dashed
+                      muted
                       arrow={{ open, onPress: () => setBudgetCatOpen(open ? {} : { [cat]: true }), label: cat }}
                       title={cat}
                       subtitle={orcadoGastoLinha(amount, efet)}
@@ -2236,6 +2238,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                       <View key={`${it.budgetId}-${sub.categoryId}`} className="ml-4">
                         <LancamentoRow
                           dashed
+                          muted
                           title={sub.name}
                           subtitle={sub.budgetCents ? orcadoGastoLinha(sub.budgetCents, sub.spentCents) : `Gasto ${formatBRL(sub.spentCents)} · resto`}
                           amount={sub.budgetCents ? `falta ${formatBRL(sub.budgetCents - sub.spentCents)}` : formatBRL(sub.spentCents)}
@@ -2248,6 +2251,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                       <View key={it.budgetId} className="ml-4">
                         <LancamentoRow
                           dashed
+                          muted
                           title={it.label.includes(' ▸ ') ? it.label.split(' ▸ ')[1] : it.label}
                           subtitle={orcadoGastoLinha(it.amountCents, it.spentCents)}
                           amount={`falta ${formatBRL(it.remainingCents)}`}
@@ -2264,12 +2268,12 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                 LancamentoRow saiu — regra geral dos cards aqui). Vai para a
                 tela de configuração do plano do orçamento (cadastro/altera os
                 orçamentos do mês). */}
-            <Button label="Cadastrar / alterar orçamento ›" variant="outline" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
+            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
           </View>
         ) : (
           <View className="gap-2">
-            <Text className="text-xs text-slate-500">Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.</Text>
-            <Button label="Cadastrar / alterar orçamento ›" variant="outline" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
+            <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.</Text>
+            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
           </View>
         )
       ) : null}
@@ -2307,6 +2311,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
     <View key="card-lista-desejos" className="gap-1.5">
       <LancamentoRow
         arrow={{ open: wishOpen, onPress: () => setWishOpen((v) => !v), label: wishOpen ? 'Recolher programação de compra' : 'Expandir programação de compra' }}
+        accentClass="bg-amber-500"
         title={`${ICONS.listaDesejos} Programação de Compra`}
         subtitle={wishCardSubtitle}
         amount={formatBRL(wishMonthPlan.planoCents)}
@@ -2336,6 +2341,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             return (
               <View key={c.cls} className="gap-1">
                 <LancamentoRow
+                  muted
                   arrow={{
                     open: clsOpen,
                     onPress: () => setWishClassOpen((cur) => ({ ...cur, [c.cls]: !clsOpen })),
@@ -2371,7 +2377,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           })}
           {/* v94: "Cadastrar / alterar" (o link verde do LancamentoRow saiu —
               regra geral dos cards aqui). */}
-          <Button label="Cadastrar / alterar programação ›" variant="outline" onPress={() => router.push({ pathname: '/lista-desejos', params: { month } })} />
+          <Button label="Cadastrar / alterar programação ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push({ pathname: '/lista-desejos', params: { month } })} />
         </View>
       ) : null}
     </View>
@@ -2404,6 +2410,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
     <View key="card-poupanca" className="gap-1.5">
       <LancamentoRow
         arrow={{ open: savingsOpen, onPress: () => setSavingsOpen((v) => !v), label: savingsOpen ? 'Recolher poupança' : 'Expandir poupança' }}
+        accentClass="bg-teal-600"
         title={`${ICONS.poupanca} Poupança`}
         // v94: cabeçalho mantém o QUE importa — quanto JÁ está guardado e quanto
         // falta — sem contar "N plano(s) cadastrado(s)".
@@ -2417,7 +2424,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       />
       {savingsOpen ? (
         savingsSum && savingsSum.plans.length > 0 ? (
-          <Card className="!py-3">
+          <Card muted className="!py-3">
             <View className="gap-1.5">
             {/* v94 — Card Poupança expandido: DUAS informações (a lista por
                 plano saiu — o usuário só precisa do CONSOLIDADO por modalidade).
@@ -2449,14 +2456,14 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             ) : null}
             {/* v94 — botão "Cadastrar / alterar" (o link verde do
                 LancamentoRow saiu — regra geral dos cards aqui). */}
-            <Button label="Cadastrar / alterar poupança ›" variant="outline" onPress={() => router.push('/poupanca')} />
+            <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push('/poupanca')} />
             </View>
           </Card>
         ) : (
-          <Card className="!py-3">
+          <Card muted className="!py-3">
             <View className="gap-2">
-              <Text className="text-xs text-slate-500">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
-              <Button label="Cadastrar / alterar poupança ›" variant="outline" onPress={() => router.push('/poupanca')} />
+              <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
+              <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push('/poupanca')} />
             </View>
           </Card>
         )
@@ -2468,9 +2475,12 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
    *  módulos ativos (Orçamento, Programação, Poupança) o topo do
    *  Fluxo mostra UM card "Resumo do mês" — título e pontinhos
    *  DENTRO do card (ganha a linha que o título tomava fora) e os
-   *  módulos em cartões de lado, arrastando, com o próximo espiando
-   *  na borda. Acaba o "lista sob lista" embolado: um assunto por
-   *  vez, na mesma altura. Com 1 módulo só, o card aparece direto.
+   *  módulos em cartões de lado, arrastando, página inteira sem
+   *  espiada da vizinha e altura da página atual (talento
+   *  2026-12-18: fundo verde-claro, botão cadastrar verde-escuro,
+   *  subitens com fundo próprio — nada de branco sobre branco).
+   *  Acaba o "lista sob lista" embolado: um assunto por vez.
+   *  Com 1 módulo só, o card aparece direto.
    *  O desaparecer ao rolar a lista continua igual (máquina de
    *  estados em src/lib/resumoMes.ts): rolar recolhe gradual até
    *  sobrar só a linha do título dentro do card; voltar ao topo
@@ -2484,21 +2494,29 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   // expandido fecha na mão, como antes.
   const resumoExpandido = resumoOpen && !resumoRecolhido;
   // Geometria do carrossel: área útil = janela menos o px-4 da
-  // Screen; página recuada 16 (alinhada ao título), respiro de 12
-  // e o próximo cartão espiando 28 na borda direita do card.
+  // Screen; página inteira recuada 16 dos dois lados (alinhada ao
+  // título e centralizada no card). Sem espiada da página vizinha:
+  // no aparelho ela lia como item da outra lista vazando no fundo
+  // (vídeo 2026-12-18) — quem indica as outras são os pontinhos.
   const resumoAvailW = Math.max(240, windowWidth - 32);
-  const resumoPageW = resumoAvailW - 56;
-  const resumoPageStep = resumoPageW + 12;
+  const resumoPageW = resumoAvailW - 32;
+  const resumoPageStep = resumoPageW + 16;
   const resumoPageIdx = Math.min(resumoPage, Math.max(0, modulosMes.length - 1));
-  // Altura da área das páginas: a maior página manda (cartões na
-  // mesma altura, como no desenho), limitada ao teto — página mais
-  // alta que o teto rola por dentro, a lista sempre sobra embaixo.
+  // Altura da área das páginas: a página ATUAL manda, limitada ao
+  // teto — página mais alta que o teto rola por dentro, a lista
+  // sempre sobra embaixo. (Antes a maior mandava e Programação/
+  // Poupança vazias ficavam um vazio branco da altura do
+  // Orçamento expandido — vídeo 2026-12-18.) Trocar de página
+  // muda a reserva e a posição compensa no efeito abaixo.
   // Sem medição ainda: cabeçalho fechado estima baixo (sem piscar
   // alto e encolher); módulo aberto estima o teto.
-  const resumoMeasuredH = modulosMes.reduce(
-    (a, m) => Math.max(a, resumoPageH[m.key] ?? 0), 0
-  );
-  const resumoFallbackH = budgetOpen || wishOpen || savingsOpen ? resumoCapH : 76;
+  const resumoPaginaAtual = modulosMes[resumoPageIdx];
+  const resumoMeasuredH = resumoPaginaAtual
+    ? (resumoPageH[resumoPaginaAtual.key] ?? 0) : 0;
+  const resumoAtualAberto = resumoPaginaAtual?.key === 'orcamento' ? budgetOpen
+    : resumoPaginaAtual?.key === 'programacao' ? wishOpen
+    : resumoPaginaAtual?.key === 'poupanca' ? savingsOpen : false;
+  const resumoFallbackH = resumoAtualAberto ? resumoCapH : 76;
   const resumoPagerH = Math.min(
     resumoMeasuredH > 0 ? resumoMeasuredH : resumoFallbackH, resumoCapH
   );
@@ -2567,7 +2585,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   }, [resumoOpen, resumoPageIdx, resumoPageStep]);
   const resumoMes =
     modulosMes.length >= 2 ? (
-      <View className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+      <View className="bg-[#e7f4ec] border border-emerald-200 rounded-2xl overflow-hidden">
         {/* Título DENTRO do card, na mesma linha dos pontinhos e da
             setinha — nenhuma linha fora do card. */}
         <View className="flex-row items-center px-4 min-h-[44px]">
@@ -2580,9 +2598,9 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             accessibilityState={{ expanded: resumoExpandido }}
             accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
           >
-            <Text className="font-semibold text-slate-900">Resumo do mês</Text>
+            <Text className="font-bold text-emerald-950">Resumo do mês</Text>
             {!resumoOpen ? (
-              <Text className="text-xs text-slate-500 ml-2" numberOfLines={1}>
+              <Text className="text-xs text-emerald-900/60 ml-2" numberOfLines={1}>
                 {modulosMes.map((m) => m.label).join(' · ')}
               </Text>
             ) : null}
@@ -2620,7 +2638,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             accessibilityState={{ expanded: resumoExpandido }}
             accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
           >
-            <Text className="text-slate-500">
+            <Text className="text-emerald-900/70">
               {resumoExpandido ? ICONS.recolher : ICONS.expandir}
             </Text>
           </Pressable>
@@ -2644,8 +2662,8 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                   paddingLeft: 16,
                   // Folga no fim para a última página encostar no
                   // mesmo alinhamento das outras ao parar.
-                  paddingRight: resumoAvailW - 16 - resumoPageW,
-                  gap: 12,
+                  paddingRight: 16,
+                  gap: 16,
                   paddingBottom: 12,
                 }}
                 scrollEventThrottle={16}
@@ -2660,7 +2678,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                 }}
               >
                 {modulosMes.map((m) => (
-                  <View key={m.key} style={{ width: resumoPageW }}>
+                  <View key={m.key} style={{ width: resumoPageW, overflow: 'hidden' }}>
                     {/* Página mais alta que o teto rola por dentro;
                         as outras ficam na mesma altura do carrossel. */}
                     <ScrollView
