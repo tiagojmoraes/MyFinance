@@ -61,10 +61,16 @@ const CLASSES: Array<{ id: WishlistClass; label: string }> = [
 export default function ListaDesejosScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
-  const month = monthOf(todaySP());
-  // v36 — mês que o Fluxo estava mostrando: o item novo entra na fila dele.
+  // Mês visto no Fluxo é a fonte única desta tela: título, metodologia,
+  // cadastro (início da fila) e reserva usam o MESMO mês. Antes o título e
+  // a metodologia liam o mês de hoje (dez/2026 no print) enquanto o cadastro
+  // já entrava no mês visto (jan/2027) — tela e fila divergiam.
   const { month: fluxoMonthParam } = useLocalSearchParams<{ month?: string }>();
-  const fluxoMonth = typeof fluxoMonthParam === 'string' && /^\d{4}-\d{2}$/.test(fluxoMonthParam) ? fluxoMonthParam : null;
+  const fluxoMonth =
+    typeof fluxoMonthParam === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(fluxoMonthParam)
+      ? fluxoMonthParam
+      : null;
+  const month = fluxoMonth ?? monthOf(todaySP());
 
   const [classes, setClasses] = React.useState<WishlistClassView[]>([]);
   const [method, setMethod] = React.useState<WishlistMethodology | null>(null);
@@ -160,7 +166,7 @@ export default function ListaDesejosScreen() {
           link: formLink,
         });
       } else {
-        await services.wishlist.addItem({ classificacao: formCls, description: formDesc, targetCents: formCents, link: formLink, startMonth: fluxoMonth });
+        await services.wishlist.addItem({ classificacao: formCls, description: formDesc, targetCents: formCents, link: formLink, startMonth: month });
       }
       resetForm();
       bump();
@@ -194,7 +200,7 @@ export default function ListaDesejosScreen() {
         amountCents: reserveCents,
         fromAccountId: origem,
         destination,
-        month: fluxoMonth,
+        month,
       });
       showToast(`Reserva de ${formatBRL(reserveCents)} feita — o dinheiro saiu do Saldo para a caixinha`);
       setReserving(null);
