@@ -644,6 +644,10 @@ export default function FluxoScreen() {
   const listRef = React.useRef<FlashListRef<FlowRow> | null>(null);
   const preSearchOffsetRef = React.useRef(0);
   const todayScrolledRef = React.useRef<string | null>(null);
+  // Reserva do Resumo sobre a lista (valor vivo p/ ancoragem em "Hoje")
+  // e se o dedo já assumiu a rolagem (não corrigir posição por cima).
+  const resumoReservaRef = React.useRef(16);
+  const userDraggedRef = React.useRef(false);
 
   // v86 (DESEMPENHO): a manutenção roda uma vez por mês (ver maintenanceRef).
   useDataEffect(async (svc, isCurrentRaw, dataVersion) => {
@@ -1316,25 +1320,38 @@ export default function FluxoScreen() {
   // divisor "Hoje". Antes, o "1× por mês" fazia a lista voltar desalinhada.
   React.useEffect(() => {
     todayScrolledRef.current = null;
+    userDraggedRef.current = false;
   }, [month]);
 
   // Abre a tela já rolada no divisor "Hoje" (só no mês corrente e 1× por mês).
+  // O divisor para ABAIXO do Resumo fixo: sem o viewOffset negativo ele
+  // alinhava no topo da lista e ficava escondido atrás do card do Resumo
+  // (print 2026-12-18: abria nos lançamentos do dia 18, sem "Hoje · 18/12").
+  // Segunda passada após as alturas assentarem (cards mais largos mudam
+  // a quebra de título e a estimativa inicial descalibra), só se o dedo
+  // ainda não tiver assumido a rolagem.
   const todayRowIndex = flowRows.findIndex((r) => r.kind === 'today');
   React.useEffect(() => {
     if (loading || searchOpen) return;
     if (month !== monthOf(todaySP())) return;
     if (todayRowIndex < 0) return;
     if (todayScrolledRef.current === month) return;
-    const t = setTimeout(() => {
+    const ancorar = () => {
+      if (userDraggedRef.current) return;
       try {
-        listRef.current?.scrollToIndex({ index: todayRowIndex, animated: false, viewPosition: 0 });
+        listRef.current?.scrollToIndex({
+          index: todayRowIndex, animated: false, viewPosition: 0,
+          viewOffset: -resumoReservaRef.current,
+        });
         todayScrolledRef.current = month;
       } catch {
         // lista ainda sem layout: a próxima carga tenta de novo
         todayScrolledRef.current = null;
       }
-    }, 120);
-    return () => clearTimeout(t);
+    };
+    const t1 = setTimeout(ancorar, 120);
+    const t2 = setTimeout(ancorar, 550);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [loading, month, todayRowIndex, searchOpen]);
 
   const openSearch = () => {
@@ -2729,6 +2746,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   const resumoReserva = resumoOverlayVisivel
     ? 8 + 44 + (resumoOpen ? resumoPagerH + 12 : 0) + 16
     : 16;
+  resumoReservaRef.current = resumoReserva;
 
   const searchField = (
     <View className="flex-row items-center bg-slate-100 rounded-xl px-3 min-h-[44px]">
@@ -2836,6 +2854,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           keyExtractor={(row) => row.key}
           renderItem={renderRow}
           onScroll={resumoScrollHandler as never}
+          onScrollBeginDrag={() => { userDraggedRef.current = true; }}
           scrollEventThrottle={16}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
