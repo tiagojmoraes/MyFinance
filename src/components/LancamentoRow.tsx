@@ -141,7 +141,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
               </View>
             </View>
             {a.subtitle || a.subLeading || a.statusText ? (
-              <View className="flex-row items-center justify-between gap-2 mt-0.5 pr-2">
+              <View className="flex-row items-center justify-between gap-2 mt-0.5">
                 <View className="flex-row items-center gap-1.5 flex-1">
                   {a.subLeading}
                   <Pressable onPress={bodyPress} disabled={!bodyPress} className="flex-1">
