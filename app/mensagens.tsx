@@ -308,10 +308,10 @@ export default function MensagensScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`Lançar notificação${p ? ` de ${formatBRL(p.amountCents)}` : ''}`}
                   className={`rounded-lg px-3 py-2 ${
-                    busyGridId === item.id ? 'bg-action-200' : 'bg-action-500'
+                    busyGridId === item.id ? 'bg-emerald-300' : 'bg-emerald-600'
                   }`}
                 >
-                  <Text className="text-xs font-bold text-action-950">Lançar</Text>
+                  <Text className="text-xs font-bold text-white">Lançar</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => excluirCapturada(item)}
@@ -387,9 +387,9 @@ export default function MensagensScreen() {
                 onPress={() => router.push({ pathname: '/lancamento', params: { msg: m.id } })}
                 accessibilityRole="button"
                 accessibilityLabel={`Lançar notificação de ${formatBRL(m.amount_cents)}`}
-                className="bg-action-500 rounded-lg px-3 py-2"
+                className="bg-emerald-600 rounded-lg px-3 py-2"
               >
-                <Text className="text-xs font-bold text-action-950">Lançar</Text>
+                <Text className="text-xs font-bold text-white">Lançar</Text>
               </Pressable>
               <Pressable
                 onPress={() => setDeleting(m)}

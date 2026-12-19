@@ -59,13 +59,13 @@ export function Footer() {
       style={{ paddingBottom: bottomPad }}
     >
       <View
-        className="bg-surface rounded-full flex-row items-stretch px-1 pt-1.5 shadow"
+        className="bg-white rounded-full flex-row items-stretch px-1 pt-1.5 shadow"
         style={{ elevation: 6 }}
       >
         {TABS.slice(0, 2).map((tab) => (
           <FooterTab key={tab.href} tab={tab} pathname={pathname} />
         ))}
-        {/* v195: botão central "+" — círculo amarelo elevado que abre o Novo Lançamento.
+        {/* v195: botão central "+" — círculo verde elevado que abre o Novo Lançamento.
             v196: sem rótulo embaixo (esboço). */}
         <Pressable
           onPress={() => {
@@ -75,8 +75,8 @@ export function Footer() {
           accessibilityLabel="Novo lançamento"
           className="flex-1 items-center justify-center py-1"
         >
-          <View className="w-[66px] h-[66px] -mt-8 rounded-full bg-action-500 border-4 border-canvas items-center justify-center shadow">
-            <Text className="text-action-950 text-3xl font-bold leading-none pb-0.5">+</Text>
+          <View className="w-[66px] h-[66px] -mt-8 rounded-full bg-brand-600 border-4 border-white items-center justify-center shadow">
+            <Text className="text-white text-3xl font-bold leading-none pb-0.5">+</Text>
           </View>
         </Pressable>
         {TABS.slice(2).map((tab) => (
@@ -106,7 +106,7 @@ function FooterTab({ tab, pathname }: {
     >
       <TabIcon tab={tab} active={active} />
       <Text
-        className={`text-xs font-semibold ${active ? 'text-brand-700' : 'text-slate-500'}`}
+        className={`text-xs font-semibold ${active ? 'text-brand-700' : 'text-slate-400'}`}
         numberOfLines={1}
       >
         {tab.label}
@@ -117,7 +117,7 @@ function FooterTab({ tab, pathname }: {
 
 /** v196 — ícone de linha da aba (cheio quando ativa, traço fino quando não). */
 function TabIcon({ tab, active }: { tab: TabDef; active: boolean }) {
-  const color = active ? '#1D6545' : '#9FB0A5';
+  const color = active ? '#047857' : '#94A3B8';
   if (tab.set === 'feather') {
     return <Feather name={tab.icon} size={22} color={color} />;
   }

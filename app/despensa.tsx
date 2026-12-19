@@ -368,14 +368,14 @@ export default function DespensaScreen() {
     <View className="flex-row gap-1.5">
       <Pressable
         onPress={() => setListaTab('ESTOQUE')}
-        className={`flex-1 items-center rounded-xl border py-2 ${listaTab === 'ESTOQUE' ? 'bg-brand-800 border-transparent' : 'bg-white border-slate-200'}`}
+        className={`flex-1 items-center rounded-xl border py-2 ${listaTab === 'ESTOQUE' ? 'bg-[#064E3B] border-transparent' : 'bg-white border-slate-200'}`}
         accessibilityRole="button"
       >
         <Text className={`text-xs font-semibold ${listaTab === 'ESTOQUE' ? 'text-white' : 'text-slate-600'}`}>Estoque</Text>
       </Pressable>
       <Pressable
         onPress={() => setListaTab('COMPRA')}
-        className={`flex-1 items-center rounded-xl border py-2 ${listaTab === 'COMPRA' ? 'bg-brand-800 border-transparent' : 'bg-white border-slate-200'}`}
+        className={`flex-1 items-center rounded-xl border py-2 ${listaTab === 'COMPRA' ? 'bg-[#064E3B] border-transparent' : 'bg-white border-slate-200'}`}
         accessibilityRole="button"
       >
         <Text className={`text-xs font-semibold ${listaTab === 'COMPRA' ? 'text-white' : 'text-slate-600'}`}>
@@ -421,13 +421,13 @@ export default function DespensaScreen() {
           <View className="gap-2">
             {tabs}
             <View className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-2.5">
-              <Ionicons name="search-outline" size={20} color="#5B6A63" />
+              <Ionicons name="search-outline" size={20} color="#64748B" />
               <TextInput
                 className="flex-1 text-base text-slate-900"
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Ex.: Café • Gourmet • 500G"
-                placeholderTextColor="#9FB0A5"
+                placeholderTextColor="#94a3b8"
                 autoCapitalize="none"
                 autoCorrect={false}
               />
@@ -594,9 +594,9 @@ const PantryRow = React.memo(function PantryRow({ item, qtyLabel, onMove, onSetQ
               onBlur={commit}
               onSubmitEditing={commit}
               placeholder={isKg ? 'Ex.: 0,5 KG' : 'Ex.: 2'}
-              placeholderTextColor="#9FB0A5"
+              placeholderTextColor="#94a3b8"
               accessibilityLabel="Quantidade em estoque"
-              style={{ fontSize: 14, fontWeight: '700', color: '#1C463C', paddingVertical: 2, minWidth: 80 }}
+              style={{ fontSize: 14, fontWeight: '700', color: '#065f46', paddingVertical: 2, minWidth: 80 }}
             />
           ) : (
             <Pressable onPress={startEditing} accessibilityRole="button" accessibilityLabel={editable ? 'Editar quantidade' : undefined} disabled={!editable}>
@@ -948,9 +948,9 @@ function PreviewItemCard(props: {
               onBlur={commitQty}
               onSubmitEditing={commitQty}
               placeholder={isKg ? 'Ex.: 0,5' : 'Ex.: 2'}
-              placeholderTextColor="#9FB0A5"
+              placeholderTextColor="#94a3b8"
               accessibilityLabel="Quantidade na lista"
-              style={{ minWidth: 64, fontSize: 14, fontWeight: '600', color: '#17211D', paddingVertical: 4, textAlign: 'center' }}
+              style={{ minWidth: 64, fontSize: 14, fontWeight: '600', color: '#0f172a', paddingVertical: 4, textAlign: 'center' }}
             />
           ) : (
             <Pressable

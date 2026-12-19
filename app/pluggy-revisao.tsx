@@ -484,7 +484,7 @@ export default function PluggyRevisaoScreen() {
           {novos.length > 0 ? (
             <View className="gap-1">
               <SectionHead tone="emerald" title="Novos lançamentos" count={novos.length} />
-              <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} bg="bg-action-500" />
+              <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} bg="bg-[#064E3B]" />
               {renderGrouped(novos, true)}
             </View>
           ) : null}

@@ -82,7 +82,7 @@ export function NfceManualInput({ onSubmit, busy, tone = 'light', recentInputs, 
         value={text}
         onChangeText={setText}
         placeholder="Link do QR (https://www.nfce.fazenda.sp.gov.br/…) ou chave de 44 dígitos"
-        placeholderTextColor={dark ? '#5B6A63' : '#9FB0A5'}
+        placeholderTextColor={dark ? '#64748b' : '#94a3b8'}
         className={`${inputCls} border rounded-xl px-3 py-2.5 text-sm`}
         autoCapitalize="none"
         autoCorrect={false}
@@ -100,7 +100,7 @@ export function NfceManualInput({ onSubmit, busy, tone = 'light', recentInputs, 
             variant={dark ? 'outline' : 'primary'}
             onPress={pasteAndGo}
             loading={busy}
-            bg={dark ? undefined : 'bg-action-500'}
+            bg={dark ? undefined : 'bg-[#064E3B]'}
             outlineClass={dark ? 'bg-transparent border border-white' : undefined}
             outlineTextClass={dark ? 'text-white' : undefined}
           />
@@ -112,8 +112,8 @@ export function NfceManualInput({ onSubmit, busy, tone = 'light', recentInputs, 
             onPress={submit}
             loading={busy}
             disabled={busy || text.trim() === ''}
-            outlineClass={dark ? undefined : 'bg-white border border-brand-800'}
-            outlineTextClass={dark ? undefined : 'text-brand-800'}
+            outlineClass={dark ? undefined : 'bg-white border border-[#064E3B]'}
+            outlineTextClass={dark ? undefined : 'text-[#064E3B]'}
           />
         </View>
       </View>

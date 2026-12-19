@@ -262,18 +262,18 @@ export default function ListaDesejosScreen() {
             onPress={() => abrirReserva(it)}
             accessibilityRole="button"
             accessibilityLabel={`Reservar dinheiro para ${it.description}`}
-            className="bg-action-500 rounded-lg px-3 py-2"
+            className="bg-emerald-600 rounded-lg px-3 py-2"
           >
-            <Text className="text-xs font-bold text-action-950">Reservar</Text>
+            <Text className="text-xs font-bold text-white">Reservar</Text>
           </Pressable>
         ) : (
           <Pressable
             onPress={() => router.push({ pathname: '/lancamento', params: { wish: it.id } })}
             accessibilityRole="button"
             accessibilityLabel={`Comprar ${it.description} (virar lançamento)`}
-            className="bg-action-500 rounded-lg px-3 py-2"
+            className="bg-violet-600 rounded-lg px-3 py-2"
           >
-            <Text className="text-xs font-bold text-action-950">Comprar</Text>
+            <Text className="text-xs font-bold text-white">Comprar</Text>
           </Pressable>
         )}
         <Pressable
@@ -378,7 +378,7 @@ export default function ListaDesejosScreen() {
         ) : (
           <Text className="text-sm text-slate-500">Calculando a sobra do mês…</Text>
         )}
-        <Button label="＋ Novo item" onPress={novoItem} bg="bg-action-500" />
+        <Button label="＋ Novo item" onPress={novoItem} bg="bg-[#064E3B]" />
       </Card>
 
       {classes.every((c) => c.itemCount === 0) ? (

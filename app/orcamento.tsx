@@ -237,7 +237,7 @@ export default function OrcamentoScreen() {
         />
         <View className="flex-row gap-2">
           <View className="flex-1">
-            <Button label={editingId ? 'Salvar alterações' : 'Salvar orçamento'} onPress={save} loading={busy} bg="bg-action-500" />
+            <Button label={editingId ? 'Salvar alterações' : 'Salvar orçamento'} onPress={save} loading={busy} bg="bg-[#064E3B]" />
           </View>
           {editingId ? (
             <View className="flex-1">

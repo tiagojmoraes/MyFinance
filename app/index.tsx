@@ -290,12 +290,12 @@ export default function HomeScreen() {
   // definiu arrastando (shortcutOrder); atalho desligado não ocupa lugar.
   const visibleShortcuts = React.useMemo(() => {
     const defs: Record<ShortcutId, { icon: React.ReactNode; label: string; onPress: () => void; badge?: number }> = {
-      ofx: { icon: <Feather name="download" size={24} color="#1D6545" />, label: 'OFX', onPress: () => router.push('/ofx') },
-      despensa: { icon: <MaterialCommunityIcons name="basket-outline" size={26} color="#1D6545" />, label: 'Despensa', onPress: () => router.push('/despensa') },
+      ofx: { icon: <Feather name="download" size={24} color="#047857" />, label: 'OFX', onPress: () => router.push('/ofx') },
+      despensa: { icon: <MaterialCommunityIcons name="basket-outline" size={26} color="#047857" />, label: 'Despensa', onPress: () => router.push('/despensa') },
       // v69→v70: Mensagens do banco (toggle em Ajustes) — com a bolinha de
       // sem classificar (mesmo estilo da do botão sincronizar).
-      relatorios: { icon: <MaterialCommunityIcons name="chart-pie" size={26} color="#1D6545" />, label: 'Relatórios', onPress: () => router.push('/relatorios') },
-      mensagens: { icon: <Ionicons name="chatbubble-ellipses-outline" size={24} color="#1D6545" />, label: 'Mensagens', onPress: () => router.push('/mensagens'), badge: msgCount },
+      relatorios: { icon: <MaterialCommunityIcons name="chart-pie" size={26} color="#047857" />, label: 'Relatórios', onPress: () => router.push('/relatorios') },
+      mensagens: { icon: <Ionicons name="chatbubble-ellipses-outline" size={24} color="#047857" />, label: 'Mensagens', onPress: () => router.push('/mensagens'), badge: msgCount },
     };
     const isOn = (id: ShortcutId) => (id === 'ofx' ? showOfx : id === 'despensa' ? showDespensa : id === 'relatorios' ? showRelatorios : showMensagens);
     return shortcutOrder.filter(isOn).map((id) => ({ id, ...defs[id] }));
@@ -322,8 +322,8 @@ export default function HomeScreen() {
             </HeaderAction>
             {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}
             {pendingCount + undecidedCount > 0 ? (
-              <View className="absolute -top-1.5 -right-1.5 bg-action-500 rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
-                <Text className="text-action-950 text-xs font-bold">{pendingCount + undecidedCount > 99 ? '99+' : String(pendingCount + undecidedCount)}</Text>
+              <View className="absolute -top-1.5 -right-1.5 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
+                <Text className="text-white text-xs font-bold">{pendingCount + undecidedCount > 99 ? '99+' : String(pendingCount + undecidedCount)}</Text>
               </View>
             ) : null}
           </View>
@@ -337,7 +337,7 @@ export default function HomeScreen() {
           accessibilityLabel={showBalance ? 'Ocultar saldo' : 'Mostrar saldo'}
           hitSlop={8}
         >
-          <Ionicons name={showBalance ? 'eye-outline' : 'eye-off-outline'} size={18} color="#BCD0BE" />
+          <Ionicons name={showBalance ? 'eye-outline' : 'eye-off-outline'} size={18} color="#a7f3d0" />
         </Pressable>
       </View>
       {loading || general == null ? (
@@ -379,7 +379,7 @@ export default function HomeScreen() {
             <ListRow
               key={acc.accountId}
               last={savingsAccounts.length === 0 && i === otherAccounts.length - 1}
-              avatar={<Avatar tile size={48}><MaterialCommunityIcons name="bank" size={24} color="#1D6545" /></Avatar>}
+              avatar={<Avatar tile size={48}><MaterialCommunityIcons name="bank" size={24} color="#047857" /></Avatar>}
               title={acc.name}
               subtitle={acc.includeInGeneral ? undefined : 'fora do saldo geral'}
               value={showBalance ? <Amount cents={acc.balanceCents} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
@@ -420,7 +420,7 @@ export default function HomeScreen() {
           {savingsAccounts.length > 0 ? (
             <ListRow
               last
-              avatar={<Avatar tile size={48}><MaterialCommunityIcons name="piggy-bank-outline" size={26} color="#1D6545" /></Avatar>}
+              avatar={<Avatar tile size={48}><MaterialCommunityIcons name="piggy-bank-outline" size={26} color="#047857" /></Avatar>}
               title={`${accountOpen.savings ? ICONS.recolher : ICONS.expandir} Poupança`}
               subtitle={`fora do saldo geral · ${savingsAccounts.length === 1 ? '1 poupança' : `${savingsAccounts.length} poupanças`}`}
               value={showBalance ? <Amount cents={savingsTotal} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
@@ -928,8 +928,8 @@ function TileShortcut({ icon, label, onPress, badge, onLongPress, onPressOut }: 
       <View className="relative w-[52px] h-[52px] rounded-2xl bg-brand-50 items-center justify-center">
         {icon}
         {badge != null && badge > 0 ? (
-          <View className="absolute -top-1.5 -right-1.5 bg-action-500 rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
-            <Text className="text-action-950 text-xs font-bold">{badge > 99 ? '99+' : String(badge)}</Text>
+          <View className="absolute -top-1.5 -right-1.5 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
+            <Text className="text-white text-xs font-bold">{badge > 99 ? '99+' : String(badge)}</Text>
           </View>
         ) : null}
       </View>

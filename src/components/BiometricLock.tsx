@@ -63,7 +63,7 @@ export function BiometricLock({ onUnlocked, onNotAvailable }: {
 
   return (
     <View className="flex-1 items-center justify-center gap-5 bg-hero px-8">
-      <Ionicons name="finger-print-outline" size={72} color="#BCD0BE" />
+      <Ionicons name="finger-print-outline" size={72} color="#a7f3d0" />
       <Text className="text-3xl font-bold text-white">MyFinance</Text>
       <Text className="text-sm text-emerald-200 text-center">
         {failed ? 'Não foi possível confirmar. Tente de novo.' : 'Toque no sensor para entrar'}
@@ -76,7 +76,7 @@ export function BiometricLock({ onUnlocked, onNotAvailable }: {
           <Text className="text-base font-bold text-white">Tentar de novo</Text>
         </Pressable>
       ) : (
-        <ActivityIndicator size="large" color="#BCD0BE" />
+        <ActivityIndicator size="large" color="#a7f3d0" />
       )}
     </View>
   );

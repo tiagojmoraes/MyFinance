@@ -453,7 +453,7 @@ export default function AjustesScreen() {
         />
         <ToggleRow
           label="Relatórios"
-          icon={<MaterialCommunityIcons name="chart-pie" size={18} color="#1D6545" />}
+          icon={<MaterialCommunityIcons name="chart-pie" size={18} color="#047857" />}
           description="Visão gerencial: período, pizza por categoria e onde atacar."
           value={relatoriosOn}
           onChange={setRelatoriosOnPref}

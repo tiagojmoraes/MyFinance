@@ -196,7 +196,7 @@ export default function FaturaScreen() {
       backgroundColor: interpolateColor(
         interpolate(scrollY.value, [0, d], [0, 1], Extrapolation.CLAMP),
         [0, 0.45, 1],
-        ['rgba(28,70,60,0)', 'rgba(28,70,60,0.55)', colors.brand800]
+        ['rgba(6,95,70,0)', 'rgba(6,95,70,0.55)', colors.brand800]
       ),
     };
   });
@@ -446,12 +446,12 @@ export default function FaturaScreen() {
     <View className="gap-1">
       {searchOpen ? (
         <View className="flex-row items-center bg-white rounded-xl px-3 min-h-[44px]">
-          <View className="mr-2"><Ionicons name="search" size={18} color="#5B6A63" /></View>
+          <View className="mr-2"><Ionicons name="search" size={18} color="#64748b" /></View>
           <TextInput
             value={query}
             onChangeText={setQuery}
             placeholder="Buscar na fatura"
-            placeholderTextColor="#9FB0A5"
+            placeholderTextColor="#94a3b8"
             className="flex-1 text-base text-slate-900 py-2"
             autoFocus
             returnKeyType="search"
@@ -701,7 +701,7 @@ export default function FaturaScreen() {
           <Animated.View
             style={[{
               position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2,
-              overflow: 'hidden', backgroundColor: '#ECEEEA',
+              overflow: 'hidden', backgroundColor: '#f1f5f9',
             }, headContainerStyle]}
           >
             {/* Recorte arredondado da metamorfose: card, superfície de
@@ -737,7 +737,7 @@ export default function FaturaScreen() {
             v197); valor à esquerda, Vence e Período à direita. */}
         <View className="rounded-card px-4 py-3.5 overflow-hidden">
           <LinearGradient
-            colors={['#17211D', colors.ink]}
+            colors={['#1E293B', colors.ink]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFill}
@@ -891,7 +891,7 @@ export default function FaturaScreen() {
             pointerEvents="none"
             style={{
               position: 'absolute', left: 0, right: 0, bottom: 0, height: ITENS_H,
-              backgroundColor: '#ECEEEA', paddingHorizontal: 16, justifyContent: 'center',
+              backgroundColor: '#f1f5f9', paddingHorizontal: 16, justifyContent: 'center',
             }}
           >
             <Animated.View

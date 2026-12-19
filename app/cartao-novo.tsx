@@ -124,7 +124,7 @@ export default function CartaoNovoScreen() {
             <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
           </View>
           <View className="flex-1">
-            <Button label={editId ? 'Salvar' : 'Criar cartão'} onPress={save} loading={saving} bg="bg-action-500" />
+            <Button label={editId ? 'Salvar' : 'Criar cartão'} onPress={save} loading={saving} bg="bg-[#064E3B]" />
           </View>
         </View>
       </Card>

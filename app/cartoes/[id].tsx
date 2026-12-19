@@ -152,8 +152,8 @@ export default function CartaoDetalheScreen() {
         ) : null}
       </View>
       {card && !card.archived ? (
-        <Pressable onPress={() => router.push({ pathname: '/lancamento', params: { card: id } })} className="bg-action-500 rounded-lg px-3 py-1.5">
-          <Text className="text-action-950 font-semibold text-sm">+ Compra</Text>
+        <Pressable onPress={() => router.push({ pathname: '/lancamento', params: { card: id } })} className="bg-emerald-600 rounded-lg px-3 py-1.5">
+          <Text className="text-white font-semibold text-sm">+ Compra</Text>
         </Pressable>
       ) : null}
     </View>
@@ -244,7 +244,7 @@ export default function CartaoDetalheScreen() {
       )}
 
       <View className="mt-2">
-        <Button label="Abrir fatura do mês atual" variant="outline" onPress={ensureCurrent} outlineClass="bg-transparent border border-brand-800" outlineTextClass="text-brand-800" />
+        <Button label="Abrir fatura do mês atual" variant="outline" onPress={ensureCurrent} outlineClass="bg-transparent border border-[#064E3B]" outlineTextClass="text-[#064E3B]" />
       </View>
 
       {/* v21 (bug 4): confirmação da exclusão do cartão */}

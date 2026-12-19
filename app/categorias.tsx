@@ -208,7 +208,7 @@ export default function CategoriasScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`${isOpen ? 'Recolher' : 'Expandir'} ${c.name}`}
                 hitSlop={6}
-                className="w-8 h-8 rounded-lg bg-brand-800 items-center justify-center"
+                className="w-8 h-8 rounded-lg bg-[#064E3B] items-center justify-center"
               >
                 <Text className="text-sm text-white text-center">
                   {isOpen ? ICONS.recolher : ICONS.expandir}
@@ -301,13 +301,13 @@ export default function CategoriasScreen() {
 
       {/* v144 — busca pelo nome, nas duas abas. Barra arredondada sem rótulo (esboço aprovado). */}
       <View className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-2.5">
-        <Ionicons name="search-outline" size={20} color="#5B6A63" />
+        <Ionicons name="search-outline" size={20} color="#64748B" />
         <TextInput
           className="flex-1 text-base text-slate-900"
           value={search}
           onChangeText={setSearch}
           placeholder="Buscar categoria — Ex.: mercado"
-          placeholderTextColor="#9FB0A5"
+          placeholderTextColor="#94a3b8"
           autoCapitalize="none"
           autoCorrect={false}
         />

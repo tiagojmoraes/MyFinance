@@ -145,7 +145,7 @@ export default function PoupancaScreen() {
         <Segmented<SavingsMode>
           value={mode}
           onChange={setMode}
-          activeBg="bg-brand-800"
+          activeBg="bg-[#064E3B]"
           options={[
             { value: 'MONTHLY', label: 'Mensal' },
             { value: 'CLOSING', label: 'Fechamento de mês' },
@@ -181,7 +181,7 @@ export default function PoupancaScreen() {
           label={mode === 'MONTHLY' ? 'Criar poupança mensal' : 'Ativar fechamento de mês'}
           onPress={save}
           loading={busy}
-          bg="bg-action-500"
+          bg="bg-[#064E3B]"
         />
       </Card>
 

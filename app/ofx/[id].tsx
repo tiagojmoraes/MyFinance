@@ -130,7 +130,7 @@ export default function OfxReviewScreen() {
             {/* v42: selo de sugestão — esta linha parece uma NFC-e já lançada */}
             <NfceSuggestionBox line={line} onLink={(txId) => linkNfce(line, txId)} />
             <View className="mt-2">
-              <Button label="Criar transação agora" variant="outline" onPress={() => createForLine(line)} outlineClass="bg-white border border-brand-800" outlineTextClass="text-brand-800" />
+              <Button label="Criar transação agora" variant="outline" onPress={() => createForLine(line)} outlineClass="bg-white border border-[#064E3B]" outlineTextClass="text-[#064E3B]" />
             </View>
           </Card>
         ))
@@ -219,8 +219,8 @@ function AmbiguousCard({ line, services, reload }: {
         <Button
           label="Criar novo lançamento desta linha"
           variant="outline"
-          outlineClass="bg-white border border-brand-800"
-          outlineTextClass="text-brand-800"
+          outlineClass="bg-white border border-[#064E3B]"
+          outlineTextClass="text-[#064E3B]"
           onPress={async () => {
             try {
               await services.ofx.createTransactionForLine(line.id);

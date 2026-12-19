@@ -11,7 +11,7 @@ import { buildGroupMonths, groupMonthTotals, type FlowTx } from '../src/lib/flow
 
 type Period = 'MES' | 'ANO' | '12M';
 interface Slice { name: string; cents: number; color: string }
-const COLORS = ['#f0a818', '#1c7a4d', '#9fb0a5', '#1c463c', '#c3cbc3'];
+const COLORS = ['#e11d48', '#f59e0b', '#0ea5e9', '#8b5cf6', '#94a3b8'];
 
 function Donut({ slices, total, centerLabel, onSlice }: {
   slices: Slice[]; total: number; centerLabel: string; onSlice: (s: Slice) => void;
@@ -29,7 +29,7 @@ function Donut({ slices, total, centerLabel, onSlice }: {
       <View className="w-[128px] h-[128px] rounded-full overflow-hidden bg-slate-100">
         {Array.from({ length: 72 }, (_, k) => {
           const mid = ((k + 0.5) / 72) * total;
-          let a = 0; let color = '#dde3dc';
+          let a = 0; let color = '#e2e8f0';
           for (const w of wedges) { if (mid < a + w.cents) { color = w.color; break; } a += w.cents; }
           return (
             <View key={k} className="absolute left-1/2 top-1/2 w-[64px] h-[6px]"
@@ -271,7 +271,7 @@ export default function RelatoriosScreen() {
     const all = rest > 0 ? [...top, { name: 'Outros', cents: rest }] : top;
     setSlices(all.map((c, idx) => ({
       ...c,
-      color: !kind ? (c.name === 'Receita' ? '#1C7A4D' : '#B3261E') : COLORS[idx],
+      color: !kind ? (c.name === 'Receita' ? '#059669' : '#e11d48') : COLORS[idx],
     })));
     if (period === 'MES') {
       const dual = await svc.balance.getDailyBalancesDual(selMonth);

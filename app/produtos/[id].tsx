@@ -541,7 +541,7 @@ export default function ProdutoEditScreen() {
       footerArea={
         loaded ? (
           // v134 (item 38) — Salvar fixo no rodapé, sempre visível.
-          <Button label={isNew ? 'Cadastrar produto' : 'Salvar alterações'} onPress={save} loading={saving} bg="bg-action-500" />
+          <Button label={isNew ? 'Cadastrar produto' : 'Salvar alterações'} onPress={save} loading={saving} bg="bg-[#064E3B]" />
         ) : undefined
       }
     >
@@ -588,7 +588,7 @@ export default function ProdutoEditScreen() {
                       >
                         <View className="flex-row items-center gap-3 bg-slate-50 rounded-xl px-3 py-2.5">
                           <View className="w-11 h-11 rounded-xl bg-white items-center justify-center">
-                            <Ionicons name="barcode-outline" size={24} color="#46554D" />
+                            <Ionicons name="barcode-outline" size={24} color="#475569" />
                           </View>
                           <View className="flex-1 min-w-0">
                             <Text className="font-medium text-slate-900" numberOfLines={2}>
