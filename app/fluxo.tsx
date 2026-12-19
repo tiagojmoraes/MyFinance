@@ -2468,12 +2468,14 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   // natural, sem depender de medição nem da posição da lista);
   // expandido fecha na mão, como antes.
   const resumoExpandido = resumoOpen && !resumoRecolhido;
-  // Geometria do carrossel: área útil = janela menos o px-4 da
-  // Screen; página inteira recuada 16 dos dois lados (alinhada ao
-  // título e centralizada no card). Sem espiada da página vizinha:
-  // no aparelho ela lia como item da outra lista vazando no fundo
-  // (vídeo 2026-12-18) — quem indica as outras são os pontinhos.
-  const resumoAvailW = Math.max(240, windowWidth - 32);
+  // Geometria do carrossel: área útil = janela menos a margem de
+  // 6 dos dois lados (bem perto da borda, desenho aprovado
+  // 2026-12-18); página inteira recuada 16 dos dois lados
+  // (alinhada ao título e centralizada no card). Sem espiada da
+  // página vizinha: no aparelho ela lia como item da outra lista
+  // vazando no fundo (vídeo 2026-12-18) — quem indica as outras
+  // são os pontinhos.
+  const resumoAvailW = Math.max(240, windowWidth - 12);
   const resumoPageW = resumoAvailW - 32;
   const resumoPageStep = resumoPageW + 16;
   const resumoPageIdx = Math.min(resumoPage, Math.max(0, modulosMes.length - 1));
@@ -2705,10 +2707,14 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   // v127 — Resumo do mês FIXO no topo, abaixo do seletor de mês: não some
   // quando a lista rola para hoje (antes era o cabeçalho da lista e sumia).
   const headerArea = (
-    <View className="gap-2">
+    // Margem bem perto da borda (desenho aprovado 2026-12-18):
+    // a Screen recua o headerArea 16; -10 aqui deixa carrossel e
+    // Resumo de módulo único alinhados a 6 da borda, mesma régua
+    // do Resumo sobre a lista e dos cards. Só o Fluxo.
+    <View className="gap-2" style={{ marginHorizontal: -10 }}>
       {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
           tocar em um mês ANIMA o chip até o CENTRO da barra */}
-      <MonthScroller key={minMonth ?? 'sem-minimo'} value={month} onChange={setMonth} minMonth={minMonth} enableYearMode />
+      <MonthScroller key={minMonth ?? 'sem-minimo'} value={month} onChange={setMonth} minMonth={minMonth} enableYearMode edgeToEdge />
       {/* Na troca de mês, resumo some até os estágios do mês novo chegarem
           (lista já pintou; nunca número do mês anterior). */}
       {searchOpen || loading || modulosMes.length >= 2 ? null : resumoMes}
@@ -2834,7 +2840,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingHorizontal: 20, paddingTop: resumoReserva, paddingBottom: 32,
+            paddingHorizontal: 6, paddingTop: resumoReserva, paddingBottom: 32,
             // Resumo aberto: altura mínima rolável garante o
             // recolhimento completo mesmo com poucos lançamentos
             // (igual à Fatura) — sem isso a lista curta trava no
@@ -2874,7 +2880,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             style={{
               position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2,
               backgroundColor: '#f1f5f9',
-              paddingTop: 8, paddingHorizontal: 16, paddingBottom: 8,
+              paddingTop: 8, paddingHorizontal: 6, paddingBottom: 8,
             }}
           >
             {resumoMes}

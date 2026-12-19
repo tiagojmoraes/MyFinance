@@ -274,10 +274,13 @@ type ArrowProps = {
   label: string;
   dimmed: boolean;
   onNudge: (dir: -1 | 1) => void;
+  /** Círculo encostado na borda externa (alvo de toque continua
+   *  54 para dentro): Fluxo aprovado bem perto da borda. */
+  edge?: boolean;
 };
 
 /** Seta com estado próprio de toque: apertar não repinta a barra. */
-const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, onNudge }: ArrowProps) {
+const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, onNudge, edge }: ArrowProps) {
   const [pressed, setPressed] = React.useState(false);
   return (
     <Pressable
@@ -294,7 +297,7 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
         width: 54,
         height: 54,
         flexShrink: 0,
-        alignItems: 'center',
+        alignItems: edge ? (dir < 0 ? 'flex-start' : 'flex-end') : 'center',
         justifyContent: 'center',
         opacity: dimmed ? 0.35 : pressed ? 0.55 : 1,
         transform: [{ scale: pressed ? 0.92 : 1 }],
@@ -319,9 +322,13 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
   );
 });
 
-function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }: {
+function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, edgeToEdge = false }: {
   value: Ym;
   onChange: (ym: Ym) => void;
+  /** Sem respiro lateral próprio e setas na borda externa: quem
+   *  chama define a margem (Fluxo: bem perto da borda, aprovado
+   *  em desenho 2026-12-18). Demais telas ficam como estavam. */
+  edgeToEdge?: boolean;
   /** Mês mais antigo navegável (primeiro mês com lançamento no
    *  Fluxo, incluindo histórico arquivado): a barra começa NELE, sem
    *  teto de meses no passado. Sem ele, volta 18 meses como antes. */
@@ -790,12 +797,13 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
 
   return (
     // Segurar o centro tem UM dono: a camada sobre a pílula.
-    <View className="flex-row items-center" style={{ paddingHorizontal: 6 }}>
+    <View className="flex-row items-center" style={{ paddingHorizontal: edgeToEdge ? 0 : 6 }}>
       <ScrollerArrow
         dir={-1}
         label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
         dimmed={selectedIndex <= 0}
         onNudge={nudge}
+        edge={edgeToEdge}
       />
       {/* A pílula fica FIXA no centro, ATRÁS dos itens — pointerEvents
           none para não roubar o toque; os itens deslizam por trás.
@@ -962,6 +970,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
         label={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
         dimmed={false /* futuro sem teto: a seta nunca morre */}
         onNudge={nudge}
+        edge={edgeToEdge}
       />
     </View>
   );
