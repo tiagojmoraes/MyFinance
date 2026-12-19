@@ -11,8 +11,8 @@ android {
         applicationId = "com.tiago.myfinance.provakotlin"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "prova-1"
+        versionCode = 2
+        versionName = "prova-2"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

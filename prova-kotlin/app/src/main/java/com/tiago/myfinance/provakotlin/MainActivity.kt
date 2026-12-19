@@ -1,19 +1,46 @@
 package com.tiago.myfinance.provakotlin
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -21,8 +48,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
@@ -30,101 +59,82 @@ import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.Normalizer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// Prova Kotlin/Compose do Fluxo — dados de exemplo tirados do print do Tiago (18/12/2026).
-// Nada aqui lê o banco real; é só para sentir fluidez/movimento no dedo.
+/*
+ * Etapa 1: Fluxo real em Kotlin sobre cópia importada do backup.
+ * Somente leitura: swipe e botões avisam e voltam, nada é gravado.
+ */
 
-val Hero = Color(0xFF064E3B)
-val HeroDeep = Color(0xFF04382B)
-val Verde = Color(0xFF15803D)
-val Vermelho = Color(0xFFDC2626)
-val Fundo = Color(0xFFF1F5F9)
-val ResumoFundo = Color(0xFFE7F4EC)
-val Cinza = Color(0xFF64748B)
-
-data class Lanc(
-    val id: Int, val nome: String, val valor: Double, val sub: String,
-    val selo: String, val seloCor: Color, val filhos: List<Lanc> = emptyList(),
-    val parcela: String? = null, val progresso: Float = 0f,
-)
-data class Dia(val titulo: String, val prev: String, val efet: String, val itens: List<Lanc>)
-
-fun dadosDez() = listOf(
-    Dia("Hoje · 18/12", "-R$ 481,79", "R$ 360,23", listOf(
-        Lanc(1, "Transferência • Poupança", -350.00, "Inter → Nubank", "Transferido", Cinza),
-        Lanc(2, "Energia", -411.79, "Consumo › Energia", "Não pago", Vermelho),
-        Lanc(3, "Muro", -200.00, "Manutenção Residencial", "Não pago", Vermelho),
-        Lanc(4, "Pix recebido", 480.00, "Renda › Retorno", "Recebido", Verde),
-    )),
-    Dia("19/12", "-R$ 612,40", "R$ 360,23", listOf(
-        Lanc(5, "Condomínio", -612.40, "Cota + Fundo + Piscina", "Não pago", Vermelho, parcela = "18/24", progresso = 0.75f),
-        Lanc(6, "Compra Mensal", -924.12, "Nota fiscal · 32 itens", "Pago", Cinza),
-    )),
-    Dia("20/12", "R$ 1.026,15", "R$ 360,23", listOf(
-        Lanc(7, "13º Salário • 2º", 1538.07, "2 itens", "Não pago", Vermelho, filhos = listOf(
-            Lanc(71, "2ª Parcela", 1750.00, "Renda › Salário", "Não pago", Vermelho),
-            Lanc(72, "INSS", -211.93, "Folha de Pagamento", "Não pago", Vermelho),
-        )),
-        Lanc(8, "Aluguel • Nicolino Raia", -1252.99, "Manutenção Residencial › Aluguel", "Não pago", Vermelho, parcela = "3/30", progresso = 0.10f),
-    )),
-    Dia("21/12", "-R$ 988,17", "R$ 360,23", listOf(
-        Lanc(9, "Salário Líquido", 3009.92, "9 itens", "Não pago", Vermelho, filhos = listOf(
-            Lanc(91, "Salário Bruto", 6300.00, "Renda › Salário", "Não pago", Vermelho),
-            Lanc(92, "Imposto de Renda", -1594.67, "Folha de Pagamento", "Não pago", Vermelho),
-            Lanc(93, "INSS", -988.07, "Folha de Pagamento", "Não pago", Vermelho),
-            Lanc(94, "Plano de Saúde", -273.24, "Folha de Pagamento", "Não pago", Vermelho),
-            Lanc(95, "Previdência Privada", -219.06, "Folha de Pagamento", "Não pago", Vermelho),
-            Lanc(96, "Desconto Sindical", -102.10, "Folha de Pagamento", "Não pago", Vermelho, parcela = "2/3", progresso = 0.66f),
-            Lanc(97, "Refeição", -40.72, "Folha de Pagamento", "Não pago", Vermelho),
-            Lanc(98, "Seguro de Vida", -36.58, "Folha de Pagamento", "Não pago", Vermelho),
-            Lanc(99, "Plano Odontológico", -35.64, "Folha de Pagamento", "Não pago", Vermelho),
-        )),
-        Lanc(10, "Reajuste Anual - 7%", 715.00, "Renda › Salário", "Não pago", Vermelho),
-        Lanc(11, "Financiamento • Geraldo Felipe Faria", -1849.54, "Financiamento › Loteadora", "Não pago", Vermelho, parcela = "66/152", progresso = 0.43f),
-        Lanc(12, "Financiamento • Dr. F. M", -970.54, "Financiamento › Banco", "Não pago", Vermelho, parcela = "102/330", progresso = 0.31f),
-        Lanc(13, "Empréstimo (Jorge)", -540.00, "Empréstimo › Pessoa Física", "Não pago", Vermelho, parcela = "56/84", progresso = 0.66f),
-    )),
-    Dia("22/12", "-R$ 1.140,30", "R$ 360,23", listOf(
-        Lanc(14, "Fonoaudiólogia (Unifran)", -356.92, "Estudo › Curso Superior", "Não pago", Vermelho, parcela = "11/48", progresso = 0.23f),
-        Lanc(15, "Gasolina", -160.00, "Automóvel › Combustível", "Não pago", Vermelho),
-        Lanc(16, "Aluguel recebido • Dr. F. M", 1197.07, "Renda › Aluguel", "Não pago", Vermelho, parcela = "18/30", progresso = 0.60f),
-    )),
-)
-
-fun dadosJan() = listOf(
-    Dia("05/01", "R$ 1.192,62", "R$ 360,23", listOf(
-        Lanc(21, "Cota • FGTS", 730.62, "Renda › Salário", "Não pago", Vermelho, parcela = "12/12", progresso = 1f),
-        Lanc(22, "Aluguel • Nicolino Raia", -1252.99, "Manutenção Residencial › Aluguel", "Não pago", Vermelho, parcela = "4/30", progresso = 0.13f),
-    )),
-    Dia("18/01", "R$ 842,10", "R$ 360,23", listOf(
-        Lanc(23, "Fatura Inter ••6830", -75.74, "Vence 18/01 · Fechada", "Não pago", Vermelho),
-        Lanc(24, "Salário Líquido", 3009.92, "9 itens", "Não pago", Vermelho),
-    )),
-)
-
-fun fmt(v: Double): String {
-    val s = String.format(java.util.Locale("pt", "BR"), "%,.2f", abs(v))
-    return (if (v < 0) "-R$ " else "+R$ ") + s
-}
+private val Hero = Color(0xFF064E3B)
+private val HeroDeep = Color(0xFF04382B)
+private val Verde = Color(0xFF15803D)
+private val VerdeClaro = Color(0xFF16A34A)
+private val Vermelho = Color(0xFFDC2626)
+private val Fundo = Color(0xFFF1F5F9)
+private val ResumoFundo = Color(0xFFE7F4EC)
+private val Cinza = Color(0xFF64748B)
+private val Tinta = Color(0xFF1E293B)
+private val Borda = Color(0xFFE2E8F0)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -133,170 +143,599 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun foldSearch(value: String): String =
+    Normalizer.normalize(value.lowercase(), Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+
+private fun monthName(month: String): String {
+    val names = listOf(
+        "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+    )
+    val m = month.substring(5, 7).toIntOrNull() ?: 1
+    return "${names[m - 1]} de ${month.substring(0, 4)}"
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun FluxoProva() {
-    var mesIdx by remember { mutableIntStateOf(0) } // 0=dez/26, 1=jan/27 (prova)
-    val meses = listOf("09/26", "10/26", "11/26", "12/26", "01/27", "02/27", "03/27", "04/27")
-    val selMes = 3 + mesIdx
-    val dias = if (mesIdx == 0) dadosDez() else dadosJan()
-    val listState = rememberLazyListState()
+private fun FluxoProva() {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pagos by remember { mutableStateOf(setOf<Int>()) }
-    var aviso by remember { mutableStateOf<String?>(null) }
+    val engineMutex = remember { Mutex() }
+    var engine by remember { mutableStateOf<FluxoEngine?>(null) }
+    var engineVersion by remember { mutableIntStateOf(0) }
+    var backupName by remember { mutableStateOf<String?>(null) }
+    var month by remember { mutableStateOf(monthOf(todaySP())) }
+    var view by remember { mutableStateOf<MonthView?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var expanded by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var collapseTarget by remember { mutableFloatStateOf(0f) }
+    val collapse by animateFloatAsState(
+        collapseTarget, spring(stiffness = Spring.StiffnessMediumLow), label = "resumo",
+    )
+    val listState = rememberLazyListState()
 
-    // Resumo recolhe acompanhando o dedo: progresso direto do scroll da lista.
-    val scrollPx by remember {
-        derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 400
-            else listState.firstVisibleItemScrollOffset
+    fun proofNotice(action: String) {
+        notice = "$action: prova somente leitura — nada foi gravado."
+    }
+
+    suspend fun installLoaded(loaded: LoadedBackup) {
+        val newEngine = FluxoEngine(loaded.snapshot)
+        engine = newEngine
+        backupName = loaded.fileName
+        val current = newEngine.currentMonth
+        month = if (current < newEngine.firstFlowMonth) newEngine.firstFlowMonth else current
+        view = null
+        expanded = emptySet()
+        query = ""
+        engineVersion++
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        loading = true
+        error = null
+        scope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) { BackupLoader.importFrom(context, uri) }
+                installLoaded(loaded)
+                notice = "Cópia importada. Lendo somente leitura, sem gravar nela."
+            } catch (e: Exception) {
+                error = e.message ?: "Não consegui ler esta cópia."
+            } finally {
+                loading = false
+            }
         }
     }
-    var resumoAbertoManual by remember { mutableStateOf<Boolean?>(null) }
-    val alvo = when (resumoAbertoManual) {
-        true -> 0f; false -> 1f
-        null -> (scrollPx / 420f).coerceIn(0f, 1f)
+
+    LaunchedEffect(Unit) {
+        try {
+            if (withContext(Dispatchers.IO) { BackupLoader.hasImported(context) }) {
+                val loaded = withContext(Dispatchers.IO) { BackupLoader.loadImported(context) }
+                installLoaded(loaded)
+            }
+        } catch (e: Exception) {
+            error = e.message ?: "Não consegui reler a cópia importada."
+        } finally {
+            loading = false
+        }
     }
-    val recolhe by animateFloatAsState(alvo, spring(stiffness = Spring.StiffnessMediumLow), label = "resumo")
+
+    LaunchedEffect(engineVersion, month) {
+        val currentEngine = engine ?: return@LaunchedEffect
+        // Rajada de setas: só o mês final entra na conta pesada.
+        delay(160)
+        loading = true
+        try {
+            val loaded = withContext(Dispatchers.Default) {
+                engineMutex.withLock { currentEngine.monthView(month) }
+            }
+            if (engine === currentEngine && month == loaded.month) {
+                view = loaded
+                error = null
+            }
+        } catch (e: Exception) {
+            error = e.message ?: "Não consegui montar este mês."
+        } finally {
+            loading = false
+        }
+    }
+
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(3000)
+            notice = null
+        }
+    }
+
+    // Grupo aberto recolhe sozinho em 20s, como no app atual.
+    LaunchedEffect(expanded) {
+        if (expanded.isEmpty()) return@LaunchedEffect
+        val snapshot = expanded
+        delay(20_000)
+        expanded = expanded - snapshot
+    }
+
+    val nestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    collapseTarget = (collapseTarget - available.y / 420f).coerceIn(0f, 1f)
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     Scaffold(
         containerColor = Fundo,
-        bottomBar = { Rodape() },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            Column(Modifier.background(Color.White).navigationBarsPadding()) {
+                HorizontalDivider(color = Borda)
+                NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = { proofNotice("Início") },
+                        icon = { Icon(Icons.Filled.Home, "Início") },
+                        label = { Text("Início") },
+                    )
+                    NavigationBarItem(
+                        selected = true,
+                        onClick = {},
+                        icon = { Icon(Icons.Filled.List, "Fluxo") },
+                        label = { Text("Fluxo") },
+                    )
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = { proofNotice("Cadastro") },
+                        icon = { Icon(Icons.Filled.Person, "Cadastro") },
+                        label = { Text("Cadastro") },
+                    )
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = { proofNotice("Ajustes") },
+                        icon = { Icon(Icons.Filled.Settings, "Ajustes") },
+                        label = { Text("Ajustes") },
+                    )
+                }
+            }
+        },
         snackbarHost = {
-            aviso?.let { msg ->
-                Snackbar(Modifier.padding(12.dp), action = { TextButton(onClick = { aviso = null }) { Text("OK") } }) { Text(msg) }
+            notice?.let { msg ->
+                Snackbar(
+                    Modifier.padding(12.dp),
+                    action = { TextButton(onClick = { notice = null }) { Text("OK") } },
+                ) { Text(msg) }
             }
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            // Hero
             Box(
                 Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
                     .background(Brush.verticalGradient(listOf(Hero, HeroDeep)))
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Text("Fluxo", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("prova Kotlin", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp,
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 44.dp))
-                Icon(Icons.Filled.Add, "Novo lançamento", tint = Color.White,
-                    modifier = Modifier.align(Alignment.CenterEnd).size(30.dp))
-            }
-            // Carrossel mês/ano — setas nas bordas, chips numéricos curtos
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { if (mesIdx > 0) mesIdx-- }, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Filled.KeyboardArrowLeft, "Mês anterior", tint = Hero)
+                Column {
+                    Text("Fluxo", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (engine == null) "prova Kotlin · somente leitura" else monthName(month),
+                        color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp,
+                    )
                 }
-                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp)) {
-                    itemsIndexed(meses) { i, m ->
-                        val sel = i == selMes
-                        Box(
-                            Modifier.clip(RoundedCornerShape(50))
-                                .background(if (sel) Hero else Color.White)
-                                .border(1.dp, if (sel) Hero else Color(0xFFE2E8F0), RoundedCornerShape(50))
-                                .clickable { mesIdx = (i - 3).coerceIn(0, 1) }
-                                .padding(horizontal = 14.dp, vertical = 7.dp)
-                        ) {
-                            Text(m, color = if (sel) Color.White else Cinza,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal, fontSize = 14.sp)
-                        }
+                Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { searchOpen = !searchOpen }) {
+                        Icon(Icons.Filled.Search, "Buscar no mês", tint = Color.White)
+                    }
+                    IconButton(onClick = { proofNotice("Novo lançamento") }) {
+                        Icon(Icons.Filled.Add, "Novo lançamento", tint = Color.White, modifier = Modifier.size(30.dp))
                     }
                 }
-                IconButton(onClick = { if (mesIdx < 1) mesIdx++ }, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Filled.KeyboardArrowRight, "Próximo mês", tint = Hero)
+            }
+
+            if (engine == null) {
+                EmptyBackup(
+                    loading = loading,
+                    error = error,
+                    onPick = { picker.launch(arrayOf("*/*")) },
+                )
+                return@Column
+            }
+
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Cópia: ${backupName ?: "backup importado"} · somente leitura",
+                    fontSize = 11.sp, color = Cinza, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Trocar cópia") }
+            }
+
+            MonthCarousel(
+                month = month,
+                minMonth = engine!!.firstFlowMonth,
+                currentMonth = engine!!.currentMonth,
+                onMonthChange = { next ->
+                    if (next != month) {
+                        month = next
+                        expanded = emptySet()
+                    }
+                },
+            )
+
+            if (searchOpen) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Buscar no mês") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
+
+            val currentView = view
+            if (currentView == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Hero)
+                        Spacer(Modifier.height(10.dp))
+                        Text("Montando ${monthName(month)}…", color = Cinza)
+                    }
+                }
+                return@Column
+            }
+
+            ResumoMes(
+                view = currentView,
+                collapse = collapse,
+                onToggle = { collapseTarget = if (collapseTarget > 0.5f) 0f else 1f },
+                onProof = ::proofNotice,
+            )
+
+            if (loading) {
+                LinearProgressIndicator(
+                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp),
+                    color = Hero, trackColor = Borda,
+                )
+            }
+            error?.let { msg ->
+                Text(msg, color = Vermelho, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
+            }
+
+            val foldedQuery = foldSearch(query.trim())
+            val queryDigits = query.filter { it.isDigit() }
+            fun entryMatches(entry: FlowEntry): Boolean {
+                if (foldedQuery.isEmpty()) return true
+                if (foldSearch(entry.searchText).contains(foldedQuery)) return true
+                if (entry.children.any { foldSearch(it.title + " " + it.subtitle).contains(foldedQuery) }) return true
+                if (queryDigits.isNotEmpty() && abs(entry.signedCents).toString().contains(queryDigits)) return true
+                return false
+            }
+            val visibleDays = currentView.days.mapNotNull { day ->
+                val entries = day.entries.filter { entryMatches(it) }
+                if (foldedQuery.isNotEmpty() && entries.isEmpty()) null else day.copy(entries = entries)
+            }
+            val today = todaySP()
+            val showTodayDivider = foldedQuery.isEmpty() && month == engine!!.currentMonth
+            val todayDividerIndex = remember(visibleDays, showTodayDivider) {
+                if (!showTodayDivider) -1 else {
+                    var index = 0
+                    var found = -1
+                    for (day in visibleDays) {
+                        if (day.date <= today) { found = index; break }
+                        index += 1 + day.entries.size
+                    }
+                    if (found >= 0) found else index
                 }
             }
-            // Resumo do mês (recolhe com a rolagem, toque abre/fecha)
-            Resumo(recolhe, mesIdx) { resumoAbertoManual = recolhe > 0.5f }
-            // Lista — cards perto das bordas (6dp), igual ao aprovado
-            LazyColumn(state = listState, modifier = Modifier.weight(1f),
+            LaunchedEffect(currentView.month, showTodayDivider) {
+                if (showTodayDivider && todayDividerIndex >= 0) {
+                    listState.scrollToItem(todayDividerIndex)
+                } else {
+                    listState.scrollToItem(0)
+                }
+            }
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).nestedScroll(nestedScroll),
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                dias.forEach { dia ->
-                    item(key = "h" + dia.titulo) { CabecalhoDia(dia) }
-                    items(dia.itens, key = { it.id }) { lanc ->
-                        CardLancamento(
-                            lanc = lanc,
-                            pago = lanc.id in pagos,
-                            onPagar = { pagos = pagos + lanc.id; aviso = "${lanc.nome}: efetivado (prova, nada gravado)" },
-                            onExcluir = { aviso = "Excluir é só desenho na prova — nada apagado" },
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                var flatIndex = 0
+                for (day in visibleDays) {
+                    if (showTodayDivider && flatIndex == todayDividerIndex) {
+                        item(key = "today-divider") { TodayDivider() }
+                    }
+                    item(key = "day-${day.date}") { DayHeader(day) }
+                    flatIndex += 1
+                    items(day.entries, key = { it.id }) { entry ->
+                        EntryCard(
+                            entry = entry,
+                            expanded = entry.id in expanded,
+                            onToggleExpand = {
+                                expanded = if (entry.id in expanded) expanded - entry.id else expanded + entry.id
+                            },
+                            onProof = ::proofNotice,
+                        )
+                    }
+                    flatIndex += day.entries.size
+                }
+                if (showTodayDivider && todayDividerIndex >= flatIndex) {
+                    item(key = "today-divider-end") { TodayDivider() }
+                }
+                if (visibleDays.isEmpty()) {
+                    item(key = "empty") {
+                        Text(
+                            if (foldedQuery.isEmpty()) "Nenhum lançamento neste mês." else "Nada encontrado neste mês.",
+                            color = Cinza, modifier = Modifier.padding(16.dp),
                         )
                     }
                 }
-                item { Spacer(Modifier.height(24.dp)) }
+                item(key = "bottom-space") { Spacer(Modifier.height(28.dp)) }
             }
         }
     }
-    LaunchedEffect(mesIdx) { listState.scrollToItem(0) }
-    LaunchedEffect(aviso) { if (aviso != null) { kotlinx.coroutines.delay(2600); aviso = null } }
 }
 
 @Composable
-fun CabecalhoDia(dia: Dia) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(dia.titulo, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1E293B))
-        Spacer(Modifier.weight(1f))
-        Box(Modifier.clip(RoundedCornerShape(50)).background(Color.White)
-            .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-            Text("Prev. ${dia.prev} · Efet. ${dia.efet}", fontSize = 12.sp, color = Cinza)
+private fun EmptyBackup(loading: Boolean, error: String?, onPick: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("Fluxo real, sem dado embutido", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Tinta)
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Escolha uma cópia do backup exportada pelo MyFinance. " +
+                "A prova copia o arquivo para dentro dela, lê somente leitura e projeta os meses em memória. " +
+                "Nada é gravado na cópia nem no app atual.",
+            color = Cinza, fontSize = 14.sp,
+        )
+        Spacer(Modifier.height(20.dp))
+        if (loading) {
+            CircularProgressIndicator(color = Hero)
+        } else {
+            Button(
+                onClick = onPick,
+                colors = ButtonDefaults.buttonColors(containerColor = Hero),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) { Text("Escolher cópia do backup", fontWeight = FontWeight.Bold) }
+        }
+        error?.let {
+            Spacer(Modifier.height(16.dp))
+            Text(it, color = Vermelho, fontSize = 13.sp)
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Resumo(recolhe: Float, mesIdx: Int, onToque: () -> Unit) {
-    val altura = (196 - 152 * recolhe).dp
-    val pager = rememberPagerState(pageCount = { 3 })
-    Box(
-        Modifier.padding(horizontal = 6.dp).fillMaxWidth().height(altura)
-            .clip(RoundedCornerShape(16.dp)).background(ResumoFundo)
-            .border(1.dp, Color(0xFFA7F3D0), RoundedCornerShape(16.dp))
-            .clickable { onToque() }
+private fun MonthCarousel(
+    month: String,
+    minMonth: String,
+    currentMonth: String,
+    onMonthChange: (String) -> Unit,
+) {
+    var yearMode by remember { mutableStateOf(false) }
+    var yearCursor by remember(month) { mutableStateOf(month.substring(0, 4)) }
+    val months = remember(minMonth, month, currentMonth) {
+        val end = maxOf(monthAdd(month, 12), monthAdd(currentMonth, 12))
+        val out = mutableListOf<String>()
+        var cursor = minMonth
+        var guard = 0
+        while (cursor <= end && guard < 1200) {
+            out.add(cursor)
+            cursor = monthAdd(cursor, 1)
+            guard++
+        }
+        out
+    }
+    val years = remember(months, month, currentMonth) {
+        val first = months.firstOrNull()?.substring(0, 4)?.toIntOrNull() ?: currentMonth.substring(0, 4).toInt()
+        val last = maxOf(
+            months.lastOrNull()?.substring(0, 4)?.toIntOrNull() ?: first,
+            month.substring(0, 4).toInt() + 5,
+            currentMonth.substring(0, 4).toInt() + 5,
+        )
+        (first..last).map { it.toString() }
+    }
+    val items = if (yearMode) years else months
+    val selectedItem = if (yearMode) yearCursor else month
+    val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(yearMode, selectedIndex, items.size) {
+        if (items.isNotEmpty()) {
+            programmaticTarget = selectedIndex
+            listState.animateScrollToItem(selectedIndex)
+        }
+    }
+
+    // Arrastar e soltar: o chip que assentou no centro vira o mês/ano.
+    LaunchedEffect(listState, yearMode, items) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling || items.isEmpty()) return@collect
+                val info = listState.layoutInfo
+                if (info.visibleItemsInfo.isEmpty()) return@collect
+                val center = (info.viewportStartOffset + info.viewportEndOffset) / 2
+                val closest = info.visibleItemsInfo.minByOrNull { abs((it.offset + it.size / 2) - center) }
+                    ?: return@collect
+                if (programmaticTarget == closest.index) {
+                    programmaticTarget = null
+                    return@collect
+                }
+                val item = items.getOrNull(closest.index) ?: return@collect
+                if (yearMode) {
+                    if (item != yearCursor) yearCursor = item
+                } else if (item != month) {
+                    onMonthChange(item)
+                }
+            }
+    }
+
+    fun nudge(delta: Int) {
+        if (yearMode) {
+            val next = (selectedIndex + delta).coerceIn(0, years.lastIndex)
+            yearCursor = years[next]
+        } else {
+            val next = monthAdd(month, delta)
+            if (next >= minMonth) onMonthChange(next)
+        }
+    }
+
+    val baseViewConfiguration = LocalViewConfiguration.current
+    val holdViewConfiguration = remember(baseViewConfiguration) {
+        object : ViewConfiguration by baseViewConfiguration {
+            override val longPressTimeoutMillis: Long = 1200L
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides holdViewConfiguration) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            onClick = { nudge(-1) },
+            enabled = yearMode || month > minMonth,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(Icons.Filled.KeyboardArrowLeft, "Anterior", tint = Hero, modifier = Modifier.size(30.dp))
+        }
+        BoxWithConstraints(Modifier.weight(1f).height(48.dp)) {
+            val chipWidth = 72.dp
+            val sidePadding = ((maxWidth - chipWidth) / 2).coerceAtLeast(0.dp)
+            // Pílula fixa no centro, atrás dos chips.
+            Box(
+                Modifier.align(Alignment.Center).width(chipWidth).height(40.dp)
+                    .clip(RoundedCornerShape(50)).background(Hero),
+            )
+            LazyRow(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = sidePadding),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                itemsIndexed(items, key = { _, item -> "${if (yearMode) "y" else "m"}-$item" }) { index, item ->
+                    val selected = index == selectedIndex
+                    val isCurrent = if (yearMode) item == currentMonth.substring(0, 4) else item == currentMonth
+                    Box(
+                        Modifier.width(chipWidth).height(48.dp)
+                            .combinedClickable(
+                                onClick = {
+                                    if (yearMode) {
+                                        val target = "$item-01"
+                                        yearMode = false
+                                        onMonthChange(if (target < minMonth) minMonth else target)
+                                    } else {
+                                        onMonthChange(item)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!yearMode) {
+                                        yearCursor = month.substring(0, 4)
+                                        yearMode = true
+                                    } else {
+                                        yearMode = false
+                                    }
+                                },
+                                onDoubleClick = {
+                                    yearMode = false
+                                    onMonthChange(currentMonth)
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (yearMode) item else "${item.substring(5, 7)}/${item.substring(2, 4)}",
+                            color = when {
+                                selected -> Color.White
+                                isCurrent -> Verde
+                                else -> Cinza
+                            },
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            fontSize = if (yearMode) 17.sp else 15.sp,
+                        )
+                    }
+                }
+            }
+        }
+        IconButton(onClick = { nudge(1) }, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Filled.KeyboardArrowRight, "Próximo", tint = Hero, modifier = Modifier.size(30.dp))
+        }
+    }
+    }
+    Text(
+        if (yearMode) "Toque num ano para ir a janeiro · segure para voltar aos meses"
+        else "Segure o mês do centro para virar ano · dois toques voltam ao mês de hoje",
+        fontSize = 10.sp, color = Cinza,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ResumoMes(
+    view: MonthView,
+    collapse: Float,
+    onToggle: () -> Unit,
+    onProof: (String) -> Unit,
+) {
+    val modules = buildList {
+        if (view.showBudgetCard && view.budget != null) add("Orçamento")
+        if (view.wishlistOn && view.wish != null) add("Programação")
+        if (view.showSavingsCard && view.savings != null) add("Poupança")
+    }
+    if (modules.isEmpty()) return
+    val pagerState = rememberPagerState(pageCount = { modules.size })
+    val expandedHeight = 300.dp
+    val height = 48.dp + (expandedHeight - 48.dp) * (1f - collapse)
+    Box(
+        Modifier.padding(horizontal = 6.dp, vertical = 4.dp).fillMaxWidth().height(height)
+            .clip(RoundedCornerShape(16.dp)).background(ResumoFundo)
+            .border(1.dp, Color(0xFFA7F3D0), RoundedCornerShape(16.dp)),
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().height(32.dp).clickable { onToggle() },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text("Resumo do mês", fontWeight = FontWeight.Bold, color = Hero, fontSize = 15.sp)
                 Spacer(Modifier.weight(1f))
-                repeat(3) { i ->
-                    Box(Modifier.size(if (pager.currentPage == i) 8.dp else 6.dp).clip(CircleShape)
-                        .background(if (pager.currentPage == i) Hero else Color(0xFF94A3B8)))
-                    Spacer(Modifier.width(5.dp))
+                if (modules.size > 1) {
+                    repeat(modules.size) { i ->
+                        Box(
+                            Modifier.size(if (pagerState.currentPage == i) 8.dp else 6.dp)
+                                .clip(CircleShape)
+                                .background(if (pagerState.currentPage == i) Hero else Color(0xFF94A3B8)),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                    }
                 }
-                Text(if (recolhe > 0.5f) "▸" else "▾", color = Hero, fontSize = 16.sp)
+                Text(if (collapse > 0.5f) "▸" else "▾", color = Hero, fontSize = 16.sp)
             }
-            if (recolhe < 0.85f) {
-                HorizontalPager(pager, Modifier.weight(1f).alpha(1f - recolhe)) { pagina ->
-                    Column(Modifier.fillMaxSize().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        when (pagina) {
-                            0 -> {
-                                Text("Orçamento", fontWeight = FontWeight.Bold, color = Hero)
-                                if (mesIdx == 0) {
-                                    Text("Falta R$ 1.078,84 de R$ 2.700,00", fontSize = 13.sp, color = Cinza)
-                                    Spacer(Modifier.height(6.dp))
-                                    LinhaResumo("Gasolina", "R$ 160,00"); LinhaResumo("FVL", "R$ 477,00")
-                                    LinhaResumo("Proteína", "R$ 176,22"); LinhaResumo("Restante", "R$ 279,90")
-                                } else {
-                                    Text("Falta R$ 2.700,00 de R$ 2.700,00", fontSize = 13.sp, color = Cinza)
-                                    Spacer(Modifier.height(6.dp))
-                                    LinhaResumo("Gasto", "R$ 0,00"); LinhaResumo("Começa zerado", "—")
-                                }
-                            }
-                            1 -> {
-                                Text("Programação", fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
-                                Text("Nenhum item programado", fontSize = 13.sp, color = Cinza)
-                            }
-                            else -> {
-                                Text("Poupança", fontWeight = FontWeight.Bold, color = Color(0xFF0F766E))
-                                Text("Nenhuma meta ativa", fontSize = 13.sp, color = Cinza)
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(Hero)
-                            .padding(horizontal = 18.dp, vertical = 9.dp)) {
-                            Text("Cadastrar / alterar ›", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            if (collapse < 0.92f) {
+                Box(Modifier.weight(1f).alpha((1f - collapse * 1.4f).coerceIn(0f, 1f))) {
+                    if (modules.size == 1) {
+                        ResumoPage(modules[0], view, onProof)
+                    } else {
+                        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                            ResumoPage(modules[page], view, onProof)
                         }
                     }
                 }
@@ -306,111 +745,457 @@ fun Resumo(recolhe: Float, mesIdx: Int, onToque: () -> Unit) {
 }
 
 @Composable
-fun LinhaResumo(nome: String, valor: String) {
-    Row(Modifier.fillMaxWidth(0.86f).padding(vertical = 2.dp)) {
-        Text(nome, fontSize = 13.sp, color = Color(0xFF334155))
-        Spacer(Modifier.weight(1f))
-        Text(valor, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF334155))
+private fun ResumoPage(name: String, view: MonthView, onProof: (String) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
+                when (name) {
+                    "Orçamento" -> BudgetPage(view.budget!!)
+                    "Programação" -> WishPage(view.wish!!)
+                    else -> SavingsPage(view.savings!!, onProof)
+                }
+            }
+        }
+        Button(
+            onClick = { onProof("Cadastrar / alterar ${name.lowercase()}") },
+            colors = ButtonDefaults.buttonColors(containerColor = Hero),
+            modifier = Modifier.align(Alignment.CenterHorizontally).height(40.dp),
+        ) { Text("Cadastrar / alterar ${name.lowercase()} ›", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
     }
 }
 
 @Composable
-fun CardLancamento(lanc: Lanc, pago: Boolean, onPagar: () -> Unit, onExcluir: () -> Unit) {
-    val offset = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val densidade = LocalDensity.current
-    val limite = with(densidade) { 110.dp.toPx() }
-    var aberto by remember { mutableStateOf(false) }
-
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
-        // Fundo do swipe: direita = efetivar (verde), esquerda = excluir (vermelho)
-        Row(Modifier.matchParentSize()) {
-            Box(Modifier.weight(1f).fillMaxHeight().background(Verde).padding(start = 18.dp),
-                contentAlignment = Alignment.CenterStart) {
-                Text(if (lanc.valor >= 0) "Receber" else "Pagar", color = Color.White, fontWeight = FontWeight.Bold)
+private fun BudgetPage(budget: BudgetSummary) {
+    Text("Orçamento", fontWeight = FontWeight.Bold, color = Hero, fontSize = 16.sp)
+    Text(
+        "Orçado ${formatBRL(budget.budgetedCents)} · Gasto ${formatBRL(budget.spentCents)} · falta ${formatBRL(budget.remainingCents)}",
+        fontSize = 12.sp, color = Cinza,
+    )
+    Spacer(Modifier.height(8.dp))
+    if (budget.items.isEmpty()) {
+        Text("Nenhum orçamento ativo", color = Cinza, fontSize = 13.sp)
+        return
+    }
+    val groups = budget.items.groupBy { it.label.substringBefore(" ▸ ") }
+    var openGroup by remember(budget) { mutableStateOf<String?>(null) }
+    for ((groupName, items) in groups) {
+        val topItems = items.filter { !it.partOfParent }
+        val amount = topItems.sumOf { it.amountCents }
+        val spent = topItems.sumOf { it.spentCents }
+        val remaining = topItems.sumOf { it.remainingCents }
+        val open = openGroup == groupName
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                .clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.72f))
+                .clickable { openGroup = if (open) null else groupName }
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (open) "▾" else "▸", color = Hero, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(groupName, fontWeight = FontWeight.Bold, color = Tinta, fontSize = 14.sp)
+                    Text(
+                        "Orçado ${formatBRL(amount)} · Gasto ${formatBRL(spent)}",
+                        fontSize = 11.sp, color = Cinza,
+                    )
+                }
+                Text(
+                    "falta ${formatBRL(remaining)}",
+                    fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    color = if (remaining < 0) Vermelho else Tinta,
+                )
             }
-            Box(Modifier.weight(1f).fillMaxHeight().background(Vermelho).padding(end = 18.dp),
-                contentAlignment = Alignment.CenterEnd) {
-                Text("Excluir", color = Color.White, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { if (amount > 0) (spent.toFloat() / amount).coerceIn(0f, 1f) else 0f },
+                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)),
+                color = Hero, trackColor = Borda,
+            )
+            AnimatedVisibility(
+                visible = open,
+                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
+            ) {
+                Column(Modifier.padding(top = 8.dp, start = 18.dp)) {
+                    val withSubs = items.filter { it.subs.isNotEmpty() }
+                    if (withSubs.isNotEmpty()) {
+                        for (item in withSubs) {
+                            val budgetedSubs = item.subs.filter { (it.budgetCents ?: 0) > 0 }
+                            val resto = item.subs.filter { (it.budgetCents ?: 0) <= 0 }.sumOf { it.spentCents }
+                            val rows = budgetedSubs.map { sub ->
+                                if (sub.name == "Restante") sub.copy(spentCents = sub.spentCents + resto) else sub
+                            }
+                            for (sub in rows) {
+                                ResumoLine(
+                                    sub.name,
+                                    "Orçado ${formatBRL(sub.budgetCents ?: 0)} · Gasto ${formatBRL(sub.spentCents)}",
+                                    "falta ${formatBRL((sub.budgetCents ?: 0) - sub.spentCents)}",
+                                )
+                            }
+                            if (budgetedSubs.isEmpty()) {
+                                for (sub in item.subs) {
+                                    ResumoLine(sub.name, "Gasto ${formatBRL(sub.spentCents)}", formatBRL(sub.spentCents))
+                                }
+                            }
+                        }
+                    } else {
+                        for (item in items) {
+                            ResumoLine(
+                                item.label.substringAfter(" ▸ ", item.label),
+                                "Orçado ${formatBRL(item.amountCents)} · Gasto ${formatBRL(item.spentCents)}",
+                                "falta ${formatBRL(item.remainingCents)}",
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun WishPage(wish: WishSummary) {
+    Text("Programação", fontWeight = FontWeight.Bold, color = Color(0xFFB45309), fontSize = 16.sp)
+    Text(
+        "Cabe neste mês ${formatBRL(wish.planoCents)} · ${wish.totalItems} ${if (wish.totalItems == 1) "item" else "itens"}",
+        fontSize = 12.sp, color = Cinza,
+    )
+    wish.message?.let {
+        Spacer(Modifier.height(4.dp))
+        Text(it, fontSize = 12.sp, color = Cinza)
+    }
+    Spacer(Modifier.height(8.dp))
+    val visible = wish.classes.filter { it.cabeCents > 0 }
+    if (visible.isEmpty()) {
+        Text(
+            if (wish.totalItems == 0) "Nenhum item programado" else "Nada cabe neste mês",
+            color = Cinza, fontSize = 13.sp,
+        )
+        return
+    }
+    var openClass by remember(wish) { mutableStateOf<String?>(null) }
+    for (cls in visible) {
+        val open = openClass == cls.cls
         Column(
+            Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                .clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.72f))
+                .clickable { openClass = if (open) null else cls.cls }
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (open) "▾" else "▸", color = Color(0xFFB45309), fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(cls.label, fontWeight = FontWeight.Bold, color = Tinta, fontSize = 14.sp)
+                    Text("Falta ${formatBRL(cls.faltaCents)}", fontSize = 11.sp, color = Cinza)
+                }
+                Text("cabe ${formatBRL(cls.cabeCents)}", fontWeight = FontWeight.Bold, color = Tinta, fontSize = 13.sp)
+            }
+            AnimatedVisibility(visible = open) {
+                Column(Modifier.padding(top = 8.dp, start = 18.dp)) {
+                    for (item in cls.items) {
+                        ResumoLine(
+                            item.description,
+                            "Alvo ${formatBRL(item.targetCents)} · reservado ${formatBRL(item.reservedCents)}",
+                            if (item.pronto) "Pronto" else "falta ${formatBRL(item.faltaCents)}",
+                        )
+                        LinearProgressIndicator(
+                            progress = { (item.pct / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)),
+                            color = Color(0xFFB45309), trackColor = Borda,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavingsPage(savings: SavingsSummary, onProof: (String) -> Unit) {
+    Text("Poupança", fontWeight = FontWeight.Bold, color = Color(0xFF0F766E), fontSize = 16.sp)
+    if (savings.planCount == 0) {
+        Text("Nenhuma meta ativa", color = Cinza, fontSize = 13.sp)
+        return
+    }
+    Spacer(Modifier.height(6.dp))
+    ResumoLine("Planejado", "planos do mês", formatBRL(savings.plannedCents))
+    savings.closingSuggestionCents?.let {
+        ResumoLine("Fechamento", "sugestão do mês", formatBRL(it))
+    }
+    if (savings.hasPendingClosing) {
+        ResumoLine("Fechamento", "estimativa pendente", "aguardando")
+    }
+    ResumoLine("Programado", "total do mês", formatBRL(savings.programadoCents))
+    ResumoLine("Já guardado", "transferido no mês", formatBRL(savings.effectedCents))
+    ResumoLine("Falta", "para completar", formatBRL(savings.remainingCents))
+    if (savings.closingSuggestionCents != null) {
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { onProof("Efetivar fechamento") }) {
+            Text("Efetivar fechamento")
+        }
+    }
+}
+
+@Composable
+private fun ResumoLine(title: String, subtitle: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 13.sp, color = Tinta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 11.sp, color = Cinza, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Tinta)
+    }
+}
+
+@Composable
+private fun TodayDivider() {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = VerdeClaro)
+        Text(
+            "Hoje", color = Verde, fontWeight = FontWeight.Bold, fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 10.dp),
+        )
+        HorizontalDivider(Modifier.weight(1f), color = VerdeClaro)
+    }
+}
+
+@Composable
+private fun DayHeader(day: FlowDay) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "${weekdayShort(day.date)} · ${ymdToBr(day.date).take(5)}",
+            fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Tinta,
+        )
+        Spacer(Modifier.weight(1f))
+        if (day.prevCents != null && day.efetCents != null) {
+            Box(
+                Modifier.clip(RoundedCornerShape(50)).background(Color.White)
+                    .border(1.dp, Borda, RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    "Prev. ${formatBRL(day.prevCents)} · Efet. ${formatBRL(day.efetCents)}",
+                    fontSize = 12.sp, color = Cinza, fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusPill(status: String, settled: Boolean, income: Boolean, shifted: Boolean) {
+    val color = when {
+        settled -> Cinza
+        status.startsWith("Venceu") || status == "Vencida" -> Vermelho
+        income -> Verde
+        else -> Vermelho
+    }
+    Box(
+        Modifier.padding(top = 3.dp).clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(
+            if (shifted) "$status →" else status,
+            fontSize = 11.sp, color = color, fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+private fun FixedDot() {
+    Box(
+        Modifier.size(15.dp).clip(CircleShape).background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("✓", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun InstallmentPill(label: String) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFF1F5F9))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(label, fontSize = 11.sp, color = Cinza, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun SwipeCard(
+    primaryLabel: String?,
+    leftLabels: List<String>,
+    primaryIncome: Boolean,
+    onProof: (String) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val offset = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val threshold = with(density) { 96.dp.toPx() }
+    val maxOffset = with(density) { 168.dp.toPx() }
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
+        Row(Modifier.matchParentSize()) {
+            Box(
+                Modifier.weight(1f).fillMaxHeight()
+                    .background(if (primaryIncome) Verde else Vermelho)
+                    .padding(start = 18.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(primaryLabel ?: "", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                Modifier.weight(1f).fillMaxHeight().background(Color(0xFF334155))
+                    .padding(end = 18.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Text(
+                    leftLabels.joinToString(" · "),
+                    color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
             Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }
                 .fillMaxWidth().background(Color.White)
-                .pointerInput(lanc.id) {
+                .pointerInput(primaryLabel, leftLabels) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             scope.launch {
                                 when {
-                                    offset.value > limite -> { onPagar() }
-                                    offset.value < -limite -> { onExcluir() }
+                                    offset.value > threshold && primaryLabel != null -> onProof(primaryLabel)
+                                    offset.value < -threshold && leftLabels.isNotEmpty() ->
+                                        onProof(leftLabels.joinToString(" / "))
                                 }
-                                offset.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
+                                offset.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                offset.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                                )
                             }
                         },
                         onHorizontalDrag = { change, drag ->
                             change.consume()
-                            scope.launch { offset.snapTo((offset.value + drag).coerceIn(-limite * 1.6f, limite * 1.6f)) }
+                            scope.launch {
+                                val min = if (leftLabels.isEmpty()) 0f else -maxOffset
+                                val max = if (primaryLabel == null) 0f else maxOffset
+                                offset.snapTo((offset.value + drag).coerceIn(min, max))
+                            }
                         },
                     )
-                }
-                .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-                .padding(horizontal = 14.dp, vertical = 11.dp)
+                },
+        ) { content() }
+    }
+}
+
+@Composable
+private fun EntryCard(
+    entry: FlowEntry,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onProof: (String) -> Unit,
+) {
+    Column {
+        SwipeCard(
+            primaryLabel = entry.primaryLabel,
+            leftLabels = entry.leftLabels,
+            primaryIncome = entry.income || entry.primaryLabel?.contains("Receber") == true,
+            onProof = onProof,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(lanc.nome, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF1E293B), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(lanc.sub, fontSize = 12.sp, color = Cinza, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(fmt(lanc.valor), fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                        color = if (lanc.valor >= 0) Verde else Vermelho)
-                    // Selo alinhado com o último número (mesma régua do valor)
-                    val seloTxt = if (pago) (if (lanc.valor >= 0) "Recebido" else "Pago") else lanc.selo
-                    val seloCor = if (pago) Cinza else lanc.seloCor
-                    Box(Modifier.padding(top = 3.dp).clip(RoundedCornerShape(50))
-                        .background(seloCor.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text(seloTxt, fontSize = 11.sp, color = seloCor, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-            if (lanc.parcela != null) {
-                Spacer(Modifier.height(7.dp))
+            Column(
+                Modifier.fillMaxWidth()
+                    .then(if (entry.expandable) Modifier.clickable { onToggleExpand() } else Modifier)
+                    .padding(horizontal = 14.dp, vertical = 11.dp)
+                    .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFF1F5F9))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text(lanc.parcela, fontSize = 11.sp, color = Cinza, fontWeight = FontWeight.Bold)
+                    if (entry.expandable) {
+                        Text(
+                            if (expanded) "▾" else "▸",
+                            color = Hero, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    LinearProgressIndicator(progress = { lanc.progresso },
-                        modifier = Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(50)),
-                        color = Hero, trackColor = Color(0xFFE2E8F0))
-                }
-            }
-            if (lanc.filhos.isNotEmpty()) {
-                Text(if (aberto) "▾ recolher" else "▸ ${lanc.filhos.size} itens",
-                    fontSize = 12.sp, color = Hero, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 6.dp).clickable { aberto = !aberto })
-                if (aberto) {
-                    Row(Modifier.padding(top = 4.dp)) {
-                        Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(50))
-                            .background(Color(0xFF475569)))
-                        Column(Modifier.padding(start = 12.dp)) {
-                            lanc.filhos.forEach { f ->
-                                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text(f.nome, fontSize = 13.sp, color = Color(0xFF334155),
-                                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (f.parcela != null) {
-                                        Text(f.parcela, fontSize = 11.sp, color = Cinza,
-                                            modifier = Modifier.padding(end = 8.dp))
-                                    }
-                                    Text(fmt(f.valor), fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                                        color = if (f.valor >= 0) Verde else Vermelho)
-                                }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            entry.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            color = if (entry.settled) Cinza else Tinta,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            Modifier.padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (entry.fixed) FixedDot()
+                            entry.installmentLabel?.let { InstallmentPill(it) }
+                            if (entry.subtitle.isNotEmpty()) {
+                                Text(
+                                    entry.subtitle, fontSize = 12.sp, color = Cinza,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            entry.amountText, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                            color = when {
+                                entry.settled -> Color(0xFF94A3B8)
+                                entry.transfer -> Color(0xFF334155)
+                                entry.income -> Verde
+                                entry.signedCents > 0 -> Verde
+                                entry.signedCents < 0 -> Vermelho
+                                else -> Cinza
+                            },
+                        )
+                        entry.status?.let {
+                            StatusPill(it, entry.settled, entry.income || entry.signedCents > 0, entry.shifted)
+                        }
+                    }
+                }
+                entry.progress?.let { progress ->
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)),
+                        color = Hero, trackColor = Borda,
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = expanded && entry.children.isNotEmpty(),
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
+        ) {
+            Row(Modifier.padding(start = 8.dp, top = 6.dp)) {
+                Box(
+                    Modifier.width(4.dp).fillMaxHeight().clip(RoundedCornerShape(50))
+                        .background(if (entry.settled) Color(0xFF94A3B8) else Color(0xFF475569)),
+                )
+                Column(
+                    Modifier.padding(start = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (child in entry.children) {
+                        ChildCard(child, onProof)
                     }
                 }
             }
@@ -419,21 +1204,60 @@ fun CardLancamento(lanc: Lanc, pago: Boolean, onPagar: () -> Unit, onExcluir: ()
 }
 
 @Composable
-fun Rodape() {
-    Row(Modifier.fillMaxWidth().background(Color.White).padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        ItemRodape(Icons.Filled.Home, "Início", false)
-        ItemRodape(Icons.Filled.List, "Fluxo", true)
-        ItemRodape(Icons.Filled.Person, "Cadastro", false)
-        ItemRodape(Icons.Filled.Settings, "Ajustes", false)
-    }
-}
-
-@Composable
-fun ItemRodape(icone: androidx.compose.ui.graphics.vector.ImageVector, rotulo: String, sel: Boolean) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icone, rotulo, tint = if (sel) Hero else Cinza, modifier = Modifier.size(24.dp))
-        Text(rotulo, fontSize = 11.sp, color = if (sel) Hero else Cinza,
-            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
+private fun ChildCard(child: FlowChild, onProof: (String) -> Unit) {
+    SwipeCard(
+        primaryLabel = child.primaryLabel,
+        leftLabels = child.leftLabels,
+        primaryIncome = child.signedCents > 0,
+        onProof = onProof,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        child.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (child.settled) Cinza else Tinta,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        Modifier.padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (child.fixed) FixedDot()
+                        child.installmentLabel?.let { InstallmentPill(it) }
+                        if (child.subtitle.isNotEmpty()) {
+                            Text(
+                                child.subtitle, fontSize = 11.sp, color = Cinza,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        child.amountText ?: formatSignedBRL(child.signedCents),
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = when {
+                            child.settled -> Color(0xFF94A3B8)
+                            child.signedCents > 0 -> Verde
+                            child.signedCents < 0 -> Vermelho
+                            else -> Cinza
+                        },
+                    )
+                    if (child.status.isNotEmpty()) {
+                        StatusPill(child.status, child.settled, child.signedCents > 0, child.shifted)
+                    }
+                }
+            }
+            child.progress?.let { progress ->
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)),
+                    color = Hero, trackColor = Borda,
+                )
+            }
+        }
     }
 }
