@@ -86,7 +86,7 @@ function SecretField({ label, value, onChangeText, placeholder }: {
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor="#94a3b8"
+          placeholderTextColor="#9FB0A5"
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry={!show}
@@ -364,7 +364,7 @@ export default function BancosConectarScreen() {
                 value={proxyKey}
                 onChangeText={setProxyKey}
                 placeholder="A senha que você inventou no deploy"
-                placeholderTextColor="#94a3b8"
+                placeholderTextColor="#9FB0A5"
                 autoCapitalize="none"
                 autoCorrect={false}
                 secureTextEntry={!showKey}
@@ -524,7 +524,7 @@ export default function BancosConectarScreen() {
       ) : null}
 
       <View className="gap-2 mt-3">
-        <Button label="Revisar e importar lançamentos" onPress={() => router.push('/pluggy-revisao')} bg="bg-[#064E3B]" />
+        <Button label="Revisar e importar lançamentos" onPress={() => router.push('/pluggy-revisao')} bg="bg-action-500" />
         <Text className="text-xs text-slate-500 text-center">{lastSyncText}</Text>
       </View>
 
@@ -549,7 +549,7 @@ export default function BancosConectarScreen() {
             <Text selectable className="text-[11px] text-slate-700" style={{ fontFamily: 'monospace' }}>{rawText}</Text>
             <Button
               label="Compartilhar retorno"
-              bg="bg-[#064E3B]"
+              bg="bg-action-500"
               onPress={() => { void Share.share({ message: rawText }); }}
             />
           </Card>

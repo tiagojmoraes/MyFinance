@@ -305,9 +305,9 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
           width: 44,
           height: 44,
           borderRadius: 22,
-          backgroundColor: '#ffffff',
+          backgroundColor: '#F7F8F6',
           borderWidth: 1,
-          borderColor: '#e2e8f0',
+          borderColor: '#D4DAD4',
           alignItems: 'center',
           justifyContent: 'center',
           elevation: 2,
@@ -812,7 +812,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
             left: '50%',
             width: CHIP_W,
             transform: [{ translateX: -CHIP_W / 2 }],
-            backgroundColor: mode === 'year' ? '#D1FAE5' : '#ECEFF1', // ano: pílula verde, sinal do modo
+            backgroundColor: mode === 'year' ? '#DDE5DE' : '#ECEEEA', // ano: pílula verde, sinal do modo
             borderRadius: 14,
           }}
         />
@@ -951,7 +951,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false }
               marginLeft: -(CHIP_W - 16) / 2,
               height: 3,
               borderRadius: 2,
-              backgroundColor: '#047857',
+              backgroundColor: '#1D6545',
               width: holdProgress.interpolate({ inputRange: [0, 1], outputRange: [0, CHIP_W - 16] }),
             }}
           />

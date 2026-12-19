@@ -1925,7 +1925,7 @@ export default function FluxoScreen() {
           // Tiago, 2026-12-12): grossa, ponta no meio. Cor pelo padrão do
           // app: efetivado verde escuro, não efetivado vermelho.
           <View className="relative ml-1 pl-7">
-            <GroupBrace color={settled ? '#94a3b8' : '#475569'} />
+            <GroupBrace color={settled ? '#9FB0A5' : '#46554D'} />
             <View className="gap-1.5">
               {items.map((item) => item.kind === 'tx'
                 ? renderTxCard(item.node as FlowTx, { child: true })
@@ -2243,12 +2243,12 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
                 LancamentoRow saiu — regra geral dos cards aqui). Vai para a
                 tela de configuração do plano do orçamento (cadastro/altera os
                 orçamentos do mês). */}
-            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
+            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-action-500" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
           </View>
         ) : (
           <View className="gap-2">
             <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.</Text>
-            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
+            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-action-500" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
           </View>
         )
       ) : null}
@@ -2352,7 +2352,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           })}
           {/* v94: "Cadastrar / alterar" (o link verde do LancamentoRow saiu —
               regra geral dos cards aqui). */}
-          <Button label="Cadastrar / alterar programação ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push({ pathname: '/lista-desejos', params: { month } })} />
+          <Button label="Cadastrar / alterar programação ›" variant="primary" bg="bg-action-500" onPress={() => router.push({ pathname: '/lista-desejos', params: { month } })} />
         </View>
       ) : null}
     </View>
@@ -2431,14 +2431,14 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             ) : null}
             {/* v94 — botão "Cadastrar / alterar" (o link verde do
                 LancamentoRow saiu — regra geral dos cards aqui). */}
-            <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push('/poupanca')} />
+            <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-action-500" onPress={() => router.push('/poupanca')} />
             </View>
           </Card>
         ) : (
           <Card muted className="!py-3">
             <View className="gap-2">
               <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
-              <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push('/poupanca')} />
+              <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-action-500" onPress={() => router.push('/poupanca')} />
             </View>
           </Card>
         )
@@ -2560,7 +2560,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
   }, [resumoOpen, resumoPageIdx, resumoPageStep]);
   const resumoMes =
     modulosMes.length >= 2 ? (
-      <View className="bg-[#e7f4ec] border border-emerald-200 rounded-2xl overflow-hidden">
+      <View className="bg-brand-50 border border-emerald-200 rounded-2xl overflow-hidden">
         {/* Título DENTRO do card, na mesma linha dos pontinhos e da
             setinha — nenhuma linha fora do card. */}
         <View className="flex-row items-center px-4 min-h-[44px]">
@@ -2726,12 +2726,12 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
 
   const searchField = (
     <View className="flex-row items-center bg-slate-100 rounded-xl px-3 min-h-[44px]">
-      <View className="mr-2"><Ionicons name="search" size={18} color="#64748b" /></View>
+      <View className="mr-2"><Ionicons name="search" size={18} color="#5B6A63" /></View>
       <TextInput
         value={query}
         onChangeText={setQuery}
         placeholder="Buscar no mês"
-        placeholderTextColor="#94a3b8"
+        placeholderTextColor="#9FB0A5"
         className="flex-1 text-base text-slate-900 py-2"
         autoFocus
         returnKeyType="search"
@@ -2873,7 +2873,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           <View
             style={{
               position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2,
-              backgroundColor: '#f1f5f9',
+              backgroundColor: '#ECEEEA',
               paddingTop: 8, paddingHorizontal: 16, paddingBottom: 8,
             }}
           >

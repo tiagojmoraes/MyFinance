@@ -33,7 +33,7 @@ export default function OrcamentoDetalheScreen() {
   const arrow = (by: 'date' | 'value', label: string) => (
     <Pressable
       onPress={() => setSort((s) => s.by === by ? { by, dir: s.dir === 1 ? -1 : 1 } : { by, dir: 1 })}
-      className={`rounded-full px-3 py-2 ${sort.by === by ? 'bg-[#064E3B]' : 'bg-white border border-slate-200'}`}
+      className={`rounded-full px-3 py-2 ${sort.by === by ? 'bg-brand-800' : 'bg-white border border-slate-200'}`}
     >
       <Text className={`text-xs font-semibold ${sort.by === by ? 'text-white' : 'text-slate-700'}`}>
         {label} {sort.by === by ? (sort.dir === 1 ? '↑' : '↓') : '↕'}

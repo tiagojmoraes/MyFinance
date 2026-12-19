@@ -255,9 +255,9 @@ export function FlowSwipeRow({
               className={`h-full items-center justify-center gap-0.5 px-1 ${primary.bgClass}`}
             >
               {(primary.icon ?? iconForLabel(primary.label)) ? (
-                <Text className="text-base leading-5 font-bold text-white">{primary.icon ?? iconForLabel(primary.label)}</Text>
+                <Text className={`text-base leading-5 font-bold ${primary.bgClass.includes('action-') ? 'text-action-950' : 'text-white'}`}>{primary.icon ?? iconForLabel(primary.label)}</Text>
               ) : null}
-              <Text numberOfLines={2} className="text-center text-[11px] font-bold text-white">{primary.label}</Text>
+              <Text numberOfLines={2} className={`text-center text-[11px] font-bold ${primary.bgClass.includes('action-') ? 'text-action-950' : 'text-white'}`}>{primary.label}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -272,9 +272,9 @@ export function FlowSwipeRow({
               className={`h-full items-center justify-center gap-0.5 px-1 ${a.bgClass}`}
             >
               {(a.icon ?? iconForLabel(a.label)) ? (
-                <Text className="text-base leading-5 font-bold text-white">{a.icon ?? iconForLabel(a.label)}</Text>
+                <Text className={`text-base leading-5 font-bold ${a.bgClass.includes('action-') ? 'text-action-950' : 'text-white'}`}>{a.icon ?? iconForLabel(a.label)}</Text>
               ) : null}
-              <Text numberOfLines={2} className="text-center text-[11px] font-bold text-white">{a.label}</Text>
+              <Text numberOfLines={2} className={`text-center text-[11px] font-bold ${a.bgClass.includes('action-') ? 'text-action-950' : 'text-white'}`}>{a.label}</Text>
             </Pressable>
           ))}
         </View>

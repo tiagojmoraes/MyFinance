@@ -64,7 +64,7 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
           {/* v195: ícones da barra de status claros sobre o hero escuro. */}
           <StatusBar style="light" />
           <LinearGradient
-            // v197: gradiente de verdade (#064E3B → #04382B, esboço); o
+            // Harmonia 60/30/10: gradiente Verde Coleta (#1C463C → #12332B); o
             // círculo escuro da v196 virou uma mancha no aparelho e saiu.
             // paddingBottom 28 dá respiro ao valor grande do hero (v197).
             colors={[colors.hero, colors.heroDeep]}
@@ -104,7 +104,7 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
                 /* v16 (melhoria 2): área de toque maior — alvo mínimo de 44px
                    (HIG) + hitSlop extra, para voltar sem errar o toque */
                 hitSlop={8}
-                className="bg-slate-100 rounded-xl min-w-[44px] min-h-[44px] px-3 py-2.5 items-center justify-center"
+                className="bg-canvas rounded-xl min-w-[44px] min-h-[44px] px-3 py-2.5 items-center justify-center"
               >
                 <Text className="text-2xl font-bold text-slate-600 leading-7">{ICONS.voltar}</Text>
               </Pressable>
@@ -152,7 +152,7 @@ export function Card({ children, className = '', muted = false }: { children: Re
   return (
     // v28: `muted` (liquidado) troca o fundo branco por cinza — NÃO somar bg-slate-50 à className,
     // porque ele conflita com o bg-white do tema.
-    <View className={`${muted ? 'bg-slate-50' : theme.surface} ${theme.border} border rounded-2xl p-4 ${className}`}>
+    <View className={`${muted ? 'bg-surface-alt' : theme.surface} ${theme.border} border rounded-2xl p-4 ${className}`}>
       {children}
     </View>
   );
@@ -191,8 +191,12 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
     danger: `${theme.danger} border-0`,
     ghost: 'bg-transparent border-0',
   };
+  // Amarelo Triagem é a ação principal (10%): texto escuro sobre ele.
+  // Botões semânticos explícitos (receita verde, despesa vermelha) mantêm
+  // texto claro; seleção/estrutura continua Verde Coleta.
+  const isAction = variant === 'primary' && (!bg || bg.includes('action-500') || bg.includes('F0A818'));
   const textStyles: Record<string, string> = {
-    primary: 'text-white',
+    primary: isAction ? 'text-action-950' : 'text-white',
     outline: outlineTextClass ?? theme.text,
     danger: 'text-white',
     ghost: theme.primaryText,
@@ -201,9 +205,9 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
   // "um verdinho mais escuro, que teve uma interação"). Estado próprio,
   // sem depender do style-função do Pressable com className.
   const [pressed, setPressed] = React.useState(false);
-  // Verde padrão (ou o verde-escuro explícito do Salvar) escurece; botão
-  // de outra cor (vermelho da despesa etc.) só clareia pela opacidade.
-  const darkens = variant === 'primary' && (!bg || bg.includes('064E3B'));
+  // Ação amarela e estrutura verde escurecem no toque; botão semântico de
+  // outra cor (vermelho da despesa etc.) só clareia pela opacidade.
+  const darkens = variant === 'primary' && (isAction || bg?.includes('brand-800'));
   return (
     <Pressable
       onPress={onPress}
@@ -214,7 +218,7 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
       style={{
         opacity: disabled ? 0.5 : pressed && !darkens ? 0.6 : 1,
         ...(pressed && !disabled && !loading && darkens
-          ? { backgroundColor: '#022C22' }
+          ? { backgroundColor: isAction ? colors.actionPressed : colors.heroDeep }
           : null),
       }}
       className={`rounded-xl px-4 ${compact ? 'py-2 min-h-[40px]' : 'py-3 min-h-[48px]'} items-center justify-center ${styles[variant]}`}
@@ -222,7 +226,7 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
       {loading ? (
         // v138 (item 64): spinner visível — branco só sobre fundo escuro
         // (primary/danger); no outline/ghost, que é fundo claro, é escuro.
-        <ActivityIndicator color={variant === 'outline' || variant === 'ghost' ? '#334155' : '#ffffff'} />
+        <ActivityIndicator color={variant === 'outline' || variant === 'ghost' || isAction ? colors.onAction : '#ffffff'} />
       ) : (
         <Text className={`text-base font-semibold ${textStyles[variant]}`}>{label}</Text>
       )}
@@ -251,7 +255,7 @@ export function TextField({ label, value, onChangeText, placeholder, keyboardTyp
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor="#94a3b8"
+        placeholderTextColor="#9FB0A5"
         keyboardType={keyboardType}
         multiline={multiline}
         autoCapitalize={autoCapitalize}
@@ -306,7 +310,7 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
                 value={query}
                 onChangeText={setQuery}
                 placeholder="Buscar..."
-                placeholderTextColor="#94a3b8"
+                placeholderTextColor="#9FB0A5"
                 autoCapitalize="none"
                 autoCorrect={false}
                 accessibilityLabel={`Buscar em ${label}`}
@@ -652,7 +656,7 @@ export function ToggleRow({ label, description, value, onChange, hidden, icon }:
       <Switch
         value={value}
         onValueChange={onChange}
-        trackColor={{ false: '#e2e8f0', true: '#059669' }}
+        trackColor={{ false: '#D4DAD4', true: '#1C7A4D' }}
         thumbColor="#ffffff"
         accessibilityLabel={label}
       />
@@ -673,7 +677,7 @@ export function Segmented<T extends string>({ options, value, onChange, activeBg
         <Pressable
           key={opt.value}
           onPress={() => onChange(opt.value)}
-          className={`flex-1 py-2 rounded-lg items-center ${value === opt.value ? (activeBg ?? theme.primary) : 'bg-transparent'}`}
+          className={`flex-1 py-2 rounded-lg items-center ${value === opt.value ? (activeBg ?? 'bg-brand-800') : 'bg-transparent'}`}
         >
           <Text
             className={`text-sm font-semibold ${value === opt.value ? 'text-white' : theme.textMuted}`}

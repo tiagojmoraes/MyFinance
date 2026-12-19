@@ -49,9 +49,9 @@ export class GlobalErrorBoundary extends React.Component<Props, State> {
         </Text>
         <Pressable
           onPress={this.tentarDeNovo}
-          className="rounded-xl bg-emerald-600 px-6 py-3 active:bg-emerald-500"
+          className="rounded-xl bg-action-500 px-6 py-3 active:bg-action-400"
         >
-          <Text className="font-bold text-white">Tentar de novo</Text>
+          <Text className="font-bold text-action-950">Tentar de novo</Text>
         </Pressable>
       </View>
     );

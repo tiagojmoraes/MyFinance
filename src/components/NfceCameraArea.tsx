@@ -55,7 +55,7 @@ export function NfceCameraArea({ onScan, busy, tone = 'light', style }: {
   /** Estado 4: câmera quebrou no nativo mesmo com permissão concedida. */
   const cameraBrokenFallback = (
     <View className="flex-1 items-center justify-center gap-3 p-6">
-      <QrGlyph size={56} color={dark ? '#94a3b8' : '#334155'} />
+      <QrGlyph size={56} color={dark ? '#9FB0A5' : '#46554D'} />
       <Text className={`${hintText} text-center font-semibold`}>
         A câmera não conseguiu abrir neste aparelho.
       </Text>
@@ -70,7 +70,7 @@ export function NfceCameraArea({ onScan, busy, tone = 'light', style }: {
   if (permission == null) {
     return (
       <View className="flex-1 items-center justify-center gap-3" style={style}>
-        <ActivityIndicator color={dark ? '#e2e8f0' : '#0f766e'} />
+        <ActivityIndicator color={dark ? '#D4DAD4' : '#1D6545'} />
         <Text className={hintSmall}>Preparando a câmera…</Text>
       </View>
     );
@@ -114,7 +114,7 @@ export function NfceCameraArea({ onScan, busy, tone = 'light', style }: {
   if (!permission.canAskAgain) {
     return (
       <View className="flex-1 items-center justify-center gap-3 p-6" style={style}>
-        <QrGlyph size={56} color={dark ? '#94a3b8' : '#334155'} />
+        <QrGlyph size={56} color={dark ? '#9FB0A5' : '#46554D'} />
         <Text className={`${hintText} text-center font-bold`}>
           A permissão de câmera foi negada em definitivo — por isso a câmera não abre.
         </Text>
@@ -132,7 +132,7 @@ export function NfceCameraArea({ onScan, busy, tone = 'light', style }: {
   // Estado 3: ainda dá para pedir ao sistema
   return (
     <View className="flex-1 items-center justify-center gap-3 p-6" style={style}>
-      <QrGlyph size={56} color={dark ? '#94a3b8' : '#334155'} />
+      <QrGlyph size={56} color={dark ? '#9FB0A5' : '#46554D'} />
       <Text className={`${hintText} text-center`}>
         Precisamos da permissão de câmera para escanear o QR Code da nota.
       </Text>

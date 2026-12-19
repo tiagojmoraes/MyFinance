@@ -153,7 +153,7 @@ export default function ListaCompraNovaScreen() {
       hero={hero}
       footerArea={
         // v133 (item 32) — "Criar Lista (n)" fixo no rodapé, sempre visível.
-        <Button label={`Criar Lista (${validCount})`} onPress={save} loading={saving} disabled={saving} bg="bg-[#064E3B]" />
+        <Button label={`Criar Lista (${validCount})`} onPress={save} loading={saving} disabled={saving} bg="bg-action-500" />
       }
     >
       <Card className="gap-2">
@@ -209,12 +209,12 @@ export default function ListaCompraNovaScreen() {
                 keyboardType={kb}
                 returnKeyType="next"
                 placeholder={placeholderFor(item.base_unit)}
-                placeholderTextColor="#94a3b8"
+                placeholderTextColor="#9FB0A5"
                 // v107 — campo compacto, sem label, à direita do cartão.
                 // textAlign=right mantém o texto pressionado contra a borda
                 // e casa com o preço (futuro).
                 textAlign="right"
-                style={{ minWidth: 96, paddingVertical: 4, fontSize: 14, color: '#0f172a' }}
+                style={{ minWidth: 96, paddingVertical: 4, fontSize: 14, color: '#17211D' }}
               />
             </View>
           );

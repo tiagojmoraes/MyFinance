@@ -208,7 +208,7 @@ export default function ProdutosScreen() {
             className="flex-row items-center gap-3 py-2"
             style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
           >
-            <View className="w-8 h-8 rounded-lg bg-[#064E3B] items-center justify-center">
+            <View className="w-8 h-8 rounded-lg bg-brand-800 items-center justify-center">
               <Text className="text-sm text-white">{catOpen ? '▾' : '▸'}</Text>
             </View>
             <Text className="flex-1 text-base font-bold text-slate-900">{cat.icon ? `${cat.icon} ` : ''}{cat.name}</Text>
@@ -306,16 +306,16 @@ export default function ProdutosScreen() {
         // Abas + busca FIXAS no topo (não rolam): a lista rola embaixo, a pedido de Tiago (vídeo 2026-12-09).
         <>
           {/* v103 — CARROSSEL: 3 abas Segmented. */}
-          <Segmented<Tab> options={tabOptions} value={tab} onChange={setTab} activeBg="bg-[#064E3B]" />
+          <Segmented<Tab> options={tabOptions} value={tab} onChange={setTab} activeBg="bg-brand-800" />
 
           <View className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-2.5">
-            <Ionicons name="search-outline" size={20} color="#64748B" />
+            <Ionicons name="search-outline" size={20} color="#5B6A63" />
             <TextInput
               className="flex-1 text-base text-slate-900"
               value={search}
               onChangeText={setSearch}
               placeholder="Buscar produto — Ex.: Café • Gourmet • 500G"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor="#9FB0A5"
             />
           </View>
         </>
@@ -450,7 +450,7 @@ const PendingRow = React.memo(function PendingRow({ group, onCreateNew, onIgnore
   ];
   return (
     <FlowSwipeRow
-      primary={{ label: 'Cadastrar', bgClass: 'bg-emerald-600', onPress: onCreateNew }}
+      primary={{ label: 'Cadastrar', bgClass: 'bg-action-500', onPress: onCreateNew }}
       actions={[{ label: 'Não é produto', bgClass: 'bg-rose-600', onPress: onIgnore }]}
     >
       <Pressable onPress={() => setOpen((v) => !v)} className="border border-slate-200 rounded-lg p-3 bg-white">

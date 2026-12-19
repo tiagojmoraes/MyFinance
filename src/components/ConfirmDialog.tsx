@@ -22,7 +22,7 @@ export interface DialogButton {
  *  mais forte) — estado próprio, sem depender do style-função. */
 function DialogButtonView({ button }: { button: DialogButton }) {
   const [pressed, setPressed] = React.useState(false);
-  const pressedBg = button.color === 'red' ? '#FECDD3' : button.color === 'gray' ? '#CBD5E1' : '#A7F3D0';
+  const pressedBg = button.color === 'red' ? '#F6D9D6' : button.color === 'gray' ? '#DDE3DC' : '#BCD0BE';
   return (
     <Pressable
       onPress={button.onPress}

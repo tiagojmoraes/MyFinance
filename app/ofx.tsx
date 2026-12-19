@@ -97,7 +97,7 @@ export default function OfxScreen() {
     <Screen hero={hero}>
       <Card className="gap-3">
         <Select label="Conta do extrato" items={accounts} selectedId={accountId} onSelect={setAccountId} />
-        <Button label="Selecionar arquivo .ofx/.qfx" onPress={pickAndImport} loading={busy} bg="bg-[#064E3B]" />
+        <Button label="Selecionar arquivo .ofx/.qfx" onPress={pickAndImport} loading={busy} bg="bg-action-500" />
       </Card>
 
       {lastSummary ? (

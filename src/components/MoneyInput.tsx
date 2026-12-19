@@ -120,7 +120,7 @@ export function MoneyInput({ label, cents, onChangeCents, autoFocus, accentTextC
           onChangeText={handleChange}
           selection={endSelection}
           placeholder="0,00"
-          placeholderTextColor="#94a3b8"
+          placeholderTextColor="#9FB0A5"
           keyboardType="number-pad"
           autoFocus={autoFocus}
           // v138 (item 69): sem contextMenuHidden — ele escondia o menu de

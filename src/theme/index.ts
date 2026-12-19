@@ -1,64 +1,67 @@
-/** Tokens de tema — paleta financeira verde/esmeralda sobre neutros frios. */
+/** Tokens de tema — harmonia 60/30/10: Cinza Reciclado, Verde Coleta e Amarelo Triagem. */
 
 export const theme = {
-  bg: 'bg-slate-100',
-  surface: 'bg-white',
-  surfaceAlt: 'bg-slate-50',
-  border: 'border-slate-200',
-  text: 'text-slate-900',
+  bg: 'bg-canvas',
+  surface: 'bg-surface',
+  surfaceAlt: 'bg-surface-alt',
+  border: 'border-line',
+  text: 'text-ink',
   /** v138 (item 63): texto secundário legível — slate-600 (antes slate-500),
    *  mínimo 12 px nos textos de leitura; no sol o cinza claro sumia. */
-  textMuted: 'text-slate-600',
-  primary: 'bg-emerald-600',
-  primarySoft: 'bg-emerald-50',
-  primaryText: 'text-emerald-700',
-  danger: 'bg-rose-600',
-  dangerSoft: 'bg-rose-50',
+  textMuted: 'text-muted',
+  primary: 'bg-action-500',
+  primarySoft: 'bg-brand-50',
+  primaryText: 'text-brand-700',
+  danger: 'bg-expense',
+  dangerSoft: 'bg-expense-soft',
   dangerText: 'text-rose-700',
-  warnSoft: 'bg-amber-50',
-  warnText: 'text-amber-700',
+  warnSoft: 'bg-action-50',
+  warnText: 'text-action-800',
 };
 
 /** v195 — tokens do redesign como hex (para componentes que não usam
  *  Tailwind: ActivityIndicator, QR, StatusBar). Mesmos valores do
  *  tailwind.config.js — se mudar lá, mudar aqui. */
 export const colors = {
-  hero: '#064E3B',
+  hero: '#1C463C',
   /** v196 — segunda parada do gradiente do hero (esboço). */
-  heroDeep: '#04382B',
-  brand900: '#064E3B',
-  brand800: '#065F46',
-  brand700: '#047857',
-  brand600: '#059669',
-  brand500: '#10B981',
-  brand200: '#A7F3D0',
-  brand100: '#D1FAE5',
-  brand50: '#ECFDF5',
-  canvas: '#F3F5F8',
-  surface: '#FFFFFF',
-  surfaceAlt: '#F8FAFC',
-  line: '#E6EAF0',
-  ink: '#0F172A',
-  muted: '#475569',
-  subtle: '#64748B',
-  placeholder: '#94A3B8',
-  income: '#059669',
-  incomeSoft: '#ECFDF5',
-  expense: '#E11D48',
-  expenseSoft: '#FFF1F2',
-  onHeroNegative: '#FDA4AF',
+  heroDeep: '#12332B',
+  brand900: '#173A32',
+  brand800: '#1C463C',
+  brand700: '#1D6545',
+  brand600: '#1C7A4D',
+  brand500: '#27875A',
+  brand200: '#BCD0BE',
+  brand100: '#DDE5DE',
+  brand50: '#EEF4EF',
+  canvas: '#ECEEEA',
+  surface: '#F7F8F6',
+  surfaceAlt: '#F4F7F4',
+  line: '#D4DAD4',
+  ink: '#17211D',
+  muted: '#5B6A63',
+  subtle: '#7B8A80',
+  placeholder: '#9FB0A5',
+  income: '#1C7A4D',
+  incomeSoft: '#EEF4EF',
+  expense: '#B3261E',
+  expenseSoft: '#FDF0EF',
+  onHeroNegative: '#EDB8B2',
+  action: '#F0A818',
+  actionPressed: '#D9940D',
+  onAction: '#241A05',
 } as const;
 
 /**
  * Semântica de cores por tipo de lançamento (v7.0.3, revisada na v138 — item 71):
- *   Despesa        → VERMELHO (rose)
- *   Receita        → VERDE (emerald)
- *   Transferência  → CIANO ESCURO (cyan-700) — antes PRETO, igual a conta fixa e parcela
- *   Consolidado    → VIOLETA (violet) — v7.1: grupo com créditos + débitos
+ *   Despesa        → VERMELHO-SINAL
+ *   Receita        → VERDE COLETA
+ *   Transferência  → CINZA RECICLADO escuro
+ *   Consolidado    → VERDE COLETA escuro — grupo com créditos + débitos
  * Regra (v138): PRETO não é mais significado — cada uso tem a sua cor:
- *   transferência = cyan-700 · conta fixa = orange-600 (fixedStyle) ·
- *   parcela = slate-700 (installmentStyle). Azul (sky) só em chip de status
- *   "novo/aberto" e violeta só em "revisão"/consolidado (ver statusStyles).
+ *   transferência = cinza escuro · conta fixa = bolinha preta com ✓ branco (fixedStyle) ·
+ *   parcela = cinza escuro (installmentStyle). Amarelo só chama ação/atenção;
+ *   vermelho só sinaliza saída, erro ou vencimento.
  * Usado no Novo Lançamento (segmentado + botão + barra de acento da tela)
  * e em toda lista que exibe valores por tipo.
  */
@@ -85,7 +88,7 @@ export const kindTheme: Record<TxKind, KindStyle> = {
     onSolid: 'text-white',
     soft: 'bg-rose-50',
     softText: 'text-rose-700',
-    hex: '#e11d48',
+    hex: '#b3261e',
   },
   INCOME: {
     label: 'Receita',
@@ -93,39 +96,39 @@ export const kindTheme: Record<TxKind, KindStyle> = {
     onSolid: 'text-white',
     soft: 'bg-emerald-50',
     softText: 'text-emerald-700',
-    hex: '#059669',
+    hex: '#1c7a4d',
   },
   TRANSFER: {
     label: 'Transferência',
-    solid: 'bg-cyan-700',
+    solid: 'bg-slate-700',
     onSolid: 'text-white',
-    soft: 'bg-cyan-50',
-    softText: 'text-cyan-700',
-    hex: '#0e7490',
+    soft: 'bg-slate-100',
+    softText: 'text-slate-700',
+    hex: '#46554d',
   },
   CONSOLIDATED: {
     label: 'Consolidado',
-    solid: 'bg-violet-600',
+    solid: 'bg-emerald-800',
     onSolid: 'text-white',
-    soft: 'bg-violet-50',
-    softText: 'text-violet-700',
-    hex: '#7c3aed',
+    soft: 'bg-emerald-50',
+    softText: 'text-emerald-800',
+    hex: '#1c463c',
   },
 };
 
 /**
  * v138 (item 71) — cores próprias para os usos que antes eram todos PRETO:
- *   conta fixa → LARANJA (FixedDot) · parcela → CINZA-ESCURO (InstallmentPill).
- * Transferência usa kindTheme.TRANSFER (ciano escuro). Preto não significa
+ *   conta fixa → BOLINHA PRETA com ✓ branco (FixedDot) · parcela → CINZA-ESCURO (InstallmentPill).
+ * Transferência usa kindTheme.TRANSFER (cinza escuro). Preto não significa
  * mais nada sozinho: cada cor aparece num só significado.
  */
 export const fixedStyle: KindStyle = {
   label: 'Conta fixa',
-  solid: 'bg-orange-600',
+  solid: 'bg-slate-900',
   onSolid: 'text-white',
-  soft: 'bg-orange-50',
-  softText: 'text-orange-700',
-  hex: '#ea580c',
+  soft: 'bg-slate-100',
+  softText: 'text-slate-900',
+  hex: '#17211d',
 };
 
 export const installmentStyle: KindStyle = {
@@ -134,11 +137,11 @@ export const installmentStyle: KindStyle = {
   onSolid: 'text-white',
   soft: 'bg-slate-100',
   softText: 'text-slate-700',
-  hex: '#334155',
+  hex: '#46554d',
 };
 
 export const statusStyles: Record<string, string> = {
-  OPEN: 'bg-sky-50 text-sky-700',
+  OPEN: 'bg-slate-100 text-slate-700',
   CLOSED: 'bg-slate-100 text-slate-600',
   PARTIALLY_PAID: 'bg-amber-50 text-amber-700',
   PAID: 'bg-emerald-50 text-emerald-700',
@@ -147,13 +150,13 @@ export const statusStyles: Record<string, string> = {
   VOIDED: 'bg-slate-100 text-slate-600 line-through',
   MATCHED_AUTO: 'bg-emerald-50 text-emerald-700',
   AMBIGUOUS: 'bg-amber-50 text-amber-700',
-  NEW_TX: 'bg-sky-50 text-sky-700',
+  NEW_TX: 'bg-amber-50 text-amber-800',
   UNPROCESSED: 'bg-slate-100 text-slate-500',
   COMPLETE: 'bg-emerald-50 text-emerald-700',
   PARTIAL: 'bg-amber-50 text-amber-700',
   FAILED: 'bg-rose-50 text-rose-700',
-  HEADER_ONLY: 'bg-sky-50 text-sky-700',
-  REVIEW: 'bg-violet-50 text-violet-700',
+  HEADER_ONLY: 'bg-slate-100 text-slate-700',
+  REVIEW: 'bg-amber-50 text-amber-800',
 };
 
 export const STATUS_LABELS: Record<string, string> = {

@@ -975,7 +975,7 @@ export default function LancamentoScreen() {
           onPress={() => (isEdit ? setConfirmEditOpen(true) : save())}
           loading={saving}
           disabled={saving}
-          bg="bg-[#064E3B]"
+          bg="bg-action-500"
         />
       }
     >

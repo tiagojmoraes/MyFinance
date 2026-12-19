@@ -371,7 +371,7 @@ export default function NfceReviewScreen() {
             <>
               <Button
                 label="Confirmar e abrir Novo Lançamento"
-                bg="bg-[#064E3B]"
+                bg="bg-action-500"
                 onPress={() => {
                   nfceLog(`tela: CONFIRMAÇÃO — indo para Novo Lançamento com a nota ${key.slice(0, 8)}…`);
                   router.push(`/lancamento?nfce=${key}`);
