@@ -362,7 +362,7 @@ export default function FluxoScreen() {
     }).catch(() => undefined);
     return () => { alive = false; };
   }, [services, dataVersion]);
-  // v51: filtros (Tudo/Entradas/Saídas) saíram da tela e moraram no menu da engrenagem do cabeçalho
+  // v51: filtros (Tudo/Entradas/Saídas) saíram da tela e moraram no menu ⋮ do cabeçalho
   const [filterOpen, setFilterOpen] = React.useState(false);
   const [txs, setTxs] = React.useState<FlowTx[]>([]);
   const [invoicesDue, setInvoicesDue] = React.useState<InvoiceAgg[]>([]);
@@ -2800,7 +2800,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
             className="bg-white/20 rounded-full min-w-[44px] min-h-[44px] items-center justify-center flex-row gap-1.5 px-2"
           >
             {filter === 'ALL' ? (
-              <Ionicons name="settings-sharp" size={20} color="#ffffff" />
+              <Text className="text-2xl font-bold text-white leading-7">⋮</Text>
             ) : (
               <>
                 {/* v131 — funil desenhado (não existe glifo de funil no Unicode):
