@@ -27,7 +27,7 @@ const TABS: TabDef[] = [
   { label: 'Início', href: '/', set: 'ion', icon: 'home-outline', iconActive: 'home' },
   { label: 'Fluxo', href: '/fluxo', set: 'ion', icon: 'swap-horizontal-outline', iconActive: 'swap-horizontal' },
   { label: 'Cadastro', href: '/cadastro', set: 'ion', icon: 'folder-outline', iconActive: 'folder' },
-  { label: 'Ajustes', href: '/ajustes', set: 'feather', icon: 'sliders', iconActive: 'sliders' },
+  { label: 'Ajustes', href: '/ajustes', set: 'feather', icon: 'settings', iconActive: 'settings' },
 ] as const;
 
 /** v195: href do botão central "+" (Novo Lançamento). */
