@@ -1345,11 +1345,22 @@ export default function FluxoScreen() {
         prev: dailyShown.previsto[day],
         efet: dailyShown.efetivado[day],
       });
-      list.forEach((entry, i) => rows.push({ kind: 'entry', key: `${day}:${i}:${entryId(entry)}`, entry }));
+      list.forEach((entry, i) => {
+        // Expansão mora NA CHAVE da linha: abrir/fechar muda o `data`
+        // da FlashList e remonta aquela linha com os filhos. Só o
+        // extraData não bastava no aparelho (consolidado não abria,
+        // vídeo 2026-12-21) — estado visual fora dos dados é invisível
+        // para a lista virtualizada.
+        const open =
+          entry.kind === 'group' ? !!expanded[entry.grp.header.id]
+          : entry.kind === 'invoice' ? !!expandedInv[entry.inv.invoiceId]
+          : false;
+        rows.push({ kind: 'entry', key: `${day}:${i}:${entryId(entry)}:${open ? 'open' : 'closed'}`, entry });
+      });
     }
     pushToday();
     return rows;
-  }, [days, dailyShown, paintedMonth, today, searchQuery]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [days, dailyShown, paintedMonth, today, searchQuery, expanded, expandedInv]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Chave da 1ª linha que recebe a dica automática de swipe (1× por mês, v131). */
   const demoKey = React.useMemo(() => {
@@ -2196,7 +2207,9 @@ export default function FluxoScreen() {
       },
       leading: <FlowSymbol kind="invoice" settled={paid} />,
       expandTone: paid ? '#64748B' : '#E11D48',
-      onBodyPress: () => invoiceOpenPress(inv.invoiceId),
+      // Toque no corpo expande a faturinha inline (pontinhos são só
+      // desenho, dono único é o card); fatura completa pelo rodapé.
+      onBodyPress: () => invoiceTogglePress(inv.invoiceId, isOpen),
       title: `Fatura ${inv.cardName}`,
       settled: paid,
       subtitle: paid

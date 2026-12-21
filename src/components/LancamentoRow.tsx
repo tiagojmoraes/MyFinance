@@ -205,15 +205,18 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             >
               {a.leading}
               {a.arrow ? (
-                <Pressable
-                  onPress={a.arrow.onPress}
+                // Pontinhos são só desenho: quem recebe o toque é o card
+                // inteiro (raiz), dono único do gesto. Pressable aninhado
+                // aqui competia com a raiz e o expandir disparava duas
+                // vezes (abria e fechava no mesmo toque) — vídeo 2026-12-21.
+                <View
+                  pointerEvents="none"
                   accessibilityLabel={a.arrow.label}
-                  hitSlop={{ top: 10, bottom: 4, left: 10, right: 10 }}
                   className="absolute items-center justify-center flex-row"
                   style={{ bottom: 0, left: '50%', marginLeft: -16, width: 32, height: 18, borderRadius: 999, backgroundColor: a.expandTone ?? '#64748B', borderWidth: 2, borderColor: '#fff', gap: 3, zIndex: 30, elevation: 6 }}
                 >
                   {[0,1,2].map((i) => <View key={i} style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: '#fff' }} />)}
-                </Pressable>
+                </View>
               ) : null}
             </View>
           ) : a.arrow || a.icon ? (
