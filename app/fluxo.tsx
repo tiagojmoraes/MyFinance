@@ -189,9 +189,12 @@ type Entry =
 
 /** Linhas da lista virtualizada: cabeçalho de dia, divisor "Hoje" ou lançamento. */
 type FlowRow =
-  | { kind: 'day'; key: string; day: string; prev?: number; efet?: number }
+  | { kind: 'day'; key: string; day: string; prev?: number; efet?: number; adjustCents: number; showDaily: boolean }
   | { kind: 'today'; key: string; day: string }
-  | { kind: 'entry'; key: string; entry: Entry }
+  // Estado visual POR LINHA (open/demo/visualKey), não global: expandir
+  // um consolidado repinta só ele + filhos, não as ~25 linhas montadas
+  // (auditoria 2026-12-21: extraData global = ~875 hosts por toque).
+  | { kind: 'entry'; key: string; entry: Entry; open: boolean; demo: boolean; visualKey: string }
   // Filho do consolidado aberto é LINHA PRÓPRIA da lista, não conteúdo
   // dentro da célula do cabeçalho: célula virtualizada que cresce por
   // dentro não redesenhava no aparelho (3 correções sem expandir,
@@ -249,13 +252,55 @@ const EMPTY_FLUXO_SNAPSHOT: FluxoSnapshot = {
 /** Linha memoizada de verdade: só redesenha quando a entrada muda ou o
  *  estado visual (expansão/busca/filtro) muda — redesenho alheio da tela
  *  (Resumo, teclado, Calculando) não repinta os cards visíveis. */
-const FlowEntryRow = React.memo(function FlowEntryRow(props: {
-  entry: Entry;
-  demo: boolean;
-  visualTick: string;
-  renderEntry: (e: Entry, demo: boolean) => React.ReactNode;
+const entryNode = (e: Entry): unknown =>
+  e.kind === 'tx' ? e.tx : e.kind === 'group' ? e.grp : e.kind === 'invoice' ? e.inv : e.inst;
+const FlowEntryRow = React.memo(
+  function FlowEntryRow(props: {
+    entry: Entry;
+    demo: boolean;
+    open: boolean;
+    visualKey: string;
+    renderEntry: (e: Entry, demo: boolean) => React.ReactNode;
+  }) {
+    return <View className="pb-1.5 pt-px">{props.renderEntry(props.entry, props.demo)}</View>;
+  },
+  // Wrapper Entry é recriado a cada snapshot; quem manda é a identidade
+  // do objeto subjacente + estado visual da própria linha.
+  (a, b) =>
+    a.demo === b.demo && a.open === b.open && a.visualKey === b.visualKey &&
+    a.entry.kind === b.entry.kind && entryNode(a.entry) === entryNode(b.entry)
+);
+/** Cabeçalho de dia memoizado por primitivos: expandir/buscar não o repinta. */
+const FlowDayRow = React.memo(function FlowDayRow(props: {
+  day: string; prev?: number; efet?: number; adjustCents: number; showDaily: boolean;
 }) {
-  return <View className="pb-1.5 pt-px">{props.renderEntry(props.entry, props.demo)}</View>;
+  const { day, prev, efet, adjustCents, showDaily } = props;
+  return (
+    <View>
+      <View className="flex-row justify-between items-center mt-3.5 mb-px pb-0.5 border-b border-slate-200 gap-2">
+        <Text className="font-extrabold uppercase text-slate-600 shrink-0" style={flowDayTextStyle} numberOfLines={1}>
+          {ymdToBr(day).slice(0, 5)} · {weekdayOf(day)}
+        </Text>
+        {showDaily && prev != null ? (
+          <View className="flex-row gap-1 shrink">
+            <View className="rounded-full px-2 py-px" style={prev < 0 ? flowPrevNegStyle : flowPrevPosStyle}>
+              <Text className="font-extrabold" style={[flowPillTextStyle, { color: prev < 0 ? '#fff' : '#241D00' }]} numberOfLines={1}>Prev. {formatBRL(prev)}</Text>
+            </View>
+            {efet != null ? (
+              <View className="rounded-full px-2 py-px" style={flowEfetStyle}>
+                <Text className="font-extrabold" style={[flowPillTextStyle, { color: '#40534A' }]} numberOfLines={1}>Efet. {formatBRL(efet)}</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+      {adjustCents !== 0 ? (
+        <Text className="text-[11px] text-slate-500 mt-0.5 text-right">
+          Ajuste previsto (poupança/fora do escopo): {formatBRL(adjustCents)}
+        </Text>
+      ) : null}
+    </View>
+  );
 });
 // Performance (lições Kotlin, sem cache novo): funções/estilos estáveis
 // fora do componente e reciclagem separada por tipo de card — a lista
@@ -474,9 +519,12 @@ export default function FluxoScreen() {
   const [nameBalloon, setNameBalloon] = React.useState<{ title: string; left: number; top?: number; bottom?: number; maxWidth: number; below: boolean } | null>(null);
   const nameBalloonTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const listWrapRef = React.useRef<React.ElementRef<typeof View>>(null);
+  const nameBalloonOpenRef = React.useRef(false);
   const hideNameBalloon = React.useCallback(() => {
     if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
     nameBalloonTimer.current = null;
+    if (!nameBalloonOpenRef.current) return; // sem balão: sem render da tela
+    nameBalloonOpenRef.current = false;
     setNameBalloon(null);
   }, []);
   const showNameBalloon = React.useCallback((title: string, rect: { x: number; y: number; width: number; height: number }) => {
@@ -487,6 +535,7 @@ export default function FluxoScreen() {
       // Card perto do topo da lista: balão acima era cortado pelo
       // overflow da lista / coberto pelo Resumo — abre ABAIXO do card.
       const below = relY < 76 && wrapH - (relY + rect.height) > 76;
+      nameBalloonOpenRef.current = true;
       setNameBalloon({
         title,
         left,
@@ -496,7 +545,7 @@ export default function FluxoScreen() {
         maxWidth: Math.max(120, Math.min(rect.width * 0.88, wrapW - left - 8)),
         below,
       });
-      nameBalloonTimer.current = setTimeout(() => setNameBalloon(null), 1200);
+      nameBalloonTimer.current = setTimeout(() => { nameBalloonOpenRef.current = false; setNameBalloon(null); }, 1200);
     };
     if (listWrapRef.current) {
       listWrapRef.current.measureInWindow((x, y, w, h) => place(x, y, w, h));
@@ -504,15 +553,8 @@ export default function FluxoScreen() {
       place(0, 0, rect.x + rect.width + 16, rect.y + rect.height + 400);
     }
   }, []);
-  /**
-   * v87 (BUG — o usuário reportou): a lista do Fluxo é virtualizada
-   * (FlashList, v86) e o FlashList SÓ redesenha as linhas quando o `data`
-   * muda. A expansão (Consolidado e Fatura) é estado VISUAL — o `data` não
-   * muda — então a setinha girava o estado e a LINHA NÃO ERA REDESENHADA
-   * (nem o Consolidado nem a fatura abriam). O `extraData` avisa o FlashList
-   * que há mudança visual.
-   */
-  const [expansaoTick, setExpansaoTick] = React.useState(0);
+  // Expansão é estado visual POR LINHA (open no FlowRow + filhos como
+  // linhas próprias): o data muda de verdade e só o tocado repinta.
   /** Último mês carregado — a expansão só é limpa quando o MÊS muda. */
   const mesExpandidoRef = React.useRef(month);
   // v18 (bug 3): ao voltar o foco para o Fluxo, recarrega TUDO (saldos do dia,
@@ -648,6 +690,15 @@ export default function FluxoScreen() {
   /** Promoção de vencidas e previsão da poupança não dependem do mês
    *  visto: rodam 1× por sessão/dia, não a cada mês novo do carrossel. */
   const maintenanceGlobalRef = React.useRef(false);
+  /** Maior mês já mantido nesta versão/dia: mês anterior a ele já está
+   *  coberto (materialização é "até"), não refaz recorrência/parcela
+   *  ao voltar anos no carrossel (auditoria 2026-12-21). */
+  const maintainedThroughRef = React.useRef<{ month: string; version: number; day: string } | null>(null);
+  /** Transitória já sincronizada nesta versão/dia: varrer de novo a
+   *  cada troca de mês era 5 consultas/79 linhas com 0 mudança.
+   *  Qualquer escrita dá bump (versão muda) e rearma; manutenção que
+   *  cria algo força a sincronização na mesma carga. */
+  const transitorySyncedRef = React.useRef<{ version: number; day: string } | null>(null);
   /** Mês pintado direto do cache: a carga que o useDataEffect dispara
    *  pela troca de loadMonth NÃO refaz o mês inteiro por trás (era o
    *  "Calculando" mesmo com a página já pintada na hora). A chave leva
@@ -670,6 +721,8 @@ export default function FluxoScreen() {
         todayRef.current = hoje;
         maintenanceRef.current = new Set(); // dia virou: refaz a manutenção
         maintenanceGlobalRef.current = false;
+        maintainedThroughRef.current = null;
+        transitorySyncedRef.current = null;
       }
       if (jaFocouRef.current) {
         setFocusTick((t) => t + 1);
@@ -688,7 +741,6 @@ export default function FluxoScreen() {
       mesExpandidoRef.current = m;
       setExpanded({});
       setExpandedInv({});
-      setExpansaoTick((t) => t + 1);
     }
     setLoadPending(false);
   }, []);
@@ -771,27 +823,55 @@ export default function FluxoScreen() {
       //   arranque terminar antes da tela pintar (a janela MONTHLY podia
       //   aparecer sem o lançamento do mês corrente no primeiro render).
       //   Agora, trocar de mês no Fluxo também REGERA as previsões.
-      if (!maintenanceRef.current.has(month)) {
+      let maintenanceCreated = 0;
+      const coveredThrough = maintainedThroughRef.current;
+      const jaCoberto =
+        coveredThrough != null &&
+        coveredThrough.version === dataVersion &&
+        coveredThrough.day === todaySP() &&
+        month <= coveredThrough.month;
+      if (!maintenanceRef.current.has(month) && !jaCoberto) {
         // SEQUENCIAL, não Promise.all (2026-12-17): o driver do aparelho
         // é síncrono — "paralelo" aqui só intercala microtasks sem ceder
         // a thread ao toque e mistura transações concorrentes na mesma
         // conexão (txDepth global). Uma rotina por vez, com o respiro
         // cooperativo do driver entre as consultas.
         if (!maintenanceGlobalRef.current) {
-          await svc.transactions.promoteDuePendings().catch(() => undefined);
+          maintenanceCreated += (await svc.transactions.promoteDuePendings().catch(() => 0)) ?? 0;
           if (!isCurrent()) return false;
         }
-        await svc.recurrences.ensureForecastThrough(month).catch(() => undefined);
+        maintenanceCreated +=
+          (await svc.recurrences.ensureForecastThrough(month).catch(() => null))?.createdForecast ?? 0;
         if (!isCurrent()) return false;
         if (!maintenanceGlobalRef.current) {
           // só roda se o módulo Poupança estiver ligado (a própria rotina é
           // idempotente e filtra por planos ativos).
-          await svc.savings.generateForecast().catch(() => undefined);
+          maintenanceCreated += (await svc.savings.generateForecast().catch(() => 0)) ?? 0;
           if (!isCurrent()) return false;
         }
-        await svc.installments.ensureYearlyCycles(month).then(() => svc.installments.ensureThrough(month)).catch(() => undefined);
+        maintenanceCreated += await svc.installments
+          .ensureYearlyCycles(month)
+          .then(async (ciclos) => ciclos + (await svc.installments.ensureThrough(month)))
+          .catch(() => 0);
         if (!isCurrent()) return false;
         maintenanceRef.current.add(month);
+        maintenanceGlobalRef.current = true;
+        const prevCovered = maintainedThroughRef.current;
+        maintainedThroughRef.current = {
+          month:
+            prevCovered && prevCovered.version === dataVersion && prevCovered.month > month
+              ? prevCovered.month
+              : month,
+          version: dataVersion,
+          day: todaySP(),
+        };
+      } else if (!maintenanceGlobalRef.current) {
+        // Mês já coberto, mas promoção/poupança globais ainda não rodaram
+        // nesta sessão/dia: rodam uma vez, sem refazer o resto.
+        maintenanceCreated += (await svc.transactions.promoteDuePendings().catch(() => 0)) ?? 0;
+        if (!isCurrent()) return false;
+        maintenanceCreated += (await svc.savings.generateForecast().catch(() => 0)) ?? 0;
+        if (!isCurrent()) return false;
         maintenanceGlobalRef.current = true;
       }
       if (!isCurrent()) return false;
@@ -894,12 +974,21 @@ export default function FluxoScreen() {
       // baixa antes de qualquer leitura de saldo.
       let transitorySynced = false;
       if (budgetsFlag) {
-        await svc.budgets.syncTransitoryEntries().then(() => {
+        const jaSincronizada =
+          transitorySyncedRef.current?.version === dataVersion &&
+          transitorySyncedRef.current?.day === todaySP() &&
+          maintenanceCreated === 0;
+        if (jaSincronizada) {
           transitorySynced = true;
-        }).catch((err) => {
-          console.error('[Fluxo] sincronização da transitória falhou:', err);
-        });
-        if (!isCurrent()) return false;
+        } else {
+          await svc.budgets.syncTransitoryEntries().then(() => {
+            transitorySynced = true;
+            transitorySyncedRef.current = { version: dataVersion, day: todaySP() };
+          }).catch((err) => {
+            console.error('[Fluxo] sincronização da transitória falhou:', err);
+          });
+          if (!isCurrent()) return false;
+        }
       }
 
       // v26: o SALDO DO DIA é calculado e pintado PRIMEIRO, isolado do resto da
@@ -1132,7 +1221,7 @@ export default function FluxoScreen() {
       perf.end();
     }
     return true;
-  }, [loadMonth, focusTick], 'Fluxo');
+  }, [loadMonth, focusTick], 'Fluxo', 0);
 
   const isGroup = (t: FlowTx) => t.child_count > 0;
 
@@ -1327,6 +1416,9 @@ export default function FluxoScreen() {
       insertedToday = true;
       rows.push({ kind: 'today', key: 'today', day: today });
     };
+    // Dica de swipe (1x por mês): primeira linha abaixo de "Hoje"
+    // (ou a primeira do mês) — calculada aqui para morar NA linha.
+    let demoAssigned = swipeHintSeen || searchOpen;
     for (const [day, list] of days) {
       // Divisor entre os dias FUTUROS (acima) e os PASSADOS (abaixo).
       if (day <= today) pushToday();
@@ -1336,11 +1428,23 @@ export default function FluxoScreen() {
         day,
         prev: dailyShown.previsto[day],
         efet: dailyShown.efetivado[day],
+        adjustCents: (budAdj?.previsto[day] ?? 0) + (savAdj?.previsto[day] ?? 0),
+        showDaily,
       });
-      list.forEach((entry, i) => {
+      list.forEach((entry) => {
         const open =
-          entry.kind === 'invoice' ? !!expandedInv[entry.inv.invoiceId] : false;
-        rows.push({ kind: 'entry', key: `${day}:${i}:${entryId(entry)}:${open ? 'open' : 'closed'}`, entry });
+          entry.kind === 'invoice'
+            ? !!searchIndex?.invoices[entry.inv.invoiceId] || !!expandedInv[entry.inv.invoiceId]
+            : entry.kind === 'group'
+              ? !!searchIndex?.groups[entry.grp.header.id] || !!expanded[entry.grp.header.id]
+              : false;
+        // Busca muda o desenho só de grupo/fatura (abrir + filtrar
+        // itens); lançamento comum não repinta por tecla.
+        const visualKey =
+          entry.kind === 'group' || entry.kind === 'invoice' ? searchQuery : '';
+        const demo = !demoAssigned && insertedToday;
+        if (demo) demoAssigned = true;
+        rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo, visualKey });
         // Consolidado aberto: cada filho vira linha própria logo abaixo
         // do cabeçalho (ver FlowRow). Abrir/fechar muda o `data` de
         // verdade — linhas entram/saem — sem depender de a célula do
@@ -1364,7 +1468,7 @@ export default function FluxoScreen() {
               const itemId = item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId;
               rows.push({
                 kind: 'groupChild',
-                key: `${day}:${i}:grpchild:${grp.header.id}:${itemId}`,
+                key: `grpchild:${grp.header.id}:${itemId}`,
                 item, settled, first: j === 0, last: j === items.length - 1,
               });
             });
@@ -1373,18 +1477,12 @@ export default function FluxoScreen() {
       });
     }
     pushToday();
+    if (!demoAssigned && !swipeHintSeen && !searchOpen) {
+      const first = rows.find((r) => r.kind === 'entry');
+      if (first && first.kind === 'entry') first.demo = true;
+    }
     return rows;
-  }, [days, dailyShown, paintedMonth, today, searchQuery, expanded, expandedInv, childrenMap, searchIndex]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** Chave da 1ª linha que recebe a dica automática de swipe (1× por mês, v131). */
-  const demoKey = React.useMemo(() => {
-    if (swipeHintSeen || searchOpen) return null;
-    const todayIdx = flowRows.findIndex((r) => r.kind === 'today');
-    const from = todayIdx >= 0 ? todayIdx + 1 : 0;
-    for (let i = from; i < flowRows.length; i++) if (flowRows[i].kind === 'entry') return flowRows[i].key;
-    for (let i = 0; i < flowRows.length; i++) if (flowRows[i].kind === 'entry') return flowRows[i].key;
-    return null;
-  }, [flowRows, swipeHintSeen, searchOpen]);
+  }, [days, dailyShown, paintedMonth, today, searchQuery, expanded, expandedInv, childrenMap, searchIndex, budAdj, savAdj, showDaily, swipeHintSeen, searchOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const markSwipeHintSeen = React.useCallback(() => {
     setPage((cur) => ({ ...cur, snap: { ...cur.snap, swipeHintSeen: true } }));
@@ -1449,7 +1547,6 @@ export default function FluxoScreen() {
     }, 80);
   };
 
-  const visualTick = `${expansaoTick}|${searchQuery}|${filter}`;
   const renderEntryRef = React.useRef<(e: Entry, demo: boolean) => React.ReactNode>(() => null);
   const renderGroupChildRef = React.useRef<(item: GroupSortedItem) => React.ReactNode>(() => null);
   const stableRenderEntry = React.useCallback(
@@ -1467,32 +1564,14 @@ export default function FluxoScreen() {
       );
     }
     if (item.kind === 'day') {
-      const adjustCents = (budAdj?.previsto[item.day] ?? 0) + (savAdj?.previsto[item.day] ?? 0);
       return (
-        <View>
-        <View className="flex-row justify-between items-center mt-3.5 mb-px pb-0.5 border-b border-slate-200 gap-2">
-          <Text className="font-extrabold uppercase text-slate-600 shrink-0" style={flowDayTextStyle} numberOfLines={1}>
-            {ymdToBr(item.day).slice(0, 5)} · {weekdayOf(item.day)}
-          </Text>
-          {showDaily && item.prev != null ? (
-            <View className="flex-row gap-1 shrink">
-              <View className="rounded-full px-2 py-px" style={item.prev < 0 ? flowPrevNegStyle : flowPrevPosStyle}>
-                <Text className="font-extrabold" style={[flowPillTextStyle, { color: item.prev < 0 ? '#fff' : '#241D00' }]} numberOfLines={1}>Prev. {formatBRL(item.prev)}</Text>
-              </View>
-              {item.efet != null ? (
-                <View className="rounded-full px-2 py-px" style={flowEfetStyle}>
-                  <Text className="font-extrabold" style={[flowPillTextStyle, { color: '#40534A' }]} numberOfLines={1}>Efet. {formatBRL(item.efet)}</Text>
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-        </View>
-        {adjustCents !== 0 ? (
-          <Text className="text-[11px] text-slate-500 mt-0.5 text-right">
-            Ajuste previsto (poupança/fora do escopo): {formatBRL(adjustCents)}
-          </Text>
-        ) : null}
-        </View>
+        <FlowDayRow
+          day={item.day}
+          prev={item.prev}
+          efet={item.efet}
+          adjustCents={item.adjustCents}
+          showDaily={item.showDaily}
+        />
       );
     }
     if (item.kind === 'groupChild') {
@@ -1512,12 +1591,13 @@ export default function FluxoScreen() {
     return (
       <FlowEntryRow
         entry={item.entry}
-        demo={item.key === demoKey}
-        visualTick={visualTick}
+        demo={item.demo}
+        open={item.open}
+        visualKey={item.visualKey}
         renderEntry={stableRenderEntry}
       />
     );
-  }, [demoKey, showDaily, budAdj, savAdj, visualTick, stableRenderEntry]);
+  }, [stableRenderEntry]);
 
 
   // ---------- Exclusão FÍSICA (v10) — v21 (bug 4): exige CONFIRMAÇÃO ----------
@@ -1586,12 +1666,10 @@ export default function FluxoScreen() {
       // deslizada, que fecha em 3s) — pedido de Tiago, 2026-12-12.
       groupTimers.current[tx.id] = setTimeout(() => {
         setExpanded((cur) => ({ ...cur, [tx.id]: false }));
-        setExpansaoTick((t) => t + 1);
-      }, 20000);
+        }, 20000);
     }
     setExpanded((cur) => ({ ...cur, [tx.id]: !cur[tx.id] }));
     // v87: avisa o FlashList que o desenho mudou (a lista é virtualizada)
-    setExpansaoTick((t) => t + 1);
   };
 
   // Status otimista do swipe: o selo vira na hora (só o status da linha;
@@ -1609,18 +1687,26 @@ export default function FluxoScreen() {
       const mapTx = (t: FlowTx) => txStatus.has(t.id) ? { ...t, status: txStatus.get(t.id)! } : t;
       const mapInst = (i: InstAgg) => instStatus.has(i.installmentId)
         ? { ...i, status: instStatus.get(i.installmentId)! } : i;
+      // Só o grupo que contém id alterado é clonado: os demais mantêm
+      // identidade e a linha memoizada não repinta (efetivar = 1 linha).
       const groupMonths: Record<string, GroupMonth> = {};
       for (const [gid, grp] of Object.entries(cur.snap.groupMonths)) {
-        groupMonths[gid] = {
-          ...grp,
-          header: mapTx(grp.header),
-          occurrences: grp.occurrences.map(mapTx),
-          installments: grp.installments.map(mapInst),
-        };
+        const afetado =
+          txStatus.has(grp.header.id) ||
+          grp.occurrences.some((t) => txStatus.has(t.id)) ||
+          grp.installments.some((i) => instStatus.has(i.installmentId));
+        groupMonths[gid] = afetado
+          ? {
+              ...grp,
+              header: mapTx(grp.header),
+              occurrences: grp.occurrences.map(mapTx),
+              installments: grp.installments.map(mapInst),
+            }
+          : grp;
       }
       const childrenMap: Record<string, FlowTx[]> = {};
       for (const [gid, list] of Object.entries(cur.snap.childrenMap)) {
-        childrenMap[gid] = list.map(mapTx);
+        childrenMap[gid] = list.some((t) => txStatus.has(t.id)) ? list.map(mapTx) : list;
       }
       return {
         ...cur,
@@ -1840,7 +1926,6 @@ export default function FluxoScreen() {
   }, []);
   const invoiceTogglePress = React.useCallback((id: string, isOpen: boolean) => {
     setExpandedInv((cur) => ({ ...cur, [id]: !isOpen }));
-    setExpansaoTick((t) => t + 1);
   }, []);
   const instPrimaryPress = React.useCallback((id: string) => {
     const inst = instByIdRef.current.get(id); if (inst) void rowHandlersRef.current.toggleInstallment(inst);
@@ -3046,10 +3131,8 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
         <AnimatedFlashList
           ref={listRef}
           data={flowRows}
-          // v87: o FlashList só redesenha as linhas quando o `data` muda — a
-          // expansão (Consolidado/Fatura) é estado visual. O extraData avisa
-          // a lista de que o desenho mudou.
-          extraData={visualTick}
+          // Sem extraData global: estado visual mora na própria linha
+          // (open/demo/visualKey) — expandir repinta só o tocado.
           // Reciclagem por tipo: cabeçalho de dia, divisor e lançamento
           // têm alturas/árvores diferentes — sem separar, a lista
           // remonta linha errada na troca de mês e a pintura engasga.

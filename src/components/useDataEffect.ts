@@ -63,7 +63,11 @@ export function useDataEffect(
   fn?: (services: Services, isCurrent: IsCurrent, dataVersion: number) => void | boolean | Promise<void | boolean>,
   deps: unknown[] = [],
   /** v86: nome da tela para a linha de tempo do `[perf]` em desenvolvimento. */
-  label?: string
+  label?: string,
+  /** Agrupamento bump+foco. Fluxo passa 0: troca de mês não espera
+   *  30 ms antes da primeira consulta (fila latest-only já descarta
+   *  a carga substituída). */
+  groupMs = 30
 ) {
   const services = useServices();
   const dataVersion = useAppStore((s) => s.dataVersion);
@@ -132,7 +136,7 @@ export function useDataEffect(
           }
         }
       }, label ?? instanceKeyRef.current ?? undefined);
-    }, 30);
+    }, groupMs);
 
     return () => {
       alive = false;

@@ -317,25 +317,24 @@ export class MonthLedgerService {
       });
       dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
     }
-    const todayMonth = monthOf(todaySP());
-    const m0 = await this.computeM0(todayMonth);
-    if (!m0) return null;
-    const ledgerM0Limit = horizonOf(todayMonth, m0);
-
-    // Linha já calculada para um mês entre m0 e target
-    if (!opts.bypassMemCache) {
-      const cached = this.memCache.get(target);
-      if (cached && dirtyFrom > target) return cached;
-    }
-
-    // Caso esteja tudo cacheado: lê do banco.
-    if (dirtyFrom > target && m0 <= target) {
+    // Livro limpo com linha válida: devolve SEM computeM0 (4 consultas
+    // MIN(...) que não entravam no resultado — auditoria 2026-12-21).
+    // m0 só é calculado quando vai recalcular ou decidir mês sem linha.
+    if (dirtyFrom > target) {
+      if (!opts.bypassMemCache) {
+        const cached = this.memCache.get(target);
+        if (cached) return cached;
+      }
       const row = await this.readRow(target);
       if (row) {
         this.memCache.set(target, row);
         return row;
       }
     }
+    const todayMonth = monthOf(todaySP());
+    const m0 = await this.computeM0(todayMonth);
+    if (!m0) return null;
+    const ledgerM0Limit = horizonOf(todayMonth, m0);
 
     if (target < ledgerM0Limit) {
       // target anterior ao limite histórico — não escrevemos linha (regra:
