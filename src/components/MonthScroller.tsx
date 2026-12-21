@@ -970,7 +970,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
             // Seleção AO VIVO só no carrossel (local): o item do
             // centro vira o selecionado na hora, sem disparar a
             // carga da tela a cada mês cruzado. Comita ao soltar.
-            const idx = nearestIndex();
+            const idx = centerIdx;
             if (idx < 0) return;
             const item = itemsRef.current[idx];
             // Chegando perto da ponta no arrasto, estende o futuro

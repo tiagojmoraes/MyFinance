@@ -25,7 +25,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton, HeaderAction } from '../src/components/ui';
 import { CreditCardDeck, CreditCardFace } from '../src/components/CreditCardDeck';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { todaySP, addDays } from '../src/lib/dates';
 import { loadCategories } from '../src/lib/formOptions';
@@ -79,7 +79,7 @@ interface ReservaAccountInfo {
 }
 
 export default function HomeScreen() {
-  const services = useDataEffect();
+  const services = useServices(); // sem useFocusEffect dobrado só para pegar services
   const [general, setGeneral] = React.useState<number | null>(null);
   const [accounts, setAccounts] = React.useState<AccountBalance[]>([]);
   const [cardsSummary, setCardsSummary] = React.useState<CardInvoiceSummary[]>([]);

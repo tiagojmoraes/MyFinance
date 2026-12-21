@@ -132,7 +132,7 @@ import {
   resumoMesInitial, resumoMesPress, resumoMesResetScroll,
   resumoMesHeight, resumoMesCap, type ResumoMesState,
 } from '../src/lib/resumoMes';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 
 // FlashList animada (Reanimated): handler de rolagem na thread
 // NATIVA, igual à Fatura — o progresso do Resumo é função contínua
@@ -433,7 +433,7 @@ function InvoiceItemName({ description, paid, onShowFullName }: {
 }
 
 export default function FluxoScreen() {
-  const services = useDataEffect();
+  const services = useServices(); // sem useFocusEffect dobrado só para pegar services
   const bump = useAppStore((s) => s.bump);
   const dataVersion = useAppStore((s) => s.dataVersion); // v49 — GARANTIA: qualquer alteração chama bump() -> dataVersion++ -> cache invalidado
   // v129 — abre no mês passado no endereço, quando houver (volta do
@@ -495,7 +495,7 @@ export default function FluxoScreen() {
     let alive = true;
     void services.monthLedger.firstFlowMonth().then((m) => {
       if (!alive) return;
-      setMinMonth(m);
+      setMinMonth((cur) => (cur === m ? cur : m));
       setMonth((cur) => (cur < m ? m : cur));
     }).catch(() => undefined);
     return () => { alive = false; };
@@ -739,8 +739,9 @@ export default function FluxoScreen() {
     setPage({ month: m, snap });
     if (mesExpandidoRef.current !== m) {
       mesExpandidoRef.current = m;
-      setExpanded({});
-      setExpandedInv({});
+      // Identidade nova de objeto vazio invalidava flowRows à toa.
+      setExpanded((cur) => (Object.keys(cur).length ? {} : cur));
+      setExpandedInv((cur) => (Object.keys(cur).length ? {} : cur));
     }
     setLoadPending(false);
   }, []);
