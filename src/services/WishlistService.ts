@@ -529,8 +529,11 @@ export class WishlistService {
       // v17 — REMOVIDO: o override `saldoPrevistoAjustadoFimCents`. A fonte
       // é agora o livro-razão (balanceBeforePrevCents persistido no chain).
       dataVersion?: number;
-      /** Linha do livro já carregada nesta carga (Fluxo): não reler. */
-      ledgerRow?: import('./MonthLedgerService').MonthLedgerRow;
+      /** Linha do livro já carregada nesta carga (Fluxo): não reler.
+       *  `null` explícito = mês sem linha (antes do limite do livro,
+       *  ex.: 2016): também não reler — reler devolvia null de novo
+       *  pagando a consulta inteira do livro a cada mês antigo. */
+      ledgerRow?: import('./MonthLedgerService').MonthLedgerRow | null;
     }
   ): Promise<WishlistMethodology> {
     const ml = this.monthLedger;
@@ -557,7 +560,9 @@ export class WishlistService {
       };
     }
 
-    const ledgerRow = opts?.ledgerRow ?? await ml.getMonthLedgerSummary(month);
+    const ledgerRow = opts && 'ledgerRow' in opts
+      ? opts.ledgerRow ?? null
+      : await ml.getMonthLedgerSummary(month);
     // views vem do listOpen (mantém o cache e os percentuais por item);
     // mesma dataVersion da carga = mesma foto, sem reler a lista.
     const views = await this.listOpen(opts?.dataVersion);

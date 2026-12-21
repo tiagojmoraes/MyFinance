@@ -992,7 +992,8 @@ export default function FluxoScreen() {
           await Promise.all([
             (async (): Promise<void> => {
               try {
-                snap.wishMethod = await svc.wishlist.getMethodology(month, { dataVersion, ledgerRow: snap.monthLedgerRow ?? undefined });
+                // null explícito: mês antigo sem linha do livro não relê o livro.
+                snap.wishMethod = await svc.wishlist.getMethodology(month, { dataVersion, ledgerRow: snap.monthLedgerRow ?? null });
               } catch {
                 snap.wishMethod = null;
               }

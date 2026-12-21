@@ -403,6 +403,37 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
       ? parseInt(yearCursor, 10) - parseInt(months[0].slice(0, 4), 10)
       : diffMonths(months[0], localMonth);
   const padX = padXFor(viewW);
+  // JANELA de chips (2026-12-21, Tiago: voltando muitos anos no modo
+  // ano até 2016, travava): a barra de meses vai do primeiro mês do
+  // histórico (2016-04) ao futuro estendido — ~165 chips, TODOS
+  // montados num ScrollView comum. Entrar no modo ano desmontava os
+  // 165 e sair remontava os 165 de uma vez (Pressable + Text +
+  // className por chip): era o congelamento. A carga do mês antigo
+  // em si é barata (medido no backup: 2016-04 = 67 consultas/14 ms,
+  // menos que dez/2026). Agora só monta uma janela em volta do item
+  // do centro; espaçadores nas pontas preservam a largura total e
+  // TODOS os deslocamentos (centro, snap, arrasto) ficam idênticos —
+  // a geometria é por conta (idx * PITCH), nunca pelo que está
+  // montado. A janela acompanha a seleção, que acompanha o centro
+  // no arrasto; o raio cobre a área visível (~5 chips) com folga
+  // para o giro rápido não mostrar vazio.
+  const WINDOW_RADIUS = 14;
+  // Salto animado longo (dois toques voltando ao mês atual de 2016):
+  // a seleção já está no destino, mas a barra ainda está viajando —
+  // a janela acompanha a POSIÇÃO da barra durante a viagem (senão
+  // passaria só espaçador vazio) e volta a seguir a seleção ao
+  // chegar perto dela. Atualiza só quando o centro da barra se
+  // aproxima da borda da janela, não a cada evento de rolagem.
+  const [scrollWindowIdx, setScrollWindowIdx] = React.useState<number | null>(null);
+  const windowBase = scrollWindowIdx != null && Math.abs(scrollWindowIdx - selectedIndex) > WINDOW_RADIUS - 4
+    ? scrollWindowIdx
+    : selectedIndex;
+  const windowCenter = Math.min(Math.max(windowBase, 0), Math.max(items.length - 1, 0));
+  const windowStart = Math.max(0, windowCenter - WINDOW_RADIUS);
+  const windowEnd = Math.min(items.length, windowCenter + WINDOW_RADIUS + 1);
+  const windowItems = items.slice(windowStart, windowEnd);
+  const windowBoundsRef = React.useRef({ start: windowStart, end: windowEnd });
+  windowBoundsRef.current = { start: windowStart, end: windowEnd };
 
   // Refs espelho: os handlers leem/escrevem AQUI, de forma síncrona —
   // toque repetido avança a cada toque mesmo sem render no meio.
@@ -556,6 +587,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
     setYearCursor(year);
     modeRef.current = 'year';
     mountOffsetRef.current = Math.max(0, idx) * PITCH;
+    setScrollWindowIdx(null); // índice da janela é da escala do modo
     setMode('year');
     queueCenterCheck('year', idx);
   }, [queueCenterCheck, ensureFutureYear, indexOfYear, cancelHold]);
@@ -595,6 +627,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
     setYearCursor(year);
     modeRef.current = 'month';
     mountOffsetRef.current = Math.max(0, idx) * PITCH;
+    setScrollWindowIdx(null); // índice da janela é da escala do modo
     setMode('month');
     queueCenterCheck('month', idx);
     // A barra remonta já centrada (contentOffset); comita na hora —
@@ -618,7 +651,8 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
       setYearCursor(currentYear);
       modeRef.current = 'month';
       mountOffsetRef.current = Math.max(0, idx) * PITCH;
-      setMode('month');
+      setScrollWindowIdx(null); // índice da janela é da escala do modo
+    setMode('month');
       queueCenterCheck('month', idx);
       // Barra remonta já centrada no mês atual; comita na hora.
       selectMonth(current, { commit: 'now', center: false });
@@ -868,6 +902,13 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
           scrollEventThrottle={16}
           onScroll={(e) => {
             scrollX.current = e.nativeEvent.contentOffset.x;
+            // Janela acompanha a viagem animada longa (ver WINDOW_RADIUS):
+            // só recentra quando o centro se aproxima da borda dela.
+            const centerIdx = nearestIndex();
+            const bounds = windowBoundsRef.current;
+            if (centerIdx >= 0 && (centerIdx < bounds.start + 5 || centerIdx > bounds.end - 6)) {
+              setScrollWindowIdx(centerIdx);
+            }
             if (!draggingRef.current) return;
             // Seleção AO VIVO só no carrossel (local): o item do
             // centro vira o selecionado na hora, sem disparar a
@@ -895,7 +936,13 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
           onScrollEndDrag={endDrag}
           onMomentumScrollEnd={endDrag}
         >
-          {items.map((item) => (
+          {/* Espaçadores da janela: largura exata dos chips fora dela
+              (cada chip ocupa PITCH, margem incluída) — o conteúdo
+              continua do mesmo tamanho e o centro não se mexe. */}
+          {windowStart > 0 ? (
+            <View style={{ width: windowStart * PITCH, height: CHIP_H, flexShrink: 0 }} />
+          ) : null}
+          {windowItems.map((item) => (
             <ScrollerChip
               key={item}
               item={item}
@@ -908,6 +955,9 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
               onPressOutItem={pressOutItem}
             />
           ))}
+          {windowEnd < items.length ? (
+            <View style={{ width: (items.length - windowEnd) * PITCH, height: CHIP_H, flexShrink: 0 }} />
+          ) : null}
         </ScrollView>
         {/* Dona do toque no centro (mês E ano): camada transparente
             sobre a pílula, ACIMA da barra rolável. O chip do centro
