@@ -261,7 +261,9 @@ export class MonthLedgerService {
       await this.setSetting('dirtyFrom', minDirty(cur, prev));
       this.memCache.clear();
     }
-    await this.setSetting('todayMonth', todayMonth);
+    // Só grava quando muda: syncDirty roda em toda leitura do livro e
+    // escrever o mesmo valor toda vez era uma escrita por leitura.
+    if (prevTodayMonth !== todayMonth) await this.setSetting('todayMonth', todayMonth);
     const dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
     return { dirtyFrom: dirtyFrom as Ym | '0000-00', todayMonth };
   }
@@ -284,8 +286,7 @@ export class MonthLedgerService {
     while (this.recalcPromise) {
       await this.recalcPromise.catch(() => undefined);
     }
-    await this.syncDirty();
-    let dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+    let dirtyFrom = (await this.syncDirty()).dirtyFrom;
     if (this.ensureMaterialized && !opts.skipEnsureMaterialized && dirtyFrom <= target) {
       await this.ensureMaterialized(target).catch((err) => {
         console.error('[livro] materialização antes do recálculo falhou:', err);
@@ -1041,8 +1042,7 @@ export class MonthLedgerService {
    * Caso o livro esteja sujo ou incompleto, dispara o recálculo automaticamente.
    */
   async getMonthWishlistEntries(month: Ym): Promise<MonthLedgerWishRow[] | null> {
-    await this.syncDirty();
-    const dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+    const dirtyFrom = (await this.syncDirty()).dirtyFrom;
     const todayMonth = monthOf(todaySP());
     const m0 = await this.computeM0(todayMonth);
     if (!m0) return null;
@@ -1050,8 +1050,10 @@ export class MonthLedgerService {
     // Meses anteriores a m0: nada foi computado, sem rows.
     if (month < m0) return null;
 
-    // Linha já cacheada em memória e marca acima do mês → resposta direta.
-    if (!this.memCache.has(month) && dirtyFrom > month) {
+    // Marca acima do mês → cascade persistido está atual: lê direto,
+    // sem passar pelo resumo do livro de novo (a projeção da
+    // Programação lê mês a mês e pagava um resumo por mês à toa).
+    if (dirtyFrom > month) {
       return this.readWishlistAlloc(month);
     }
 

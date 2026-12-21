@@ -399,10 +399,12 @@ export default function FluxoScreen() {
   const loading = paintedMonth !== month;
   const [loadPending, setLoadPending] = React.useState(true);
   const [showCalculando, setShowCalculando] = React.useState(false);
-  // "Calculando…" só se atrasar: carga rápida nunca pisca o aviso.
+  // "Calculando…" SÓ em caso extremo (Tiago, 2026-12-20: a 250 ms
+  // aparecia toda hora): troca normal de mês nunca mostra o aviso;
+  // ele só surge se a carga passar de 1,5 s desde o último toque.
   React.useEffect(() => {
     if (!loadPending) { setShowCalculando(false); return; }
-    const t = setTimeout(() => setShowCalculando(true), 250);
+    const t = setTimeout(() => setShowCalculando(true), 1500);
     return () => clearTimeout(t);
   }, [loadPending, month]);
   const [filter, setFilter] = React.useState<Filter>('ALL');
@@ -572,6 +574,14 @@ export default function FluxoScreen() {
   // escrita no banco a cada volta do carrossel, sujando o livro e
   // segurando a pintura da lista (2026-12-17).
   const maintenanceRef = React.useRef<Set<string>>(new Set());
+  /** Promoção de vencidas e previsão da poupança não dependem do mês
+   *  visto: rodam 1× por sessão/dia, não a cada mês novo do carrossel. */
+  const maintenanceGlobalRef = React.useRef(false);
+  /** Mês pintado direto do cache: a carga que o useDataEffect dispara
+   *  pela troca de loadMonth NÃO refaz o mês inteiro por trás (era o
+   *  "Calculando" mesmo com a página já pintada na hora). A chave leva
+   *  dataVersion+focusTick: gravação ou volta de foco revalida. */
+  const cachePaintedRef = React.useRef<string | null>(null);
   /** Último mês cuja LISTA já pintou — trocar de mês limpa os derivados
    *  (cards/saldo/livro do mês anterior) junto com a lista nova. */
   const paintedMonthRef = React.useRef<string | null>(null);
@@ -588,6 +598,7 @@ export default function FluxoScreen() {
       if (hoje !== todayRef.current) {
         todayRef.current = hoje;
         maintenanceRef.current = new Set(); // dia virou: refaz a manutenção
+        maintenanceGlobalRef.current = false;
       }
       if (jaFocouRef.current) {
         setFocusTick((t) => t + 1);
@@ -619,6 +630,7 @@ export default function FluxoScreen() {
     if (snap) {
       fluxoSnapshotCache.delete(`${month}|${dataVersion}`);
       fluxoSnapshotCache.set(`${month}|${dataVersion}`, snap);
+      cachePaintedRef.current = `${month}|${dataVersion}|${focusTick}`;
       paintSnapshot(month, snap);
       setLoadMonth(month);
       return;
@@ -669,7 +681,15 @@ export default function FluxoScreen() {
     // carrossel) nem começa a manutenção: ela escrevia previsão/parcela
     // do mês intermediário e segurava a fila global atrás dela.
     if (!isCurrent()) return false;
-    setLoadPending(true);
+    // Página já pintada do cache nesta versão/foco: nada a recarregar.
+    if (cachePaintedRef.current === `${month}|${dataVersion}|${focusTick}`) {
+      cachePaintedRef.current = null;
+      setLoadPending(false);
+      return true;
+    }
+    // Revalidação do mês já pintado (volta de foco) não é "Calculando":
+    // o aviso só existe enquanto o mês do carrossel não pintou.
+    if (paintedMonthRef.current !== month) setLoadPending(true);
     try {
       // v21 (bug 2): previsões à vista vencidas viram efetivadas na abertura do Fluxo
       // v50 - promote + ensureForecast em PARALELO (independentes: tabelas diferentes).
@@ -684,17 +704,22 @@ export default function FluxoScreen() {
         // a thread ao toque e mistura transações concorrentes na mesma
         // conexão (txDepth global). Uma rotina por vez, com o respiro
         // cooperativo do driver entre as consultas.
-        await svc.transactions.promoteDuePendings().catch(() => undefined);
-        if (!isCurrent()) return false;
+        if (!maintenanceGlobalRef.current) {
+          await svc.transactions.promoteDuePendings().catch(() => undefined);
+          if (!isCurrent()) return false;
+        }
         await svc.recurrences.ensureForecastThrough(month).catch(() => undefined);
         if (!isCurrent()) return false;
-        // só roda se o módulo Poupança estiver ligado (a própria rotina é
-        // idempotente e filtra por planos ativos).
-        await svc.savings.generateForecast().catch(() => undefined);
-        if (!isCurrent()) return false;
+        if (!maintenanceGlobalRef.current) {
+          // só roda se o módulo Poupança estiver ligado (a própria rotina é
+          // idempotente e filtra por planos ativos).
+          await svc.savings.generateForecast().catch(() => undefined);
+          if (!isCurrent()) return false;
+        }
         await svc.installments.ensureYearlyCycles(month).then(() => svc.installments.ensureThrough(month)).catch(() => undefined);
         if (!isCurrent()) return false;
         maintenanceRef.current.add(month);
+        maintenanceGlobalRef.current = true;
       }
       if (!isCurrent()) return false;
       perf.lap('manutenção');
@@ -889,7 +914,7 @@ export default function FluxoScreen() {
               ultimoErro = err;
               console.error('[Fluxo] livro-razão falhou, tentando de novo:', err);
             }
-            await new Promise((r) => setTimeout(r, 300));
+            await new Promise((r) => setTimeout(r, 75));
           }
           if (ultimoErro) console.error('[Fluxo] livro-razão sem recálculo:', ultimoErro);
           snap.monthLedgerRow = null;
@@ -953,31 +978,28 @@ export default function FluxoScreen() {
             return;
           }
         },
-        // v17: metodologia da Programação de Compra — lê direto do
-        // `MonthLedgerService` (o livro é a fonte única).
+        // v17: metodologia + projeção da Programação de Compra — as duas
+        // só LEEM o cascade já persistido no livro (fonte única), então
+        // rodam juntas em vez de uma esperar a outra.
         async (): Promise<void> => {
           if (!isCurrent()) return; // carga substituída não paga estágio pesado
           if (!wishlistFlag) return;
-          try {
-            const wm = await svc.wishlist.getMethodology(month, { dataVersion });
-            snap.wishMethod = wm;
-            return;
-          } catch {
-            snap.wishMethod = null;
-            return;
-          }
-        },
-        // v17: projeção mês a mês — lê entries de `month_ledger_wishlist`.
-        async (): Promise<void> => {
-          if (!isCurrent()) return; // carga substituída não paga estágio pesado
-          if (!wishlistFlag) return;
-          try {
-            const wp = await svc.wishlist.getProjection(month, { dataVersion });
-            snap.wishProjection = wp;
-            return;
-          } catch {
-            return;
-          }
+          await Promise.all([
+            (async (): Promise<void> => {
+              try {
+                snap.wishMethod = await svc.wishlist.getMethodology(month, { dataVersion });
+              } catch {
+                snap.wishMethod = null;
+              }
+            })(),
+            (async (): Promise<void> => {
+              try {
+                snap.wishProjection = await svc.wishlist.getProjection(month, { dataVersion });
+              } catch {
+                // projeção ausente: card mostra zeros, como antes
+              }
+            })(),
+          ]);
         },
 
       ];

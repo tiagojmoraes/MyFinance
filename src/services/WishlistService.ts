@@ -523,7 +523,7 @@ export class WishlistService {
    */
   async getMethodology(
     month: string,
-    _opts?: {
+    opts?: {
       budgetSummary?: BudgetMonthSummary | null;
       savingsOverview?: SavingsMonthOverview | null;
       // v17 — REMOVIDO: o override `saldoPrevistoAjustadoFimCents`. A fonte
@@ -557,8 +557,9 @@ export class WishlistService {
 
     const ledgerRow = await ml.getMonthLedgerSummary(month);
     const entries = await ml.getMonthWishlistEntries(month);
-    // views vem do listOpen (mantém o cache e os percentuais por item).
-    const views = await this.listOpen();
+    // views vem do listOpen (mantém o cache e os percentuais por item);
+    // mesma dataVersion da carga = mesma foto, sem reler a lista.
+    const views = await this.listOpen(opts?.dataVersion);
 
     const balancePrev = ledgerRow?.balanceBeforePrevCents ?? 0;
     const budgetRemainingRaw = ledgerRow?.budgetRemainingCents ?? 0;
