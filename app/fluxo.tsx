@@ -232,6 +232,17 @@ interface FluxoSnapshot {
 }
 
 const fluxoSnapshotCache = new Map<string, FluxoSnapshot>();
+// Performance (lições Kotlin, sem cache novo): funções/estilos estáveis
+// fora do componente e reciclagem separada por tipo de card — a lista
+// reaproveita a árvore certa em vez de remontar linha de outro tipo.
+const flowKeyExtractor = (row: FlowRow) => row.key;
+const flowItemType = (row: FlowRow) => row.kind === 'entry' ? `entry:${row.entry.kind}` : row.kind;
+const flowListStyle = { flex: 1, overflow: 'hidden' as const };
+const flowDayTextStyle = { fontSize: 15, lineHeight: 17 };
+const flowPillTextStyle = { fontSize: 11, lineHeight: 13 };
+const flowPrevNegStyle = { backgroundColor: '#E11D48' };
+const flowPrevPosStyle = { backgroundColor: '#F5C518' };
+const flowEfetStyle = { backgroundColor: '#E7EFEA' };
 const FLUXO_CACHE_MAX = 24;
 /** Navegação assenta antes da carga pesada: clicar várias vezes na seta
  *  move só o carrossel; a carga roda UMA vez, para o mês final. Render
@@ -1405,17 +1416,17 @@ export default function FluxoScreen() {
       return (
         <View>
         <View className="flex-row justify-between items-center mt-3.5 mb-px pb-0.5 border-b border-slate-200 gap-2">
-          <Text className="font-extrabold uppercase text-slate-600 shrink-0" style={{ fontSize: 15, lineHeight: 17 }} numberOfLines={1}>
+          <Text className="font-extrabold uppercase text-slate-600 shrink-0" style={flowDayTextStyle} numberOfLines={1}>
             {ymdToBr(item.day).slice(0, 5)} · {weekdayOf(item.day)}
           </Text>
           {showDaily && item.prev != null ? (
             <View className="flex-row gap-1 shrink">
-              <View className="rounded-full px-2 py-px" style={{ backgroundColor: item.prev < 0 ? '#E11D48' : '#F5C518' }}>
-                <Text className="font-extrabold" style={{ fontSize: 11, lineHeight: 13, color: item.prev < 0 ? '#fff' : '#241D00' }} numberOfLines={1}>Prev. {formatBRL(item.prev)}</Text>
+              <View className="rounded-full px-2 py-px" style={item.prev < 0 ? flowPrevNegStyle : flowPrevPosStyle}>
+                <Text className="font-extrabold" style={[flowPillTextStyle, { color: item.prev < 0 ? '#fff' : '#241D00' }]} numberOfLines={1}>Prev. {formatBRL(item.prev)}</Text>
               </View>
               {item.efet != null ? (
-                <View className="rounded-full px-2 py-px" style={{ backgroundColor: '#E7EFEA' }}>
-                  <Text className="font-extrabold" style={{ fontSize: 11, lineHeight: 13, color: '#40534A' }} numberOfLines={1}>Efet. {formatBRL(item.efet)}</Text>
+                <View className="rounded-full px-2 py-px" style={flowEfetStyle}>
+                  <Text className="font-extrabold" style={[flowPillTextStyle, { color: '#40534A' }]} numberOfLines={1}>Efet. {formatBRL(item.efet)}</Text>
                 </View>
               ) : null}
             </View>
@@ -2827,7 +2838,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
       // v86 (DESEMPENHO): LISTA VIRTUALIZADA — antes o mês inteiro (dias +
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
       body={
-        <View style={{ flex: 1, overflow: 'hidden' }}>
+        <View style={flowListStyle}>
         <AnimatedFlashList
           ref={listRef}
           data={flowRows}
@@ -2838,9 +2849,9 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           // Reciclagem por tipo: cabeçalho de dia, divisor e lançamento
           // têm alturas/árvores diferentes — sem separar, a lista
           // remonta linha errada na troca de mês e a pintura engasga.
-          getItemType={(row) => row.kind}
-          drawDistance={600}
-          keyExtractor={(row) => row.key}
+          getItemType={flowItemType}
+          drawDistance={450}
+          keyExtractor={flowKeyExtractor}
           renderItem={renderRow}
           onScroll={resumoScrollHandler as never}
           onScrollBeginDrag={() => { userDraggedRef.current = true; }}
