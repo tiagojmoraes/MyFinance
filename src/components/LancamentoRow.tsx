@@ -180,10 +180,12 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     >
       <Card
         muted={a.settled || a.muted}
-        // Compacto sem overflow-hidden: os pontinhos de expandir moram
-        // metade fora do card (intersecção inferior do ícone) e o recorte
-        // comia o toque deles — o consolidado não expandia.
-        className={`${a.compact ? '!py-[7px] !px-3 !rounded-[15px] overflow-visible' : '!py-2 overflow-hidden'} ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? (a.compact ? '!pl-[10px]' : '!pl-5') : ''}`}
+        // Overflow hidden em todos os tipos: recorta a faixa lateral
+        // (vermelha/verde/cinza) no arredondado do card, como antes —
+        // sem ele a faixa vazava reta para fora dos cantos. Os pontinhos
+        // de expandir já moram dentro dos limites do card e o toque é
+        // do Pressable raiz, então o recorte não come gesto nenhum.
+        className={`${a.compact ? '!py-[7px] !px-3 !rounded-[15px]' : '!py-2'} overflow-hidden ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? (a.compact ? '!pl-[10px]' : '!pl-5') : ''}`}
       >
         {a.accentClass ? (
           <View className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-[15px] ${a.accentClass}`} />
