@@ -352,6 +352,49 @@ function FlowSymbol({ kind, settled }: { kind: 'fixed' | 'cash' | 'group' | 'inv
   );
 }
 
+/** Nome do item da faturinha inline: cortado na tela, tocar mostra o
+ *  nome inteiro no mesmo balão dos cards (medição no texto desenhado). */
+function InvoiceItemName({ description, paid, onShowFullName }: {
+  description: string;
+  paid: boolean;
+  onShowFullName: (title: string, rect: { x: number; y: number; width: number; height: number }) => void;
+}) {
+  const ref = React.useRef<React.ElementRef<typeof View>>(null);
+  const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
+  const valid = (!!trunc && trunc.title === description) || description.length > 28;
+  const display = valid
+    ? `${description.slice(0, Math.max(6, (trunc?.shown ?? 29) - 4)).trimEnd()}(...)`
+    : description;
+  return (
+    <Pressable
+      ref={ref}
+      collapsable={false}
+      className="flex-1"
+      disabled={!valid}
+      onPress={() => {
+        ref.current?.measureInWindow((x, y, width, height) =>
+          onShowFullName(description, { x, y, width, height })
+        );
+      }}
+    >
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        onTextLayout={(e) => {
+          if (valid) return;
+          const line = e.nativeEvent.lines[0];
+          if (!line || line.text === description) return;
+          setTrunc({ title: description, shown: line.text.replace(/…$/, '').length });
+        }}
+        className={paid ? 'text-slate-400' : 'text-slate-600'}
+        style={{ fontSize: 14.5, lineHeight: 17 }}
+      >
+        {display}
+      </Text>
+    </Pressable>
+  );
+}
+
 export default function FluxoScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
@@ -436,7 +479,7 @@ export default function FluxoScreen() {
   // Balão do nome completo: desenhado AQUI, por cima da lista inteira.
   // Dentro da célula ele abria por baixo do card vizinho (a célula
   // seguinte da FlashList desenha depois e cobre o balão).
-  const [nameBalloon, setNameBalloon] = React.useState<{ title: string; left: number; bottom: number; maxWidth: number } | null>(null);
+  const [nameBalloon, setNameBalloon] = React.useState<{ title: string; left: number; top?: number; bottom?: number; maxWidth: number; below: boolean } | null>(null);
   const nameBalloonTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const listWrapRef = React.useRef<React.ElementRef<typeof View>>(null);
   const hideNameBalloon = React.useCallback(() => {
@@ -445,20 +488,28 @@ export default function FluxoScreen() {
     setNameBalloon(null);
   }, []);
   const showNameBalloon = React.useCallback((title: string, rect: { x: number; y: number; width: number; height: number }) => {
-    const place = (wrapX: number, wrapY: number, wrapH: number) => {
+    const place = (wrapX: number, wrapY: number, wrapW: number, wrapH: number) => {
       if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
+      const relY = rect.y - wrapY;
+      const left = Math.max(8, rect.x - wrapX + 8);
+      // Card perto do topo da lista: balão acima era cortado pelo
+      // overflow da lista / coberto pelo Resumo — abre ABAIXO do card.
+      const below = relY < 76 && wrapH - (relY + rect.height) > 76;
       setNameBalloon({
         title,
-        left: Math.max(8, rect.x - wrapX + 8),
-        bottom: wrapH - (rect.y - wrapY) + 7,
-        maxWidth: rect.width * 0.88,
+        left,
+        ...(below
+          ? { top: relY + rect.height + 7 }
+          : { bottom: wrapH - relY + 7 }),
+        maxWidth: Math.max(120, Math.min(rect.width * 0.88, wrapW - left - 8)),
+        below,
       });
       nameBalloonTimer.current = setTimeout(() => setNameBalloon(null), 1200);
     };
     if (listWrapRef.current) {
-      listWrapRef.current.measureInWindow((x, y, _w, h) => place(x, y, h));
+      listWrapRef.current.measureInWindow((x, y, w, h) => place(x, y, w, h));
     } else {
-      place(0, 0, rect.y + rect.height + 400);
+      place(0, 0, rect.x + rect.width + 16, rect.y + rect.height + 400);
     }
   }, []);
   /**
@@ -633,7 +684,9 @@ export default function FluxoScreen() {
       } else {
         jaFocouRef.current = true;
       }
-    }, [])
+      // Sair da tela apaga o balão do nome (não volta pendurado).
+      return () => hideNameBalloon();
+    }, [hideNameBalloon])
   );
   /** Pinta a página inteira num desenho só (estado único). */
   const paintSnapshot = React.useCallback((m: string, snap: FluxoSnapshot) => {
@@ -1949,7 +2002,6 @@ export default function FluxoScreen() {
       key: tx.id,
       dashed: opts.child,
       longPress: opts.child ? null : () => txMenuPress(tx.id),
-      disabled: tx.status === 'VOIDED',
       settled,
       title: tx.description,
       voided: tx.status === 'VOIDED',
@@ -2068,7 +2120,6 @@ export default function FluxoScreen() {
             onPress: () => groupTogglePress(tx.id),
             label: isOpen ? `Recolher grupo ${tx.description}` : `Expandir grupo ${tx.description}`,
           },
-          disabled: tx.status === 'VOIDED',
           voided: tx.status === 'VOIDED',
           settled,
           title: tx.description,
@@ -2181,9 +2232,7 @@ export default function FluxoScreen() {
                 {it.sequenceNumber != null && it.totalInstallments != null ? (
                   <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} settled={paid} />
                 ) : null}
-                <Text numberOfLines={1} className={`flex-1 ${paid ? 'text-slate-400' : 'text-slate-600'}`} style={{ fontSize: 14.5, lineHeight: 17 }}>
-                  {it.description}
-                </Text>
+                <InvoiceItemName description={it.description} paid={paid} onShowFullName={showNameBalloon} />
               </View>
               <Text className={`font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`} style={{ fontSize: 14.5 }}>−{formatBRL(it.amountCents)}</Text>
             </View>
@@ -3041,12 +3090,12 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
           <View
             pointerEvents="none"
             className="absolute rounded-xl bg-slate-900 px-3.5 py-2"
-            style={{ left: nameBalloon.left, bottom: nameBalloon.bottom, maxWidth: nameBalloon.maxWidth, zIndex: 50, elevation: 50 }}
+            style={{ left: nameBalloon.left, top: nameBalloon.top, bottom: nameBalloon.bottom, maxWidth: nameBalloon.maxWidth, zIndex: 50, elevation: 50 }}
           >
             <Text className="font-bold text-white" style={{ fontSize: 14.5, lineHeight: 18 }}>{nameBalloon.title}</Text>
             <View
               className="absolute bg-slate-900"
-              style={{ left: 44, bottom: -5, width: 10, height: 10, transform: [{ rotate: '45deg' }] }}
+              style={{ left: 44, ...(nameBalloon.below ? { top: -5 } : { bottom: -5 }), width: 10, height: 10, transform: [{ rotate: '45deg' }] }}
             />
           </View>
         ) : null}

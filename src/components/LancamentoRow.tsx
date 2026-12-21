@@ -78,7 +78,38 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   const bodyPress = a.onBodyPress ?? undefined;
   // Nome cortado com (...): tocar no card mostra o nome inteiro num balão
   // acima do card, que some sozinho em 1,2 s (pedido do Tiago).
-  const truncated = !!a.compact && a.title.length > 30;
+  // O corte é MEDIDO no texto desenhado (onTextLayout), não por contagem
+  // de caracteres: o limiar fixo de 30 deixava nome de 23–30 cortado na
+  // tela sem balão (a largura útil muda com símbolo, valor e recuo).
+  const [titleWidth, setTitleWidth] = React.useState(0);
+  const [trunc, setTrunc] = React.useState<{ title: string; width: number; shown: number } | null>(null);
+  const truncValid = !!a.compact && !!trunc && trunc.title === a.title && trunc.width === titleWidth;
+  // Reserva por largura medida (15,5sp negrito ≈ 7,6px/caractere): se a
+  // medição do texto não vier, nome que não cabe continua com balão.
+  const estShown = titleWidth > 0 ? Math.floor(titleWidth / 7.6) : 0;
+  const estTruncated = !!a.compact && estShown > 0 && a.title.length > estShown + 1;
+  const truncated = truncValid || estTruncated || (!!a.compact && titleWidth === 0 && a.title.length > 30);
+  const shownChars = truncValid ? trunc.shown : estTruncated ? estShown + 1 : 31;
+  const displayTitle = truncated
+    ? `${a.title.slice(0, Math.max(6, shownChars - 4)).trimEnd()}(...)`
+    : a.title;
+  const onTitleLayout = React.useCallback(
+    (e: { nativeEvent: { lines: Array<{ text: string }> } }) => {
+      if (!a.compact) return;
+      const line = e.nativeEvent.lines[0];
+      if (!line || line.text === a.title) return;
+      // Só mede com o título inteiro na tela; depois do (...) o texto
+      // desenhado é outro e não pode desfazer a medição.
+      if (displayTitle !== a.title) return;
+      const shown = line.text.replace(/…$/, '').length;
+      setTrunc((cur) =>
+        cur && cur.title === a.title && cur.width === titleWidth && cur.shown === shown
+          ? cur
+          : { title: a.title, width: titleWidth, shown }
+      );
+    },
+    [a.compact, a.title, titleWidth, displayTitle]
+  );
   const [showFullName, setShowFullName] = React.useState(false);
   const hideTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearHide = React.useCallback(() => {
@@ -109,6 +140,14 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     setShowFullName(true);
     hideTimer.current = setTimeout(() => setShowFullName(false), 1200);
   }, [clearHide, onShowFullName, title]);
+  // Toque no corpo faz AS DUAS coisas: nome cortado mostra o balão E a
+  // ação do corpo roda (consolidado expande). Antes era um OU outro —
+  // consolidado de nome comprido (Condomínio/Financiamento/Aluguel)
+  // só mostrava o balão e nunca expandia pelo corpo.
+  const handlePress = React.useCallback(() => {
+    if (truncated) showName();
+    bodyPress?.();
+  }, [truncated, showName, bodyPress]);
   // v130 — status em chip redondo na cor da receita/despesa (como o chip
   // v10): pago/recebido = cor forte com texto branco; não pago = fundo
   // claro com borda. Sem ✓ — o texto já diz que foi pago.
@@ -125,7 +164,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     <Pressable
       ref={rootRef}
       collapsable={false}
-      onPress={truncated ? showName : bodyPress}
+      onPress={truncated || bodyPress ? handlePress : undefined}
       // v131: toque longo de 0,8 s (era 3 s) + vibração curta ao abrir o menu.
       onLongPress={
         a.longPress
@@ -155,15 +194,23 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
         {/* v124 — setinha fixa em cima, do lado do título (como antes da v119). */}
         <View className={`flex-row ${a.compact ? 'gap-2 items-center' : 'gap-2'}`} style={a.compact ? { minHeight: 42 } : undefined}>
           {a.compact && a.leading ? (
-            <View className="relative items-center justify-center shrink-0">
+            // Com pontinhos, a caixa do símbolo reserva os 6px de baixo
+            // (altura 48, margem -6: o card não cresce) para os pontinhos
+            // ficarem DENTRO dos limites dela e do card. Antes eles
+            // moravam metade fora (bottom -9) e o Android só entregava
+            // o toque na faixa de cima — expandir era loteria.
+            <View
+              className="relative items-center justify-center shrink-0"
+              style={a.arrow ? { height: 48, marginBottom: -6, paddingBottom: 6 } : undefined}
+            >
               {a.leading}
               {a.arrow ? (
                 <Pressable
                   onPress={a.arrow.onPress}
                   accessibilityLabel={a.arrow.label}
-                  hitSlop={14}
+                  hitSlop={{ top: 10, bottom: 4, left: 10, right: 10 }}
                   className="absolute items-center justify-center flex-row"
-                  style={{ bottom: -9, width: 32, height: 18, borderRadius: 999, backgroundColor: a.expandTone ?? '#64748B', borderWidth: 2, borderColor: '#fff', gap: 3, zIndex: 30, elevation: 6 }}
+                  style={{ bottom: 0, left: '50%', marginLeft: -16, width: 32, height: 18, borderRadius: 999, backgroundColor: a.expandTone ?? '#64748B', borderWidth: 2, borderColor: '#fff', gap: 3, zIndex: 30, elevation: 6 }}
                 >
                   {[0,1,2].map((i) => <View key={i} style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: '#fff' }} />)}
                 </Pressable>
@@ -186,20 +233,26 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           ) : null}
           <View className="flex-1">
             <View className="flex-row justify-between items-start gap-2">
-              <Pressable
-                onPress={truncated ? showName : bodyPress}
-                disabled={!truncated && !bodyPress}
+              {/* Sem Pressable aninhado no título/subtítulo: quem recebe o
+                  toque é o card inteiro (raiz) — aninhado competia com a
+                  raiz e com os pontinhos. */}
+              <View
                 className="flex-1"
+                onLayout={(e) => {
+                  const w = Math.round(e.nativeEvent.layout.width);
+                  setTitleWidth((cur) => (cur === w ? cur : w));
+                }}
               >
-                {/* v10: descrição SEM truncamento — sempre legível por inteiro */}
                 <Text
                   numberOfLines={a.compact ? 1 : undefined}
+                  ellipsizeMode="tail"
+                  onTextLayout={a.compact ? onTitleLayout : undefined}
                   className={`${a.compact ? 'font-bold' : 'font-semibold'} ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}
                   style={a.compact ? { fontSize: 15.5, lineHeight: 18 } : undefined}
                 >
-                  {truncated ? `${a.title.slice(0, 27).trimEnd()}(...)` : a.title}
+                  {displayTitle}
                 </Text>
-              </Pressable>
+              </View>
               <View className="items-end">
                 <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`} style={a.compact ? { fontSize: 16, lineHeight: 18 } : undefined}>{a.amount}</Text>
               </View>
@@ -208,7 +261,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
               <View className={`flex-row items-center justify-between gap-2 ${a.compact ? 'mt-px' : 'mt-0.5'}`}>
                 <View className="flex-row items-center gap-1.5 flex-1">
                   {a.subLeading}
-                  <Pressable onPress={truncated ? showName : bodyPress} disabled={!truncated && !bodyPress} className="flex-1">
+                  <View className="flex-1">
                     {/* v131: subtítulo em até 2 linhas — a conta não é cortada no meio. */}
                     <Text
                       numberOfLines={a.compact ? 1 : 2}
@@ -217,7 +270,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                     >
                       {a.subtitle}
                     </Text>
-                  </Pressable>
+                  </View>
                 </View>
                 {a.statusText ? (
                   <View className={`rounded-full px-2 ${a.compact ? 'py-px' : 'py-0.5'} shrink-0 ${chipCls}`}>
