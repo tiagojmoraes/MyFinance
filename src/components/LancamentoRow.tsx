@@ -68,6 +68,9 @@ export interface LancamentoRowProps {
   compact?: boolean;
   leading?: React.ReactNode | null;
   expandTone?: string;
+  /** Balão do nome completo renderizado pela tela (acima da lista inteira,
+   *  não dentro da célula — dentro, o card vizinho desenhava por cima). */
+  onShowFullName?: (title: string, rect: { x: number; y: number; width: number; height: number }) => void;
 }
 
 export function LancamentoRowBase(a: LancamentoRowProps) {
@@ -90,11 +93,22 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     clearHide();
   }, [a.title, clearHide]);
   React.useEffect(() => clearHide, [clearHide]);
+  const rootRef = React.useRef<React.ElementRef<typeof View>>(null);
+  const onShowFullName = a.onShowFullName;
+  const title = a.title;
   const showName = React.useCallback(() => {
+    if (onShowFullName) {
+      // Mede o card na janela e a tela desenha o balão por cima da
+      // lista inteira (zIndex dentro da célula não passa do vizinho).
+      rootRef.current?.measureInWindow((x, y, width, height) => {
+        onShowFullName(title, { x, y, width, height });
+      });
+      return;
+    }
     clearHide();
     setShowFullName(true);
     hideTimer.current = setTimeout(() => setShowFullName(false), 1200);
-  }, [clearHide]);
+  }, [clearHide, onShowFullName, title]);
   // v130 — status em chip redondo na cor da receita/despesa (como o chip
   // v10): pago/recebido = cor forte com texto branco; não pago = fundo
   // claro com borda. Sem ✓ — o texto já diz que foi pago.
@@ -109,7 +123,9 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     : tone === 'income' ? 'text-emerald-700' : tone === 'expense' ? 'text-rose-700' : 'text-slate-600';
   return (
     <Pressable
-      onPress={truncated ? showName : undefined}
+      ref={rootRef}
+      collapsable={false}
+      onPress={truncated ? showName : bodyPress}
       // v131: toque longo de 0,8 s (era 3 s) + vibração curta ao abrir o menu.
       onLongPress={
         a.longPress
@@ -125,10 +141,13 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     >
       <Card
         muted={a.settled || a.muted}
-        className={`${a.compact ? '!py-[7px] !px-3 !rounded-[15px]' : '!py-2'} overflow-hidden ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? (a.compact ? '!pl-[10px]' : '!pl-5') : ''}`}
+        // Compacto sem overflow-hidden: os pontinhos de expandir moram
+        // metade fora do card (intersecção inferior do ícone) e o recorte
+        // comia o toque deles — o consolidado não expandia.
+        className={`${a.compact ? '!py-[7px] !px-3 !rounded-[15px] overflow-visible' : '!py-2 overflow-hidden'} ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? (a.compact ? '!pl-[10px]' : '!pl-5') : ''}`}
       >
         {a.accentClass ? (
-          <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.accentClass}`} />
+          <View className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-[15px] ${a.accentClass}`} />
         ) : null}
         {a.swipeHint ? (
           <View className="absolute right-0.5 top-3 bottom-3 w-[3px] rounded-full bg-slate-300" />
@@ -142,9 +161,9 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 <Pressable
                   onPress={a.arrow.onPress}
                   accessibilityLabel={a.arrow.label}
-                  hitSlop={10}
+                  hitSlop={14}
                   className="absolute items-center justify-center flex-row"
-                  style={{ bottom: -9, width: 32, height: 18, borderRadius: 999, backgroundColor: a.expandTone ?? '#64748B', borderWidth: 2, borderColor: '#fff', gap: 3 }}
+                  style={{ bottom: -9, width: 32, height: 18, borderRadius: 999, backgroundColor: a.expandTone ?? '#64748B', borderWidth: 2, borderColor: '#fff', gap: 3, zIndex: 30, elevation: 6 }}
                 >
                   {[0,1,2].map((i) => <View key={i} style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: '#fff' }} />)}
                 </Pressable>

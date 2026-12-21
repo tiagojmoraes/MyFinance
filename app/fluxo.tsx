@@ -433,6 +433,34 @@ export default function FluxoScreen() {
   // v12 (bug A): o consolidado por mês — cabeçalho + ocorrências/parcelas do mês
   // v9: expansor das faturas de cartão
   const [expandedInv, setExpandedInv] = React.useState<Record<string, boolean>>({});
+  // Balão do nome completo: desenhado AQUI, por cima da lista inteira.
+  // Dentro da célula ele abria por baixo do card vizinho (a célula
+  // seguinte da FlashList desenha depois e cobre o balão).
+  const [nameBalloon, setNameBalloon] = React.useState<{ title: string; left: number; bottom: number; maxWidth: number } | null>(null);
+  const nameBalloonTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const listWrapRef = React.useRef<React.ElementRef<typeof View>>(null);
+  const hideNameBalloon = React.useCallback(() => {
+    if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
+    nameBalloonTimer.current = null;
+    setNameBalloon(null);
+  }, []);
+  const showNameBalloon = React.useCallback((title: string, rect: { x: number; y: number; width: number; height: number }) => {
+    const place = (wrapX: number, wrapY: number, wrapH: number) => {
+      if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
+      setNameBalloon({
+        title,
+        left: Math.max(8, rect.x - wrapX + 8),
+        bottom: wrapH - (rect.y - wrapY) + 7,
+        maxWidth: rect.width * 0.88,
+      });
+      nameBalloonTimer.current = setTimeout(() => setNameBalloon(null), 1200);
+    };
+    if (listWrapRef.current) {
+      listWrapRef.current.measureInWindow((x, y, _w, h) => place(x, y, h));
+    } else {
+      place(0, 0, rect.y + rect.height + 400);
+    }
+  }, []);
   /**
    * v87 (BUG — o usuário reportou): a lista do Fluxo é virtualizada
    * (FlashList, v86) e o FlashList SÓ redesenha as linhas quando o `data`
@@ -1897,6 +1925,7 @@ export default function FluxoScreen() {
         compact
         leading={a.leading}
         expandTone={a.expandTone}
+        onShowFullName={showNameBalloon}
       />
     </FlowSwipeRow>
   );
@@ -2050,6 +2079,9 @@ export default function FluxoScreen() {
             <FlowSymbol kind="group" settled={settled} />
           ),
           expandTone: settled ? '#64748B' : groupSaldo > 0 ? '#059669' : '#E11D48',
+          // Tocar no corpo do consolidado também expande/recolhe (não só
+          // os pontinhos); nome cortado continua mostrando o balão.
+          onBodyPress: () => groupTogglePress(tx.id),
           // v116 — grupo também mostra status: pelo sinal do saldo.
           statusText: settled
             ? (groupSaldo > 0 ? 'Recebido' : groupSaldo < 0 ? 'Pago' : 'Efetivado')
@@ -2938,7 +2970,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
       // v86 (DESEMPENHO): LISTA VIRTUALIZADA — antes o mês inteiro (dias +
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
       body={
-        <View style={flowListStyle}>
+        <View ref={listWrapRef} collapsable={false} style={flowListStyle}>
         <AnimatedFlashList
           ref={listRef}
           data={flowRows}
@@ -2954,7 +2986,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
           keyExtractor={flowKeyExtractor}
           renderItem={renderRow}
           onScroll={resumoScrollHandler as never}
-          onScrollBeginDrag={() => { userDraggedRef.current = true; }}
+          onScrollBeginDrag={() => { userDraggedRef.current = true; hideNameBalloon(); }}
           scrollEventThrottle={16}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
@@ -3003,6 +3035,19 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
             }}
           >
             {resumoMes}
+          </View>
+        ) : null}
+        {nameBalloon ? (
+          <View
+            pointerEvents="none"
+            className="absolute rounded-xl bg-slate-900 px-3.5 py-2"
+            style={{ left: nameBalloon.left, bottom: nameBalloon.bottom, maxWidth: nameBalloon.maxWidth, zIndex: 50, elevation: 50 }}
+          >
+            <Text className="font-bold text-white" style={{ fontSize: 14.5, lineHeight: 18 }}>{nameBalloon.title}</Text>
+            <View
+              className="absolute bg-slate-900"
+              style={{ left: 44, bottom: -5, width: 10, height: 10, transform: [{ rotate: '45deg' }] }}
+            />
           </View>
         ) : null}
         </View>
