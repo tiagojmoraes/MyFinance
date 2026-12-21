@@ -40,6 +40,13 @@
  * aparece em "A efetivar" mostrando qual é — swipe à direita dá baixa
  * no previsto/parcela em vez de criar um lançamento novo; à esquerda
  * não efetiva nada e a linha volta a ser "Novo" para importar por fora.
+ *
+ * 2026-12-21: importar um a um recarregava a tela inteira ("Buscando…"
+ * apagando a lista a cada swipe): o bump() da importação disparava o
+ * useDataEffect da própria Revisão, que refazia o syncAll. Agora a ação
+ * é otimista (o item muda de seção na hora do swipe, com rollback se
+ * falhar), o bump próprio não recarrega esta tela (as outras recarregam
+ * ao ganhar foco) e recarga externa mantém a lista visível.
  */
 
 import React from 'react';
@@ -129,6 +136,21 @@ function MonthHead({ label, count, open, onPress }: {
 export default function PluggyRevisaoScreen() {
   const services = useDataEffect();
   const bump = useAppStore((s) => s.bump);
+  const dataVersion = useAppStore((s) => s.dataVersion);
+  const dataVersionRef = React.useRef(dataVersion);
+  dataVersionRef.current = dataVersion;
+  /** Maior dataVersion gerada por ação DESTA tela (importar/efetivar/
+   *  ignorar/restaurar): a lista já foi atualizada otimisticamente, então
+   *  o useDataEffect não pode recarregar a Revisão por causa dela — era
+   *  isso que apagava a lista com "Buscando…" a cada swipe. As outras
+   *  telas continuam recarregando ao ganhar foco. */
+  const selfVersionRef = React.useRef(0);
+  const bumpSelf = React.useCallback(() => {
+    selfVersionRef.current = Math.max(selfVersionRef.current, dataVersionRef.current) + 1;
+    bump();
+  }, [bump]);
+  /** Já pintou a lista uma vez: recarga não apaga a tela com "Buscando…". */
+  const hasLoadedRef = React.useRef(false);
   const [items, setItems] = React.useState<PluggyReviewItem[]>([]);
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
   const [chosen, setChosen] = React.useState<Record<string, string | null>>({});
@@ -151,7 +173,8 @@ export default function PluggyRevisaoScreen() {
   const [demoKey, setDemoKey] = React.useState<string | null>(null);
 
   const load = React.useCallback(async () => {
-    setLoading(true);
+    // Só a 1ª carga mostra "Buscando…"; recarga mantém a lista na tela.
+    if (!hasLoadedRef.current) setLoading(true);
     try {
       const cats = await loadCategories(services.db);
       setCategories(cats);
@@ -167,9 +190,13 @@ export default function PluggyRevisaoScreen() {
       // v136 — a demonstração do swipe é no 1º item importável da 1ª carga.
       // v176 — "a efetivar" também tem swipe (efetivar / deixar como novo).
       setDemoKey((prev) => prev ?? review.items.find((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS' || i.status === 'TO_CONFIRM')?.key ?? null);
-      const next: Record<string, string | null> = {};
-      for (const item of review.items) next[item.key] = item.suggestedCategoryId;
-      setChosen(next);
+      hasLoadedRef.current = true;
+      // Categoria já escolhida na mão não se perde numa recarga.
+      setChosen((prev) => {
+        const next: Record<string, string | null> = {};
+        for (const item of review.items) next[item.key] = item.key in prev ? prev[item.key] : item.suggestedCategoryId;
+        return next;
+      });
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
@@ -177,15 +204,33 @@ export default function PluggyRevisaoScreen() {
     }
   }, [services]);
 
-  useDataEffect(load, []);
+  useDataEffect((_services, _isCurrent, version) => {
+    // Bump gerado por ação desta tela: lista já está certa (otimista).
+    if (version <= selfVersionRef.current) return;
+    return load();
+  }, []);
 
   const group = (status: PluggyReviewItem['status']) => items.filter((i) => i.status === status);
   const importable = (item: PluggyReviewItem) => item.status === 'NEW_TX' || item.status === 'AMBIGUOUS';
+
+  /** Otimista: muda o status na hora (o item sai da seção no swipe) e
+   *  devolve o rollback para o caso de a gravação falhar. */
+  const optimisticStatus = (keys: Set<string>, status: PluggyReviewItem['status'], reason: string) => {
+    const previous = new Map<string, { status: PluggyReviewItem['status']; reason: string }>();
+    for (const i of items) if (keys.has(i.key)) previous.set(i.key, { status: i.status, reason: i.reason });
+    setItems((prev) => prev.map((i) => (keys.has(i.key) ? { ...i, status, reason } : i)));
+    return () => setItems((prev) => prev.map((i) => {
+      const back = previous.get(i.key);
+      return back ? { ...i, status: back.status, reason: back.reason } : i;
+    }));
+  };
 
   const importItems = async (selected: PluggyReviewItem[]) => {
     if (!selected.length) return;
     // v136 — loading só no item tocado (ou no botão, quando importa todos).
     setBusyKey(selected.length > 1 ? 'ALL' : selected[0].key);
+    // Otimista: sai dos novos na hora do swipe, sem esperar a gravação.
+    const rollback = optimisticStatus(new Set(selected.map((i) => i.key)), 'ALREADY_IMPORTED', 'Importado agora');
     try {
       const res = await services.pluggy.importReviewed(
         selected.map((item) => ({ item, categoryId: chosen[item.key] ?? null }))
@@ -195,16 +240,12 @@ export default function PluggyRevisaoScreen() {
           ? `${res.created} importado(s) · ${res.errors.length} erro(s): ${res.errors[0]}`
           : `${res.created} lançamento(s) importado(s)${res.skipped ? ` · ${res.skipped} já existiam` : ''}`
       );
-      bump();
-      // v113 — atualiza só a lista na tela: sem erro, o importado vira
-      // "já existe" na hora; com erro, recarrega para mostrar o real.
-      if (res.errors.length === 0) {
-        const keys = new Set(selected.map((i) => i.key));
-        setItems((prev) => prev.map((i) => (keys.has(i.key) ? { ...i, status: 'ALREADY_IMPORTED', reason: 'Importado agora' } : i)));
-      } else {
-        await load();
-      }
+      bumpSelf();
+      // Com erro parcial não dá para saber qual item falhou: recarrega
+      // em silêncio (a lista continua visível) para mostrar o real.
+      if (res.errors.length > 0) await load();
     } catch (err) {
+      rollback();
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
       setBusyKey(null);
@@ -215,14 +256,17 @@ export default function PluggyRevisaoScreen() {
    *  lançamento novo. Na tela, o efetivado vira "já existe" na hora. */
   const confirmItem = async (item: PluggyReviewItem) => {
     setBusyKey(item.key);
+    const rollback = optimisticStatus(
+      new Set([item.key]),
+      item.installmentId ? 'INSTALLMENT_MATCHED' : 'MATCHED_AUTO',
+      'Efetivado agora'
+    );
     try {
       await services.pluggy.confirmPending(item);
       showToast('Efetivado');
-      bump();
-      setItems((prev) => prev.map((i) => (i.key === item.key
-        ? { ...i, status: item.installmentId ? 'INSTALLMENT_MATCHED' : 'MATCHED_AUTO', reason: 'Efetivado agora' }
-        : i)));
+      bumpSelf();
     } catch (err) {
+      rollback();
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
       setBusyKey(null);
@@ -334,12 +378,13 @@ export default function PluggyRevisaoScreen() {
   /** v111 — ignora o lançamento: não volta mais na revisão nem no sincronizar. */
   const dismissItem = async (item: PluggyReviewItem) => {
     setBusyKey(item.key);
+    const rollback = optimisticStatus(new Set([item.key]), 'DISMISSED', 'Ignorado na revisão');
     try {
       await services.pluggy.dismissPluggyTx(item.key);
-      // v113 — some da lista na hora, sem buscar tudo de novo nos bancos.
-      setItems((prev) => prev.map((i) => (i.key === item.key ? { ...i, status: 'DISMISSED', reason: 'Ignorado na revisão' } : i)));
       showToast('Ignorado — não volta mais na revisão');
+      bumpSelf();
     } catch (err) {
+      rollback();
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
       setBusyKey(null);
@@ -348,12 +393,13 @@ export default function PluggyRevisaoScreen() {
 
   const restoreItem = async (item: PluggyReviewItem) => {
     setBusyKey(item.key);
+    const rollback = optimisticStatus(new Set([item.key]), 'NEW_TX', '');
     try {
       await services.pluggy.restorePluggyTx(item.key);
-      // v113 — volta para os novos na hora, sem buscar tudo de novo.
-      setItems((prev) => prev.map((i) => (i.key === item.key ? { ...i, status: 'NEW_TX', reason: '' } : i)));
       showToast('De volta aos novos');
+      bumpSelf();
     } catch (err) {
+      rollback();
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
       setBusyKey(null);
