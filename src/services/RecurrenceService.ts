@@ -108,11 +108,28 @@ export class RecurrenceService {
     const result: RunRecurrencesResult = { processedRules: 0, createdTransactions: 0, skippedMonths: 0 };
 
     const active = await this.rules.getActive();
-    // Salto de ano (2026-12-17): tocar num ano carrega janeiro dele e a
-    // manutenção materializa TODOS os meses intermediários de uma vez
-    // (jan/2028 = 13 meses x 25 regras = centenas de INSERT um a um,
-    // tela travada). Regra em conta grava em LOTE multi-linha numa
-    // transação só; regra em cartão segue o caminho da fatura.
+    // Em lote (2026-12-21): o estado existente e as exclusões de TODAS
+    // as regras em 2 consultas (antes 2 por regra = 45 idas ao banco
+    // em todo arranque, mesmo sem criar ocorrência nenhuma — medido
+    // no backup) e regra em conta grava multi-linha numa transação
+    // só, como o forecast. Regra em cartão segue o caminho da fatura,
+    // com transação própria por regra (falha isolada, como antes).
+    const [allExistingRows, allExcludedRows] = await Promise.all([
+      this.db.getAllAsync<{ id: string; external_ref_id: string | null; status: string; payment_hold: number | null }>(
+        `SELECT id, external_ref_id, status, payment_hold FROM transactions
+          WHERE recurrence_rule_id IS NOT NULL AND external_ref_id IS NOT NULL`
+      ),
+      this.db.getAllAsync<{ rule_id: string; occurred_month: string }>(
+        'SELECT rule_id, occurred_month FROM recurrence_exclusions'
+      ),
+    ]);
+    const existingByRef = new Map(allExistingRows.map((r) => [r.external_ref_id as string, r]));
+    const excludedByRule = new Map<string, Set<string>>();
+    for (const r of allExcludedRows) {
+      const set = excludedByRule.get(r.rule_id) ?? new Set<string>();
+      set.add(r.occurred_month);
+      excludedByRule.set(r.rule_id, set);
+    }
     const batchRows: Array<{ rule: RecurrenceRuleRow; ymd: string; ref: string }> = [];
     for (const rule of active) {
       if (!this.hasTarget(rule)) continue;
@@ -161,23 +178,24 @@ export class RecurrenceService {
       }
       if (candidates.length === 0) continue;
 
-      // ---------- 2) ESTADO EXISTENTE (2 leituras por regra) ----------
-      const [existingRows, excludedRows] = await Promise.all([
-        this.db.getAllAsync<{ id: string; external_ref_id: string | null; status: string; payment_hold: number | null }>(
-          'SELECT id, external_ref_id, status, payment_hold FROM transactions WHERE recurrence_rule_id = ?',
-          [rule.id]
-        ),
-        this.db.getAllAsync<{ occurred_month: string }>(
-          'SELECT occurred_month FROM recurrence_exclusions WHERE rule_id = ?',
-          [rule.id]
-        ),
-      ]);
-      const existing = new Map(
-        existingRows.filter((r) => r.external_ref_id).map((r) => [r.external_ref_id as string, r])
-      );
-      const excluded = new Set(excludedRows.map((r) => r.occurred_month));
+      // ---------- 2) ESTADO EXISTENTE (lote lido antes do laço) ----------
+      const excluded = excludedByRule.get(rule.id) ?? new Set<string>();
 
-      // ---------- 3) GRAVAÇÃO: 1 BEGIN/COMMIT POR REGRA ----------
+      // ---------- 3) GRAVAÇÃO ----------
+      // v61 — NADA em CONTA é efetivado sozinho na data: a ocorrência da fixa
+      // nasce como previsão (PENDING, sem movimento) e só vira saldo quando
+      // o usuário marca. Fixa em CARTÃO segue entrando na fatura.
+      if (!rule.card_id) {
+        for (const c of candidates) {
+          if (excluded.has(c.month) || excluded.has(`D:${c.ymd}`)) {
+            if (c.conta) result.skippedMonths++;
+            continue;
+          }
+          if (!existingByRef.has(c.ref)) batchRows.push({ rule, ymd: c.ymd, ref: c.ref });
+          else if (c.conta) result.skippedMonths++;
+        }
+        continue;
+      }
       try {
         await this.db.transactionAsync(async () => {
           for (const c of candidates) {
@@ -186,16 +204,11 @@ export class RecurrenceService {
               if (c.conta) result.skippedMonths++;
               continue;
             }
-            const ex = existing.get(c.ref);
-            // v61 — NADA em CONTA é efetivado sozinho na data: a ocorrência da fixa
-            // (receita ou despesa, avulsa ou linha de consolidado) nasce como
-            // previsão ("Não recebido"/"Não pago") e só vira saldo quando o usuário
-            // marca. Fixa em CARTÃO segue entrando na fatura (não mexe em saldo).
-            const receitaConta = !rule.card_id;
+            const ex = existingByRef.get(c.ref);
             if (!ex) {
-              await this.createOccurrence(rule, c.ymd, c.ref, receitaConta);
+              await this.createOccurrence(rule, c.ymd, c.ref, false);
               result.createdTransactions++;
-            } else if (ex.status === 'PENDING' && (ex.payment_hold ?? 0) !== 1 && !receitaConta) {
+            } else if (ex.status === 'PENDING' && (ex.payment_hold ?? 0) !== 1) {
               await this.promotePending(ex.id, rule, c.ymd);
               result.createdTransactions++;
             } else if (c.conta) {
@@ -205,6 +218,37 @@ export class RecurrenceService {
         });
       } catch (err) {
         console.warn(`[RecurrenceService] sweep: regra ${rule.id} falhou (segue):`, err);
+      }
+    }
+    // Conta: INSERT multi-linha em UMA transação (mesmas colunas e
+    // valores do createOccurrence PENDING, sem movimento).
+    if (batchRows.length > 0) {
+      try {
+        await this.db.transactionAsync(async () => {
+          for (let i = 0; i < batchRows.length; i += 50) {
+            const chunk = batchRows.slice(i, i + 50);
+            const values = chunk.map(() => '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').join(',');
+            const params: unknown[] = [];
+            for (const { rule, ymd, ref } of chunk) {
+              params.push(
+                genId(), 'SIMPLE', rule.type, rule.amount_cents, ymd, noonUtcIsoOf(ymd),
+                rule.description, rule.category_id ?? null, rule.account_id, null,
+                null, 'RECURRENCE', ref, rule.id, 'PENDING', null, null, null
+              );
+            }
+            await this.db.runAsync(
+              `INSERT INTO transactions
+                (id, kind, type, amount_cents, occurred_on, occurred_at, description, category_id,
+                 account_id, transfer_account_id, card_id, source_system, external_ref_id, recurrence_rule_id, status, parent_transaction_id,
+                 anticipated_installments, anticipated_discount_cents)
+               VALUES ${values}`,
+              params as never
+            );
+          }
+        });
+        result.createdTransactions += batchRows.length;
+      } catch (err) {
+        console.warn('[RecurrenceService] sweep: lote em conta falhou (segue):', err);
       }
     }
     return result;
@@ -1040,29 +1084,49 @@ export class RecurrenceService {
          FROM transactions t JOIN recurrence_rules r ON r.id = t.recurrence_rule_id
         WHERE t.source_system = 'RECURRENCE' AND t.status = 'PENDING'
           AND substr(t.occurred_on,1,7) > ?`, [horizon]);
-    let removed = 0;
+    // Em lote (2026-12-21): mesmos critérios, decididos em memória;
+    // vínculos de TODOS os candidatos em 3 consultas e DELETE por
+    // IN em blocos. Antes: 1 consulta de vínculos + 1 DELETE por
+    // linha (poda de 413 previsões = ~830 idas ao banco no backup).
+    const candidates: string[] = [];
+    for (const t of rows) {
+      const refMonth = /REC:[^:]+:(\d{4}-\d{2})$/.exec(t.external_ref_id ?? '')?.[1];
+      if (!refMonth || refMonth <= horizon) continue;
+      if (!t.is_active || t.card_id || t.parent_transaction_id || t.transfer_account_id) continue;
+      if (t.amount_cents !== t.r_amount || t.description !== t.r_desc || t.type !== t.r_type) continue;
+      if ((t.category_id ?? null) !== (t.r_cat ?? null) || (t.account_id ?? null) !== (t.r_account ?? null)) continue;
+      if (t.payment_hold) continue;
+      const day = Math.min(t.day_of_month, lastDayNumberOf(refMonth));
+      const nominal = dayInMonth(refMonth, day);
+      if (t.occurred_on !== nextBusinessDay(nominal)) continue;
+      if (nominal < t.start_date || (t.end_date && nominal > t.end_date)) continue;
+      candidates.push(t.id);
+    }
+    if (candidates.length === 0) return 0;
+    const linked = new Set<string>();
+    for (let i = 0; i < candidates.length; i += 400) {
+      const chunk = candidates.slice(i, i + 400);
+      const marks = chunk.map(() => '?').join(',');
+      const linkRows = await this.db.getAllAsync<{ id: string }>(
+        `SELECT transaction_id AS id FROM financial_moves WHERE transaction_id IN (${marks})
+         UNION SELECT transaction_id FROM invoice_items WHERE transaction_id IN (${marks})
+         UNION SELECT parent_transaction_id FROM transactions WHERE parent_transaction_id IN (${marks})`,
+        [...chunk, ...chunk, ...chunk] as never
+      );
+      for (const r of linkRows) linked.add(r.id);
+    }
+    const ids = candidates.filter((id) => !linked.has(id));
+    if (ids.length === 0) return 0;
     await this.db.transactionAsync(async () => {
-      for (const t of rows) {
-        const refMonth = /REC:[^:]+:(\d{4}-\d{2})$/.exec(t.external_ref_id ?? '')?.[1];
-        if (!refMonth || refMonth <= horizon) continue;
-        if (!t.is_active || t.card_id || t.parent_transaction_id || t.transfer_account_id) continue;
-        if (t.amount_cents !== t.r_amount || t.description !== t.r_desc || t.type !== t.r_type) continue;
-        if ((t.category_id ?? null) !== (t.r_cat ?? null) || (t.account_id ?? null) !== (t.r_account ?? null)) continue;
-        if (t.payment_hold) continue;
-        const day = Math.min(t.day_of_month, lastDayNumberOf(refMonth));
-        const nominal = dayInMonth(refMonth, day);
-        if (t.occurred_on !== nextBusinessDay(nominal)) continue;
-        if (nominal < t.start_date || (t.end_date && nominal > t.end_date)) continue;
-        const links = await this.db.getFirstAsync<{ n: number }>(
-          `SELECT (SELECT COUNT(*) FROM financial_moves WHERE transaction_id = ?)
-                + (SELECT COUNT(*) FROM invoice_items WHERE transaction_id = ?)
-                + (SELECT COUNT(*) FROM transactions WHERE parent_transaction_id = ?) AS n`, [t.id, t.id, t.id]);
-        if ((links?.n ?? 0) > 0) continue;
-        await this.db.runAsync('DELETE FROM transactions WHERE id = ?', [t.id]);
-        removed++;
+      for (let i = 0; i < ids.length; i += 400) {
+        const chunk = ids.slice(i, i + 400);
+        await this.db.runAsync(
+          `DELETE FROM transactions WHERE id IN (${chunk.map(() => '?').join(',')})`,
+          chunk as never
+        );
       }
     });
-    return removed;
+    return ids.length;
   }
 
   async ensureForecastThrough(targetMonth: string, today?: string): Promise<RunForecastResult> {

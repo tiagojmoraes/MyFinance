@@ -134,6 +134,12 @@ const PAD_X = 4; // respiro mínimo nas pontas
 // repetidos na seta/chip viram uma carga só, a do mês final. O
 // carrossel responde na hora (seleção local); a lista segue atrás.
 const COMMIT_DELAY_MS = 140;
+// Coalescência adaptativa: toque isolado comita rápido (70 ms — a
+// carga começa logo); rajada de toques espaça (140/210 ms) para a
+// tela carregar UM mês, o final, sem disparar carga no meio da rajada.
+const COMMIT_DELAY_SINGLE_MS = 70;
+const COMMIT_DELAY_BURST_MS = 210;
+const BURST_WINDOW_MS = 450;
 // Segurar o mês do centro por 1,2s vira ano (era ~3s, depois 2s; Tiago mandou baixar). Quem mede o tempo é o
 // gesto NATIVO (Gesture.LongPress do gesture-handler), não timer JS
 // nem o responder do Pressable: nas tentativas de 2026-12-17 a
@@ -282,10 +288,15 @@ type ArrowProps = {
 /** Seta com estado próprio de toque: apertar não repinta a barra. */
 const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, onNudge, edge }: ArrowProps) {
   const [pressed, setPressed] = React.useState(false);
+  // A seta responde no pressIn (dedo pousou = já anda, sem esperar
+  // soltar); o onPress que vem atrás é o MESMO toque e não anda de
+  // novo. Acessibilidade (TalkBack) ativa sem pressIn: aí o onPress
+  // é quem anda — dedupe por tempo, um avanço por ativação sempre.
+  const lastPressInAt = React.useRef(0);
   return (
     <Pressable
-      onPress={() => onNudge(dir)}
-      onPressIn={() => setPressed(true)}
+      onPress={() => { if (Date.now() - lastPressInAt.current >= 1500) onNudge(dir); }}
+      onPressIn={() => { setPressed(true); lastPressInAt.current = Date.now(); onNudge(dir); }}
       onPressOut={() => setPressed(false)}
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -343,8 +354,16 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
   // Horizonte do futuro (meses à frente do mês corrente): cresce
   // conforme o usuário avança, sem teto. O ref espelha de forma
   // síncrona para toque repetido rápido nunca bater numa ponta velha.
-  const [futureMonths, setFutureMonths] = React.useState(INITIAL_FUTURE_MONTHS);
-  const futureMonthsRef = React.useRef(INITIAL_FUTURE_MONTHS);
+  // Nasce já cobrindo o mês inicial + folga: a lista de meses NÃO
+  // depende de `value` (antes cada troca de mês reconstruía os ~165
+  // meses e os anos). Quem avança estende via ensureFutureThrough
+  // antes de selecionar; mudança externa idem no efeito do value.
+  const initialFutureMonths = Math.max(
+    INITIAL_FUTURE_MONTHS,
+    diffMonths(current, value) + FUTURE_BUFFER_MONTHS
+  );
+  const [futureMonths, setFutureMonths] = React.useState(initialFutureMonths);
+  const futureMonthsRef = React.useRef(initialFutureMonths);
   const ensureFutureThrough = React.useCallback((ym: Ym) => {
     const needed = diffMonths(current, ym) + FUTURE_BUFFER_MONTHS;
     if (needed > futureMonthsRef.current) {
@@ -357,9 +376,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
   }, [ensureFutureThrough]);
 
   const months = React.useMemo<Ym[]>(() => {
-    const [vy, vm] = value.split('-').map(Number);
     const [cy, cm] = current.split('-').map(Number);
-    const aheadOfValue = (vy - cy) * 12 + (vm - cm) + FUTURE_BUFFER_MONTHS;
     // Sem teto no passado (histórico importado, ex.: Construção
     // 2019): a barra começa no minMonth, não 18 meses atrás do mês
     // atual. Sem minMonth, volta 18 meses como antes.
@@ -369,13 +386,13 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
       behindCurrent = Math.max(PAST_MONTHS, (cy - my) * 12 + (cm - mm));
     }
     const list: Ym[] = [];
-    for (let i = -behindCurrent; i <= Math.max(futureMonths, aheadOfValue); i++) {
+    for (let i = -behindCurrent; i <= futureMonths; i++) {
       const ym = monthAdd(current, i);
       if (minMonth && ym < minMonth) continue;
       list.push(ym);
     }
     return list;
-  }, [current, minMonth, value, futureMonths]);
+  }, [current, minMonth, futureMonths]);
 
   const years = React.useMemo<string[]>(() => {
     if (months.length === 0) return [];
@@ -467,6 +484,10 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
   const scrollerRef = React.useRef<ScrollViewInstance | null>(null);
   const scrollX = React.useRef(0);
   const draggingRef = React.useRef(false);
+  // Momentum só resolve seleção se nasceu de um ARRASTO: o fim do
+  // scroll animado por seta/toque/dois-toques também dispara
+  // onMomentumScrollEnd e re-selecionava o mês (render + commit à toa).
+  const momentumFromDragRef = React.useRef(false);
   const lastLongPressAt = React.useRef(0);
   // Candidato a toque no ano: registrado no pressIn, cancelado se o
   // gesto virar arrasto (onScrollBeginDrag) e confirmado no
@@ -485,6 +506,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
 
   // Commit coalescido para a tela (ver COMMIT_DELAY_MS).
   const commitTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const burstRef = React.useRef({ count: 0, lastAt: 0 });
   const pendingCommitRef = React.useRef<Ym | null>(null);
   const lastCommittedRef = React.useRef<Ym>(value);
 
@@ -502,6 +524,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
     }
     const target = pendingCommitRef.current;
     pendingCommitRef.current = null;
+    burstRef.current = { count: 0, lastAt: 0 };
     if (target && target !== lastCommittedRef.current) {
       lastCommittedRef.current = target;
       onChangeRef.current(target);
@@ -510,6 +533,10 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
 
   const scheduleCommit = React.useCallback((ym: Ym) => {
     if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
+    const now = Date.now();
+    burstRef.current = now - burstRef.current.lastAt < BURST_WINDOW_MS
+      ? { count: burstRef.current.count + 1, lastAt: now }
+      : { count: 1, lastAt: now };
     if (ym === lastCommittedRef.current) {
       // Voltou para o mês que a tela já mostra: nada a carregar.
       pendingCommitRef.current = null;
@@ -517,7 +544,10 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
       return;
     }
     pendingCommitRef.current = ym;
-    commitTimerRef.current = setTimeout(flushCommit, COMMIT_DELAY_MS);
+    const delay = burstRef.current.count <= 1
+      ? COMMIT_DELAY_SINGLE_MS
+      : burstRef.current.count === 2 ? COMMIT_DELAY_MS : COMMIT_DELAY_BURST_MS;
+    commitTimerRef.current = setTimeout(flushCommit, delay);
   }, [flushCommit]);
 
   // Sair da tela com commit pendente não perde a escolha do mês.
@@ -604,7 +634,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
       toValue: 1,
       duration: HOLD_MS,
       easing: Easing.linear,
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start();
   }, [enableYearMode, holdProgress]);
 
@@ -644,6 +674,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
     cancelHold();
     yearTapCandidateRef.current = null;
     draggingRef.current = false;
+    momentumFromDragRef.current = false;
     ensureFutureThrough(current);
     if (modeRef.current === 'year') {
       const idx = indexOfMonth(current);
@@ -666,9 +697,26 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
   // selecionado). Ele existe na camada do centro porque ela cobre
   // o chip do centro nos dois modos — sem ele, tocar o ano do
   // centro não entraria mais.
-  const centerSingleTap = React.useCallback(() => {
-    if (modeRef.current === 'year') exitYearMode(yearCursorRef.current);
-  }, [exitYearMode]);
+  const centerSingleTap = React.useCallback((x?: number) => {
+    // A camada do centro (128px) cobre metade dos chips vizinhos:
+    // tocar nela sobre o vizinho seleciona O VIZINHO (antes o toque
+    // caía na camada e não fazia nada no modo mês / entrava no ano
+    // do centro no modo ano). x é relativo à camada; centro = 64.
+    const delta = x == null
+      ? 0
+      : Math.min(1, Math.max(-1, Math.round((x - HOLD_TARGET_W / 2) / PITCH)));
+    if (modeRef.current === 'year') {
+      const year = String(parseInt(yearCursorRef.current, 10) + delta);
+      const firstYear = monthsRef.current[0]?.slice(0, 4);
+      if (delta < 0 && firstYear && year < firstYear) return;
+      exitYearMode(year);
+    } else if (delta !== 0) {
+      const target = monthAdd(localMonthRef.current, delta);
+      const first = monthsRef.current[0];
+      if (first && target < first) return;
+      selectMonth(target, { commit: 'debounce', center: true });
+    }
+  }, [exitYearMode, selectMonth]);
 
   // Gestos NATIVOS do centro, compostos (ver HOLD_MS):
   //  - Race: segurar 1,2s (vira ano) disputa com os toques — quem
@@ -698,8 +746,8 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
       .maxDuration(1000)
       .maxDistance(TAP_MAX_DISTANCE)
       .shouldCancelWhenOutside(false)
-      .onStart(() => {
-        runOnJS(centerSingleTap)();
+      .onStart((e) => {
+        runOnJS(centerSingleTap)(e.x);
       });
     const hold = Gesture.LongPress()
       .minDuration(HOLD_MS)
@@ -820,8 +868,17 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
     );
   }, []);
 
-  const endDrag = React.useCallback(() => {
-    draggingRef.current = false;
+  const endDrag = React.useCallback((fromMomentum = false) => {
+    if (fromMomentum) {
+      if (!momentumFromDragRef.current) return; // scroll programado, não arrasto
+      momentumFromDragRef.current = false;
+    } else {
+      if (!draggingRef.current) return;
+      draggingRef.current = false;
+      // O giro que continua depois de soltar ainda pode cruzar mês:
+      // o momentum dele resolve a seleção final.
+      momentumFromDragRef.current = true;
+    }
     const idx = nearestIndex();
     if (idx < 0) return;
     const item = itemsRef.current[idx];
@@ -932,9 +989,9 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
               setLocalMonth(item as Ym);
             }
           }}
-          onScrollBeginDrag={() => { draggingRef.current = true; yearTapCandidateRef.current = null; cancelHold(); }}
-          onScrollEndDrag={endDrag}
-          onMomentumScrollEnd={endDrag}
+          onScrollBeginDrag={() => { draggingRef.current = true; momentumFromDragRef.current = false; yearTapCandidateRef.current = null; cancelHold(); }}
+          onScrollEndDrag={() => endDrag(false)}
+          onMomentumScrollEnd={() => endDrag(true)}
         >
           {/* Espaçadores da janela: largura exata dos chips fora dela
               (cada chip ocupa PITCH, margem incluída) — o conteúdo
@@ -1010,7 +1067,12 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
               height: 3,
               borderRadius: 2,
               backgroundColor: '#047857',
-              width: holdProgress.interpolate({ inputRange: [0, 1], outputRange: [0, CHIP_W - 16] }),
+              // scaleX no driver nativo: encher a barrinha não passa
+              // pela thread JS (antes width interpolada a cada frame
+              // disputava com a carga da tela).
+              width: CHIP_W - 16,
+              transformOrigin: 'left center',
+              transform: [{ scaleX: holdProgress }],
             }}
           />
         ) : null}

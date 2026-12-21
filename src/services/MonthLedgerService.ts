@@ -255,14 +255,24 @@ export class MonthLedgerService {
    * NÃO chama IO pesado — só app_settings.
    */
   async syncDirty(today: string = todaySP()): Promise<{ dirtyFrom: Ym | '0000-00'; todayMonth: Ym | null }> {
-    const storedRv = await this.getStoredRulesVersion();
+    // As 3 chaves do livro numa consulta só, e o retorno sai da conta
+    // em memória — sem reler dirtyFrom no fim (antes: até 4 leituras
+    // de app_settings em TODA leitura do livro).
+    const rows = await this.db.getAllAsync<{ key: string; value: string | null }>(
+      'SELECT key, value FROM app_settings WHERE key IN (?, ?, ?)',
+      [LEDGER_KEYS.dirtyFrom, LEDGER_KEYS.todayMonth, LEDGER_KEYS.rulesVersion]
+    );
+    const byKey = new Map(rows.map((r) => [r.key, r.value ?? '']));
+    let dirtyFrom = byKey.get(LEDGER_KEYS.dirtyFrom) || DIRTY_ALL;
+    const storedRv = Number(byKey.get(LEDGER_KEYS.rulesVersion)) || 0;
     if (storedRv !== LEDGER_RULES_VERSION) {
       await this.setSetting('rulesVersion', String(LEDGER_RULES_VERSION));
       await this.setSetting('dirtyFrom', DIRTY_ALL);
+      dirtyFrom = DIRTY_ALL;
       this.memCache.clear();
     }
     const todayMonth = monthOf(today);
-    const prevTodayMonth = (await this.getSetting('todayMonth')) || '';
+    const prevTodayMonth = byKey.get(LEDGER_KEYS.todayMonth) || '';
     if (prevTodayMonth && prevTodayMonth !== todayMonth) {
       // Virada de mês: a programação começa do mês novo, basta baixar
       // a marca para o MÊS ANTERIOR (qualquer coisa acima do que mudou
@@ -271,14 +281,14 @@ export class MonthLedgerService {
       // Nunca PIORA a marca: um '0000-00' pendente (migração/reparo) não
       // pode virar só o mês anterior na virada, senão o recálculo total
       // se perde e o livro velho fica valendo.
-      const cur = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
-      await this.setSetting('dirtyFrom', minDirty(cur, prev));
+      const next = minDirty(dirtyFrom, prev);
+      if (next !== dirtyFrom) await this.setSetting('dirtyFrom', next);
+      dirtyFrom = next;
       this.memCache.clear();
     }
     // Só grava quando muda: syncDirty roda em toda leitura do livro e
     // escrever o mesmo valor toda vez era uma escrita por leitura.
     if (prevTodayMonth !== todayMonth) await this.setSetting('todayMonth', todayMonth);
-    const dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
     return { dirtyFrom: dirtyFrom as Ym | '0000-00', todayMonth };
   }
 
@@ -338,7 +348,9 @@ export class MonthLedgerService {
     // marca continua suja ao fim — recalcula de novo NA MESMA leitura, em
     // vez de devolver a linha velha e só acertar ao sair e voltar da tela.
     for (let tentativa = 0; tentativa < 2; tentativa++) {
-      dirtyFrom = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+      // Sem reler a marca no topo: a 1ª volta usa o valor do syncDirty
+      // (relido só depois da materialização, que pode baixar a marca);
+      // a 2ª usa o dirtyDepois lido ao fim do recálculo anterior.
       if (dirtyFrom > target) {
         const row = await this.readRow(target);
         if (row) {
@@ -384,6 +396,7 @@ export class MonthLedgerService {
         liberarRecalc();
       }
       const dirtyDepois = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
+      dirtyFrom = dirtyDepois;
       if (dirtyDepois > target) {
         const row = await this.readRow(target);
         if (row) this.memCache.set(target, row);
@@ -709,6 +722,22 @@ export class MonthLedgerService {
     // retoma dali. Número não muda: mesma conta, só não se joga fora.
     let abortedAt: Ym | null = null;
     await this.db.transactionAsync(async () => {
+      // Linhas do livro gravadas em LOTE (2026-12-21): a cadeia até
+      // dez/36 são 121 meses — antes 121 INSERT um a um dentro da
+      // transação. Nada no computeMonth lê a linha do mês anterior
+      // do banco (abertura e carry vêm em memória), então acumular e
+      // gravar em blocos não muda número nenhum. No abort por
+      // navegação o parcial acumulado grava antes de sair.
+      const pendingRows: MonthLedgerRow[] = [];
+      const pendingWish: Array<{ month: Ym; rows: WishItemResult[] }> = [];
+      const flushPending = async () => {
+        if (pendingRows.length > 0) {
+          await this.persistRows(pendingRows.splice(0, pendingRows.length));
+        }
+        if (pendingWish.length > 0) {
+          await this.persistWishlistAllocs(pendingWish.splice(0, pendingWish.length));
+        }
+      };
       let m = fromMonth;
       while (m <= target) {
         if (opts.shouldContinue && !opts.shouldContinue()) { abortedAt = m; break; }
@@ -735,11 +764,9 @@ export class MonthLedgerService {
           prevWishlistAlloc,
           dataVersion: opts.dataVersion,
         });
-        await this.persistRow(rec.row);
-        // Persistir a cascade da wishlist (cada item coberto/restante).
-        if (rec.wishlist.length > 0) {
-          await this.persistWishlistAlloc(m, rec.wishlist);
-        }
+        pendingRows.push(rec.row);
+        if (rec.wishlist.length > 0) pendingWish.push({ month: m, rows: rec.wishlist });
+        if (pendingRows.length >= 60) await flushPending();
         prevWishlistAlloc.clear();
         if (rec.wishlist.length > 0) {
           for (const w of rec.wishlist) prevWishlistAlloc.set(w.itemId, w.shortageEndCents);
@@ -753,6 +780,7 @@ export class MonthLedgerService {
         if (m === target) break;
         m = monthAdd(m, 1);
       }
+      await flushPending();
     });
 
     const abortedMonth = abortedAt as Ym | null;
@@ -804,54 +832,68 @@ export class MonthLedgerService {
     }
   }
 
-  /** Persistir uma linha do ledger (REPLACE para idempotência). */
-  private async persistRow(row: MonthLedgerRow): Promise<void> {
-    await this.db.runAsync(
-      `INSERT OR REPLACE INTO month_ledger
-        (month, opening_prev_cents, opening_efet_cents, target_date,
-         balance_before_prev_cents, balance_before_efet_cents,
-         budget_remaining_cents, wishlist_allocated_cents,
-         savings_monthly_cents, savings_closing_cents,
-         closing_prev_cents, closing_efet_cents,
-         rules_version, computed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        row.month,
-        row.openingPrevCents,
-        row.openingEfetCents,
-        row.targetDate,
-        row.balanceBeforePrevCents,
-        row.balanceBeforeEfetCents,
-        row.budgetRemainingCents,
-        row.wishlistAllocatedCents,
-        row.savingsMonthlyCents,
-        row.savingsClosingCents,
-        row.closingPrevCents,
-        row.closingEfetCents,
-        row.rulesVersion,
-        row.computedAt,
-      ]
-    );
+  /** Persistir linhas do ledger em lote (REPLACE para idempotência).
+   *  14 colunas x 50 linhas = 700 parâmetros (limite SQLite 999). */
+  private async persistRows(rows: MonthLedgerRow[]): Promise<void> {
+    for (let i = 0; i < rows.length; i += 50) {
+      const chunk = rows.slice(i, i + 50);
+      await this.db.runAsync(
+        `INSERT OR REPLACE INTO month_ledger
+          (month, opening_prev_cents, opening_efet_cents, target_date,
+           balance_before_prev_cents, balance_before_efet_cents,
+           budget_remaining_cents, wishlist_allocated_cents,
+           savings_monthly_cents, savings_closing_cents,
+           closing_prev_cents, closing_efet_cents,
+           rules_version, computed_at)
+         VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+        chunk.flatMap((row) => [
+          row.month,
+          row.openingPrevCents,
+          row.openingEfetCents,
+          row.targetDate,
+          row.balanceBeforePrevCents,
+          row.balanceBeforeEfetCents,
+          row.budgetRemainingCents,
+          row.wishlistAllocatedCents,
+          row.savingsMonthlyCents,
+          row.savingsClosingCents,
+          row.closingPrevCents,
+          row.closingEfetCents,
+          row.rulesVersion,
+          row.computedAt,
+        ]) as never
+      );
+    }
   }
 
-  private async persistWishlistAlloc(
-    month: Ym,
-    rows: WishItemResult[]
+  /** Cascade da wishlist de vários meses em lote: um DELETE por bloco
+   *  de meses + INSERT multi-linha (antes DELETE + INSERT por item). */
+  private async persistWishlistAllocs(
+    allocs: Array<{ month: Ym; rows: WishItemResult[] }>
   ): Promise<void> {
-    await this.db.runAsync(`DELETE FROM month_ledger_wishlist WHERE month = ?`, [month]);
-    for (const r of rows) {
+    const months = allocs.map((a) => a.month);
+    for (let i = 0; i < months.length; i += 400) {
+      const chunk = months.slice(i, i + 400);
+      await this.db.runAsync(
+        `DELETE FROM month_ledger_wishlist WHERE month IN (${chunk.map(() => '?').join(',')})`,
+        chunk as never
+      );
+    }
+    const flat = allocs.flatMap((a) => a.rows.map((r) => ({ month: a.month, ...r })));
+    for (let i = 0; i < flat.length; i += 100) {
+      const chunk = flat.slice(i, i + 100);
       await this.db.runAsync(
         `INSERT INTO month_ledger_wishlist
           (month, item_id, classificacao, shortage_start_cents, covered_cents, shortage_end_cents)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [
-          month,
+         VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?)').join(', ')}`,
+        chunk.flatMap((r) => [
+          r.month,
           r.itemId,
           r.classificacao,
           r.shortageStartCents,
           r.coveredCents,
           r.shortageEndCents,
-        ]
+        ]) as never
       );
     }
   }

@@ -466,20 +466,6 @@ export class SavingsService {
   }
 
   /**
-   * v70 (BUG 1.3) — mês a partir do qual o "Fechamento do Mês" rege o saldo:
-   * o mês de criação do plano CLOSING ativo mais antigo (o saldo carregado dos
-   * meses seguintes foi retido para a poupança). null = sem plano ativo.
-   */
-  private async closingSinceMonth(): Promise<string | null> {
-    const row = await this.db.getFirstAsync<{ created_at: string }>(
-      `SELECT created_at FROM savings_plans WHERE mode = 'CLOSING' AND is_active = 1 ORDER BY created_at ASC LIMIT 1`
-    );
-    if (!row) return null;
-    // v35 — mês de criação no fuso de SP (slice(0,10) do ISO-UTC errava perto da virada).
-    return monthOf(spDateOfIso(row.created_at));
-  }
-
-  /**
    * Estimativa do FECHAMENTO: sobra após os níveis anteriores da hierarquia;
    * positiva e ainda sem estimativa confirmada no mês → sugerir.
    */
@@ -491,15 +477,26 @@ export class SavingsService {
     );
   }
 
-  private async computeClosingSuggestion(month: string, dataVersion?: number): Promise<{ amountCents: number } | null> {
-    const hasClosingPlan = await this.db.getFirstAsync<{ id: string }>(
-      `SELECT id FROM savings_plans WHERE mode = 'CLOSING' AND is_active = 1 LIMIT 1`
-    );
+  private async computeClosingSuggestion(
+    month: string,
+    dataVersion?: number,
+    // Quem já leu a lista de planos e as entradas do mês (overview)
+    // passa o fato pronto: derivar da lista evita 2 consultas por
+    // leitura do card. Sem preloaded, consulta como antes.
+    preloaded?: { hasClosingPlan: boolean; hasConfirmedEntry: boolean }
+  ): Promise<{ amountCents: number } | null> {
+    const hasClosingPlan = preloaded
+      ? preloaded.hasClosingPlan
+      : !!(await this.db.getFirstAsync<{ id: string }>(
+          `SELECT id FROM savings_plans WHERE mode = 'CLOSING' AND is_active = 1 LIMIT 1`
+        ));
     if (!hasClosingPlan) return null;
-    const confirmed = await this.db.getFirstAsync<{ id: string }>(
-      `SELECT id FROM savings_entries WHERE month = ? AND kind = 'CLOSING'`,
-      [month]
-    );
+    const confirmed = preloaded
+      ? preloaded.hasConfirmedEntry
+      : !!(await this.db.getFirstAsync<{ id: string }>(
+          `SELECT id FROM savings_entries WHERE month = ? AND kind = 'CLOSING'`,
+          [month]
+        ));
     if (confirmed) return null;
     const finalBalance = await this.monthEndRemainderBeforeClosing(month, undefined, dataVersion);
     if (finalBalance <= 0) return null;
@@ -797,18 +794,32 @@ export class SavingsService {
           createdMonth: (p.created_at ?? '').slice(0, 7),
         };
       });
+    // Closing derivado da lista já lida (2026-12-21): plano CLOSING
+    // ativo mais antigo dá o closingSinceMonth e a existência do
+    // plano; entrada CLOSING do mês já está em `entries`. Antes eram
+    // 3 consultas a mais por leitura do card (hasClosingPlan +
+    // confirmed + closingSinceMonth) relendo o que já estava na mão.
+    const closingPlans = planRows.filter((p) => p.mode === 'CLOSING' && p.is_active === 1);
+    const oldestClosing = closingPlans.reduce<typeof closingPlans[number] | null>(
+      (oldest, p) => (!oldest || (p.created_at ?? '') < (oldest.created_at ?? '') ? p : oldest),
+      null
+    );
+    // v70 (BUG 1.3) — mês em que o "Fechamento do Mês" passou a reger o saldo
+    const closingSince = oldestClosing?.created_at
+      ? monthOf(spDateOfIso(oldestClosing.created_at))
+      : null;
     let closingSuggestion: { amountCents: number } | null = null;
     try {
-      closingSuggestion = await this.getClosingSuggestion(month, dataVersion);
+      closingSuggestion = await this.closingSuggestionCache.get(
+        `closingSuggestion|${month}`,
+        dataVersion,
+        async () => this.computeClosingSuggestion(month, dataVersion, {
+          hasClosingPlan: closingPlans.length > 0,
+          hasConfirmedEntry: entries.some((e) => e.kind === 'CLOSING'),
+        })
+      );
     } catch {
       closingSuggestion = null;
-    }
-    // v70 (BUG 1.3) — mês em que o "Fechamento do Mês" passou a reger o saldo
-    let closingSince: string | null = null;
-    try {
-      closingSince = await this.closingSinceMonth();
-    } catch {
-      closingSince = null;
     }
     // v69 (BUG do cabeçalho "R$ 0,00"): PROGRAMADO p/ poupança inclui a
     // ESTIMATIVA do fechamento — o saldo que sobraria no fim do mês quando a

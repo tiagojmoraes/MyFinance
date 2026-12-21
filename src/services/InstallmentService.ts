@@ -150,19 +150,38 @@ export class InstallmentService {
     }
     const incomePlans = new Set(typeRows.filter((r) => r.type === 'INCOME').map((r) => r.id));
     let created = 0;
+    // Em lote ENTRE planos (2026-12-21): parcelas de conta de todos os
+    // planos numa transação só (antes 1 BEGIN/COMMIT por plano no
+    // salto de ano). Cartão segue por plano (item de fatura por parcela).
+    const accountRows: Array<{ plan: InstallmentPlanRow; income: boolean; seq: number; dueDate: string; amount: number }> = [];
     for (const plan of plans) {
-      created += await this.materializePlanThrough(plan, throughMonth, {
-        existing: existingByPlan.get(plan.id) ?? new Set<number>(),
-        income: incomePlans.has(plan.id),
+      const existing = existingByPlan.get(plan.id) ?? new Set<number>();
+      const income = incomePlans.has(plan.id);
+      if (!plan.card_id && plan.account_id) {
+        for (const m of this.missingForPlan(plan, throughMonth, existing)) {
+          accountRows.push({ plan, income, ...m });
+        }
+      } else {
+        created += await this.materializePlanThrough(plan, throughMonth, { existing, income });
+      }
+    }
+    if (accountRows.length > 0) {
+      await this.db.transactionAsync(async () => {
+        await this.insertAccountInstallments(accountRows);
       });
+      created += accountRows.length;
     }
     // Controle da janela avança em UMA escrita (nunca regride ao voltar
     // de mês); o gatilho do livro ignora esta coluna (migração v92).
-    await this.db.runAsync(
-      `UPDATE installment_plans SET materialized_through = ?
-        WHERE materialized_through IS NULL OR materialized_through < ?`,
-      [throughMonth, throughMonth]
-    );
+    // Só escreve se algum plano está atrás: repetir ensureThrough do
+    // mesmo mês (toda troca de mês do Fluxo) não paga o UPDATE à toa.
+    if (plans.some((plan) => !plan.materialized_through || plan.materialized_through < throughMonth)) {
+      await this.db.runAsync(
+        `UPDATE installment_plans SET materialized_through = ?
+          WHERE materialized_through IS NULL OR materialized_through < ?`,
+        [throughMonth, throughMonth]
+      );
+    }
     return created;
   }
 
@@ -170,6 +189,51 @@ export class InstallmentService {
     const plan = await this.plans.getById(planId);
     if (!plan) return 0;
     return this.materializePlanThrough(plan, '9999-12');
+  }
+
+  /** Parcelas que faltam nascer até o mês (só memória, sem transação:
+   *  plano sem parcela nova não abre BEGIN/COMMIT nem reescreve o plano). */
+  private missingForPlan(
+    plan: InstallmentPlanRow,
+    throughMonth: string,
+    existing: Set<number>
+  ): Array<{ seq: number; dueDate: string; amount: number }> {
+    if (plan.anchor_sequence == null || !plan.anchor_due_date) return [];
+    const missing: Array<{ seq: number; dueDate: string; amount: number }> = [];
+    for (let seq = plan.anchor_sequence; seq <= plan.total_installments; seq++) {
+      const dueDate = this.dueForSequence(plan, seq);
+      if (dueDate.slice(0, 7) > throughMonth) break;
+      if (existing.has(seq)) continue;
+      const amount = this.amountForSequence(plan, seq);
+      if (amount <= 0) continue;
+      missing.push({ seq, dueDate, amount });
+    }
+    return missing;
+  }
+
+  /** INSERT multi-linha de parcelas em conta + movimentos, de um ou
+   *  de vários planos (chamador abre a transação). */
+  private async insertAccountInstallments(
+    rows: Array<{ plan: InstallmentPlanRow; income: boolean; seq: number; dueDate: string; amount: number }>
+  ): Promise<void> {
+    const withIds = rows.map((r) => ({ ...r, instId: genId() }));
+    for (let i = 0; i < withIds.length; i += 100) {
+      const chunk = withIds.slice(i, i + 100);
+      await this.db.runAsync(
+        `INSERT INTO installments (id, plan_id, sequence_number, amount_cents, due_date, invoice_id, status)
+         VALUES ${chunk.map(() => '(?,?,?,?,?,?,?)').join(',')}`,
+        chunk.flatMap((r) => [r.instId, r.plan.id, r.seq, r.amount, r.dueDate, null, 'PENDING']) as never
+      );
+      await this.db.runAsync(
+        `INSERT INTO financial_moves
+          (id, transaction_id, installment_id, invoice_payment_id, account_id, direction, amount_cents, effective_date, status)
+         VALUES ${chunk.map(() => '(?,?,?,?,?,?,?,?,?)').join(',')}`,
+        chunk.flatMap((r) => [
+          genId(), null, r.instId, null, r.plan.account_id,
+          r.income ? 'CREDIT' : 'DEBIT', r.amount, r.dueDate, 'CONFIRMED',
+        ]) as never
+      );
+    }
   }
 
   private async materializePlanThrough(
@@ -181,44 +245,16 @@ export class InstallmentService {
     const existing = preloaded?.existing
       ?? new Set((await this.installments.getByPlan(plan.id)).map((i) => i.sequence_number));
     const income = preloaded ? preloaded.income : (await this.planTypeOf(plan)) === 'INCOME';
-    // O que falta nascer é decidido ANTES de abrir transação: plano sem
-    // parcela nova não abre BEGIN/COMMIT nem reescreve o plano (era 1
-    // transação + 1 UPDATE por plano em toda troca de mês).
-    const missing: Array<{ seq: number; dueDate: string; amount: number }> = [];
-    for (let seq = plan.anchor_sequence!; seq <= plan.total_installments; seq++) {
-      const dueDate = this.dueForSequence(plan, seq);
-      if (dueDate.slice(0, 7) > throughMonth) break;
-      if (existing.has(seq)) continue;
-      const amount = this.amountForSequence(plan, seq);
-      if (amount <= 0) continue;
-      missing.push({ seq, dueDate, amount });
-    }
+    const missing = this.missingForPlan(plan, throughMonth, existing);
     if (missing.length === 0) return 0;
     // Salto de ano (2026-12-17): janeiro do ano tocado materializa os
     // meses intermediários de uma vez — plano em conta grava parcelas
     // e movimentos em LOTE multi-linha, não 2 INSERT por parcela.
     if (!plan.card_id && plan.account_id) {
-      const rows = missing.map((m) => ({ ...m, instId: genId() }));
       await this.db.transactionAsync(async () => {
-        for (let i = 0; i < rows.length; i += 100) {
-          const chunk = rows.slice(i, i + 100);
-          await this.db.runAsync(
-            `INSERT INTO installments (id, plan_id, sequence_number, amount_cents, due_date, invoice_id, status)
-             VALUES ${chunk.map(() => '(?,?,?,?,?,?,?)').join(',')}`,
-            chunk.flatMap((r) => [r.instId, plan.id, r.seq, r.amount, r.dueDate, null, 'PENDING']) as never
-          );
-          await this.db.runAsync(
-            `INSERT INTO financial_moves
-              (id, transaction_id, installment_id, invoice_payment_id, account_id, direction, amount_cents, effective_date, status)
-             VALUES ${chunk.map(() => '(?,?,?,?,?,?,?,?,?)').join(',')}`,
-            chunk.flatMap((r) => [
-              genId(), null, r.instId, null, plan.account_id,
-              income ? 'CREDIT' : 'DEBIT', r.amount, r.dueDate, 'CONFIRMED',
-            ]) as never
-          );
-        }
+        await this.insertAccountInstallments(missing.map((m) => ({ plan, income, ...m })));
       });
-      return rows.length;
+      return missing.length;
     }
     let created = 0;
     await this.db.transactionAsync(async () => {
@@ -283,27 +319,59 @@ export class InstallmentService {
    * exceção personalizada (valor/data fora da regra), paga e fatura paga ficam. */
   async pruneMaterialized(today = todaySP()): Promise<number> {
     const horizon = InstallmentService.horizonMonth(today);
-    const plans = await this.db.getAllAsync<InstallmentPlanRow>('SELECT * FROM installment_plans');
-    let removed = 0;
+    // Em lote (2026-12-21): planos + parcelas em 2 consultas e DELETE
+    // por IN em blocos numa transação só. Antes: 1 leitura por plano,
+    // 1 transação por plano e 2 DELETE por parcela (poda de 251
+    // parcelas = ~530 idas ao banco no backup). Mesmos critérios e
+    // mesmas linhas removidas — só o caminho muda.
+    const [plans, allInstallments] = await Promise.all([
+      this.db.getAllAsync<InstallmentPlanRow>('SELECT * FROM installment_plans'),
+      this.db.getAllAsync<InstallmentRow>('SELECT * FROM installments'),
+    ]);
+    const byPlan = new Map<string, InstallmentRow[]>();
+    for (const inst of allInstallments) {
+      const list = byPlan.get(inst.plan_id) ?? [];
+      list.push(inst);
+      byPlan.set(inst.plan_id, list);
+    }
+    const deleteIn = async (sql: string, ids: string[]) => {
+      for (let i = 0; i < ids.length; i += 400) {
+        const chunk = ids.slice(i, i + 400);
+        await this.db.runAsync(
+          `${sql} IN (${chunk.map(() => '?').join(',')})`,
+          chunk as never
+        );
+      }
+    };
+    const targetIds: string[] = [];
+    const cardTargetIds: string[] = [];
     for (const plan of plans) {
-      const all = await this.installments.getByPlan(plan.id);
-      const targets = all.filter((i) => i.status === 'PENDING' && i.due_date.slice(0, 7) > horizon
-        && i.amount_cents === this.amountForSequence(plan, i.sequence_number)
-        && i.due_date === this.dueForSequence(plan, i.sequence_number));
-      if (!targets.length) continue;
-      const ids = targets.map((i) => i.id);
+      for (const inst of byPlan.get(plan.id) ?? []) {
+        if (inst.status === 'PENDING' && inst.due_date.slice(0, 7) > horizon
+          && inst.amount_cents === this.amountForSequence(plan, inst.sequence_number)
+          && inst.due_date === this.dueForSequence(plan, inst.sequence_number)) {
+          targetIds.push(inst.id);
+          if (plan.card_id) cardTargetIds.push(inst.id);
+        }
+      }
+    }
+    if (targetIds.length > 0) {
       await this.db.transactionAsync(async () => {
-        if (plan.card_id) {
-          const affected = await this.db.getAllAsync<{ invoice_id: string }>(
-            `SELECT DISTINCT invoice_id FROM invoice_items WHERE installment_id IN (${ids.map(() => '?').join(',')})`, ids as never);
-          await this.invoiceItems.deleteByInstallments(ids);
-          await this.invoiceService.rebuildTotalsMany(affected.map((x) => x.invoice_id));
+        if (cardTargetIds.length > 0) {
+          const affected = new Set<string>();
+          for (let i = 0; i < cardTargetIds.length; i += 400) {
+            const chunk = cardTargetIds.slice(i, i + 400);
+            const rows = await this.db.getAllAsync<{ invoice_id: string }>(
+              `SELECT DISTINCT invoice_id FROM invoice_items WHERE installment_id IN (${chunk.map(() => '?').join(',')})`,
+              chunk as never
+            );
+            for (const r of rows) affected.add(r.invoice_id);
+          }
+          await deleteIn('DELETE FROM invoice_items WHERE installment_id', cardTargetIds);
+          await this.invoiceService.rebuildTotalsMany(Array.from(affected));
         }
-        for (const inst of targets) {
-          await this.moves.deleteByInstallment(inst.id);
-          await this.installments.delete(inst.id);
-          removed++;
-        }
+        await deleteIn('DELETE FROM financial_moves WHERE installment_id', targetIds);
+        await deleteIn('DELETE FROM installments WHERE id', targetIds);
       });
     }
     // Ciclos anuais futuros sem nenhuma paga são só projeção da regra-mãe:
@@ -313,22 +381,26 @@ export class InstallmentService {
          AND id != COALESCE(repeat_root_id, id)
          AND NOT EXISTS (SELECT 1 FROM installments i WHERE i.plan_id = installment_plans.id AND i.status = 'PAID')`,
       [horizon]);
-    for (const plan of futureCycles) {
+    if (futureCycles.length > 0) {
+      const cycleInstIds = futureCycles.flatMap((plan) => (byPlan.get(plan.id) ?? []).map((i) => i.id));
+      const cycleTxIds = futureCycles
+        .map((plan) => plan.original_transaction_id)
+        .filter((id): id is string => !!id);
       await this.db.transactionAsync(async () => {
-        for (const inst of await this.installments.getByPlan(plan.id)) {
-          await this.moves.deleteByInstallment(inst.id);
-          await this.invoiceItems.deleteByInstallments([inst.id]);
-          await this.installments.delete(inst.id);
-        }
-        await this.plans.deletePlan(plan.id);
-        if (plan.original_transaction_id) await this.transactions.delete(plan.original_transaction_id);
+        await deleteIn('DELETE FROM financial_moves WHERE installment_id', cycleInstIds);
+        await deleteIn('DELETE FROM invoice_items WHERE installment_id', cycleInstIds);
+        await deleteIn('DELETE FROM installments WHERE id', cycleInstIds);
+        await deleteIn('DELETE FROM installment_plans WHERE id', futureCycles.map((plan) => plan.id));
+        await deleteIn('DELETE FROM transactions WHERE id', cycleTxIds);
       });
     }
-    await this.db.runAsync(
-      'UPDATE installment_plans SET materialized_through = ? WHERE materialized_through IS NULL OR materialized_through <> ?',
-      [horizon, horizon]
-    );
-    return removed;
+    if (plans.some((plan) => !plan.materialized_through || plan.materialized_through !== horizon)) {
+      await this.db.runAsync(
+        'UPDATE installment_plans SET materialized_through = ? WHERE materialized_through IS NULL OR materialized_through <> ?',
+        [horizon, horizon]
+      );
+    }
+    return targetIds.length;
   }
 
   /** Cria plano + transação consolidada + parcelas (tudo em uma transação — ARQ-004).
