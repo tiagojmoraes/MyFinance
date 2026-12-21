@@ -81,15 +81,13 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   // O corte é MEDIDO no texto desenhado (onTextLayout), não por contagem
   // de caracteres: o limiar fixo de 30 deixava nome de 23–30 cortado na
   // tela sem balão (a largura útil muda com símbolo, valor e recuo).
-  const [titleWidth, setTitleWidth] = React.useState(0);
-  const [trunc, setTrunc] = React.useState<{ title: string; width: number; shown: number } | null>(null);
-  const truncValid = !!a.compact && !!trunc && trunc.title === a.title && trunc.width === titleWidth;
-  // Reserva por largura medida (15,5sp negrito ≈ 7,6px/caractere): se a
-  // medição do texto não vier, nome que não cabe continua com balão.
-  const estShown = titleWidth > 0 ? Math.floor(titleWidth / 7.6) : 0;
-  const estTruncated = !!a.compact && estShown > 0 && a.title.length > estShown + 1;
-  const truncated = truncValid || estTruncated || (!!a.compact && titleWidth === 0 && a.title.length > 30);
-  const shownChars = truncValid ? trunc.shown : estTruncated ? estShown + 1 : 31;
+  // Sem estado de largura: onLayout + setState repintava TODA linha
+  // montada uma segunda vez só para medir o título. Quem mede é o
+  // onTextLayout do texto desenhado; só linha cortada repinta.
+  const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
+  const truncValid = !!a.compact && !!trunc && trunc.title === a.title;
+  const truncated = truncValid || (!!a.compact && a.title.length > 30);
+  const shownChars = truncValid ? trunc.shown : 31;
   const displayTitle = truncated
     ? `${a.title.slice(0, Math.max(6, shownChars - 4)).trimEnd()}(...)`
     : a.title;
@@ -103,12 +101,12 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
       if (displayTitle !== a.title) return;
       const shown = line.text.replace(/…$/, '').length;
       setTrunc((cur) =>
-        cur && cur.title === a.title && cur.width === titleWidth && cur.shown === shown
+        cur && cur.title === a.title && cur.shown === shown
           ? cur
-          : { title: a.title, width: titleWidth, shown }
+          : { title: a.title, shown }
       );
     },
-    [a.compact, a.title, titleWidth, displayTitle]
+    [a.compact, a.title, displayTitle]
   );
   const [showFullName, setShowFullName] = React.useState(false);
   const hideTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -241,13 +239,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
               {/* Sem Pressable aninhado no título/subtítulo: quem recebe o
                   toque é o card inteiro (raiz) — aninhado competia com a
                   raiz e com os pontinhos. */}
-              <View
-                className="flex-1"
-                onLayout={(e) => {
-                  const w = Math.round(e.nativeEvent.layout.width);
-                  setTitleWidth((cur) => (cur === w ? cur : w));
-                }}
-              >
+              <View className="flex-1">
                 <Text
                   numberOfLines={a.compact ? 1 : undefined}
                   ellipsizeMode="tail"

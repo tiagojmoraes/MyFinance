@@ -59,6 +59,9 @@ export function ConfirmDialog(props: {
   /** Rodapé de ajuda; `null` esconde (padrão: aviso de fechar sem excluir). */
   hint?: string | null;
 }) {
+  // Fechado não monta Modal nem botões: são vários diálogos por tela,
+  // invisíveis o tempo todo (desperdício medido 2026-12-21).
+  if (!props.visible) return null;
   return (
     <Modal transparent visible={props.visible} animationType="fade" onRequestClose={props.onClose}>
       {/* Backdrop: tocar fora fecha sem excluir */}

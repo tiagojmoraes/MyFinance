@@ -89,6 +89,20 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   const translateX = useSharedValue(0);
   const rowWidth = useSharedValue(0);
   const [openSide, setOpenSide] = React.useState<0 | 1 | -1>(0);
+  // Ações escondidas só montam sob demanda: eram 12 dos 35 hosts de
+  // cada linha, invisíveis atrás do card fechado (auditoria
+  // 2026-12-21). onBegin do Pan dispara antes da ativação (18px),
+  // então a camada monta antes de qualquer sliver aparecer.
+  const [actionsMounted, setActionsMounted] = React.useState(demo);
+  const disarmTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const armActions = React.useCallback(() => {
+    if (disarmTimer.current) { clearTimeout(disarmTimer.current); disarmTimer.current = null; }
+    setActionsMounted(true);
+  }, []);
+  const scheduleDisarm = React.useCallback(() => {
+    if (disarmTimer.current) clearTimeout(disarmTimer.current);
+    disarmTimer.current = setTimeout(() => setActionsMounted(false), 400);
+  }, []);
 
   const callbacks = React.useRef<{ primary?: () => void; actions: Array<() => void> }>({
     primary: undefined,
@@ -112,9 +126,10 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
 
   const close = React.useCallback(() => {
     clearAutoClose();
+    scheduleDisarm();
     setOpenSide(0);
     translateX.value = withTiming(0, { duration: 150 });
-  }, [translateX, clearAutoClose]);
+  }, [translateX, clearAutoClose, scheduleDisarm]);
 
   // Aberto → agenda o fechamento sozinho; fechar/tocar cancela.
   React.useEffect(() => {
@@ -133,7 +148,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   }, [openSide]);
 
   // Cancela o timer ao desmontar.
-  React.useEffect(() => () => clearAutoClose(), [clearAutoClose]);
+  React.useEffect(() => () => { clearAutoClose(); if (disarmTimer.current) clearTimeout(disarmTimer.current); }, [clearAutoClose]);
 
   const fire = React.useCallback(
     (kind: 'primary' | number) => {
@@ -146,6 +161,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
     [close]
   );
 
+  const closeSide = React.useCallback(() => { scheduleDisarm(); setOpenSide(0); }, [scheduleDisarm]);
   const firePrimary = React.useCallback(() => fire('primary'), [fire]);
 
   /** v113 — disparar a ação única da esquerda (só existe quando há 1 ação). */
@@ -162,6 +178,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
         .failOffsetY([-10, 10])
         .onBegin(() => {
           runOnJS(clearAutoClose)();
+          runOnJS(armActions)();
         })
         .onUpdate((e) => {
           // v70: acompanha o dedo até o botão; além dele, resiste (0,35) e
@@ -191,7 +208,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
               runOnJS(setOpenSide)(1);
             } else {
               translateX.value = withSpring(0, SPRING);
-              runOnJS(setOpenSide)(0);
+              runOnJS(closeSide)();
             }
             return;
           }
@@ -209,14 +226,14 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
               runOnJS(setOpenSide)(-1);
             } else {
               translateX.value = withSpring(0, SPRING);
-              runOnJS(setOpenSide)(0);
+              runOnJS(closeSide)();
             }
             return;
           }
           translateX.value = withSpring(0, SPRING);
-          runOnJS(setOpenSide)(0);
+          runOnJS(closeSide)();
         }),
-    [enabled, hasPrimary, actionCount, actionWidth, firePrimary, fireSingleAction, translateX, rowWidth, clearAutoClose]
+    [enabled, hasPrimary, actionCount, actionWidth, firePrimary, fireSingleAction, translateX, rowWidth, clearAutoClose, armActions, closeSide]
   );
 
   const rowStyle = useAnimatedStyle(() => ({
@@ -227,6 +244,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   // esquerda quando só existem ações secundárias) e volta.
   React.useEffect(() => {
     if (!demo) return;
+    armActions();
     const dir = hasPrimary ? 1 : actionCount > 0 ? -1 : 0;
     if (dir === 0) {
       onDemoDoneRef.current?.();
@@ -249,6 +267,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   return (
     <View className="rounded-2xl" onLayout={(e) => { rowWidth.value = e.nativeEvent.layout.width; }}>
       {/* Ações ficam ATRÁS da linha: esquerda = principal, direita = Alterar/Excluir. */}
+      {actionsMounted || openSide !== 0 ? (
       <View style={StyleSheet.absoluteFill} className="flex-row justify-between rounded-2xl overflow-hidden">
         <View className="flex-row">
           {primary ? (
@@ -284,6 +303,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
           ))}
         </View>
       </View>
+      ) : null}
 
       <GestureDetector gesture={gesture}>
         <Animated.View style={rowStyle}>

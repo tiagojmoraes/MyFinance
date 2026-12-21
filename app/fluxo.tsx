@@ -2454,6 +2454,12 @@ const savingsFirstMonth = React.useMemo(() => {
 }, [savingsSum]);
 const showBudgetCard = budgetsOn && (budgetFirstMonth == null || (paintedMonth ?? month) >= budgetFirstMonth);
 const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth ?? month) >= savingsFirstMonth);
+// Resumo fechado com 2+ módulos não monta os cards: construir o JSX
+// dos três (com maps de orçamento/programação) a cada render da tela
+// era trabalho jogado fora — o nó só entra na árvore com o Resumo
+// aberto (ou módulo único, que aparece direto).
+const resumoModuleCount = (showBudgetCard ? 1 : 0) + (wishlistOn ? 1 : 0) + (showSavingsCard ? 1 : 0);
+const buildResumoCards = resumoOpen || resumoModuleCount <= 1;
 
   /** v42 → v68 (BUGS 1 e 2): cards aglutinados de ORÇAMENTO e POUPANÇA no
    *  MESMO esqueleto LancamentoRow das demais linhas. Expandidos:
@@ -2465,7 +2471,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
    *  do orçamento agora é DENTRO do saldo do dia (v68 BUG 1). */
   // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
   // cards separados embaixo do cabeçalho (antes era rodapé dentro do card).
-  const budgetCard = showBudgetCard ? (
+  const budgetCard = buildResumoCards && showBudgetCard ? (
     <View key="card-orcamento" className="gap-1.5">
       <LancamentoRow
         arrow={{ open: budgetOpen, onPress: () => setBudgetOpen((v) => !v), label: budgetOpen ? 'Recolher orçamento' : 'Expandir orçamento' }}
@@ -2576,10 +2582,10 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
   //    do grupo) e "cabe R$ …" (o plano daquela classificação no mês visto,
   //    na ordem P → N → D);
   //  · o botão dentro do card virou "Cadastrar / alterar programação ›".
-  const wishTotalItens = wishClasses.reduce(
+  const wishTotalItens = buildResumoCards ? wishClasses.reduce(
     (a, c) => a + c.items.filter((it) => !(it.pronto && it.lastReserveMonth && it.lastReserveMonth < month)).length,
     0
-  );
+  ) : 0;
   const wishCardSubtitle =
     wishTotalItens === 0
       ? 'Nenhum item cadastrado'
@@ -2588,7 +2594,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
         : `${wishTotalItens} item(ns) na lista`;
   // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
   // cards separados embaixo do cabeçalho (antes era rodapé dentro do card).
-  const wishlistCard = wishlistOn ? (
+  const wishlistCard = buildResumoCards && wishlistOn ? (
     <View key="card-lista-desejos" className="gap-1.5">
       <LancamentoRow
         arrow={{ open: wishOpen, onPress: () => setWishOpen((v) => !v), label: wishOpen ? 'Recolher programação de compra' : 'Expandir programação de compra' }}
@@ -2687,7 +2693,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
   };
   // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
   // um card separado embaixo do cabeçalho (antes era rodapé dentro do card).
-  const savingsCard = showSavingsCard ? (
+  const savingsCard = buildResumoCards && showSavingsCard ? (
     <View key="card-poupanca" className="gap-1.5">
       <LancamentoRow
         arrow={{ open: savingsOpen, onPress: () => setSavingsOpen((v) => !v), label: savingsOpen ? 'Recolher poupança' : 'Expandir poupança' }}
@@ -2767,9 +2773,9 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
    *  sobrar só a linha do título dentro do card; voltar ao topo
    *  expande; toque no título abre/fecha na hora. */
   const modulosMes: Array<{ key: string; label: string; node: React.ReactNode }> = [];
-  if (budgetCard) modulosMes.push({ key: 'orcamento', label: 'Orçamento', node: budgetCard });
-  if (wishlistCard) modulosMes.push({ key: 'programacao', label: 'Programação', node: wishlistCard });
-  if (savingsCard) modulosMes.push({ key: 'poupanca', label: 'Poupança', node: savingsCard });
+  if (showBudgetCard) modulosMes.push({ key: 'orcamento', label: 'Orçamento', node: budgetCard });
+  if (wishlistOn) modulosMes.push({ key: 'programacao', label: 'Programação', node: wishlistCard });
+  if (showSavingsCard) modulosMes.push({ key: 'poupanca', label: 'Poupança', node: savingsCard });
   // Toque no título: fechado ou recolhido abre NA HORA (altura
   // natural, sem depender de medição nem da posição da lista);
   // expandido fecha na mão, como antes.
@@ -3137,7 +3143,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
           // têm alturas/árvores diferentes — sem separar, a lista
           // remonta linha errada na troca de mês e a pintura engasga.
           getItemType={flowItemType}
-          drawDistance={450}
+          drawDistance={350}
           keyExtractor={flowKeyExtractor}
           renderItem={renderRow}
           onScroll={resumoScrollHandler as never}
