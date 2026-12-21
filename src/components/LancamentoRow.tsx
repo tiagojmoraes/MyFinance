@@ -64,6 +64,10 @@ export interface LancamentoRowProps {
   settled?: boolean;
   /** Fundo levemente cinza sem apagar texto/valor (subitens do Resumo do mês). */
   muted?: boolean;
+  /** Fluxo compacto aprovado: símbolo no seu espaço + nome numa linha. */
+  compact?: boolean;
+  leading?: React.ReactNode | null;
+  expandTone?: string;
 }
 
 export function LancamentoRowBase(a: LancamentoRowProps) {
@@ -98,7 +102,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     >
       <Card
         muted={a.settled || a.muted}
-        className={`!py-2 overflow-hidden ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? '!pl-5' : ''}`}
+        className={`${a.compact ? '!py-[7px] !px-3 !rounded-[15px]' : '!py-2'} overflow-hidden ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? (a.compact ? '!pl-[10px]' : '!pl-5') : ''}`}
       >
         {a.accentClass ? (
           <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.accentClass}`} />
@@ -107,14 +111,28 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           <View className="absolute right-0.5 top-3 bottom-3 w-[3px] rounded-full bg-slate-300" />
         ) : null}
         {/* v124 — setinha fixa em cima, do lado do título (como antes da v119). */}
-        <View className="flex-row gap-2">
-          {a.arrow || a.icon ? (
+        <View className={`flex-row ${a.compact ? 'gap-2 items-center' : 'gap-2'}`} style={a.compact ? { minHeight: 42 } : undefined}>
+          {a.compact && a.leading ? (
+            <View className="relative items-center justify-center shrink-0">
+              {a.leading}
+              {a.arrow ? (
+                <Pressable
+                  onPress={a.arrow.onPress}
+                  accessibilityLabel={a.arrow.label}
+                  hitSlop={10}
+                  className="absolute items-center justify-center flex-row"
+                  style={{ bottom: -9, width: 32, height: 18, borderRadius: 999, backgroundColor: a.expandTone ?? '#64748B', borderWidth: 2, borderColor: '#fff', gap: 3 }}
+                >
+                  {[0,1,2].map((i) => <View key={i} style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: '#fff' }} />)}
+                </Pressable>
+              ) : null}
+            </View>
+          ) : a.arrow || a.icon ? (
             <View className="justify-start">
               <Pressable
                 onPress={a.arrow?.onPress}
                 accessibilityLabel={a.arrow?.label}
                 disabled={!a.arrow}
-                // v131: área de toque 44 px (botão visual 24 px + 10 px de cada lado).
                 hitSlop={10}
                 className="w-6 h-6 rounded-md items-center justify-center bg-slate-100"
               >
@@ -132,37 +150,42 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 className="flex-1"
               >
                 {/* v10: descrição SEM truncamento — sempre legível por inteiro */}
-                <Text className={`font-semibold ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}>
-                  {a.title}
+                <Text
+                  numberOfLines={a.compact ? 1 : undefined}
+                  className={`${a.compact ? 'font-bold' : 'font-semibold'} ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}
+                  style={a.compact ? { fontSize: 15.5, lineHeight: 18 } : undefined}
+                >
+                  {a.compact && a.title.length > 30 ? `${a.title.slice(0, 27).trimEnd()}(...)` : a.title}
                 </Text>
               </Pressable>
               <View className="items-end">
-                <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`}>{a.amount}</Text>
+                <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`} style={a.compact ? { fontSize: 16, lineHeight: 18 } : undefined}>{a.amount}</Text>
               </View>
             </View>
             {a.subtitle || a.subLeading || a.statusText ? (
-              <View className="flex-row items-center justify-between gap-2 mt-0.5">
+              <View className={`flex-row items-center justify-between gap-2 ${a.compact ? 'mt-px' : 'mt-0.5'}`}>
                 <View className="flex-row items-center gap-1.5 flex-1">
                   {a.subLeading}
                   <Pressable onPress={bodyPress} disabled={!bodyPress} className="flex-1">
                     {/* v131: subtítulo em até 2 linhas — a conta não é cortada no meio. */}
                     <Text
-                      numberOfLines={2}
-                      className="text-xs leading-4 text-slate-500"
+                      numberOfLines={a.compact ? 1 : 2}
+                      className={a.compact ? 'text-slate-500' : 'text-xs leading-4 text-slate-500'}
+                      style={a.compact ? { fontSize: 13.5, lineHeight: 16 } : undefined}
                     >
                       {a.subtitle}
                     </Text>
                   </Pressable>
                 </View>
                 {a.statusText ? (
-                  <View className={`rounded-full px-2 py-0.5 shrink-0 ${chipCls}`}>
-                    <Text className={`text-xs font-bold leading-4 ${chipTxt}`}>{a.statusText}{a.statusMark ? (<Text style={{ color: a.settled ? '#ffffff' : '#dc2626' }}> →</Text>) : null}</Text>
+                  <View className={`rounded-full px-2 ${a.compact ? 'py-px' : 'py-0.5'} shrink-0 ${chipCls}`}>
+                    <Text className={`${a.compact ? '' : 'text-xs leading-4'} font-bold ${chipTxt}`} style={a.compact ? { fontSize: 12, lineHeight: 15 } : undefined}>{a.statusText}{a.statusMark ? (<Text style={{ color: a.settled ? '#ffffff' : '#dc2626' }}> →</Text>) : null}</Text>
                   </View>
                 ) : null}
               </View>
             ) : null}
             {a.footer && footerOpen ? (
-              <View className="mt-2 gap-1 border-t border-dashed border-slate-200 pt-2">{a.footer}</View>
+              <View className={a.compact ? 'mt-1.5 border-t border-slate-200 pt-1' : 'mt-2 gap-1 border-t border-dashed border-slate-200 pt-2'}>{a.footer}</View>
             ) : null}
           </View>
         </View>

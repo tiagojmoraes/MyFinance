@@ -120,7 +120,7 @@ import Animated, {
   runOnJS, useAnimatedScrollHandler,
   useAnimatedStyle, useSharedValue,
 } from 'react-native-reanimated';
-import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, InstallmentProgress, ProgressBar } from '../src/components/ui';
+import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { LancamentoRow } from '../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
@@ -310,6 +310,24 @@ function GroupBrace({ color }: { color: string }) {
     <View pointerEvents="none" className="absolute left-[8px] top-1.5 bottom-1.5 w-[5px] rounded-full" style={{ backgroundColor: color }}>
       <View className="absolute left-0 top-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
       <View className="absolute left-0 bottom-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
+    </View>
+  );
+}
+
+function FlowSymbol({ kind, settled }: { kind: 'fixed' | 'cash' | 'group' | 'invoice'; settled?: boolean }) {
+  if (kind === 'cash') return (
+    <View style={{ width: 34, alignItems: 'center' }}>
+      <View style={{ width: 11, height: 11, borderRadius: 6, borderWidth: 2, borderColor: '#8A9A91', backgroundColor: settled ? '#0F172A' : '#fff' }} />
+    </View>
+  );
+  if (kind === 'fixed') return (
+    <View style={{ width: 34, height: 34, borderRadius: 17, borderWidth: 2, borderColor: settled ? '#0F172A' : '#8A9A91', backgroundColor: settled ? '#0F172A' : '#fff', alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color: settled ? '#fff' : '#475569', fontSize: 17, lineHeight: 19, fontWeight: '800' }}>↻</Text>
+    </View>
+  );
+  return (
+    <View style={{ width: 42, height: 42, borderRadius: 15, backgroundColor: kind === 'invoice' ? '#E6EEF8' : '#EAF7EF', alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ fontSize: 21 }}>{kind === 'invoice' ? ICONS.cartoes : ICONS.consolidado}</Text>
     </View>
   );
 }
@@ -1386,45 +1404,21 @@ export default function FluxoScreen() {
       const adjustCents = (budAdj?.previsto[item.day] ?? 0) + (savAdj?.previsto[item.day] ?? 0);
       return (
         <View>
-        <View className="flex-row justify-between items-start mt-1 gap-2">
-          {/* v162: a data nunca é cortada/espremida pelas pílulas — shrink-0
-              + 1 linha garantem que o dia da semana sempre aparece. */}
-          <Text className="text-xs font-bold uppercase tracking-wide text-slate-500 mt-0.5 shrink-0" numberOfLines={1}>
+        <View className="flex-row justify-between items-center mt-3.5 mb-px pb-0.5 border-b border-slate-200 gap-2">
+          <Text className="font-extrabold uppercase text-slate-600 shrink-0" style={{ fontSize: 15, lineHeight: 17 }} numberOfLines={1}>
             {ymdToBr(item.day).slice(0, 5)} · {weekdayOf(item.day)}
           </Text>
           {showDaily && item.prev != null ? (
-            // v45: Previsto e Efetivado na MESMA linha, separados por um ponto
-            // (rótulos abreviados para caber; o número continua inteiro).
-            // v146: cor por sinal — verde se positivo, vermelho se negativo;
-            // o fundo da pílula do Efetivado acompanha a cor.
-            // v154: o Previsto ganha a MESMA pílula do Efetivado, no mesmo
-            // formato (o Previsto é o guia do usuário e estava apagado).
-            <Text
-              className="text-xs shrink mt-0.5 text-right"
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.85}
-            >
-              <Text
-                className={`rounded-full px-2 font-bold ${
-                  item.prev < 0 ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-700'
-                }`}
-              >
-                Prev. {formatBRL(item.prev)}
-              </Text>
+            <View className="flex-row gap-1 shrink">
+              <View className="rounded-full px-2 py-px" style={{ backgroundColor: item.prev < 0 ? '#E11D48' : '#F5C518' }}>
+                <Text className="font-extrabold" style={{ fontSize: 11, lineHeight: 13, color: item.prev < 0 ? '#fff' : '#241D00' }} numberOfLines={1}>Prev. {formatBRL(item.prev)}</Text>
+              </View>
               {item.efet != null ? (
-                <Text className="font-semibold">
-                  {' · '}
-                  <Text
-                    className={`rounded-full px-2 ${
-                      item.efet < 0 ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-700'
-                    }`}
-                  >
-                    Efet. {formatBRL(item.efet)}
-                  </Text>
-                </Text>
+                <View className="rounded-full px-2 py-px" style={{ backgroundColor: '#E7EFEA' }}>
+                  <Text className="font-extrabold" style={{ fontSize: 11, lineHeight: 13, color: '#40534A' }} numberOfLines={1}>Efet. {formatBRL(item.efet)}</Text>
+                </View>
               ) : null}
-            </Text>
+            </View>
           ) : null}
         </View>
         {adjustCents !== 0 ? (
@@ -1435,7 +1429,7 @@ export default function FluxoScreen() {
         </View>
       );
     }
-    return <View className="pb-1.5">{renderEntry(item.entry, item.key === demoKey)}</View>;
+    return <View className="pb-1.5 pt-px">{renderEntry(item.entry, item.key === demoKey)}</View>;
   };
 
 
@@ -1736,6 +1730,8 @@ export default function FluxoScreen() {
     demo?: boolean;
     footer?: React.ReactNode | null;
     footerOpen?: boolean;
+    leading?: React.ReactNode | null;
+    expandTone?: string;
   }) => (
     <FlowSwipeRow
       key={a.key}
@@ -1765,6 +1761,9 @@ export default function FluxoScreen() {
         swipeHint
         footer={a.footer}
         footerOpen={a.footerOpen}
+        compact
+        leading={a.leading}
+        expandTone={a.expandTone}
       />
     </FlowSwipeRow>
   );
@@ -1775,14 +1774,14 @@ export default function FluxoScreen() {
     const hasPill = tx.plan_total_installments != null && tx.plan_total_installments > 1;
     // Marcadores do item interno (bolinha ✓ de conta fixa / selo X/N de parcela)
     // à esquerda do subtítulo — nunca mais viram chips.
-    const childMarker =
-      tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id || hasPill ? (
-        <>
-          {tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id ? <FixedDot size={14} /> : null}
-          {hasPill ? <InstallmentProgress current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} /> : null}
-        </>
-      ) : null;
     const settled = isTxSettled(tx);
+    const leading = hasPill ? (
+      <InstallmentPill current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} settled={settled} />
+    ) : tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id ? (
+      <FlowSymbol kind="fixed" settled={settled} />
+    ) : (
+      <FlowSymbol kind="cash" settled={settled} />
+    );
     const status = txStatus(tx);
     return renderFlowRow({
       key: tx.id,
@@ -1797,7 +1796,7 @@ export default function FluxoScreen() {
       statusClassName: status.cls,
       statusTone: tx.type === 'INCOME' ? 'income' : tx.type === 'EXPENSE' ? 'expense' : 'neutral',
       statusMark: fixedShifted(tx),
-      subLeading: childMarker,
+      leading,
       amount: `${tx.type === 'INCOME' ? '+' : tx.type === 'TRANSFER' ? '⇄ ' : '−'}${formatBRL(tx.amount_cents)}`,
       amountClass: `${amountColor(tx)} ${tx.status === 'VOIDED' ? 'line-through opacity-50' : ''}`,
       accentClass: txAccent(tx, settled),
@@ -1915,12 +1914,13 @@ export default function FluxoScreen() {
           voided: tx.status === 'VOIDED',
           settled,
           title: tx.description,
-          subtitle: headInst
-            ? `${headInst.totalInstallments - headInst.sequenceNumber === 1 ? 'falta 1' : `faltam ${headInst.totalInstallments - headInst.sequenceNumber}`} · Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`
-            : `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
-          subLeading: headInst ? (
-            <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} />
-          ) : null,
+          subtitle: `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
+          leading: headInst ? (
+            <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} settled={settled} />
+          ) : (
+            <FlowSymbol kind="group" settled={settled} />
+          ),
+          expandTone: settled ? '#64748B' : groupSaldo > 0 ? '#059669' : '#E11D48',
           // v116 — grupo também mostra status: pelo sinal do saldo.
           statusText: settled
             ? (groupSaldo > 0 ? 'Recebido' : groupSaldo < 0 ? 'Pago' : 'Efetivado')
@@ -1932,9 +1932,6 @@ export default function FluxoScreen() {
           primary,
           actions,
           demo: opts.demo,
-          footer: headInst ? (
-            <ProgressBar pct={(headInst.sequenceNumber / Math.max(1, headInst.totalInstallments)) * 100} barClass="bg-emerald-600" />
-          ) : null,
           longPress: () => setRowMenu({ title: tx.description, dupId: tx.id }),
         })}
         {isOpen ? (
@@ -1992,82 +1989,74 @@ export default function FluxoScreen() {
         onPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
       },
     ];
-    // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
-    // um card separado embaixo do cabeçalho (antes era rodapé dentro do card).
-    return (
-      <View key={`inv-${inv.invoiceId}`} className="gap-1.5">
-        {renderFlowRow({
-          key: `inv-${inv.invoiceId}`,
-          arrow: {
-            open: isOpen,
-            onPress: () => {
-              setExpandedInv((cur) => ({ ...cur, [inv.invoiceId]: !isOpen }));
-              // v87: avisa o FlashList (a lista é virtualizada)
-              setExpansaoTick((t) => t + 1);
-            },
-            label: isOpen ? `Recolher fatura ${inv.cardName}` : `Ver lançamentos da fatura ${inv.cardName}`,
-          },
-          onBodyPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
-          title: `${ICONS.cartoes} Fatura ${inv.cardName}`,
-          settled: paid,
-          subtitle: paid
-            ? `Paga em ${ymdToBr(inv.paidOn ?? inv.displayDate).slice(0, 5)} · Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`
-            : partial
-              ? `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · Falta ${formatBRL(inv.dueCents)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`
-              : `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'lançamento' : 'lançamentos'}`,
-          statusText: paid || inv.liveStatus === 'PAID'
-            ? 'Paga'
-            : partial || inv.liveStatus === 'PARTIALLY_PAID'
-              ? 'Pagamento parcial'
-              : inv.liveStatus === 'CLOSED'
-                ? 'Fechada'
-                : inv.liveStatus === 'OVERDUE'
-                  ? 'Vencida'
-                  : 'Aberta',
-          statusTone: 'expense',
-          amount: `−${formatBRL(paid ? inv.totalCents : inv.dueCents)}`,
-          amountClass: paid ? undefined : 'text-rose-600',
-          accentClass: paid ? 'bg-slate-300' : 'bg-rose-500',
-          primary,
-          actions,
-          demo: opts.demo,
-        })}
-        {isOpen ? (
-          <Card className="!py-3 ml-3">
-            {items.length === 0 ? (
-              <Text className="text-xs text-slate-400">Sem lançamentos nesta fatura.</Text>
-            ) : (
-              <View className="gap-1">
-                {items.map((it, idx) => (
-                  <View key={`${inv.invoiceId}-it-${idx}`} className="flex-row justify-between items-center gap-2">
-                    <View className="flex-1 flex-row items-center gap-1.5">
-                      {/* v16 (bug 3): CONTA FIXA no cartão com a MESMA iconografia
-                          padrão do app (bolinha ✓ preta) — igual à tela da fatura */}
-                      {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} /> : null}
-                      {it.sequenceNumber != null && it.totalInstallments != null ? (
-                        <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} />
-                      ) : null}
-                      {/* v10: descrição do item SEM truncamento (detalhe da fatura) */}
-                      <Text className={`text-xs flex-1 flex-shrink ${paid ? 'text-slate-400' : 'text-slate-700'}`}>
-                        {it.description}
-                        {it.date ? ` · ${ymdToBr(it.date)}` : ''}
-                      </Text>
-                    </View>
-                    <Text className={`text-xs font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`}>−{formatBRL(it.amountCents)}</Text>
-                  </View>
-                ))}
-                <Pressable
-                  onPress={() => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`)}
-                  className="mt-1 self-start bg-slate-100 rounded-lg px-2.5 py-1.5"
-                >
-                  <Text className="text-xs font-semibold text-slate-600">Abrir fatura completa</Text>
-                </Pressable>
+    const shownItems = items.slice(0, 3);
+    const hiddenItems = Math.max(0, items.length - shownItems.length);
+    return renderFlowRow({
+      key: `inv-${inv.invoiceId}`,
+      arrow: {
+        open: isOpen,
+        onPress: () => {
+          setExpandedInv((cur) => ({ ...cur, [inv.invoiceId]: !isOpen }));
+          setExpansaoTick((t) => t + 1);
+        },
+        label: isOpen ? `Recolher fatura ${inv.cardName}` : `Ver lançamentos da fatura ${inv.cardName}`,
+      },
+      leading: <FlowSymbol kind="invoice" settled={paid} />,
+      expandTone: paid ? '#64748B' : '#E11D48',
+      onBodyPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
+      title: `Fatura ${inv.cardName}`,
+      settled: paid,
+      subtitle: paid
+        ? `Paga em ${ymdToBr(inv.paidOn ?? inv.displayDate).slice(0, 5)} · Vence ${ymdToBr(inv.dueDate).slice(0, 5)}`
+        : partial
+          ? `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · Falta ${formatBRL(inv.dueCents)}`
+          : `Vence ${ymdToBr(inv.dueDate).slice(0, 5)}`,
+      statusText: paid || inv.liveStatus === 'PAID'
+        ? 'Paga'
+        : partial || inv.liveStatus === 'PARTIALLY_PAID'
+          ? 'Pagamento parcial'
+          : inv.liveStatus === 'CLOSED'
+            ? 'Fechada'
+            : inv.liveStatus === 'OVERDUE'
+              ? 'Vencida'
+              : 'Aberta',
+      statusTone: 'expense',
+      amount: `−${formatBRL(paid ? inv.totalCents : inv.dueCents)}`,
+      amountClass: paid ? undefined : 'text-rose-600',
+      accentClass: paid ? 'bg-slate-300' : 'bg-rose-500',
+      primary,
+      actions,
+      demo: opts.demo,
+      footerOpen: isOpen,
+      footer: (
+        <View>
+          {shownItems.length === 0 ? (
+            <Text className="text-slate-400" style={{ fontSize: 13.5 }}>Sem lançamentos nesta fatura.</Text>
+          ) : shownItems.map((it, idx) => (
+            <View key={`${inv.invoiceId}-it-${idx}`} className="flex-row justify-between items-center gap-2 py-1 border-b border-slate-100">
+              <View className="flex-1 flex-row items-center gap-1.5">
+                {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} /> : null}
+                {it.sequenceNumber != null && it.totalInstallments != null ? (
+                  <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} settled={paid} />
+                ) : null}
+                <Text numberOfLines={1} className={`flex-1 ${paid ? 'text-slate-400' : 'text-slate-600'}`} style={{ fontSize: 14.5, lineHeight: 17 }}>
+                  {it.description}
+                </Text>
               </View>
-            )}
-          </Card>
-        ) : null}
-      </View>
-    );
+              <Text className={`font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`} style={{ fontSize: 14.5 }}>−{formatBRL(it.amountCents)}</Text>
+            </View>
+          ))}
+          <View className="flex-row items-center justify-between pt-2">
+            <Text className="text-slate-500" style={{ fontSize: 13.5 }}>
+              {hiddenItems > 0 ? `e mais ${hiddenItems} ${hiddenItems === 1 ? 'item' : 'itens'}…` : ''}
+            </Text>
+            <Pressable onPress={() => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`)} hitSlop={8}>
+              <Text className="font-bold" style={{ fontSize: 13.5, color: '#064E3B' }}>Abrir fatura completa ›</Text>
+            </Pressable>
+          </View>
+        </View>
+      ),
+    });
   };
 
   /** v14 (bug 4) → v68: parcela de PARCELADO em CONTA — mesma linha padrão,
@@ -2075,7 +2064,7 @@ export default function FluxoScreen() {
   const renderInstallmentRow = (inst: InstAgg, opts: { child?: boolean; demo?: boolean } = {}) => {
     const paid = inst.status === 'PAID';
     const isIncome = inst.type === 'INCOME';
-    const pill = <InstallmentProgress current={inst.sequenceNumber} total={inst.totalInstallments} />;
+    const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} settled={paid} />;
     const late = !paid && !isIncome && inst.dueDate < today;
     const statusText = paid ? (isIncome ? 'Recebido' : 'Pago') : late ? `Venceu ${ymdToBr(inst.dueDate).slice(0, 5)}` : (isIncome ? 'Não recebido' : 'Não pago');
     const primary: SwipeAction | null = opts.child
@@ -2124,7 +2113,7 @@ export default function FluxoScreen() {
       statusClassName: late ? 'text-rose-600 font-semibold' : undefined,
       statusTone: isIncome ? 'income' : 'expense',
       statusMark: installmentShifted(inst),
-      subLeading: pill,
+      leading: pill,
       amount: `${isIncome ? '+' : '−'}${formatBRL(inst.amountCents)}`,
       amountClass: paid ? 'text-slate-400' : isIncome ? 'text-emerald-600' : 'text-rose-600',
       accentClass: paid ? 'bg-slate-300' : isIncome ? 'bg-emerald-500' : 'bg-rose-500',

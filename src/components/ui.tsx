@@ -404,17 +404,27 @@ export function FixedDot({ size = 18 }: { size?: number }) {
  * v138 (item 71): era preta, igual a transferência e conta fixa — agora
  * cinza-escuro, cor só dela (ver installmentStyle no tema).
  */
-export function InstallmentPill({ current, total, className = '' }: {
+export function InstallmentPill({ current, total, className = '', settled = false }: {
   current: number;
   total: number;
   className?: string;
+  /** Pílula dividida X/X|restante: cinza efetivada, vermelha sem efetivar. */
+  settled?: boolean;
 }) {
   const seq = Math.min(Math.max(1, current), Math.max(1, total));
+  const rest = Math.max(0, total - seq);
+  const tone = settled ? '#64748B' : '#E11D48';
   return (
-    <View className={`bg-slate-700 rounded-md px-1.5 py-0.5 self-start ${className}`}>
-      <Text className="text-white text-xs font-bold leading-tight tracking-wide">
-        {seq}/{total}
-      </Text>
+    <View
+      className={`flex-row self-start overflow-hidden bg-white ${className}`}
+      style={{ height: 31, borderWidth: 2, borderColor: tone, borderRadius: 11 }}
+    >
+      <View className="items-center justify-center px-2">
+        <Text className="text-slate-900 font-extrabold" style={{ fontSize: 13.5, lineHeight: 16 }}>{seq}/{total}</Text>
+      </View>
+      <View className="items-center justify-center px-1.5" style={{ minWidth: 32, backgroundColor: tone }}>
+        <Text className="text-white font-extrabold" style={{ fontSize: 13.5, lineHeight: 16 }}>{rest}</Text>
+      </View>
     </View>
   );
 }
@@ -425,18 +435,8 @@ export function InstallmentPill({ current, total, className = '' }: {
  *  ok (verde, até 75%) · warn (âmbar, 75-100%) · over (vermelho, estourou).
  */
 /** Selo X/N + barrinha + quantas faltam (modelo 2 de Tiago, 2026-12-12). */
-export function InstallmentProgress({ current, total }: { current: number; total: number }) {
-  const seq = Math.min(Math.max(1, current), Math.max(1, total));
-  const faltam = Math.max(0, total - seq);
-  return (
-    <View className="flex-row items-center gap-1.5 flex-1 min-w-[120px]">
-      <InstallmentPill current={seq} total={total} />
-      <View className="flex-1 h-[7px] bg-slate-200 rounded-full overflow-hidden">
-        <View className="h-full rounded-full bg-emerald-600" style={{ width: `${(seq / Math.max(1, total)) * 100}%` }} />
-      </View>
-      <Text className="text-xs text-slate-500">{faltam === 1 ? 'falta 1' : `faltam ${faltam}`}</Text>
-    </View>
-  );
+export function InstallmentProgress({ current, total, settled = false }: { current: number; total: number; settled?: boolean }) {
+  return <InstallmentPill current={current} total={total} settled={settled} />;
 }
 
 export function ProgressBar({ pct, className = '', barClass }: { pct: number; className?: string; barClass?: string }) {
