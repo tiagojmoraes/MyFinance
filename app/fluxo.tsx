@@ -1445,7 +1445,16 @@ export default function FluxoScreen() {
           entry.kind === 'group' || entry.kind === 'invoice' ? searchQuery : '';
         const demo = !demoAssigned && insertedToday;
         if (demo) demoAssigned = true;
-        rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo, visualKey });
+        // Fatura: o rodapé inline cresce DENTRO da célula virtualizada.
+        // Sem o estado na chave, a FlashList mantém a célula medida
+        // fechada e o toque não expande no aparelho (regressão da
+        // rodada de desempenho que tirou open/closed da chave; o
+        // consolidado compensou com linhas-filhas próprias, a fatura
+        // não). Chave com open/closed + busca remonta só esta linha.
+        const rowKey = entry.kind === 'invoice'
+          ? `${entryId(entry)}:${open ? 'open' : 'closed'}:${visualKey}`
+          : entryId(entry);
+        rows.push({ kind: 'entry', key: rowKey, entry, open, demo, visualKey });
         // Consolidado aberto: cada filho vira linha própria logo abaixo
         // do cabeçalho (ver FlowRow). Abrir/fechar muda o `data` de
         // verdade — linhas entram/saem — sem depender de a célula do
