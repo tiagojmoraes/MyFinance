@@ -254,11 +254,12 @@ export class PluggyService {
     }
   }
 
-  private persistReview(): void {
-    if (!this.lastReview) return;
+  private persistReview(): Promise<void> {
+    if (!this.lastReview) return Promise.resolve();
     const value = JSON.stringify({ at: this.lastReviewAt, key: this.lastReviewKey, review: this.lastReview });
-    void this.db
+    return this.db
       .runAsync("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pluggy_last_review', ?)", [value])
+      .then(() => undefined)
       .catch(() => {});
   }
 
@@ -924,6 +925,9 @@ export class PluggyService {
       () => this.fetchReviewInner(dateFrom, dateTo, categories)
     );
     this.setLastReview(review, key);
+    // Grava antes de devolver: fechar o app logo depois da sincronização
+    // não pode perder a lista guardada (abertura seguinte pintaria dela).
+    await this.persistReview();
     return review;
   }
 

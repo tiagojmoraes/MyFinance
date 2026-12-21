@@ -180,12 +180,9 @@ export default function PluggyRevisaoScreen() {
   /** v163 — meses de "Já existe" e "Ignorados" começam recolhidos, cada um
    *  com sua própria setinha (chave "seção:AAAAMM"). */
   const [openMonths, setOpenMonths] = React.useState<Record<string, boolean>>({});
-  /** v136 — 1º item importável, que desliza sozinho 1× ao abrir a tela. */
-  const [demoKey, setDemoKey] = React.useState<string | null>(null);
 
   const applyReview = React.useCallback((reviewItems: PluggyReviewItem[]) => {
     setItems(reviewItems);
-    setDemoKey((prev) => prev ?? reviewItems.find((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS' || i.status === 'TO_CONFIRM')?.key ?? null);
     hasLoadedRef.current = true;
     setLoadError(null);
     // Categoria já escolhida na mão não se perde numa recarga.
@@ -218,11 +215,16 @@ export default function PluggyRevisaoScreen() {
       const work = (async () => {
         const cats = await loadCategories(services.db);
         if (seq === loadSeqRef.current) setCategories(cats);
-        // v170 — rotina unificada: busca tudo de uma vez e usa só a
-        // revisão; dentro do TTL ela reusa a sincronização da Início.
-        const synced = await services.pluggy.syncAll(dateFrom, dateTo, cats, { requireLinks: true, force });
+        // A tela espera SÓ a revisão (lançamentos). Contas/investimentos
+        // do syncAll rodam por trás: esperar o syncAll inteiro somava a
+        // rodada mais lenta (contas/investimentos) no "Buscando…" mesmo
+        // com os lançamentos já prontos (vídeo 2026-12-21: 9s + erro).
+        // Se a Início já sincroniza, fetchReview junta no mesmo voo.
+        const reviewPromise = services.pluggy.fetchReview(dateFrom, dateTo, cats, { force });
+        void services.pluggy.syncAll(dateFrom, dateTo, cats, { force }).catch(() => {});
+        const review = await reviewPromise;
         const undecidedCount = await services.pluggy.countUndecided().catch(() => 0);
-        return { synced, undecidedCount };
+        return { synced: { review }, undecidedCount };
       })();
       // Se estourar o prazo, a busca continua por trás e a lista entra
       // quando chegar — a tela é que não fica presa no "Buscando…".
@@ -256,22 +258,37 @@ export default function PluggyRevisaoScreen() {
     }
   }, [services, applyReview]);
 
+  // Lista guardada pinta na montagem, fora da fila global: se outra
+  // tela segura a fila, a Revisão não fica em "Buscando…" com a lista
+  // já no aparelho.
+  React.useEffect(() => {
+    let alive = true;
+    void services.pluggy.getPersistedReview().then((cached) => {
+      if (alive && cached && !hasLoadedRef.current) {
+        applyReview(cached.items);
+        setLoading(false);
+      }
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useDataEffect((_services, _isCurrent, version) => {
     // Bump gerado por ação desta tela: lista já está certa (otimista).
     if (version <= selfVersionRef.current) return;
     return load();
   }, []);
 
-  // Vigia do "Buscando…": a carga entra na fila global de telas — se ela
-  // nem começar (fila ocupada), o prazo de dentro do load nunca dispara
-  // e a tela ficava eternamente buscando. Em 8s sem lista, vira erro
-  // com "Tentar de novo"; se a lista chegar depois, ela entra sozinha.
+  // Vigia do "Buscando…": só para carga que nem começou (fila global
+  // ocupada). 25s > prazo de 15s do load: nunca vira erro com a busca
+  // ainda viva chegando logo depois (vídeo 2026-12-21: erro aos 8s,
+  // lista aos 9s).
   React.useEffect(() => {
     if (!loading || items.length > 0) return;
     const timer = setTimeout(() => {
       setLoading(false);
       setLoadError('A sincronização demorou demais — confira a internet e tente de novo');
-    }, 8000);
+    }, 25000);
     return () => clearTimeout(timer);
   }, [loading, items.length]);
 
@@ -424,7 +441,6 @@ export default function PluggyRevisaoScreen() {
       return (
         <FlowSwipeRow
           key={item.key}
-          demo={demoKey === item.key}
           primary={{ label: 'Efetivar', bgClass: 'bg-emerald-600', onPress: () => void confirmItem(item) }}
           actions={[{ label: 'Não efetivar', bgClass: 'bg-slate-500', onPress: () => void declineConfirm(item) }]}
         >
@@ -437,7 +453,6 @@ export default function PluggyRevisaoScreen() {
     return (
       <FlowSwipeRow
         key={item.key}
-        demo={demoKey === item.key}
         primary={{ label: 'Importar', bgClass: 'bg-emerald-600', onPress: () => void importItems([item]) }}
         actions={[{ label: 'Ignorar', bgClass: 'bg-slate-500', onPress: () => void dismissItem(item) }]}
       >
