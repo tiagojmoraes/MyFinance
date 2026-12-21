@@ -232,6 +232,25 @@ interface FluxoSnapshot {
 }
 
 const fluxoSnapshotCache = new Map<string, FluxoSnapshot>();
+const EMPTY_FLUXO_SNAPSHOT: FluxoSnapshot = {
+  txs: [], invoicesDue: [], accountInst: [], groupMonths: {}, childrenMap: {},
+  dailyBal: { efetivado: {}, previsto: {} }, monthLedgerRow: null,
+  budgetSum: null, savingsSum: null, budAdj: null, savAdj: null,
+  wishMethod: null, wishProjection: null, wishClasses: [],
+  showDaily: false, budgetsOn: false, savingsOn: false, wishlistOn: false,
+  lastActivityDate: null, swipeHintSeen: true, focusTick: 0,
+};
+/** Linha memoizada de verdade: só redesenha quando a entrada muda ou o
+ *  estado visual (expansão/busca/filtro) muda — redesenho alheio da tela
+ *  (Resumo, teclado, Calculando) não repinta os cards visíveis. */
+const FlowEntryRow = React.memo(function FlowEntryRow(props: {
+  entry: Entry;
+  demo: boolean;
+  visualTick: string;
+  renderEntry: (e: Entry, demo: boolean) => React.ReactNode;
+}) {
+  return <View className="pb-1.5 pt-px">{props.renderEntry(props.entry, props.demo)}</View>;
+});
 // Performance (lições Kotlin, sem cache novo): funções/estilos estáveis
 // fora do componente e reciclagem separada por tipo de card — a lista
 // reaproveita a árvore certa em vez de remontar linha de outro tipo.
@@ -244,20 +263,10 @@ const flowPrevNegStyle = { backgroundColor: '#E11D48' };
 const flowPrevPosStyle = { backgroundColor: '#F5C518' };
 const flowEfetStyle = { backgroundColor: '#E7EFEA' };
 const FLUXO_CACHE_MAX = 24;
-/** Navegação assenta antes da carga pesada: clicar várias vezes na seta
- *  move só o carrossel; a carga roda UMA vez, para o mês final. Render
- *  demorar é aceitável (Tiago, 2026-12-17); travar o toque, não. */
-const NAV_SETTLE_MS = 320;
-/** Buffer de página em rajada: clique humano repetido na seta vem a
- *  cada ~400-600 ms — MAIS LENTO que o assentamento de 320 ms, então
- *  cada mês intermediário assentava e carregava inteiro, empilhando
- *  atrás do anterior (simulação anterior clicava a cada 250 ms e não
- *  pegava). Mudança de mês a menos de BURST_WINDOW_MS da anterior é
- *  rajada: a carga só começa após BURST_SETTLE_MS de quietude. Clique
- *  único continua assentando em 320 ms. Demorar para renderizar o
- *  destino é aceitável; travar empilhando, não (Tiago, 2026-12-17). */
-const BURST_WINDOW_MS = 1000;
-const BURST_SETTLE_MS = 900;
+// Sem espera na troca de mês (2026-12-20): o toque muda o carrossel e a
+// carga do mês novo começa na hora; carga substituída abandona nos
+// pontos isCurrent() e a fila latest-only descarta a pendente. Toque
+// rápido acompanha; se a conta atrasar, aparece só o "Calculando…".
 /** Recolhimento do Resumo do mês ao rolar (pedido 2026-12-17, igual ao
  *  cartão de crédito): sensível — 160px de rolagem recolhem os módulos
  *  inteiros até sobrar só a linha "Resumo do mês"; voltar ao topo
@@ -358,11 +367,9 @@ export default function FluxoScreen() {
     const m = params.month ? String(params.month) : '';
     if (/^\d{4}-\d{2}$/.test(m)) setMonth(m);
   }, [params.month]);
-  // Navegação DESACOPLADA da carga (2026-12-17): `month` é o mês do
-  // carrossel (muda no toque); `loadMonth` é o mês que a carga pesada
-  // persegue, e só anda quando a navegação assenta ou o mês já está
-  // em cache. Clicar várias vezes move só o carrossel — nenhuma carga
-  // de mês intermediário entra na fila do banco.
+  // `month` é o mês do carrossel (muda no toque) e `loadMonth` acompanha
+  // na hora, sem assentamento: a carga começa já e a substituída
+  // abandona em isCurrent() (fila latest-only descarta a pendente).
   const [loadMonth, setLoadMonth] = React.useState(month);
   // Mês do carrossel em ref síncrono: a carga em andamento confere
   // contra ELE, não só contra a próxima carga. Antes, clicar adiante
@@ -371,13 +378,33 @@ export default function FluxoScreen() {
   // pesados do mês já abandonado rodavam inteiros na ponte do banco.
   const monthRef = React.useRef(month);
   monthRef.current = month;
-  const lastNavAtRef = React.useRef(0);
-  const navBurstRef = React.useRef(false);
   // Página pintada (buffer): lista/resumo/render pertencem a ELA, não
   // ao mês do carrossel. Clicar na seta não recomputa dias/linhas nem
   // redesenha a FlashList — só o carrossel anda; a página troca de
   // uma vez quando o destino carrega (ou vem do cache).
-  const [paintedMonth, setPaintedMonth] = React.useState<string | null>(null);
+  // ESTADO ÚNICO da página: lista, saldo, livro e cards do mês moram num
+  // objeto só e trocam num desenho só (paintSnapshot) — nada de pintar
+  // em etapas redesenhando a tela inteira a cada estágio.
+  const [page, setPage] = React.useState<{ month: string | null; snap: FluxoSnapshot }>({
+    month: null,
+    snap: EMPTY_FLUXO_SNAPSHOT,
+  });
+  const paintedMonth = page.month;
+  const {
+    txs, invoicesDue, accountInst, dailyBal, lastActivityDate, monthLedgerRow,
+    showDaily, childrenMap, groupMonths, budgetsOn, savingsOn, wishlistOn,
+    wishMethod, wishProjection, wishClasses, budgetSum, savingsSum, budAdj,
+    savAdj, swipeHintSeen,
+  } = page.snap;
+  const loading = paintedMonth !== month;
+  const [loadPending, setLoadPending] = React.useState(true);
+  const [showCalculando, setShowCalculando] = React.useState(false);
+  // "Calculando…" só se atrasar: carga rápida nunca pisca o aviso.
+  React.useEffect(() => {
+    if (!loadPending) { setShowCalculando(false); return; }
+    const t = setTimeout(() => setShowCalculando(true), 250);
+    return () => clearTimeout(t);
+  }, [loadPending, month]);
   const [filter, setFilter] = React.useState<Filter>('ALL');
   // v201.1 — carrossel começa no primeiro mês com lançamento de conta:
   // meses vazios de antes de começar a usar não aparecem para rolar.
@@ -393,30 +420,15 @@ export default function FluxoScreen() {
   }, [services, dataVersion]);
   // v51: filtros (Tudo/Entradas/Saídas) saíram da tela e moraram no menu ⋮ do cabeçalho
   const [filterOpen, setFilterOpen] = React.useState(false);
-  const [txs, setTxs] = React.useState<FlowTx[]>([]);
-  const [invoicesDue, setInvoicesDue] = React.useState<InvoiceAgg[]>([]);
-  const [accountInst, setAccountInst] = React.useState<InstAgg[]>([]);
   // v11: saldos por dia nas DUAS visões (Previsto / Efetivado) — contas "SIM"
-  const [dailyBal, setDailyBal] = React.useState<{
-    efetivado: Record<string, number>;
-    previsto: Record<string, number>;
-    openingPrevisto?: number;
-    openingEfetivado?: number;
-  }>({ efetivado: {}, previsto: {} });
-  const [lastActivityDate, setLastActivityDate] = React.useState<string | null>(null);
   // v17: linha do livro-razão do mês (Persistida em SQLite, encadeada).
   // Quando presente, é a fonte da verdade do saldo do dia Previsto/Efetivado
   // E da cascata da Programação de Compra (lida via
   // `MonthLedgerService.getMonthWishlistEntries` — não passa mais o
   // `saldoPrevistoAjustadoFimCents` para a tela).
-  const [monthLedgerRow, setMonthLedgerRow] = React.useState<import('../src/services/MonthLedgerService').MonthLedgerRow | null>(null);
-  const [showDaily, setShowDaily] = React.useState(false);
-  const [loading, setLoading] = React.useState(true);
   // v7.1: grupos consolidados
   const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
-  const [childrenMap, setChildrenMap] = React.useState<Record<string, FlowTx[]>>({});
   // v12 (bug A): o consolidado por mês — cabeçalho + ocorrências/parcelas do mês
-  const [groupMonths, setGroupMonths] = React.useState<Record<string, GroupMonth>>({});
   // v9: expansor das faturas de cartão
   const [expandedInv, setExpandedInv] = React.useState<Record<string, boolean>>({});
   /**
@@ -435,22 +447,11 @@ export default function FluxoScreen() {
   // alterou o dado não tenha propagado o bump.
   const [focusTick, setFocusTick] = React.useState(0);
   // v42 — ORÇAMENTOS e POUPANÇA (flags de Ajustes; cards recolhidos/expandíveis)
-  const [budgetsOn, setBudgetsOn] = React.useState(false);
-  const [savingsOn, setSavingsOn] = React.useState(false);
   // v70 (BUG 1.1) — PROGRAMAÇÃO DE COMPRA: bloco PRÓPRIO no Fluxo (mesma visualização
   // de Orçamento/Poupança, com fechinha) — saiu de dentro do card de Orçamento.
-  const [wishlistOn, setWishlistOn] = React.useState(false);
-  const [wishMethod, setWishMethod] = React.useState<WishlistMethodology | null>(null);
-  const [wishProjection, setWishProjection] = React.useState<WishlistProjection | null>(null);
-  const [wishClasses, setWishClasses] = React.useState<WishlistClassView[]>([]);
   const [wishOpen, setWishOpen] = React.useState(false);
   const [wishClassOpen, setWishClassOpen] = React.useState<Record<string, boolean>>({});
-  const [budgetSum, setBudgetSum] = React.useState<BudgetMonthSummary | null>(null);
-  const [savingsSum, setSavingsSum] = React.useState<SavingsMonthOverview | null>(null);
   // v68: ajustes DIÁRIOS do saldo do dia vindos de Orçamento/Poupança (null = módulo desligado)
-  type DayAdjust = { previsto: Record<string, number>; efetivado: Record<string, number> };
-  const [budAdj, setBudAdj] = React.useState<DayAdjust | null>(null);
-  const [savAdj, setSavAdj] = React.useState<DayAdjust | null>(null);
   const [budgetOpen, setBudgetOpen] = React.useState(false);
   const [budgetCatOpen, setBudgetCatOpen] = React.useState<Record<string, boolean>>({});
   const [resumoOpen, setResumoOpen] = React.useState(false);
@@ -595,65 +596,35 @@ export default function FluxoScreen() {
       }
     }, [])
   );
-  /** Pinta a foto de um mês em cache de uma vez (sem banco). */
+  /** Pinta a página inteira num desenho só (estado único). */
   const paintSnapshot = React.useCallback((m: string, snap: FluxoSnapshot) => {
     paintedMonthRef.current = m;
-    setPaintedMonth(m);
-    setTxs(snap.txs);
-    setInvoicesDue(snap.invoicesDue);
-    setAccountInst(snap.accountInst);
-    setGroupMonths(snap.groupMonths);
-    setChildrenMap(snap.childrenMap);
-    setDailyBal(snap.dailyBal);
-    setMonthLedgerRow(snap.monthLedgerRow);
-    setBudgetSum(snap.budgetSum);
-    setSavingsSum(snap.savingsSum);
-    setBudAdj(snap.budAdj);
-    setSavAdj(snap.savAdj);
-    setWishMethod(snap.wishMethod);
-    setWishProjection(snap.wishProjection);
-    setWishClasses(snap.wishClasses);
-    setShowDaily(snap.showDaily);
-    setBudgetsOn(snap.budgetsOn);
-    setSavingsOn(snap.savingsOn);
-    setWishlistOn(snap.wishlistOn);
-    setLastActivityDate(snap.lastActivityDate);
-    setSwipeHintSeen(snap.swipeHintSeen);
+    setPage({ month: m, snap });
     if (mesExpandidoRef.current !== m) {
       mesExpandidoRef.current = m;
       setExpanded({});
       setExpandedInv({});
       setExpansaoTick((t) => t + 1);
     }
-    setLoading(false);
+    setLoadPending(false);
   }, []);
-  // Assentamento da navegação: mês em cache pinta na hora e a carga só
-  // revalida se o foco voltou; mês novo espera NAV_SETTLE_MS de quietude
-  // — clique repetido reseta o relógio e nenhuma carga intermediária
-  // começa. Resumo some enquanto o mês visto não pintou (nunca número
-  // do mês anterior sob o carrossel novo).
+  // Troca de mês sem espera: cache pinta na hora; mês novo começa a
+  // carga já (toque rápido acompanha — a substituída abandona em
+  // isCurrent e a pendente é descartada pela fila latest-only).
+  // Resumo some enquanto o mês visto não pintou (nunca número do mês
+  // anterior sob o carrossel novo).
   React.useEffect(() => {
-    if (month === loadMonth) {
-      if (paintedMonthRef.current === month) setLoading(false);
-      return;
-    }
+    if (month === loadMonth) return;
     const snap = fluxoSnapshotCache.get(`${month}|${dataVersion}`);
     if (snap) {
-      // LRU: página usada volta para o fim da fila — o despejo tira a
-      // menos usada, não a que o usuário acabou de revisitar.
       fluxoSnapshotCache.delete(`${month}|${dataVersion}`);
       fluxoSnapshotCache.set(`${month}|${dataVersion}`, snap);
       paintSnapshot(month, snap);
       setLoadMonth(month);
       return;
     }
-    setLoading(true);
-    const now = Date.now();
-    const burst = now - lastNavAtRef.current < BURST_WINDOW_MS;
-    navBurstRef.current = burst;
-    lastNavAtRef.current = now;
-    const t = setTimeout(() => setLoadMonth(month), burst ? BURST_SETTLE_MS : NAV_SETTLE_MS);
-    return () => clearTimeout(t);
+    setLoadPending(true);
+    setLoadMonth(month);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month, dataVersion]);
   // v21 (bug 4): CONFIRMAÇÃO antes de excluir/alterar — regra pedida pelo usuário
@@ -668,7 +639,6 @@ export default function FluxoScreen() {
   // ---------- v68: busca, dica de swipe e menu da linha ----------
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
-  const [swipeHintSeen, setSwipeHintSeen] = React.useState(true);
   const [rowMenu, setRowMenu] = React.useState<{ title: string; dupId: string } | null>(null);
   const listRef = React.useRef<FlashListRef<FlowRow> | null>(null);
   const preSearchOffsetRef = React.useRef(0);
@@ -680,7 +650,7 @@ export default function FluxoScreen() {
 
   // v86 (DESEMPENHO): a manutenção roda uma vez por mês (ver maintenanceRef).
   useDataEffect(async (svc, isCurrentRaw, dataVersion) => {
-    // A carga persegue o mês ASSENTADO, não cada clique do carrossel.
+    // A carga persegue o mês do carrossel, sem assentamento.
     const month = loadMonth;
     // Cancelamento REAL ao navegar: vale enquanto esta for a carga
     // mais nova E o carrossel ainda estiver neste mês. Clicar adiante
@@ -699,6 +669,7 @@ export default function FluxoScreen() {
     // carrossel) nem começa a manutenção: ela escrevia previsão/parcela
     // do mês intermediário e segurava a fila global atrás dela.
     if (!isCurrent()) return false;
+    setLoadPending(true);
     try {
       // v21 (bug 2): previsões à vista vencidas viram efetivadas na abertura do Fluxo
       // v50 - promote + ensureForecast em PARALELO (independentes: tabelas diferentes).
@@ -708,7 +679,6 @@ export default function FluxoScreen() {
       //   aparecer sem o lançamento do mês corrente no primeiro render).
       //   Agora, trocar de mês no Fluxo também REGERA as previsões.
       if (!maintenanceRef.current.has(month)) {
-        maintenanceRef.current.add(month);
         // SEQUENCIAL, não Promise.all (2026-12-17): o driver do aparelho
         // é síncrono — "paralelo" aqui só intercala microtasks sem ceder
         // a thread ao toque e mistura transações concorrentes na mesma
@@ -723,6 +693,8 @@ export default function FluxoScreen() {
         await svc.savings.generateForecast().catch(() => undefined);
         if (!isCurrent()) return false;
         await svc.installments.ensureYearlyCycles(month).then(() => svc.installments.ensureThrough(month)).catch(() => undefined);
+        if (!isCurrent()) return false;
+        maintenanceRef.current.add(month);
       }
       if (!isCurrent()) return false;
       perf.lap('manutenção');
@@ -741,10 +713,8 @@ export default function FluxoScreen() {
         return { allRows, invRows, instRows, built };
       })();
       listPromise.catch(() => undefined); // o erro (se houver) sobe no await abaixo
-      // v41: nada é pintado pela metade — as etapas abaixo só ENFILEIRAM os
-      // setState e tudo é aplicado de uma vez quando a lista também chegou
-      // (antes: cards apareciam um a um e empurravam a lista; valores pulavam).
-      const commits: Array<() => void> = [];
+      // Nada é pintado pela metade: tudo monta na foto (snap) e a
+      // página troca num desenho só no fim da carga.
       // v86 (DESEMPENHO): as preferências são lidas PRIMEIRO (leituras baratas) e
       // o saldo por dia só é calculado quando vai ser exibido — ou quando a
       // Programação de Compra depende dele. Antes, a rotina pesada (5 agregações
@@ -774,13 +744,7 @@ export default function FluxoScreen() {
         budgetsFlag = bFlag;
         savingsFlag = sFlag;
         wishlistFlag = wFlag;
-        commits.push(() => setShowDaily(show));
-        commits.push(() => setBudgetsOn(bFlag));
-        commits.push(() => setSavingsOn(sFlag));
         // v131: a dica de swipe reaparece 1× por mês — vista só vale no mês em que foi exibida.
-        commits.push(() => setSwipeHintSeen(swipeFlag && swipeMes === monthOf(todaySP())));
-        commits.push(() => setWishlistOn(wFlag));
-        commits.push(() => setLastActivityDate(lastDate));
         snap.showDaily = show;
         snap.budgetsOn = bFlag;
         snap.savingsOn = sFlag;
@@ -792,38 +756,12 @@ export default function FluxoScreen() {
       }
       perf.lap('preferências');
 
-      // LISTA PINTA PRIMEIRO (2026-12-17): a lista do mês visto não espera
-      // transitória, livro-razão, saldo do dia nem cards. Antes tudo era
-      // aplicado de uma vez no fim (v41) e o estágio mais lento — o
-      // recálculo do livro do mês futuro, sujo pela própria manutenção —
-      // segurava a lista no mês anterior com o carrossel já no mês novo
-      // (seta jan→fev/2027, lista travada em janeiro). Cards/saldo/livro
-      // continuam na mesma carga, logo abaixo, e pintam quando chegam;
-      // na troca de mês os derivados do mês anterior são limpos junto
-      // (resumo some até os novos chegarem — nunca número do mês errado).
       if (!isCurrent()) return false;
       const { allRows, invRows, instRows, built } = await listPromise;
       if (!isCurrent()) return false;
       const { gm, occIds, instIds, childrenByGroup } = built;
-      commits.forEach((fn) => fn());
-      commits.length = 0;
-      if (paintedMonthRef.current !== month) {
-        paintedMonthRef.current = month;
-        setPaintedMonth(month);
-        setBudgetSum(null);
-        setSavingsSum(null);
-        setDailyBal({ efetivado: {}, previsto: {} });
-        setMonthLedgerRow(null);
-        setBudAdj(null);
-        setSavAdj(null);
-        setWishMethod(null);
-        setWishProjection(null);
-        setWishClasses([]);
-        setLoading(true); // resumo do mês some até os estágios chegarem
-      }
       const isGroupHeader = (t: FlowTx) => t.kind === 'CONSOLIDATED' && t.source_system !== 'INSTALLMENT';
       snap.txs = allRows.filter((t) => !t.card_id && t.source_system !== 'INSTALLMENT' && !occIds.has(t.id) && !isGroupHeader(t));
-      setTxs(snap.txs);
       snap.invoicesDue =
         (invRows as Array<{
           invoice: { id: string; card_id: string; reference_month: string; due_date: string | null };
@@ -845,19 +783,9 @@ export default function FluxoScreen() {
           liveStatus: i.liveStatus,
           items: i.items,
         }));
-      setInvoicesDue(snap.invoicesDue);
       snap.accountInst = (instRows as unknown as InstAgg[]).filter((i) => !instIds.has(i.installmentId));
-      setAccountInst(snap.accountInst);
       snap.groupMonths = gm;
       snap.childrenMap = childrenByGroup;
-      setGroupMonths(gm);
-      setChildrenMap(childrenByGroup);
-      if (mesExpandidoRef.current !== month) {
-        mesExpandidoRef.current = month;
-        setExpanded({});
-        setExpandedInv({});
-        setExpansaoTick((t) => t + 1);
-      }
       perf.lap('lista+grupos');
 
       // Transitória sincronizada ANTES dos estágios paralelos: ela é o link
@@ -878,34 +806,23 @@ export default function FluxoScreen() {
       // com o valor antigo (as etapas seguintes escreviam o saldo por último).
       // v189 (DESEMPENHO): as etapas independentes da troca de mês arrancam
       // TODAS JUNTAS aqui (em vez de uma esperar a outra terminar) e os
-      // commits continuam sendo aplicados no final, na mesma ordem. Cada
+      // a foto monta inteira e pinta uma vez no fim. Cada
       // etapa isola o próprio erro como antes; só os ajustes dependem do
       // escopo, que também entra no lote.
-      // Buffer de página: derivados pesados (livro, saldo, cards) só
-      // rodam para a página ASSENTADA — 450 ms sem navegar. A lista já
-      // pintou; se o usuário seguir clicando, esta carga abandona aqui
-      // e nenhum estágio pesado do mês intermediário entra na ponte do
-      // banco. O destino final paga os derivados uma vez só.
-      for (let i = 0; i < 40; i++) {
-        if (!isCurrent()) return false;
-        if (Date.now() - lastNavAtRef.current >= 450) break;
-        await new Promise((r) => setTimeout(r, 90));
-      }
-      if (!isCurrent()) return false;
       // Derivados SEQUENCIAIS (2026-12-17): com driver síncrono,
       // Promise.all só intercala microtasks sem ceder a thread ao
       // toque e mistura a transação do livro com consultas dos
       // outros estágios na mesma conexão. Um estágio por vez,
       // conferindo isCurrent entre eles; o respiro cooperativo do
       // driver cede a thread a cada 12 consultas.
-      const stageFns: Array<() => Promise<Array<() => void>>> = [
+      const stageFns: Array<() => Promise<void>> = [
         // v26/v34: SALDO DO DIA — extrato escopado ao mês (abertura +
         // 1 consulta de deltas ≤ 31 dias). v49: mesma versão=cache.
-        async (): Promise<Array<() => void>> => {
-          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+        async (): Promise<void> => {
+          if (!isCurrent()) return; // carga substituída não paga estágio pesado
           if (!(showDailyFlag || wishlistFlag)) {
             snap.dailyBal = { efetivado: {}, previsto: {} };
-            return [() => setDailyBal({ efetivado: {}, previsto: {} })];
+            return;
           }
           try {
             let dd: DailyDual | null = (await svc.statement.getDailyBalancesDual(month, dataVersion)) ?? null;
@@ -926,19 +843,19 @@ export default function FluxoScreen() {
             }
             const out = dd ?? { efetivado: {}, previsto: {} };
             snap.dailyBal = out;
-            return [() => setDailyBal(out)];
+            return;
           } catch (err) {
             console.warn('[Fluxo] saldo do dia falhou:', err);
-            return [];
+            return;
           }
         },
         // v16: LIVRO-RAZÃO — a linha do mês entra no state para uso no
         // `dailyShown` e no saldo passado à Programação de Compra.
-        async (): Promise<Array<() => void>> => {
-          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+        async (): Promise<void> => {
+          if (!isCurrent()) return; // carga substituída não paga estágio pesado
           if (!(showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag)) {
             snap.monthLedgerRow = null;
-            return [() => setMonthLedgerRow(null)];
+            return;
           }
           // Recálculo em andamento em outra carga devolve a linha velha
           // (guarda de reentrância do livro): enquanto a marca estiver
@@ -953,7 +870,7 @@ export default function FluxoScreen() {
             // e a tela congelava no mês velho, sem ir para frente —
             // clicar várias vezes na seta enfileirava cargas atrás
             // dela (2026-12-17). A carga nova recalcula e pinta.
-            if (!isCurrent()) return [];
+            if (!isCurrent()) return;
             try {
               // A manutenção desta carga já materializou regra até o mês
               // (ou em visita anterior da sessão): o livro não repete.
@@ -961,14 +878,14 @@ export default function FluxoScreen() {
                 skipEnsureMaterialized: maintenanceRef.current.has(month),
                 shouldContinue: isCurrent,
               });
-              if (!isCurrent()) return [];
+              if (!isCurrent()) return;
               const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
               if (!dirtyFrom || dirtyFrom > month) {
                 snap.monthLedgerRow = row?.month === month ? row : null;
-                return [() => setMonthLedgerRow(snap.monthLedgerRow ?? null)];
+                return;
               }
             } catch (err) {
-              if (!isCurrent()) return []; // navegação mudou: abandona sem esperar
+              if (!isCurrent()) return; // navegação mudou: abandona sem esperar
               ultimoErro = err;
               console.error('[Fluxo] livro-razão falhou, tentando de novo:', err);
             }
@@ -976,11 +893,11 @@ export default function FluxoScreen() {
           }
           if (ultimoErro) console.error('[Fluxo] livro-razão sem recálculo:', ultimoErro);
           snap.monthLedgerRow = null;
-          return [() => setMonthLedgerRow(null)];
+          return;
         },
         // v42: cards de ORÇAMENTO e POUPANÇA (só quando a flag está ligada).
-        async (): Promise<Array<() => void>> => {
-          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+        async (): Promise<void> => {
+          if (!isCurrent()) return; // carga substituída não paga estágio pesado
           try {
             const [bSum, sSum] = await Promise.all([
               budgetsFlag ? svc.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
@@ -988,39 +905,39 @@ export default function FluxoScreen() {
             ]);
             snap.budgetSum = bSum;
             snap.savingsSum = sSum;
-            return [() => setBudgetSum(bSum), () => setSavingsSum(sSum)];
+            return;
           } catch (err) {
             console.warn('[Fluxo] orçamentos/poupança falharam:', err);
-            return [];
+            return;
           }
         },
         // v70: Programação de Compra — itens abertos.
-        async (): Promise<Array<() => void>> => {
-          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+        async (): Promise<void> => {
+          if (!isCurrent()) return; // carga substituída não paga estágio pesado
           if (!wishlistFlag) {
             snap.wishMethod = null;
             snap.wishClasses = [];
             snap.wishProjection = null;
-            return [() => setWishMethod(null), () => setWishClasses([])];
+            return;
           }
           try {
             const items = await svc.wishlist.listOpen(dataVersion);
             snap.wishClasses = items;
-            return [() => setWishClasses(items)];
+            return;
           } catch {
             snap.wishMethod = null;
             snap.wishClasses = [];
-            return [() => setWishMethod(null), () => setWishClasses([])];
+            return;
           }
         },
         // v68: ajustes do SALDO DO DIA — dependem do escopo (v98: o escopo
         // do saldo mora no AccountRepo).
-        async (): Promise<Array<() => void>> => {
-          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
+        async (): Promise<void> => {
+          if (!isCurrent()) return; // carga substituída não paga estágio pesado
           if (!(budgetsFlag || savingsFlag)) {
             snap.budAdj = null;
             snap.savAdj = null;
-            return [() => setBudAdj(null), () => setSavAdj(null)];
+            return;
           }
           try {
             const scopeIds = await new AccountRepo(svc.db).listScopeIds();
@@ -1030,54 +947,50 @@ export default function FluxoScreen() {
             ]);
             snap.budAdj = ba;
             snap.savAdj = sa;
-            return [() => setBudAdj(ba), () => setSavAdj(sa)];
+            return;
           } catch (err) {
             console.warn('[Fluxo] orçamentos/poupança falharam:', err);
-            return [];
+            return;
           }
         },
         // v17: metodologia da Programação de Compra — lê direto do
         // `MonthLedgerService` (o livro é a fonte única).
-        async (): Promise<Array<() => void>> => {
-          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
-          if (!wishlistFlag) return [];
+        async (): Promise<void> => {
+          if (!isCurrent()) return; // carga substituída não paga estágio pesado
+          if (!wishlistFlag) return;
           try {
             const wm = await svc.wishlist.getMethodology(month, { dataVersion });
             snap.wishMethod = wm;
-            return [() => setWishMethod(wm)];
+            return;
           } catch {
             snap.wishMethod = null;
-            return [() => setWishMethod(null)];
+            return;
           }
         },
         // v17: projeção mês a mês — lê entries de `month_ledger_wishlist`.
-        async (): Promise<Array<() => void>> => {
-          if (!isCurrent()) return []; // carga substituída não paga estágio pesado
-          if (!wishlistFlag) return [];
+        async (): Promise<void> => {
+          if (!isCurrent()) return; // carga substituída não paga estágio pesado
+          if (!wishlistFlag) return;
           try {
             const wp = await svc.wishlist.getProjection(month, { dataVersion });
             snap.wishProjection = wp;
-            return [() => setWishProjection(wp)];
+            return;
           } catch {
-            return [];
+            return;
           }
         },
 
       ];
-      // Cada estágio pinta ASSIM QUE termina (saldo e livro primeiro):
-      // aplicar tudo só no fim deixava o Previsto velho na tela enquanto
-      // cards/metodologia ainda calculavam — editar o valor e voltar
-      // mostrava a lista nova com a previsão antiga (2026-12-18).
-      // Qualquer valor, a qualquer momento, recalcula e pinta na hora.
+      // Estágios só montam a foto; a página pinta uma vez, completa,
+      // no fim — lista, saldo, livro e cards do mesmo mês, juntos.
       for (const stageFn of stageFns) {
         if (!isCurrent()) return false;
-        const fns = await stageFn();
+        await stageFn();
         if (!isCurrent()) return false;
-        fns.forEach((fn) => fn());
       }
       perf.lap('cards');
       // Guarda a foto completa: voltar a este mês pinta sem banco.
-      if (isCurrent() && snap.txs && snap.invoicesDue && snap.accountInst && snap.groupMonths && snap.childrenMap) {
+      if (isCurrent()) {
         const full: FluxoSnapshot = {
           txs: snap.txs,
           invoicesDue: snap.invoicesDue,
@@ -1109,11 +1022,12 @@ export default function FluxoScreen() {
           if (oldest === undefined) break;
           fluxoSnapshotCache.delete(oldest);
         }
+        paintSnapshot(month, full);
       }
     } finally {
       // v24: qualquer que seja o desfecho (erro incluído), a tela nunca fica
       // presa no "Carregando..." — e uma carga abandonada não mexe no loading.
-      if (isCurrent()) setLoading(false);
+      if (isCurrent()) setLoadPending(false);
       perf.end();
     }
     return true;
@@ -1142,8 +1056,8 @@ export default function FluxoScreen() {
    *  só preenche meses a partir do mês corrente; para os demais devolve
    *  zeros (a falta não se reflete automaticamente). */
   const wishMonthPlan = React.useMemo(
-    () => projectionMonthPlan(wishProjection, month),
-    [wishProjection, month]
+    () => projectionMonthPlan(wishProjection, paintedMonth ?? month),
+    [wishProjection, paintedMonth] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   // ---------- Agrupamento por dia (v9 + v12) ----------
@@ -1339,7 +1253,7 @@ export default function FluxoScreen() {
   }, [flowRows, swipeHintSeen, searchOpen]);
 
   const markSwipeHintSeen = React.useCallback(() => {
-    setSwipeHintSeen(true);
+    setPage((cur) => ({ ...cur, snap: { ...cur.snap, swipeHintSeen: true } }));
     services.settings.setBool(SETTING_KEYS.fluxoSwipeDicaVista, true).catch(() => undefined);
     // v131: registra o mês da exibição — a dica volta a aparecer no mês seguinte.
     services.settings.set(SETTING_KEYS.fluxoSwipeDicaVistaEm, monthOf(todaySP())).catch(() => undefined);
@@ -1401,7 +1315,13 @@ export default function FluxoScreen() {
     }, 80);
   };
 
-  const renderRow = ({ item }: { item: FlowRow }) => {
+  const visualTick = `${expansaoTick}|${searchQuery}|${filter}`;
+  const renderEntryRef = React.useRef<(e: Entry, demo: boolean) => React.ReactNode>(() => null);
+  const stableRenderEntry = React.useCallback(
+    (e: Entry, demo: boolean) => renderEntryRef.current(e, demo),
+    []
+  );
+  const renderRow = React.useCallback(({ item }: { item: FlowRow }) => {
     if (item.kind === 'today') {
       return (
         <View className="flex-row items-center gap-2 my-4">
@@ -1440,8 +1360,15 @@ export default function FluxoScreen() {
         </View>
       );
     }
-    return <View className="pb-1.5 pt-px">{renderEntry(item.entry, item.key === demoKey)}</View>;
-  };
+    return (
+      <FlowEntryRow
+        entry={item.entry}
+        demo={item.key === demoKey}
+        visualTick={visualTick}
+        renderEntry={stableRenderEntry}
+      />
+    );
+  }, [demoKey, showDaily, budAdj, savAdj, visualTick, stableRenderEntry]);
 
 
   // ---------- Exclusão FÍSICA (v10) — v21 (bug 4): exige CONFIRMAÇÃO ----------
@@ -1593,16 +1520,114 @@ export default function FluxoScreen() {
   const canEdit = (tx: FlowTx) =>
     tx.status !== 'VOIDED' && (tx.kind === 'SIMPLE' || isGroup(tx) || tx.source_system === 'INSTALLMENT');
 
-  /** v11: para onde o "Alterar" leva — v21 (bug 1): o parcelado abre a TELA
-   *  ESPECÍFICA do plano (todos os campos, conta ou cartão); demais abrem o
-   *  formulário padrão. */
-  const openAlterar = (tx: FlowTx) => {
+  /** v68: desfazer o pagamento da fatura — estorna todos os pagamentos
+   *  registrados (a fatura volta a dever e as parcelas quitadas reabrem). */
+  const doUndoInvoice = async (inv: InvoiceAgg) => {
+    try {
+      const detail = await services.invoices.getInvoiceDetail(inv.invoiceId);
+      const payments = detail?.payments ?? [];
+      if (payments.length === 0) return;
+      await services.db.transactionAsync(async () => {
+        for (const p of payments) await services.invoices.deletePayment(p.id);
+      });
+      bump();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  // Ações estáveis por id: o onPress de cada linha não nasce de novo a
+  // cada desenho — despacha pelo id para o dado atual (ref). É o que
+  // deixa a linha memoizada pular redesenho alheio.
+  const txById = React.useMemo(() => {
+    const m = new Map<string, FlowTx>();
+    for (const t of txs) m.set(t.id, t);
+    for (const list of Object.values(childrenMap)) for (const t of list) m.set(t.id, t);
+    for (const g of Object.values(groupMonths)) {
+      m.set(g.header.id, g.header);
+      for (const t of g.occurrences) m.set(t.id, t);
+    }
+    return m;
+  }, [txs, childrenMap, groupMonths]);
+  const instById = React.useMemo(() => {
+    const m = new Map<string, InstAgg>();
+    for (const i of accountInst) m.set(i.installmentId, i);
+    for (const g of Object.values(groupMonths)) for (const i of g.installments) m.set(i.installmentId, i);
+    return m;
+  }, [accountInst, groupMonths]);
+  const rowHandlersRef = React.useRef({ togglePayment, toggleTransfer, toggleGroupPayment, toggleGroup, toggleInstallment, doUndoInvoice });
+  rowHandlersRef.current = { togglePayment, toggleTransfer, toggleGroupPayment, toggleGroup, toggleInstallment, doUndoInvoice };
+  const paintedMonthRefForActions = React.useRef(paintedMonth);
+  paintedMonthRefForActions.current = paintedMonth;
+  const txByIdRef = React.useRef(txById); txByIdRef.current = txById;
+  const instByIdRef = React.useRef(instById); instByIdRef.current = instById;
+  const groupByIdRef = React.useRef(groupMonths); groupByIdRef.current = groupMonths;
+  const invoiceByIdRef = React.useRef(invoicesDue); invoiceByIdRef.current = invoicesDue;
+  const txPrimaryPress = React.useCallback((id: string, child: boolean) => {
+    const tx = txByIdRef.current.get(id); if (!tx) return;
+    if (tx.type === 'TRANSFER') void rowHandlersRef.current.toggleTransfer(tx);
+    else void rowHandlersRef.current.togglePayment(tx, child);
+  }, []);
+  const txAlterarPress = React.useCallback((id: string) => {
+    const tx = txByIdRef.current.get(id); if (!tx) return;
     if (tx.source_system === 'INSTALLMENT' && tx.plan_id) {
       router.push({ pathname: '/plano/[id]', params: { id: tx.plan_id } });
-      return;
+    } else {
+      router.push({ pathname: '/lancamento', params: { edit: tx.id } });
     }
-    router.push({ pathname: '/lancamento', params: { edit: tx.id } });
-  };
+  }, []);
+  const txExcluirPress = React.useCallback((id: string) => {
+    const tx = txByIdRef.current.get(id); if (!tx) return;
+    if (tx.kind === 'CONSOLIDATED' && tx.source_system !== 'INSTALLMENT') setConfirm({ kind: 'group', tx });
+    else if (tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id) setConfirm({ kind: 'fixa', tx });
+    else setConfirm({ kind: 'tx', tx });
+  }, []);
+  const txMenuPress = React.useCallback((id: string) => {
+    const tx = txByIdRef.current.get(id); if (!tx) return;
+    setRowMenu({ title: tx.description, dupId: tx.id });
+  }, []);
+  const groupPrimaryPress = React.useCallback((id: string) => {
+    const grp = groupByIdRef.current[id]; if (grp) void rowHandlersRef.current.toggleGroupPayment(grp);
+  }, []);
+  const groupTogglePress = React.useCallback((id: string) => {
+    const grp = groupByIdRef.current[id]; if (grp) rowHandlersRef.current.toggleGroup(grp);
+  }, []);
+  const groupAlterarPress = React.useCallback((id: string) => {
+    router.push({ pathname: '/lancamento', params: { edit: id, month: paintedMonthRefForActions.current ?? undefined } });
+  }, []);
+  const groupAjustePress = React.useCallback((id: string) => {
+    const grp = groupByIdRef.current[id]; if (!grp) return;
+    router.push({ pathname: '/ajustar-parcelas/[id]', params: { id, grupo: '1', nome: grp.header.description } });
+  }, []);
+  const invoicePrimaryPress = React.useCallback((id: string) => {
+    const inv = invoiceByIdRef.current.find((i) => i.invoiceId === id); if (!inv) return;
+    const paid = inv.liveStatus === 'PAID' && inv.dueCents === 0 && inv.paidCents > 0;
+    if (paid) void rowHandlersRef.current.doUndoInvoice(inv);
+    else router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}/pagamento`);
+  }, []);
+  const invoiceOpenPress = React.useCallback((id: string) => {
+    const inv = invoiceByIdRef.current.find((i) => i.invoiceId === id); if (!inv) return;
+    router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`);
+  }, []);
+  const invoiceTogglePress = React.useCallback((id: string, isOpen: boolean) => {
+    setExpandedInv((cur) => ({ ...cur, [id]: !isOpen }));
+    setExpansaoTick((t) => t + 1);
+  }, []);
+  const instPrimaryPress = React.useCallback((id: string) => {
+    const inst = instByIdRef.current.get(id); if (inst) void rowHandlersRef.current.toggleInstallment(inst);
+  }, []);
+  const instAlterarPress = React.useCallback((id: string) => {
+    const inst = instByIdRef.current.get(id); if (!inst) return;
+    router.push({ pathname: '/plano/[id]', params: { id: inst.planId, seq: String(inst.sequenceNumber) } });
+  }, []);
+  const instAjustePress = React.useCallback((id: string) => {
+    const inst = instByIdRef.current.get(id); if (!inst) return;
+    router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: inst.planId } });
+  }, []);
+  const instExcluirPress = React.useCallback((id: string) => {
+    const inst = instByIdRef.current.get(id); if (!inst) return;
+    setConfirm({ kind: 'parcela', planId: inst.planId, sequence: inst.sequenceNumber, description: inst.description });
+  }, []);
 
   // ---------- v68: ações de swipe (direita = efetivar/desfazer) ----------
   const primaryForTx = (tx: FlowTx, child = false): SwipeAction | null => {
@@ -1612,7 +1637,7 @@ export default function FluxoScreen() {
       return {
         label: done ? 'Desfazer' : 'Transferir',
         bgClass: done ? 'bg-slate-400' : 'bg-slate-700',
-        onPress: () => toggleTransfer(tx),
+        onPress: () => txPrimaryPress(tx.id, child),
       };
     }
     if (tx.kind !== 'SIMPLE') return null;
@@ -1620,14 +1645,14 @@ export default function FluxoScreen() {
       return {
         label: done ? 'Desfazer' : 'Receber',
         bgClass: done ? 'bg-slate-400' : 'bg-emerald-600',
-        onPress: () => togglePayment(tx, child),
+        onPress: () => txPrimaryPress(tx.id, child),
       };
     }
     if (tx.type === 'EXPENSE') {
       return {
         label: done ? 'Desfazer' : 'Pagar',
         bgClass: done ? 'bg-slate-400' : 'bg-rose-600',
-        onPress: () => togglePayment(tx, child),
+        onPress: () => txPrimaryPress(tx.id, child),
       };
     }
     return null;
@@ -1635,20 +1660,9 @@ export default function FluxoScreen() {
 
   const leftActionsForTx = (tx: FlowTx, child: boolean): SwipeAction[] => {
     const out: SwipeAction[] = [];
-    if (canEdit(tx)) out.push({ label: 'Alterar', bgClass: 'bg-slate-700', onPress: () => openAlterar(tx) });
+    if (canEdit(tx)) out.push({ label: 'Alterar', bgClass: 'bg-slate-700', onPress: () => txAlterarPress(tx.id) });
     if (!child) {
-      out.push({
-        label: 'Excluir',
-        bgClass: 'bg-rose-600',
-        onPress: () =>
-          tx.kind === 'CONSOLIDATED' && tx.source_system !== 'INSTALLMENT'
-            ? setConfirm({ kind: 'group', tx })
-            : // v177: ocorrência de conta fixa pergunta o escopo (só este ou
-              // este e os próximos) — mesmo critério do FixedDot (:1193).
-              tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id
-              ? setConfirm({ kind: 'fixa', tx })
-              : setConfirm({ kind: 'tx', tx }),
-      });
+      out.push({ label: 'Excluir', bgClass: 'bg-rose-600', onPress: () => txExcluirPress(tx.id) });
     }
     return out;
   };
@@ -1797,7 +1811,7 @@ export default function FluxoScreen() {
     return renderFlowRow({
       key: tx.id,
       dashed: opts.child,
-      longPress: opts.child ? null : () => setRowMenu({ title: tx.description, dupId: tx.id }),
+      longPress: opts.child ? null : () => txMenuPress(tx.id),
       disabled: tx.status === 'VOIDED',
       settled,
       title: tx.description,
@@ -1865,12 +1879,12 @@ export default function FluxoScreen() {
       !info || tx.status === 'VOIDED'
         ? null
         : info.allDone
-          ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => toggleGroupPayment(grp) }
+          ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => groupPrimaryPress(tx.id) }
           : groupSaldo > 0
-            ? { label: 'Receber saldo', bgClass: 'bg-emerald-600', onPress: () => toggleGroupPayment(grp) }
+            ? { label: 'Receber saldo', bgClass: 'bg-emerald-600', onPress: () => groupPrimaryPress(tx.id) }
             : groupSaldo < 0
-              ? { label: 'Pagar saldo', bgClass: 'bg-rose-600', onPress: () => toggleGroupPayment(grp) }
-              : { label: 'Efetivar', bgClass: 'bg-slate-600', onPress: () => toggleGroupPayment(grp) };
+              ? { label: 'Pagar saldo', bgClass: 'bg-rose-600', onPress: () => groupPrimaryPress(tx.id) }
+              : { label: 'Efetivar', bgClass: 'bg-slate-600', onPress: () => groupPrimaryPress(tx.id) };
     // Ajuste de parcelas na cabeça do card — duas situações (decisão dele
     // em 2026-12-12):
     //  · PARCELAMENTO PURO: grupo só de parcelas (sem fixa nem à vista) —
@@ -1888,22 +1902,18 @@ export default function FluxoScreen() {
       {
         label: 'Alterar',
         bgClass: 'bg-slate-700',
-        onPress: () => router.push({ pathname: '/lancamento', params: { edit: tx.id, month } }),
+        onPress: () => groupAlterarPress(tx.id),
       },
       ...(pureInstallmentGroup
         ? [
             {
               label: 'Ajuste',
               bgClass: 'bg-violet-600',
-              onPress: () =>
-                router.push({
-                  pathname: '/ajustar-parcelas/[id]',
-                  params: { id: tx.id, grupo: '1', nome: tx.description },
-                }),
+              onPress: () => groupAjustePress(tx.id),
             } as SwipeAction,
           ]
         : []),
-      { label: 'Excluir', bgClass: 'bg-rose-600', onPress: () => setConfirm({ kind: 'group', tx }) },
+      { label: 'Excluir', bgClass: 'bg-rose-600', onPress: () => txExcluirPress(tx.id) },
     ];
     // Parcela atual/total na cabeça do parcelamento puro (pedido dele em
     // 2026-12-12): o selo 103/360 dos componentes de despesa — o de maior
@@ -1918,7 +1928,7 @@ export default function FluxoScreen() {
           key: tx.id,
           arrow: {
             open: isOpen,
-            onPress: () => toggleGroup(grp),
+            onPress: () => groupTogglePress(tx.id),
             label: isOpen ? `Recolher grupo ${tx.description}` : `Expandir grupo ${tx.description}`,
           },
           disabled: tx.status === 'VOIDED',
@@ -1943,7 +1953,7 @@ export default function FluxoScreen() {
           primary,
           actions,
           demo: opts.demo,
-          longPress: () => setRowMenu({ title: tx.description, dupId: tx.id }),
+          longPress: () => txMenuPress(tx.id),
         })}
         {isOpen ? (
           // Chave { abraçando os filhos do primeiro ao último (escolha de
@@ -1962,22 +1972,6 @@ export default function FluxoScreen() {
     );
   };
 
-  /** v68: desfazer o pagamento da fatura — estorna todos os pagamentos
-   *  registrados (a fatura volta a dever e as parcelas quitadas reabrem). */
-  const doUndoInvoice = async (inv: InvoiceAgg) => {
-    try {
-      const detail = await services.invoices.getInvoiceDetail(inv.invoiceId);
-      const payments = detail?.payments ?? [];
-      if (payments.length === 0) return;
-      await services.db.transactionAsync(async () => {
-        for (const p of payments) await services.invoices.deletePayment(p.id);
-      });
-      bump();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
   /** v9 → v68: fatura do cartão — mesma linha, ícone de cartão, cor vermelha
    *  (cinza quando quitada) e swipe para pagar/desfazer. */
   const renderInvoiceCard = (inv: InvoiceAgg, opts: { demo?: boolean } = {}) => {
@@ -1987,17 +1981,17 @@ export default function FluxoScreen() {
     const partial = !paid && inv.paidCents > 0 && inv.dueCents > 0;
     const items = search && !search.header ? inv.items.filter((_, idx) => search.itemIdx.has(idx)) : inv.items;
     const primary: SwipeAction = paid
-      ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => doUndoInvoice(inv) }
+      ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => invoicePrimaryPress(inv.invoiceId) }
       : {
           label: 'Pagar fatura',
           bgClass: 'bg-rose-600',
-          onPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}/pagamento`),
+          onPress: () => invoicePrimaryPress(inv.invoiceId),
         };
     const actions: SwipeAction[] = [
       {
         label: 'Alterar',
         bgClass: 'bg-slate-700',
-        onPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
+        onPress: () => invoiceOpenPress(inv.invoiceId),
       },
     ];
     const shownItems = items.slice(0, 3);
@@ -2006,15 +2000,12 @@ export default function FluxoScreen() {
       key: `inv-${inv.invoiceId}`,
       arrow: {
         open: isOpen,
-        onPress: () => {
-          setExpandedInv((cur) => ({ ...cur, [inv.invoiceId]: !isOpen }));
-          setExpansaoTick((t) => t + 1);
-        },
+        onPress: () => invoiceTogglePress(inv.invoiceId, isOpen),
         label: isOpen ? `Recolher fatura ${inv.cardName}` : `Ver lançamentos da fatura ${inv.cardName}`,
       },
       leading: <FlowSymbol kind="invoice" settled={paid} />,
       expandTone: paid ? '#64748B' : '#E11D48',
-      onBodyPress: () => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`),
+      onBodyPress: () => invoiceOpenPress(inv.invoiceId),
       title: `Fatura ${inv.cardName}`,
       settled: paid,
       subtitle: paid
@@ -2061,7 +2052,7 @@ export default function FluxoScreen() {
             <Text className="text-slate-500" style={{ fontSize: 13.5 }}>
               {hiddenItems > 0 ? `e mais ${hiddenItems} ${hiddenItems === 1 ? 'item' : 'itens'}…` : ''}
             </Text>
-            <Pressable onPress={() => router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`)} hitSlop={8}>
+            <Pressable onPress={() => invoiceOpenPress(inv.invoiceId)} hitSlop={8}>
               <Text className="font-bold" style={{ fontSize: 13.5, color: '#064E3B' }}>Abrir fatura completa ›</Text>
             </Pressable>
           </View>
@@ -2081,17 +2072,17 @@ export default function FluxoScreen() {
     const primary: SwipeAction | null = opts.child
       ? null
       : paid
-        ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => toggleInstallment(inst) }
+        ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => instPrimaryPress(inst.installmentId) }
         : {
             label: isIncome ? 'Receber' : 'Pagar',
             bgClass: isIncome ? 'bg-emerald-600' : 'bg-rose-600',
-            onPress: () => toggleInstallment(inst),
+            onPress: () => instPrimaryPress(inst.installmentId),
           };
     const actions: SwipeAction[] = [
       {
         label: 'Alterar',
         bgClass: 'bg-slate-700',
-        onPress: () => router.push({ pathname: '/plano/[id]', params: { id: inst.planId, seq: String(inst.sequenceNumber) } }),
+        onPress: () => instAlterarPress(inst.installmentId),
       },
     ];
     // Ajuste de parcelas: só parcela de DESPESA. No nível superior vai no
@@ -2101,7 +2092,7 @@ export default function FluxoScreen() {
     const ajusteAction: SwipeAction = {
       label: 'Ajuste',
       bgClass: 'bg-violet-600',
-      onPress: () => router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: inst.planId } }),
+      onPress: () => instAjustePress(inst.installmentId),
     };
     if (!opts.child && !isIncome) {
       actions.push(ajusteAction);
@@ -2111,7 +2102,7 @@ export default function FluxoScreen() {
       actions.push({
         label: 'Excluir',
         bgClass: 'bg-rose-600',
-        onPress: () => setConfirm({ kind: 'parcela', planId: inst.planId, sequence: inst.sequenceNumber, description: inst.description }),
+        onPress: () => instExcluirPress(inst.installmentId),
       });
     }
     return renderFlowRow({
@@ -2140,6 +2131,7 @@ export default function FluxoScreen() {
     if (e.kind === 'group') return renderGroupCard(e.grp, { demo });
     return renderTxCard(e.tx, { child: false, demo });
   };
+  renderEntryRef.current = renderEntry;
 
   // ---------- v90 — cards de ORÇAMENTO/POUPANÇA: ESCONDIDOS em meses anteriores
 //  à criação do plano/orçamento. O usuário vinha vendo o card com "N plano(s)
@@ -2163,8 +2155,8 @@ const savingsFirstMonth = React.useMemo(() => {
   }
   return m;
 }, [savingsSum]);
-const showBudgetCard = budgetsOn && (budgetFirstMonth == null || month >= budgetFirstMonth);
-const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savingsFirstMonth);
+const showBudgetCard = budgetsOn && (budgetFirstMonth == null || (paintedMonth ?? month) >= budgetFirstMonth);
+const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth ?? month) >= savingsFirstMonth);
 
   /** v42 → v68 (BUGS 1 e 2): cards aglutinados de ORÇAMENTO e POUPANÇA no
    *  MESMO esqueleto LancamentoRow das demais linhas. Expandidos:
@@ -2845,7 +2837,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           // v87: o FlashList só redesenha as linhas quando o `data` muda — a
           // expansão (Consolidado/Fatura) é estado visual. O extraData avisa
           // a lista de que o desenho mudou.
-          extraData={expansaoTick}
+          extraData={visualTick}
           // Reciclagem por tipo: cabeçalho de dia, divisor e lançamento
           // têm alturas/árvores diferentes — sem separar, a lista
           // remonta linha errada na troca de mês e a pintura engasga.
@@ -2868,11 +2860,6 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
           }}
           ListHeaderComponent={
             <View className="gap-3 pb-6">
-              {loading ? (
-                <Card>
-                  <Text className="text-slate-500">Carregando...</Text>
-                </Card>
-              ) : null}
               {!loading && days.length === 0 ? (
                 searchQuery ? (
                   <EmptyState
@@ -2894,6 +2881,11 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || month >= savi
         {/* UM container sobre a lista, fundo sólido contínuo
             (igual à Fatura): o card recolhe por cima e nenhum item
             vaza por vão/lateral nem aparece através do conteúdo. */}
+        {showCalculando ? (
+          <View pointerEvents="none" style={{ position: 'absolute', top: resumoReserva + 8, alignSelf: 'center', zIndex: 3, backgroundColor: '#064E3B', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6 }}>
+            <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700' }}>Calculando…</Text>
+          </View>
+        ) : null}
         {resumoOverlayVisivel ? (
           <View
             style={{

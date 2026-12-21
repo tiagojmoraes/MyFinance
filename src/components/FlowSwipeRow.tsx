@@ -65,7 +65,7 @@ const SPRING = { damping: 28, stiffness: 380, mass: 0.5 };
 /** Fechar sozinho após este tempo sem toque (v70). */
 const AUTO_CLOSE_MS = 3000;
 
-export function FlowSwipeRow({
+export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   children,
   primary = null,
   actions = [],
@@ -294,4 +294,4 @@ export function FlowSwipeRow({
       </GestureDetector>
     </View>
   );
-}
+});
