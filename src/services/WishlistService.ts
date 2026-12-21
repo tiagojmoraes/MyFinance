@@ -529,6 +529,8 @@ export class WishlistService {
       // v17 — REMOVIDO: o override `saldoPrevistoAjustadoFimCents`. A fonte
       // é agora o livro-razão (balanceBeforePrevCents persistido no chain).
       dataVersion?: number;
+      /** Linha do livro já carregada nesta carga (Fluxo): não reler. */
+      ledgerRow?: import('./MonthLedgerService').MonthLedgerRow;
     }
   ): Promise<WishlistMethodology> {
     const ml = this.monthLedger;
@@ -555,8 +557,7 @@ export class WishlistService {
       };
     }
 
-    const ledgerRow = await ml.getMonthLedgerSummary(month);
-    const entries = await ml.getMonthWishlistEntries(month);
+    const ledgerRow = opts?.ledgerRow ?? await ml.getMonthLedgerSummary(month);
     // views vem do listOpen (mantém o cache e os percentuais por item);
     // mesma dataVersion da carga = mesma foto, sem reler a lista.
     const views = await this.listOpen(opts?.dataVersion);
@@ -592,10 +593,6 @@ export class WishlistService {
       }
       return { cls: c.cls, label: c.label, totalCents, itemCount, startMonth, endMonth };
     });
-
-    // (3) entries agrupadas por classe para mostrar o "cabe deste mês" se
-    // o card precisar no futuro (hoje o card consulta projectionMonthPlan).
-    void entries; // consumido pelo getProjection; aqui só exibimos totais
 
     const prioridade = classes.find((c) => c.cls === 'PRIORIDADE');
     const mesesPrioridade = prioridade && prioridade.itemCount > 0 ? prioridade.endMonth || null : null;
@@ -648,6 +645,8 @@ export class WishlistService {
       budgetSummary?: BudgetMonthSummary | null;
       savingsOverview?: SavingsMonthOverview | null;
       dataVersion?: number;
+      /** Livro já garantido até o mês nesta carga (Fluxo). */
+      ledgerEnsured?: boolean;
     }
   ): Promise<WishlistProjection> {
     const ml = this.monthLedger;
@@ -669,10 +668,15 @@ export class WishlistService {
     let capacityCents = 0;
     let monthsUntilDone: number | null = null;
 
+    // Faixa inteira em lote (livro garantido uma vez + 2 consultas):
+    // mês a mês eram 30–60 consultas por troca de mês no backup real.
+    const capMonth = monthAdd(startMonth, 11);
+    const rangeEnd = targetMonth > startMonth ? (targetMonth < capMonth ? targetMonth : capMonth) : startMonth;
+    const range = await ml.getWishlistRange(startMonth, rangeEnd, { ledgerEnsured: _opts?.ledgerEnsured });
     let sim = startMonth;
     for (let i = 0; i < 12; i++) {
-      const entries = await ml.getMonthWishlistEntries(sim);
-      const row = await ml.getMonthLedgerSummary(sim);
+      const entries = range.entries.get(sim) ?? [];
+      const row = range.rows.get(sim) ?? null;
       const balancePrev = row?.balanceBeforePrevCents ?? 0;
       const budgetRem = Math.max(0, row?.budgetRemainingCents ?? 0);
       const capacityMonth = Math.max(0, balancePrev - budgetRem);

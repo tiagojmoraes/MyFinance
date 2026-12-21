@@ -987,14 +987,14 @@ export default function FluxoScreen() {
           await Promise.all([
             (async (): Promise<void> => {
               try {
-                snap.wishMethod = await svc.wishlist.getMethodology(month, { dataVersion });
+                snap.wishMethod = await svc.wishlist.getMethodology(month, { dataVersion, ledgerRow: snap.monthLedgerRow ?? undefined });
               } catch {
                 snap.wishMethod = null;
               }
             })(),
             (async (): Promise<void> => {
               try {
-                snap.wishProjection = await svc.wishlist.getProjection(month, { dataVersion });
+                snap.wishProjection = await svc.wishlist.getProjection(month, { dataVersion, ledgerEnsured: !!snap.monthLedgerRow });
               } catch {
                 // projeção ausente: card mostra zeros, como antes
               }

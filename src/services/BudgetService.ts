@@ -651,8 +651,11 @@ export class BudgetService {
   }
 
   /** v35 — ids dos orçamentos + todos os descendentes (BFS em categories.parent_id). */
-  private async expandBudgetSubtree(rootIds: string[]): Promise<string[]> {
-    const cats = await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
+  private async expandBudgetSubtree(
+    rootIds: string[],
+    catsLidas?: Array<{ id: string; parent_id: string | null }>
+  ): Promise<string[]> {
+    const cats = catsLidas ?? await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
       'SELECT id, parent_id FROM categories'
     );
     const childrenOf = new Map<string, string[]>();
@@ -696,7 +699,7 @@ export class BudgetService {
       const roots = [b.category_id];
       const pid = parentOf.get(b.category_id);
       if (pid) roots.push(pid);
-      for (const id of await this.expandBudgetSubtree(roots)) {
+      for (const id of await this.expandBudgetSubtree(roots, catRows)) {
         if (!coveredBy.has(id)) coveredBy.set(id, b.category_id);
       }
     }

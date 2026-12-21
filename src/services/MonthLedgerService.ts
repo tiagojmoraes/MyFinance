@@ -1063,6 +1063,73 @@ export class MonthLedgerService {
   }
 
   /**
+   * Faixa da Programação em lote: garante a cadeia UMA vez até `end`
+   * e lê linhas do livro + entries da faixa em 2 consultas. Antes a
+   * projeção chamava resumo+entries por mês (medido no backup:
+   * 30–60 consultas por troca de mês, mesmo sem item aberto), e cada
+   * consulta atravessa a fila serial do driver no aparelho.
+   */
+  async getWishlistRange(
+    start: Ym,
+    end: Ym,
+    opts?: { ledgerEnsured?: boolean }
+  ): Promise<{ rows: Map<string, MonthLedgerRow>; entries: Map<string, MonthLedgerWishRow[]> }> {
+    if (!opts?.ledgerEnsured) await this.getMonthLedgerSummary(end);
+    const [ledgerRows, wishRows] = await Promise.all([
+      this.db.getAllAsync<Record<string, string | number>>(
+        'SELECT * FROM month_ledger WHERE month >= ? AND month <= ? ORDER BY month',
+        [start, end]
+      ),
+      this.db.getAllAsync<{
+        month: string;
+        item_id: string;
+        classificacao: 'PRIORIDADE' | 'NECESSARIO' | 'DESEJO';
+        shortage_start_cents: number;
+        covered_cents: number;
+        shortage_end_cents: number;
+      }>(
+        'SELECT * FROM month_ledger_wishlist WHERE month >= ? AND month <= ? ORDER BY month',
+        [start, end]
+      ),
+    ]);
+    const rows = new Map<string, MonthLedgerRow>();
+    for (const r of ledgerRows) {
+      const row: MonthLedgerRow = {
+        month: String(r.month),
+        openingPrevCents: Number(r.opening_prev_cents),
+        openingEfetCents: Number(r.opening_efet_cents),
+        targetDate: String(r.target_date),
+        balanceBeforePrevCents: Number(r.balance_before_prev_cents),
+        balanceBeforeEfetCents: Number(r.balance_before_efet_cents),
+        budgetRemainingCents: Number(r.budget_remaining_cents),
+        wishlistAllocatedCents: Number(r.wishlist_allocated_cents),
+        savingsMonthlyCents: Number(r.savings_monthly_cents),
+        savingsClosingCents: Number(r.savings_closing_cents),
+        closingPrevCents: Number(r.closing_prev_cents),
+        closingEfetCents: Number(r.closing_efet_cents),
+        rulesVersion: Number(r.rules_version),
+        computedAt: String(r.computed_at),
+      };
+      rows.set(row.month, row);
+      this.memCache.set(row.month, row);
+    }
+    const entries = new Map<string, MonthLedgerWishRow[]>();
+    for (const r of wishRows) {
+      const list = entries.get(r.month) ?? [];
+      list.push({
+        month: r.month,
+        itemId: r.item_id,
+        classificacao: r.classificacao,
+        shortageStartCents: r.shortage_start_cents,
+        coveredCents: r.covered_cents,
+        shortageEndCents: r.shortage_end_cents,
+      });
+      entries.set(r.month, list);
+    }
+    return { rows, entries };
+  }
+
+  /**
    * Saldo bruto (não persistido) de um mês para exibir antes do m0 — o
    * mesmo `getDailyBalancesDual` do legado, com abertura zerá do regime
    * do Fechamento aplicado in-memory.
