@@ -113,7 +113,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput, Keyboard, ScrollView, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, TextInput, Keyboard, ScrollView, useWindowDimensions, type ScrollViewInstance, type ViewStyle } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, {
@@ -199,7 +199,14 @@ type FlowRow =
   // dentro da célula do cabeçalho: célula virtualizada que cresce por
   // dentro não redesenhava no aparelho (3 correções sem expandir,
   // 2026-12-21). Linha nova nos dados a lista sempre pinta.
-  | { kind: 'groupChild'; key: string; item: GroupSortedItem; settled: boolean; first: boolean; last: boolean };
+  | { kind: 'groupChild'; key: string; item: GroupSortedItem; settled: boolean; first: boolean; last: boolean }
+  // Item da faturinha inline também é LINHA PRÓPRIA da lista, pelo
+  // mesmo motivo do filho do consolidado: o rodapé dentro da célula
+  // virtualizada da fatura não expandia no aparelho (corpo/pontinhos
+  // sem efeito, 2026-12-21), mesmo com open/closed na chave. Abrir/
+  // fechar insere/remove linhas nos dados — a lista sempre pinta.
+  | { kind: 'invoiceItem'; key: string; item: InvoiceAgg['items'][number]; paid: boolean; first: boolean }
+  | { kind: 'invoiceFooter'; key: string; invoiceId: string; hiddenItems: number; empty: boolean; paid: boolean };
 
 type DailyBalState = {
   efetivado: Record<string, number>;
@@ -262,7 +269,10 @@ const FlowEntryRow = React.memo(
     visualKey: string;
     renderEntry: (e: Entry, demo: boolean) => React.ReactNode;
   }) {
-    return <View className="pb-1.5 pt-px">{props.renderEntry(props.entry, props.demo)}</View>;
+    // Fatura aberta: sem respiro embaixo do cabeçalho — os itens são
+    // linhas próprias coladas nele (mesmo card visual).
+    const attached = props.entry.kind === 'invoice' && props.open;
+    return <View className={attached ? 'pt-px' : 'pb-1.5 pt-px'}>{props.renderEntry(props.entry, props.demo)}</View>;
   },
   // Wrapper Entry é recriado a cada snapshot; quem manda é a identidade
   // do objeto subjacente + estado visual da própria linha.
@@ -1445,16 +1455,34 @@ export default function FluxoScreen() {
           entry.kind === 'group' || entry.kind === 'invoice' ? searchQuery : '';
         const demo = !demoAssigned && insertedToday;
         if (demo) demoAssigned = true;
-        // Fatura: o rodapé inline cresce DENTRO da célula virtualizada.
-        // Sem o estado na chave, a FlashList mantém a célula medida
-        // fechada e o toque não expande no aparelho (regressão da
-        // rodada de desempenho que tirou open/closed da chave; o
-        // consolidado compensou com linhas-filhas próprias, a fatura
-        // não). Chave com open/closed + busca remonta só esta linha.
-        const rowKey = entry.kind === 'invoice'
-          ? `${entryId(entry)}:${open ? 'open' : 'closed'}:${visualKey}`
-          : entryId(entry);
-        rows.push({ kind: 'entry', key: rowKey, entry, open, demo, visualKey });
+        rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo, visualKey });
+        // Fatura aberta: itens (3 primeiros) + rodapé viram linhas
+        // próprias logo abaixo do cabeçalho, como os filhos do
+        // consolidado. Nada cresce dentro da célula virtualizada.
+        if (entry.kind === 'invoice' && open) {
+          const inv = entry.inv;
+          const search = searchIndex?.invoices[inv.invoiceId];
+          const items = search && !search.header
+            ? inv.items.filter((_, idx) => search.itemIdx.has(idx))
+            : inv.items;
+          const paid = inv.liveStatus === 'PAID' && inv.dueCents === 0 && inv.paidCents > 0;
+          const shown = items.slice(0, 3);
+          shown.forEach((item, j) => {
+            rows.push({
+              kind: 'invoiceItem',
+              key: `invitem:${inv.invoiceId}:${j}:${visualKey}`,
+              item, paid, first: j === 0,
+            });
+          });
+          rows.push({
+            kind: 'invoiceFooter',
+            key: `invfooter:${inv.invoiceId}:${visualKey}`,
+            invoiceId: inv.invoiceId,
+            hiddenItems: Math.max(0, items.length - shown.length),
+            empty: shown.length === 0,
+            paid,
+          });
+        }
         // Consolidado aberto: cada filho vira linha própria logo abaixo
         // do cabeçalho (ver FlowRow). Abrir/fechar muda o `data` de
         // verdade — linhas entram/saem — sem depender de a célula do
@@ -1559,6 +1587,9 @@ export default function FluxoScreen() {
 
   const renderEntryRef = React.useRef<(e: Entry, demo: boolean) => React.ReactNode>(() => null);
   const renderGroupChildRef = React.useRef<(item: GroupSortedItem) => React.ReactNode>(() => null);
+  const renderInvoiceChildRef = React.useRef<
+    (row: Extract<FlowRow, { kind: 'invoiceItem' | 'invoiceFooter' }>) => React.ReactNode
+  >(() => null);
   const stableRenderEntry = React.useCallback(
     (e: Entry, demo: boolean) => renderEntryRef.current(e, demo),
     []
@@ -1597,6 +1628,9 @@ export default function FluxoScreen() {
           {renderGroupChildRef.current(item.item)}
         </View>
       );
+    }
+    if (item.kind === 'invoiceItem' || item.kind === 'invoiceFooter') {
+      return <>{renderInvoiceChildRef.current(item)}</>;
     }
     return (
       <FlowEntryRow
@@ -2079,6 +2113,7 @@ export default function FluxoScreen() {
     demo?: boolean;
     footer?: React.ReactNode | null;
     footerOpen?: boolean;
+    attachedBelow?: boolean;
     leading?: React.ReactNode | null;
     expandTone?: string;
   }) => (
@@ -2110,6 +2145,7 @@ export default function FluxoScreen() {
         swipeHint
         footer={a.footer}
         footerOpen={a.footerOpen}
+        attachedBelow={a.attachedBelow}
         compact
         leading={a.leading}
         expandTone={a.expandTone}
@@ -2282,7 +2318,6 @@ export default function FluxoScreen() {
     const isOpen = !!search || !!expandedInv[inv.invoiceId];
     const paid = inv.liveStatus === 'PAID' && inv.dueCents === 0 && inv.paidCents > 0;
     const partial = !paid && inv.paidCents > 0 && inv.dueCents > 0;
-    const items = search && !search.header ? inv.items.filter((_, idx) => search.itemIdx.has(idx)) : inv.items;
     const primary: SwipeAction = paid
       ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => invoicePrimaryPress(inv.invoiceId) }
       : {
@@ -2297,8 +2332,6 @@ export default function FluxoScreen() {
         onPress: () => invoiceOpenPress(inv.invoiceId),
       },
     ];
-    const shownItems = items.slice(0, 3);
-    const hiddenItems = Math.max(0, items.length - shownItems.length);
     return renderFlowRow({
       key: `inv-${inv.invoiceId}`,
       arrow: {
@@ -2334,35 +2367,72 @@ export default function FluxoScreen() {
       primary,
       actions,
       demo: opts.demo,
-      footerOpen: isOpen,
-      footer: (
-        <View>
-          {shownItems.length === 0 ? (
-            <Text className="text-slate-400" style={{ fontSize: 13.5 }}>Sem lançamentos nesta fatura.</Text>
-          ) : shownItems.map((it, idx) => (
-            <View key={`${inv.invoiceId}-it-${idx}`} className="flex-row justify-between items-center gap-2 py-1 border-b border-slate-100">
-              <View className="flex-1 flex-row items-center gap-1.5">
-                {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} /> : null}
-                {it.sequenceNumber != null && it.totalInstallments != null ? (
-                  <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} settled={paid} />
-                ) : null}
-                <InvoiceItemName description={it.description} paid={paid} onShowFullName={showNameBalloon} />
-              </View>
-              <Text className={`font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`} style={{ fontSize: 14.5 }}>−{formatBRL(it.amountCents)}</Text>
+      // Itens/rodapé são linhas próprias da lista (flowRows), não
+      // conteúdo desta célula — ver FlowRow/invoiceItem.
+      attachedBelow: isOpen,
+    });
+  };
+
+  /** Linha própria da faturinha inline (item ou rodapé), colada no
+   *  cabeçalho: mesmo fundo/borda/faixa do card, recuo igual ao do
+   *  rodapé antigo (símbolo 42 + gap), rodapé fecha o arredondado. */
+  const renderInvoiceChildRow = (
+    row: Extract<FlowRow, { kind: 'invoiceItem' | 'invoiceFooter' }>
+  ) => {
+    const paid = row.paid;
+    const shell: ViewStyle = {
+      backgroundColor: paid ? '#F8FAFC' : '#FFFFFF',
+      borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#E2E8F0',
+      paddingLeft: 62, paddingRight: 12,
+      position: 'relative',
+    };
+    const stripe = (
+      <View pointerEvents="none" className={`absolute left-0 top-0 bottom-0 w-1 ${paid ? 'bg-slate-300' : 'bg-rose-500'}`}
+        style={row.kind === 'invoiceFooter' ? { borderBottomLeftRadius: 15 } : undefined} />
+    );
+    if (row.kind === 'invoiceItem') {
+      const it = row.item;
+      return (
+        <View style={{ ...shell, ...(row.first ? { borderTopWidth: 1, paddingTop: 4 } : null) }}>
+          {stripe}
+          <View className="flex-row justify-between items-center gap-2 py-1 border-b border-slate-100">
+            <View className="flex-1 flex-row items-center gap-1.5">
+              {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} /> : null}
+              {it.sequenceNumber != null && it.totalInstallments != null ? (
+                <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} settled={paid} />
+              ) : null}
+              <InvoiceItemName description={it.description} paid={paid} onShowFullName={showNameBalloon} />
             </View>
-          ))}
+            <Text className={`font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`} style={{ fontSize: 14.5 }}>−{formatBRL(it.amountCents)}</Text>
+          </View>
+        </View>
+      );
+    }
+    return (
+      <View className="pb-1.5">
+        <View style={{
+          ...shell,
+          ...(row.empty ? { borderTopWidth: 1, paddingTop: 4 } : null),
+          borderBottomWidth: 1, borderBottomLeftRadius: 15, borderBottomRightRadius: 15,
+          paddingBottom: 7,
+        }}>
+          {stripe}
+          {row.empty ? (
+            <Text className="text-slate-400" style={{ fontSize: 13.5 }}>Sem lançamentos nesta fatura.</Text>
+          ) : null}
           <View className="flex-row items-center justify-between pt-2">
             <Text className="text-slate-500" style={{ fontSize: 13.5 }}>
-              {hiddenItems > 0 ? `e mais ${hiddenItems} ${hiddenItems === 1 ? 'item' : 'itens'}…` : ''}
+              {row.hiddenItems > 0 ? `e mais ${row.hiddenItems} ${row.hiddenItems === 1 ? 'item' : 'itens'}…` : ''}
             </Text>
-            <Pressable onPress={() => invoiceOpenPress(inv.invoiceId)} hitSlop={8}>
+            <Pressable onPress={() => invoiceOpenPress(row.invoiceId)} hitSlop={8}>
               <Text className="font-bold" style={{ fontSize: 13.5, color: '#064E3B' }}>Abrir fatura completa ›</Text>
             </Pressable>
           </View>
         </View>
-      ),
-    });
+      </View>
+    );
   };
+  renderInvoiceChildRef.current = renderInvoiceChildRow;
 
   /** v14 (bug 4) → v68: parcela de PARCELADO em CONTA — mesma linha padrão,
    *  com selo X/N e cor da receita/despesa. */
