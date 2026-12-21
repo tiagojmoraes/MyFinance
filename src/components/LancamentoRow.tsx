@@ -73,6 +73,28 @@ export interface LancamentoRowProps {
 export function LancamentoRowBase(a: LancamentoRowProps) {
   const { footerOpen = true } = a;
   const bodyPress = a.onBodyPress ?? undefined;
+  // Nome cortado com (...): tocar no card mostra o nome inteiro num balão
+  // acima do card, que some sozinho em 1,2 s (pedido do Tiago).
+  const truncated = !!a.compact && a.title.length > 30;
+  const [showFullName, setShowFullName] = React.useState(false);
+  const hideTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearHide = React.useCallback(() => {
+    if (hideTimer.current) {
+      clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+  }, []);
+  // Linha reciclada pela lista com outro lançamento: balão não vaza.
+  React.useEffect(() => {
+    setShowFullName(false);
+    clearHide();
+  }, [a.title, clearHide]);
+  React.useEffect(() => clearHide, [clearHide]);
+  const showName = React.useCallback(() => {
+    clearHide();
+    setShowFullName(true);
+    hideTimer.current = setTimeout(() => setShowFullName(false), 1200);
+  }, [clearHide]);
   // v130 — status em chip redondo na cor da receita/despesa (como o chip
   // v10): pago/recebido = cor forte com texto branco; não pago = fundo
   // claro com borda. Sem ✓ — o texto já diz que foi pago.
@@ -87,6 +109,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     : tone === 'income' ? 'text-emerald-700' : tone === 'expense' ? 'text-rose-700' : 'text-slate-600';
   return (
     <Pressable
+      onPress={truncated ? showName : undefined}
       // v131: toque longo de 0,8 s (era 3 s) + vibração curta ao abrir o menu.
       onLongPress={
         a.longPress
@@ -145,8 +168,8 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           <View className="flex-1">
             <View className="flex-row justify-between items-start gap-2">
               <Pressable
-                onPress={bodyPress}
-                disabled={!bodyPress}
+                onPress={truncated ? showName : bodyPress}
+                disabled={!truncated && !bodyPress}
                 className="flex-1"
               >
                 {/* v10: descrição SEM truncamento — sempre legível por inteiro */}
@@ -155,7 +178,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                   className={`${a.compact ? 'font-bold' : 'font-semibold'} ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}
                   style={a.compact ? { fontSize: 15.5, lineHeight: 18 } : undefined}
                 >
-                  {a.compact && a.title.length > 30 ? `${a.title.slice(0, 27).trimEnd()}(...)` : a.title}
+                  {truncated ? `${a.title.slice(0, 27).trimEnd()}(...)` : a.title}
                 </Text>
               </Pressable>
               <View className="items-end">
@@ -166,7 +189,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
               <View className={`flex-row items-center justify-between gap-2 ${a.compact ? 'mt-px' : 'mt-0.5'}`}>
                 <View className="flex-row items-center gap-1.5 flex-1">
                   {a.subLeading}
-                  <Pressable onPress={bodyPress} disabled={!bodyPress} className="flex-1">
+                  <Pressable onPress={truncated ? showName : bodyPress} disabled={!truncated && !bodyPress} className="flex-1">
                     {/* v131: subtítulo em até 2 linhas — a conta não é cortada no meio. */}
                     <Text
                       numberOfLines={a.compact ? 1 : 2}
@@ -190,6 +213,19 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           </View>
         </View>
       </Card>
+      {showFullName ? (
+        <View
+          pointerEvents="none"
+          className="absolute left-2 rounded-xl bg-slate-900 px-3.5 py-2"
+          style={{ bottom: '100%', marginBottom: 7, maxWidth: '88%', zIndex: 20, elevation: 8 }}
+        >
+          <Text className="font-bold text-white" style={{ fontSize: 14.5, lineHeight: 18 }}>{a.title}</Text>
+          <View
+            className="absolute bg-slate-900"
+            style={{ left: 44, bottom: -5, width: 10, height: 10, transform: [{ rotate: '45deg' }] }}
+          />
+        </View>
+      ) : null}
     </Pressable>
   );
 }

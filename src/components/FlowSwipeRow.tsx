@@ -243,10 +243,13 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo]);
 
+  // Sem overflow-hidden no contêiner: o balão do nome completo
+  // (LancamentoRow) precisa aparecer acima do card. O recorte
+  // arredondado das ações mora na própria camada de ações.
   return (
-    <View className="rounded-2xl overflow-hidden" onLayout={(e) => { rowWidth.value = e.nativeEvent.layout.width; }}>
+    <View className="rounded-2xl" onLayout={(e) => { rowWidth.value = e.nativeEvent.layout.width; }}>
       {/* Ações ficam ATRÁS da linha: esquerda = principal, direita = Alterar/Excluir. */}
-      <View style={StyleSheet.absoluteFill} className="flex-row justify-between">
+      <View style={StyleSheet.absoluteFill} className="flex-row justify-between rounded-2xl overflow-hidden">
         <View className="flex-row">
           {primary ? (
             <Pressable
