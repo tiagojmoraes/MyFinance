@@ -218,6 +218,29 @@ export class PluggyService {
   private apiKeyInFlight: Promise<string> | null = null;
   private apiKeyGeneration = 0;
   private syncAllTail: Promise<void> | null = null;
+  /** Última revisão buscada nesta abertura do app: a tela Revisão pinta
+   *  esta lista na hora e atualiza por trás, em vez de "Buscando…"
+   *  infinito esperando a rede (2026-12-21). Só memória, não persiste. */
+  private lastReview: PluggyReview | null = null;
+
+  getLastReview(): PluggyReview | null {
+    return this.lastReview;
+  }
+
+  /** Ação otimista da Revisão reflete na lista guardada, para voltar à
+   *  tela não mostrar como novo o que acabou de importar/ignorar. */
+  updateLastReviewStatus(
+    updates: Map<string, { status: PluggyReviewItem['status']; reason: string }>
+  ): void {
+    if (!this.lastReview || updates.size === 0) return;
+    this.lastReview = {
+      ...this.lastReview,
+      items: this.lastReview.items.map((i) => {
+        const u = updates.get(i.key);
+        return u ? { ...i, status: u.status, reason: u.reason } : i;
+      }),
+    };
+  }
   private transactionsRepo: TransactionRepo;
   private installmentsRepo: InstallmentRepo;
   /** Chamadas iguais em voo compartilham a mesma busca (abertura:
@@ -439,7 +462,7 @@ export class PluggyService {
     if (!cfg.proxyUrl) throw new Error('Configure a URL do proxy em Ajustes → Bancos');
     if (!cfg.proxyKey) throw new Error('Configure a chave do proxy em Ajustes → Bancos');
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 30000);
+    const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
       const res = await fetch(`${cfg.proxyUrl.replace(/\/$/, '')}${path}`, {
         method: 'POST',
@@ -453,7 +476,7 @@ export class PluggyService {
       return data;
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
-        throw new Error('O proxy não respondeu em 30s — confira a URL e a internet');
+        throw new Error('O proxy não respondeu em 15s — confira a URL e a internet');
       }
       if (err instanceof Error && err.message.startsWith('Chave do proxy')) throw err;
       if (err instanceof Error && err.message.startsWith('Proxy respondeu')) throw err;
@@ -497,7 +520,7 @@ export class PluggyService {
   private async pluggyGet(path: string): Promise<Record<string, unknown>> {
     const apiKey = await this.getApiKey();
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 30000);
+    const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
       const res = await fetch(`${PLUGGY_API}${path}`, {
         headers: { 'X-API-KEY': apiKey },
@@ -512,10 +535,10 @@ export class PluggyService {
       return data;
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
-        throw new Error('A Pluggy não respondeu em 30s — tente de novo');
+        throw new Error('A sincronização não respondeu em 15s — tente de novo');
       }
-      if (err instanceof Error && err.message.startsWith('A Pluggy')) throw err;
-      throw new Error('Sem conexão com a Pluggy — confira a internet');
+      if (err instanceof Error && err.message.startsWith('A sincronização')) throw err;
+      throw new Error('Sem conexão com a sincronização — confira a internet');
     } finally {
       clearTimeout(timer);
     }
@@ -628,15 +651,12 @@ export class PluggyService {
 
   async listAllInvestments(): Promise<PluggyInvestment[]> {
     const cfg = await this.getConfig();
-    const all: PluggyInvestment[] = [];
-    for (const itemId of cfg.itemIds) {
-      try {
-        all.push(...(await this.listInvestments(itemId)));
-      } catch {
-        // sem produto INVESTMENTS neste item — segue sem ele
-      }
-    }
-    return all;
+    // Bancos em paralelo: sequencial somava o tempo de cada um (e o
+    // teto de cada pedido) na abertura da Revisão.
+    const perItem = await Promise.all(
+      cfg.itemIds.map((itemId) => this.listInvestments(itemId).catch(() => [] as PluggyInvestment[]))
+    );
+    return perItem.flat();
   }
 
   /**
@@ -775,16 +795,22 @@ export class PluggyService {
     categories: Array<{ id: string; name: string; direction: string | null }>
   ): Promise<PluggySyncAllResult> {
     const cfg = await this.getConfig();
-    const accounts: PluggyAccount[] = [];
-    const failedItemIds: string[] = [];
-    for (const itemId of cfg.itemIds) {
-      try {
-        accounts.push(...(await this.listAccounts(itemId)));
-      } catch {
-        failedItemIds.push(itemId); // v135 — um banco com erro não quebra os outros
-      }
-    }
-    const investments = await this.listAllInvestments().catch(() => [] as PluggyInvestment[]);
+    // Contas de cada banco e investimentos em paralelo (antes era um
+    // banco depois do outro, somando tempos e tetos na tela).
+    const [perItem, investments] = await Promise.all([
+      Promise.all(
+        cfg.itemIds.map(async (itemId) => {
+          try {
+            return { itemId, accounts: await this.listAccounts(itemId), failed: false };
+          } catch {
+            return { itemId, accounts: [] as PluggyAccount[], failed: true }; // v135 — um banco com erro não quebra os outros
+          }
+        })
+      ),
+      this.listAllInvestments().catch(() => [] as PluggyInvestment[]),
+    ]);
+    const accounts = perItem.flatMap((r) => r.accounts);
+    const failedItemIds = perItem.filter((r) => r.failed).map((r) => r.itemId);
     await this.updateInvestmentBalances(investments);
     // Banco que falhou: mantém os ids antigos dele (merge) para a bolinha
     // de "sem decisão" não piscar por erro de busca.
@@ -796,6 +822,7 @@ export class PluggyService {
     let review: PluggyReview = { items: [], bills: [] };
     if (Object.values(links).some((l) => l.kind !== 'declined')) {
       review = await this.fetchReview(dateFrom, dateTo, categories);
+      this.lastReview = review;
     }
     return { accounts, failedItemIds, investments, review };
   }
@@ -843,14 +870,31 @@ export class PluggyService {
       return totals;
     };
 
+    // Rede em paralelo por conta vinculada; a classificação abaixo
+    // continua sequencial no banco local (sem corrida nos totais).
+    const activeIds = linkedIds.filter((id) => {
+      const l = links[id];
+      return l && l.kind !== 'declined' && l.kind !== 'investment';
+    });
+    const fetched = new Map<string, { txs: PluggyTransaction[]; bills: PluggyBill[] }>();
+    await Promise.all(
+      activeIds.map(async (id) => {
+        const link = links[id];
+        const [txs, cardBills] = await Promise.all([
+          this.fetchAllTransactions(id, { dateFrom, dateTo }),
+          link.kind === 'card' ? this.listBills(id) : Promise.resolve([] as PluggyBill[]),
+        ]);
+        fetched.set(id, { txs, bills: cardBills });
+      })
+    );
+
     for (const pluggyAccountId of linkedIds) {
       const link = links[pluggyAccountId];
       if (!link) continue;
       if (link.kind === 'declined') continue; // "não quero vincular" — decisão do usuário
       if (link.kind === 'investment') continue; // investimento não tem lançamentos para importar
-      const txs = await this.fetchAllTransactions(pluggyAccountId, { dateFrom, dateTo });
+      const { txs, bills: cardBills } = fetched.get(pluggyAccountId) ?? { txs: [], bills: [] };
       if (link.kind === 'card') {
-        const cardBills = await this.listBills(pluggyAccountId);
         bills.push({ accountId: pluggyAccountId, localLabel: link.label, bills: cardBills });
       }
       // v113 — conciliação por valor exato em 30 dias corridos (antes ±5
@@ -1089,7 +1133,9 @@ export class PluggyService {
     }
 
     items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    return { items, bills };
+    const review = { items, bills };
+    this.lastReview = review;
+    return review;
   }
 
   /** v176 — efetiva o lançamento previsto (ou a parcela em aberto) que a

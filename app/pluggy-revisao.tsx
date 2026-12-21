@@ -47,6 +47,12 @@
  * é otimista (o item muda de seção na hora do swipe, com rollback se
  * falhar), o bump próprio não recarrega esta tela (as outras recarregam
  * ao ganhar foco) e recarga externa mantém a lista visível.
+ *
+ * 2026-12-21 (depois): abrir a Revisão ficava eternamente em "Buscando…"
+ * — a busca era sequencial (banco a banco, conta a conta, teto de 30s
+ * por pedido) e a tela só pintava no fim. Agora a última lista buscada
+ * pinta na hora e atualiza por trás; sem lista guardada, a espera tem
+ * prazo (20s) e vira erro com "Tentar de novo", nunca infinito.
  */
 
 import React from 'react';
@@ -155,6 +161,11 @@ export default function PluggyRevisaoScreen() {
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
   const [chosen, setChosen] = React.useState<Record<string, string | null>>({});
   const [loading, setLoading] = React.useState(true);
+  /** Atualizando por trás com a lista guardada já na tela. */
+  const [refreshing, setRefreshing] = React.useState(false);
+  /** Sem lista guardada e a busca estourou o prazo/falhou: erro com retry. */
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const loadSeqRef = React.useRef(0);
   // v201.1 — contas novas sem decisão (bolinha do sincronizar): atalho
   // daqui para Bancos, senão ele clica na bolinha e não sabe do que é.
   const [undecided, setUndecided] = React.useState(0);
@@ -172,37 +183,68 @@ export default function PluggyRevisaoScreen() {
   /** v136 — 1º item importável, que desliza sozinho 1× ao abrir a tela. */
   const [demoKey, setDemoKey] = React.useState<string | null>(null);
 
+  const applyReview = React.useCallback((reviewItems: PluggyReviewItem[]) => {
+    setItems(reviewItems);
+    setDemoKey((prev) => prev ?? reviewItems.find((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS' || i.status === 'TO_CONFIRM')?.key ?? null);
+    hasLoadedRef.current = true;
+    setLoadError(null);
+    // Categoria já escolhida na mão não se perde numa recarga.
+    setChosen((prev) => {
+      const next: Record<string, string | null> = {};
+      for (const item of reviewItems) next[item.key] = item.key in prev ? prev[item.key] : item.suggestedCategoryId;
+      return next;
+    });
+  }, []);
+
   const load = React.useCallback(async () => {
-    // Só a 1ª carga mostra "Buscando…"; recarga mantém a lista na tela.
-    if (!hasLoadedRef.current) setLoading(true);
+    const seq = ++loadSeqRef.current;
+    // Lista local primeiro: a última revisão desta abertura pinta na
+    // hora; a rede atualiza por trás sem apagar a tela.
+    const cached = services.pluggy.getLastReview();
+    if (cached && !hasLoadedRef.current) {
+      applyReview(cached.items);
+      setLoading(false);
+    }
+    if (hasLoadedRef.current) setRefreshing(true);
+    else setLoading(true);
     try {
       const cats = await loadCategories(services.db);
+      if (seq !== loadSeqRef.current) return;
       setCategories(cats);
       const dateTo = todaySP();
       const dateFrom = addDays(dateTo, -30);
       // v170 — rotina unificada: a Revisão busca tudo de uma vez (contas,
       // investimentos com o saldo guardado atualizado, lançamentos e
       // faturas) e usa só a revisão; a importação continua por swipe/toque.
-      const synced = await services.pluggy.syncAll(dateFrom, dateTo, cats, { requireLinks: true });
+      const syncPromise = services.pluggy.syncAll(dateFrom, dateTo, cats, { requireLinks: true });
+      // Se estourar o prazo, a busca continua por trás e a lista entra
+      // quando chegar — a tela é que não fica presa no "Buscando…".
+      void syncPromise.then((synced) => {
+        if (seq === loadSeqRef.current) applyReview(synced.review.items);
+      }).catch(() => {});
+      const synced = await Promise.race([
+        syncPromise,
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('A sincronização demorou demais — confira a internet e tente de novo')), 20000)
+        ),
+      ]);
+      if (seq !== loadSeqRef.current) return;
       setUndecided(await services.pluggy.countUndecided().catch(() => 0));
-      const review = synced.review;
-      setItems(review.items);
-      // v136 — a demonstração do swipe é no 1º item importável da 1ª carga.
-      // v176 — "a efetivar" também tem swipe (efetivar / deixar como novo).
-      setDemoKey((prev) => prev ?? review.items.find((i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS' || i.status === 'TO_CONFIRM')?.key ?? null);
-      hasLoadedRef.current = true;
-      // Categoria já escolhida na mão não se perde numa recarga.
-      setChosen((prev) => {
-        const next: Record<string, string | null> = {};
-        for (const item of review.items) next[item.key] = item.key in prev ? prev[item.key] : item.suggestedCategoryId;
-        return next;
-      });
+      applyReview(synced.review.items);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
+      if (seq !== loadSeqRef.current) return;
+      const message = err instanceof Error ? err.message : String(err);
+      // Com lista na tela, erro vira aviso; sem lista, vira tela de erro
+      // com "Tentar de novo" — nunca "Buscando…" eterno.
+      if (hasLoadedRef.current) showToast(message, 'err');
+      else setLoadError(message);
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [services]);
+  }, [services, applyReview]);
 
   useDataEffect((_services, _isCurrent, version) => {
     // Bump gerado por ação desta tela: lista já está certa (otimista).
@@ -219,10 +261,16 @@ export default function PluggyRevisaoScreen() {
     const previous = new Map<string, { status: PluggyReviewItem['status']; reason: string }>();
     for (const i of items) if (keys.has(i.key)) previous.set(i.key, { status: i.status, reason: i.reason });
     setItems((prev) => prev.map((i) => (keys.has(i.key) ? { ...i, status, reason } : i)));
-    return () => setItems((prev) => prev.map((i) => {
-      const back = previous.get(i.key);
-      return back ? { ...i, status: back.status, reason: back.reason } : i;
-    }));
+    services.pluggy.updateLastReviewStatus(
+      new Map([...keys].map((key) => [key, { status, reason }]))
+    );
+    return () => {
+      setItems((prev) => prev.map((i) => {
+        const back = previous.get(i.key);
+        return back ? { ...i, status: back.status, reason: back.reason } : i;
+      }));
+      services.pluggy.updateLastReviewStatus(previous);
+    };
   };
 
   const importItems = async (selected: PluggyReviewItem[]) => {
@@ -487,8 +535,16 @@ export default function PluggyRevisaoScreen() {
     <Screen
       hero={hero}
       headerArea={
-        <View className="self-start rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5">
-          <Text className="text-xs font-semibold text-emerald-700">Arraste para a direita: importa · para a esquerda: ignora</Text>
+        <View className="flex-row items-center gap-2">
+          <View className="self-start rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5">
+            <Text className="text-xs font-semibold text-emerald-700">Arraste para a direita: importa · para a esquerda: ignora</Text>
+          </View>
+          {refreshing ? (
+            <View className="flex-row items-center gap-1.5">
+              <ActivityIndicator size="small" />
+              <Text className="text-xs text-slate-500">Atualizando…</Text>
+            </View>
+          ) : null}
         </View>
       }
     >
@@ -497,6 +553,14 @@ export default function PluggyRevisaoScreen() {
           <View className="flex-row items-center gap-2">
             <ActivityIndicator />
             <Text className="text-slate-500 text-sm">Buscando…</Text>
+          </View>
+        </Card>
+      ) : loadError && items.length === 0 ? (
+        <Card>
+          <Text className="font-semibold text-slate-900">Não consegui buscar agora</Text>
+          <Text className="text-sm text-slate-500 mt-1">{loadError}</Text>
+          <View className="mt-3">
+            <Button label="Tentar de novo" onPress={() => void load()} bg="bg-[#064E3B]" />
           </View>
         </Card>
       ) : (
