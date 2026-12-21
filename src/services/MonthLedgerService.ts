@@ -109,6 +109,8 @@ export interface GetMonthOpts {
    *  Sem isto, o salto de ano segurava a fila de cargas até o fim da
    *  cadeia mesmo com o usuário já clicando para outro destino. */
   shouldContinue?: () => boolean;
+  /** Versão da carga da tela: semeia caches dos derivados reaproveitados. */
+  dataVersion?: number;
 }
 
 /** Recálculo abandonado por navegação — não é erro, não tenta de novo. */
@@ -137,6 +139,16 @@ interface ComputeMonthCtx {
   wishOn?: boolean;
   dualByMonth?: Map<string, Awaited<ReturnType<BalanceService['getDailyBalancesDual']>>>;
   lastActivityByMonth?: Map<string, string | null>;
+  budgetSummaryByMonth?: Map<string, Awaited<ReturnType<BudgetService['getMonthSummary']>>>;
+  budgetAdjustByMonth?: Map<string, Awaited<ReturnType<BudgetService['getMonthFluxAdjust']>>>;
+  savingsAdjustByMonth?: Map<string, Awaited<ReturnType<SavingsService['getMonthFluxAdjust']>>>;
+  transitoryAdjustByMonth?: Map<string, number>;
+  futureCommitmentByMonth?: Map<string, number>;
+  monthlySavingsByMonth?: Map<string, number>;
+  wishClasses?: Awaited<ReturnType<WishlistService['listOpen']>>;
+  futureReserves?: Map<string, Map<string, number>>;
+  prevWishlistAlloc?: Map<string, number>;
+  dataVersion?: number;
 }
 
 export class MonthLedgerService {
@@ -632,6 +644,58 @@ export class MonthLedgerService {
       this.balance.getDailyBalancesDualRange(fromMonth, target),
       this.balance.getLastActivityDateRange(fromMonth, target),
     ]);
+    // Derivados da cadeia em lote: antes cada mês relia resumo/ajustes/
+    // transitória/compromisso/cascata/poupança (salto a dez/2030 passava
+    // de 1.000 consultas). Mesmas funções de conta, linhas lidas 1 vez.
+    const budgetSummaryByMonth = budgetsOn
+      ? await this.budgets.getMonthSummariesRange(fromMonth, target, opts.dataVersion) : undefined;
+    const budgetAdjustByMonth = budgetsOn
+      ? await this.budgets.getMonthFluxAdjustsRange(fromMonth, target, scope.scopeIds) : undefined;
+    const savingsAdjustByMonth = savingsOn
+      ? await this.savings.getMonthFluxAdjustsRange(fromMonth, target, scope.scopeIds) : undefined;
+    const transitoryAdjustByMonth = budgetsOn
+      ? await this.budgets.getTransitoryClosingAdjustsRange(fromMonth, target) : undefined;
+    const futureCommitmentByMonth = budgetsOn
+      ? await this.budgets.getFutureDueCommitmentsRange(fromMonth, target) : undefined;
+    const monthlySavingsByMonth = await this.savings.monthlyTotalsRange(fromMonth, target);
+    const wishClasses = wishOn ? await this.wishlist.listOpen(opts.dataVersion) : undefined;
+    let futureReserves: Map<string, Map<string, number>> | undefined;
+    if (wishOn && wishClasses?.some((c) => c.itemCount > 0)) {
+      futureReserves = new Map();
+      const resRows = await this.db.getAllAsync<{
+        item_id: string; amount_cents: number; occurred_on: string | null; created_at: string;
+      }>(
+        `SELECT r.item_id, r.amount_cents, t.occurred_on, r.created_at
+           FROM wishlist_reserves r
+           LEFT JOIN transactions t ON t.id = r.transaction_id`
+      );
+      for (const r of resRows) {
+        const rm = r.occurred_on ? r.occurred_on.slice(0, 7) : monthOf(spDateOfIso(r.created_at));
+        if (rm <= todayMonth) continue;
+        const byMonth = futureReserves.get(r.item_id) ?? new Map<string, number>();
+        byMonth.set(rm, (byMonth.get(rm) ?? 0) + r.amount_cents);
+        futureReserves.set(r.item_id, byMonth);
+      }
+    }
+    const prevAllocRows = wishOn ? await this.readWishlistAlloc(monthAdd(fromMonth, -1)) : [];
+    const prevWishlistAlloc = new Map(prevAllocRows.map((r) => [r.itemId, r.shortageEndCents]));
+    // Alocações já persistidas da faixa: mês sem resultado novo mantém a
+    // linha antiga no banco (persist só roda com resultado) e o mês
+    // seguinte lê dela — o carry em memória precisa do mesmo valor.
+    const allocByMonth = new Map<string, Map<string, number>>();
+    if (wishOn) {
+      const allocRows = await this.db.getAllAsync<{
+        month: string; item_id: string; shortage_end_cents: number;
+      }>(
+        'SELECT month, item_id, shortage_end_cents FROM month_ledger_wishlist WHERE month >= ? AND month <= ?',
+        [fromMonth, target] as never
+      );
+      for (const r of allocRows) {
+        const byItem = allocByMonth.get(r.month) ?? new Map<string, number>();
+        byItem.set(r.item_id, r.shortage_end_cents);
+        allocByMonth.set(r.month, byItem);
+      }
+    }
 
     if (opts.shouldContinue && !opts.shouldContinue()) throw new LedgerRecalcAborted();
     // Abort por navegação GRAVA o parcial: antes o throw dentro da
@@ -658,11 +722,29 @@ export class MonthLedgerService {
           wishOn,
           dualByMonth,
           lastActivityByMonth,
+          budgetSummaryByMonth,
+          budgetAdjustByMonth,
+          savingsAdjustByMonth,
+          transitoryAdjustByMonth,
+          futureCommitmentByMonth,
+          monthlySavingsByMonth,
+          wishClasses,
+          futureReserves,
+          prevWishlistAlloc,
+          dataVersion: opts.dataVersion,
         });
         await this.persistRow(rec.row);
         // Persistir a cascade da wishlist (cada item coberto/restante).
         if (rec.wishlist.length > 0) {
           await this.persistWishlistAlloc(m, rec.wishlist);
+        }
+        prevWishlistAlloc.clear();
+        if (rec.wishlist.length > 0) {
+          for (const w of rec.wishlist) prevWishlistAlloc.set(w.itemId, w.shortageEndCents);
+        } else {
+          for (const [itemId, shortage] of allocByMonth.get(m) ?? []) {
+            prevWishlistAlloc.set(itemId, shortage);
+          }
         }
         openingPrev = rec.row.closingPrevCents;
         openingEfet = rec.row.closingEfetCents;
@@ -795,8 +877,10 @@ export class MonthLedgerService {
     let budgetSummary = null;
     let budgetAdjust: { previsto: Record<string, number>; efetivado: Record<string, number> } | null = null;
     if (budgetsOn) {
-      budgetSummary = await this.budgets.getMonthSummary(month, undefined);
-      budgetAdjust = await this.budgets.getMonthFluxAdjust(month, ctx.scope.scopeIds, undefined, { skipTransitorySync: !!ctx.dualByMonth });
+      budgetSummary = ctx.budgetSummaryByMonth?.get(month)
+        ?? await this.budgets.getMonthSummary(month, undefined);
+      budgetAdjust = ctx.budgetAdjustByMonth?.get(month)
+        ?? await this.budgets.getMonthFluxAdjust(month, ctx.scope.scopeIds, undefined, { skipTransitorySync: !!ctx.dualByMonth });
     }
 
     // 3) poupança — savAdj diário. (v19.1: o `savings.getMonthOverview`
@@ -808,7 +892,8 @@ export class MonthLedgerService {
     //    leitura do livro, fora da transação do recálculo.)
     const savingsOn = ctx.savingsOn ?? await this.settings.getBool('poupanca_ativado');
     const savingsAdjust = savingsOn
-      ? await this.savings.getMonthFluxAdjust(month, ctx.scope.scopeIds, undefined)
+      ? (ctx.savingsAdjustByMonth?.get(month)
+        ?? await this.savings.getMonthFluxAdjust(month, ctx.scope.scopeIds, undefined))
       : null;
 
     // 4) v17 — ENCADEADO: `opening + (dual.alvo − dual.opening) + ajustes`.
@@ -822,7 +907,8 @@ export class MonthLedgerService {
     // saldo do orçamento — dias intermediários não descontam. Mês fechado
     // não carrega reserva de orçamento (mesma regra do remaining abaixo).
     const transitoryClosingAdjust = budgetsOn && isCurrentOrFuture
-      ? await this.budgets.getTransitoryClosingAdjustCents(month, { skipTransitorySync: !!ctx.dualByMonth })
+      ? (ctx.transitoryAdjustByMonth?.get(month)
+        ?? await this.budgets.getTransitoryClosingAdjustCents(month, { skipTransitorySync: !!ctx.dualByMonth }))
       : 0;
     const balancePrev =
       ctx.openingPrev +
@@ -851,7 +937,8 @@ export class MonthLedgerService {
     // seguinte sem zerar o Saldo do dia Efetivado/Previsto.
     let budgetRemainingRaw = budgetSummary?.remainingCents ?? 0;
     if (budgetSummary && month > ctx.todayMonth) {
-      const dueCommitment = await this.budgets.getFutureDueCommitmentCents(month);
+      const dueCommitment = ctx.futureCommitmentByMonth?.get(month)
+        ?? await this.budgets.getFutureDueCommitmentCents(month);
       budgetRemainingRaw = Math.max(0, budgetSummary.remainingCents - dueCommitment);
     }
     // v58 — MÊS FECHADO NÃO CARREGA ORÇAMENTO: o "restante" do orçamento é uma
@@ -880,7 +967,8 @@ export class MonthLedgerService {
     }
 
     // 7) poupança mensal do mês: ENTRY MONTHLY > plano ativo (amount_cents).
-    const monthlySavings = await this.resolveMonthlySavings(month);
+    const monthlySavings = ctx.monthlySavingsByMonth?.get(month)
+      ?? await this.resolveMonthlySavings(month);
 
     // 8) fechamento ativo.
     const regimeActive = ctx.closingActive && (
@@ -943,16 +1031,17 @@ export class MonthLedgerService {
     ctx: ComputeMonthCtx,
     capacity: number
   ): Promise<WishItemResult[]> {
-    const prev = monthAdd(month, -1);
-    const prevAlloc = await this.readWishlistAlloc(prev);
-    const prevByItem = new Map<string, number>();
-    for (const r of prevAlloc) prevByItem.set(r.itemId, r.shortageEndCents);
+    const prevByItem = ctx.prevWishlistAlloc ?? new Map<string, number>();
+    if (!ctx.prevWishlistAlloc) {
+      const prevAlloc = await this.readWishlistAlloc(monthAdd(month, -1));
+      for (const r of prevAlloc) prevByItem.set(r.itemId, r.shortageEndCents);
+    }
 
     // Itens abertos HOJE.
     const wishOn = ctx.wishOn ?? await this.settings.getBool('wishlist_na_home');
     if (!wishOn) return [];
 
-    const classes = await this.wishlist.listOpen(undefined);
+    const classes = ctx.wishClasses ?? await this.wishlist.listOpen(ctx.dataVersion);
     if (classes.every((c) => c.itemCount === 0)) {
       // sem itens abertos: nada a alocar.
       return [];
@@ -965,8 +1054,8 @@ export class MonthLedgerService {
     // real de hoje).
     // v37 — reservas datadas num mês FUTURO (feitas pelo Fluxo daquele mês)
     // só abatem a falta a partir dele: item → mês → centavos.
-    const futureReserves = new Map<string, Map<string, number>>();
-    const resRows = await this.db.getAllAsync<{
+    const futureReserves = ctx.futureReserves ?? new Map<string, Map<string, number>>();
+    const resRows = ctx.futureReserves ? [] : await this.db.getAllAsync<{
       item_id: string; amount_cents: number; occurred_on: string | null; created_at: string;
     }>(
       `SELECT r.item_id, r.amount_cents, t.occurred_on, r.created_at

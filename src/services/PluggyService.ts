@@ -217,6 +217,19 @@ export class PluggyService {
   private apiKeyExpiresAt = 0;
   private transactionsRepo: TransactionRepo;
   private installmentsRepo: InstallmentRepo;
+  /** Chamadas iguais em voo compartilham a mesma busca (abertura:
+   *  foco da Início + sincronização automática pediam a revisão 2x). */
+  private inflight = new Map<string, Promise<unknown>>();
+
+  private singleFlight<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const existing = this.inflight.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+    const promise = run().finally(() => {
+      if (this.inflight.get(key) === promise) this.inflight.delete(key);
+    });
+    this.inflight.set(key, promise);
+    return promise;
+  }
 
   constructor(
     private db: DbDriver,
@@ -704,6 +717,19 @@ export class PluggyService {
     categories: Array<{ id: string; name: string; direction: string | null }>,
     opts: { requireLinks?: boolean } = {}
   ): Promise<PluggySyncAllResult> {
+    const catKey = categories.map((c) => `${c.id}:${c.direction ?? ''}:${c.name}`).join('|');
+    return this.singleFlight(
+      `syncAll|${dateFrom}|${dateTo}|${opts.requireLinks ? 1 : 0}|${catKey}`,
+      () => this.syncAllInner(dateFrom, dateTo, categories, opts)
+    );
+  }
+
+  private async syncAllInner(
+    dateFrom: string,
+    dateTo: string,
+    categories: Array<{ id: string; name: string; direction: string | null }>,
+    opts: { requireLinks?: boolean } = {}
+  ): Promise<PluggySyncAllResult> {
     const cfg = await this.getConfig();
     const accounts: PluggyAccount[] = [];
     const failedItemIds: string[] = [];
@@ -734,6 +760,18 @@ export class PluggyService {
    *  uma — mesmo padrão de conciliação do OFX (DATA+VALOR, v88).
    *  `categories` vem da tela (loadCategories) para a sugestão. */
   async fetchReview(
+    dateFrom: string,
+    dateTo: string,
+    categories: Array<{ id: string; name: string; direction: string | null }>
+  ): Promise<PluggyReview> {
+    const catKey = categories.map((c) => `${c.id}:${c.direction ?? ''}:${c.name}`).join('|');
+    return this.singleFlight(
+      `fetchReview|${dateFrom}|${dateTo}|${catKey}`,
+      () => this.fetchReviewInner(dateFrom, dateTo, categories)
+    );
+  }
+
+  private async fetchReviewInner(
     dateFrom: string,
     dateTo: string,
     categories: Array<{ id: string; name: string; direction: string | null }>

@@ -90,12 +90,21 @@ export interface BudgetMonthSummary {
   remainingCents: number;
 }
 
+interface BudgetSummaryPrefetch {
+  budgets: BudgetRow[];
+  catRows: Array<{ id: string; parent_id: string | null; name: string }>;
+  simpleRows: Array<{ cid: string; pending: number; confirmed: number }>;
+  instRows: Array<{ cid: string; pending: number; confirmed: number }>;
+  splitRows: Array<{ tx_id: string; cid: string | null; pending: number; confirmed: number; split_json: string | null }>;
+}
+
 export class BudgetService {
   // v98 — DESEMPENHO DO FLUXO: memo por mês + `dataVersion` (a tela do Fluxo
   // passa a versão atual do app). Mesmo valor, mesma versão = mesmo cache;
   // qualquer escrita tripudial `bump()` (versão++) → recalcula.
   private summaryCache = new VersionedCache<BudgetMonthSummary>();
   private adjustCache = new VersionedCache<{ previsto: Record<string, number>; efetivado: Record<string, number> }>();
+  private transitorySyncPromise: Promise<number> | null = null;
 
   constructor(private db: DbDriver) {}
 
@@ -266,8 +275,69 @@ export class BudgetService {
     });
   }
 
-  private async computeMonthSummary(month: string): Promise<BudgetMonthSummary> {
+  /** Resumo de uma faixa em 5 consultas (livro em cadeia/salto de ano):
+   *  mesma conta de computeMonthSummary, linhas agrupadas por mês. */
+  async getMonthSummariesRange(fromMonth: string, toMonth: string, dataVersion?: number): Promise<Map<string, BudgetMonthSummary>> {
     const budgets = (await this.list()).filter((b) => b.is_active === 1);
+    const months: string[] = [];
+    for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
+    if (budgets.length === 0) {
+      const empty = { items: [], budgetedCents: 0, spentCents: 0, previstoCents: 0, efetivadoCents: 0, remainingCents: 0 };
+      return new Map(months.map((m) => [m, empty]));
+    }
+    const start = monthRange(fromMonth).start;
+    const end = monthRange(toMonth).end;
+    const [catRows, simpleRows, instRows, splitRows] = await Promise.all([
+      this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
+        'SELECT id, parent_id, name FROM categories'),
+      this.db.getAllAsync<{ ym: string; cid: string; pending: number; confirmed: number }>(
+        `SELECT substr(t.occurred_on,1,7) AS ym, t.category_id AS cid,
+                COALESCE(SUM(CASE WHEN t.status = 'PENDING' THEN t.amount_cents ELSE 0 END), 0) AS pending,
+                COALESCE(SUM(CASE WHEN t.status != 'PENDING' THEN t.amount_cents ELSE 0 END), 0) AS confirmed
+           FROM transactions t
+          WHERE t.type = 'EXPENSE' AND t.kind = 'SIMPLE'
+            AND t.status != 'VOIDED' AND t.source_system != 'INSTALLMENT'
+            AND t.category_id IS NOT NULL
+            AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
+                              WHERE original_transaction_id IS NOT NULL)
+            AND t.occurred_on >= ? AND t.occurred_on < ?
+          GROUP BY ym, t.category_id`, [start, end] as never),
+      this.db.getAllAsync<{ ym: string; cid: string; pending: number; confirmed: number }>(
+        `SELECT substr(t.occurred_on,1,7) AS ym, t.category_id AS cid,
+                COALESCE(SUM(t.amount_cents - COALESCE(paid.cents,0)), 0) AS pending,
+                COALESCE(SUM(COALESCE(paid.cents,0)), 0) AS confirmed
+           FROM installment_plans p
+           JOIN transactions t ON t.id = p.original_transaction_id
+           LEFT JOIN (SELECT plan_id, SUM(amount_cents) AS cents FROM installments
+                       WHERE status = 'PAID' GROUP BY plan_id) paid ON paid.plan_id = p.id
+          WHERE t.category_id IS NOT NULL AND t.occurred_on >= ? AND t.occurred_on < ?
+          GROUP BY ym, t.category_id`, [start, end] as never),
+      this.db.getAllAsync<{ ym: string; tx_id: string; cid: string | null; pending: number; confirmed: number; split_json: string | null }>(
+        `SELECT substr(t.occurred_on,1,7) AS ym, t.id AS tx_id, t.category_id AS cid,
+                CASE WHEN t.status = 'PENDING' THEN t.amount_cents ELSE 0 END AS pending,
+                CASE WHEN t.status != 'PENDING' THEN t.amount_cents ELSE 0 END AS confirmed,
+                d.budget_split_json AS split_json
+           FROM transactions t
+           JOIN nfce_documents d ON d.transaction_id = t.id
+          WHERE t.type = 'EXPENSE' AND t.status != 'VOIDED'
+            AND t.occurred_on >= ? AND t.occurred_on < ?`, [start, end] as never),
+    ]);
+    const out = new Map<string, BudgetMonthSummary>();
+    for (const month of months) {
+      const summary = await this.computeMonthSummary(month, {
+        budgets, catRows,
+        simpleRows: simpleRows.filter((r) => r.ym === month),
+        instRows: instRows.filter((r) => r.ym === month),
+        splitRows: splitRows.filter((r) => r.ym === month),
+      });
+      this.summaryCache.set(`summary|${month}`, dataVersion, summary);
+      out.set(month, summary);
+    }
+    return out;
+  }
+
+  private async computeMonthSummary(month: string, prefetch?: BudgetSummaryPrefetch): Promise<BudgetMonthSummary> {
+    const budgets = prefetch?.budgets ?? (await this.list()).filter((b) => b.is_active === 1);
     if (budgets.length === 0) {
       return { items: [], budgetedCents: 0, spentCents: 0, previstoCents: 0, efetivadoCents: 0, remainingCents: 0 };
     }
@@ -281,7 +351,7 @@ export class BudgetService {
     //     inteira) precisa do gasto de TODAS as categorias.
     // v86 (DESEMPENHO): faixa indexável no lugar de substr(occurred_on,1,7).
     const spentRange = monthRange(month);
-    const simpleRows = await this.db.getAllAsync<{ cid: string; pending: number; confirmed: number }>(
+    const simpleRows = prefetch?.simpleRows ?? await this.db.getAllAsync<{ cid: string; pending: number; confirmed: number }>(
       `SELECT t.category_id AS cid,
               COALESCE(SUM(CASE WHEN t.status = 'PENDING' THEN t.amount_cents ELSE 0 END), 0) AS pending,
               COALESCE(SUM(CASE WHEN t.status != 'PENDING' THEN t.amount_cents ELSE 0 END), 0) AS confirmed
@@ -306,7 +376,7 @@ export class BudgetService {
     // Unificação: total do plano vem da âncora (regra), pago das físicas;
     // pendente = total - pago. Não depende de quantas parcelas estão
     // materializadas na janela.
-    const instRows = await this.db.getAllAsync<{ cid: string; pending: number; confirmed: number }>(
+    const instRows = prefetch?.instRows ?? await this.db.getAllAsync<{ cid: string; pending: number; confirmed: number }>(
       `SELECT t.category_id AS cid,
               COALESCE(SUM(t.amount_cents - COALESCE(paid.cents,0)), 0) AS pending,
               COALESCE(SUM(COALESCE(paid.cents,0)), 0) AS confirmed
@@ -341,7 +411,7 @@ export class BudgetService {
     // NÃO precisa de orçamento próprio lá. O que ficou na categoria do
     // lançamento SUBTRAI do que simple/instRows somaram lá (para não contar
     // em dobro). O snapshot é REESCRITO a cada reclassificação.
-    const splitRows = await this.db.getAllAsync<{
+    const splitRows = prefetch?.splitRows ?? await this.db.getAllAsync<{
       tx_id: string; cid: string | null; pending: number; confirmed: number; split_json: string | null;
     }>(
       `SELECT t.id AS tx_id, t.category_id AS cid,
@@ -377,7 +447,7 @@ export class BudgetService {
     // v67 (BUG 4): mapa categoria-pai → orçamentos ativos dos SUBITENS
     // v72: mapa pai → filhos e SUBÁRVORE de cada categoria (todos os
     // descendentes, com ou sem orçamento — o pai cobre tudo o que está nele).
-    const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
+    const catRows = prefetch?.catRows ?? await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
       'SELECT id, parent_id, name FROM categories'
     );
     const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
@@ -615,6 +685,53 @@ export class BudgetService {
 
     return Math.max(0, parcelas?.total ?? 0) + Math.max(0, faturas?.total ?? 0);
   }
+  /** Compromisso futuro de uma faixa em 3 consultas (livro em cadeia):
+   *  mesma regra de getFutureDueCommitmentCents, agrupada por mês. */
+  async getFutureDueCommitmentsRange(fromMonth: string, toMonth: string): Promise<Map<string, number>> {
+    const months: string[] = [];
+    for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
+    const out = new Map(months.map((m) => [m, 0]));
+    const budgets = (await this.list()).filter((b) => b.is_active === 1);
+    if (budgets.length === 0) return out;
+    const ids = budgets.map((b) => b.category_id);
+    const marks = ids.map(() => '?').join(',');
+    const start = monthRange(fromMonth).start;
+    const end = monthRange(toMonth).end;
+    const parcelas = await this.db.getAllAsync<{ ym: string; total: number | null }>(
+      `SELECT substr(fm.effective_date,1,7) AS ym,
+              COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN -fm.amount_cents ELSE fm.amount_cents END), 0) AS total
+         FROM installments i
+         JOIN installment_plans p ON p.id = i.plan_id
+         JOIN transactions t ON t.id = p.original_transaction_id
+         JOIN financial_moves fm ON fm.installment_id = i.id
+        WHERE p.card_id IS NULL AND i.status = 'PENDING' AND fm.status = 'CONFIRMED'
+          AND fm.effective_date >= ? AND fm.effective_date < ?
+          AND t.occurred_on < substr(fm.effective_date,1,7) || '-01'
+          AND t.category_id IN (${marks})
+        GROUP BY ym`, [start, end, ...ids] as never);
+    for (const r of parcelas) out.set(r.ym, (out.get(r.ym) ?? 0) + Math.max(0, r.total ?? 0));
+    const faturas = await this.db.getAllAsync<{ ym: string; total: number | null }>(
+      `SELECT ym, COALESCE(SUM(MIN(cat_due, open_due)), 0) AS total FROM (
+           SELECT substr(i.due_date,1,7) AS ym, i.id,
+                  MAX(0, i.total_cents - i.credit_from_prev_cents - i.paid_cents) AS open_due,
+                  COALESCE(SUM(CASE
+                      WHEN COALESCE(t.category_id, t2.category_id) IN (${marks})
+                       AND (CASE WHEN ii.transaction_id IS NOT NULL THEN t.occurred_on ELSE t2.occurred_on END)
+                           < substr(i.due_date,1,7) || '-01'
+                      THEN ii.amount_cents ELSE 0 END), 0) AS cat_due
+             FROM invoices i
+             LEFT JOIN invoice_items ii ON ii.invoice_id = i.id
+             LEFT JOIN transactions t ON t.id = ii.transaction_id
+             LEFT JOIN installments ist ON ist.id = ii.installment_id
+             LEFT JOIN installment_plans pl ON pl.id = ist.plan_id
+             LEFT JOIN transactions t2 ON t2.id = pl.original_transaction_id
+            WHERE i.due_date >= ? AND i.due_date < ? AND i.status != 'PAID'
+            GROUP BY i.id
+         ) GROUP BY ym`, [...ids, start, end] as never);
+    for (const r of faturas) out.set(r.ym, (out.get(r.ym) ?? 0) + Math.max(0, r.total ?? 0));
+    return out;
+  }
+
   /**
    * v68 — AJUSTE DIÁRIO do "Saldo do dia" pelo ORÇAMENTO (regra do usuário:
    * "Saldo do dia Previsto = do jeito que está + previsto no Orçamento").
@@ -687,6 +804,17 @@ export class BudgetService {
    * linha já existente continua até fechar.
    */
   async syncTransitoryEntries(): Promise<number> {
+    // Uma sincronização por vez: Fluxo, livro e ajuste pedem na mesma
+    // carga — quem chega junto espera a mesma, não varre de novo.
+    if (this.transitorySyncPromise) return this.transitorySyncPromise;
+    const run = this.syncTransitoryEntriesInner().finally(() => {
+      if (this.transitorySyncPromise === run) this.transitorySyncPromise = null;
+    });
+    this.transitorySyncPromise = run;
+    return run;
+  }
+
+  private async syncTransitoryEntriesInner(): Promise<number> {
     const table = await this.db.getFirstAsync<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='budget_transitory_entries'");
     if (!table) return 0;
@@ -906,6 +1034,59 @@ export class BudgetService {
     return -(row?.total ?? 0);
   }
 
+  /** Ajuste de fechamento da transitória de uma faixa em 1 consulta. */
+  async getTransitoryClosingAdjustsRange(fromMonth: string, toMonth: string): Promise<Map<string, number>> {
+    const months: string[] = [];
+    for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
+    const out = new Map(months.map((m) => [m, 0]));
+    const rows = await this.db.getAllAsync<{ purchased_on: string; due_date: string | null; open_cents: number }>(
+      `SELECT purchased_on, due_date, open_cents FROM budget_transitory_entries
+        WHERE purchased_on >= ? AND purchased_on < ?`,
+      [monthRange(fromMonth).start, monthRange(toMonth).end] as never
+    ).catch(() => [] as Array<{ purchased_on: string; due_date: string | null; open_cents: number }>);
+    for (const r of rows) {
+      const month = r.purchased_on.slice(0, 7);
+      const endDate = `${month}-${String(lastDayNumberOf(month)).padStart(2, '0')}`;
+      if (r.due_date && r.due_date <= endDate) continue;
+      out.set(month, (out.get(month) ?? 0) - r.open_cents);
+    }
+    return out;
+  }
+
+  /** Ajuste diário do orçamento de uma faixa: linhas lidas 1 vez e a
+   *  mesma conta de computeMonthFluxAdjust aplicada mês a mês. */
+  async getMonthFluxAdjustsRange(
+    fromMonth: string,
+    toMonth: string,
+    scopeAccountIds: string[]
+  ): Promise<Map<string, { previsto: Record<string, number>; efetivado: Record<string, number> }>> {
+    const months: string[] = [];
+    for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
+    const budgets = (await this.list()).filter((b) => b.is_active === 1);
+    const out = new Map<string, { previsto: Record<string, number>; efetivado: Record<string, number> }>();
+    if (budgets.length === 0) {
+      for (const m of months) out.set(m, { previsto: {}, efetivado: {} });
+      return out;
+    }
+    const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
+      'SELECT id, parent_id FROM categories');
+    const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
+    const roots = new Set<string>();
+    for (const b of budgets) {
+      roots.add(b.category_id);
+      const pid = parentOf.get(b.category_id);
+      if (pid) roots.add(pid);
+    }
+    const ids = await this.expandBudgetSubtree([...roots], catRows);
+    const rows = await this.loadFluxAdjustRows(ids, monthRange(toMonth).end, `${fromMonth}-01`);
+    for (const month of months) {
+      const endDate = `${month}-${String(lastDayNumberOf(month)).padStart(2, '0')}`;
+      const monthRows = rows.filter((r) => r.d <= endDate && (!r.invoice_due || r.invoice_due > `${month}-01`));
+      out.set(month, this.computeFluxAdjustFromRows(month, scopeAccountIds, monthRows, new Set(ids)));
+    }
+    return out;
+  }
+
   private async computeMonthFluxAdjust(
     month: string,
     scopeAccountIds: string[],
@@ -931,9 +1112,8 @@ export class BudgetService {
       const pid = parentOf.get(b.category_id);
       if (pid) roots.add(pid);
     }
-    const ids = await this.expandBudgetSubtree([...roots]);
+    const ids = await this.expandBudgetSubtree([...roots], catRows);
     const covered = new Set(ids);
-    const marks = ids.map(() => '?').join(',');
     const lastDay = lastDayNumberOf(month);
     const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
     // v34 — ESCOPO DE UM MÊS: a linha só pode influenciar um dia deste mês se
@@ -944,13 +1124,19 @@ export class BudgetService {
     // Antes a consulta não tinha limite inferior e lia o histórico inteiro.
     const monthStart = `${month}-01`;
 
+    const rows = await this.loadFluxAdjustRows(ids, endDate, monthStart);
+    return this.computeFluxAdjustFromRows(month, scopeAccountIds, rows, covered);
+  }
+
+  private async loadFluxAdjustRows(ids: string[], endDate: string, monthStart: string) {
+    const marks = ids.map(() => '?').join(',');
     // v98 — SEM SUBCONSULTA CORRELATA por linha: trocado por `LEFT JOIN` em
     // `invoice_items + invoices`, agrupado por transaction_id e pegando a MAIOR
     // `due_date` (a regra anterior pegava a da fatura mais recente). Com o
     // índice `idx_inv_item_tx(transaction_id)` a junção resolve sem varredura
     // — antes, cada linha abria um scan em `invoice_items` e somava ~20-50 ms
     // cada, deixando `getMonthFluxAdjust` em ~2 s com histórico cheio.
-    const rows = await this.db.getAllAsync<{
+    return await this.db.getAllAsync<{
       d: string; type: string; status: string; card_id: string | null; account_id: string | null; amount: number; invoice_due: string | null;
       paid_on: string | null; inv_total: number | null; inv_paid: number | null;
       category_id: string | null; split_json: string | null;
@@ -987,6 +1173,16 @@ export class BudgetService {
       [...ids, endDate, monthStart] as never
     );
 
+  }
+
+  private computeFluxAdjustFromRows(
+    month: string,
+    scopeAccountIds: string[],
+    rows: Awaited<ReturnType<BudgetService['loadFluxAdjustRows']>>,
+    covered: Set<string>
+  ): { previsto: Record<string, number>; efetivado: Record<string, number> } {
+    const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
+    const lastDay = lastDayNumberOf(month);
     const scopeSet = new Set(scopeAccountIds);
     // v68: contribuição por INTERVALO — no cartão o ajuste vale da COMPRA até
     // a véspera do vencimento da fatura (a partir daí o saldo base já reserva

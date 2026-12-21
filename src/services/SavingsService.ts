@@ -341,6 +341,49 @@ export class SavingsService {
     return total;
   }
 
+  /** Poupança mensal de uma faixa em 2 consultas (livro em cadeia):
+   *  mesma regra de monthlyTotalForMonth, entries agrupadas por mês. */
+  async monthlyTotalsRange(fromMonth: string, toMonth: string): Promise<Map<string, number>> {
+    const months: string[] = [];
+    for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
+    const out = new Map(months.map((m) => [m, 0]));
+    const savingsOn = await this.settings.getBool(SETTING_KEYS.poupancaAtivado, false);
+    if (!savingsOn) return out;
+    const entryRows = await this.db.getAllAsync<{ month: string; total: number | null }>(
+      `SELECT se.month AS month, COALESCE(SUM(se.amount_cents), 0) AS total
+         FROM savings_entries se
+         LEFT JOIN savings_plans sp ON sp.id = se.plan_id
+        WHERE se.month >= ? AND se.month <= ? AND se.kind = 'MONTHLY'
+          AND (se.plan_id IS NULL OR sp.is_active = 1)
+        GROUP BY se.month`, [fromMonth, toMonth]);
+    const entryByMonth = new Map(entryRows.map((r) => [r.month, r.total ?? 0]));
+    const plans = await this.db.getAllAsync<{ amount_cents: number | null; day_of_month: number | null; created_at: string }>(
+      `SELECT amount_cents, day_of_month, created_at FROM savings_plans
+        WHERE mode = 'MONTHLY' AND is_active = 1 AND amount_cents IS NOT NULL`);
+    const todayYmd = todaySP();
+    const curMonth = monthOf(todayYmd);
+    for (const month of months) {
+      const entryTotal = entryByMonth.get(month) ?? 0;
+      if (entryTotal > 0) { out.set(month, entryTotal); continue; }
+      let total = 0;
+      for (const pl of plans) {
+        const createdYmd = spDateOfIso(pl.created_at);
+        if (monthOf(createdYmd) > month) continue;
+        if (monthOf(createdYmd) === month) {
+          const dayC = Math.min(31, Math.max(1, pl.day_of_month ?? 1));
+          if (dayInMonth(month, dayC) < createdYmd) continue;
+        }
+        if (month === curMonth) {
+          const day = Math.min(31, Math.max(1, pl.day_of_month ?? 1));
+          if (dayInMonth(month, day) < todayYmd) continue;
+        }
+        total += pl.amount_cents ?? 0;
+      }
+      out.set(month, total);
+    }
+    return out;
+  }
+
   private async planAccount(planId: string): Promise<{ source_account_id: string; target_account_id: string }> {
     const row = await this.db.getFirstAsync<{ source_account_id: string; target_account_id: string }>(
       'SELECT source_account_id, target_account_id FROM savings_plans WHERE id = ?',
@@ -845,18 +888,16 @@ export class SavingsService {
     previsto: Record<string, number>;
     efetivado: Record<string, number>;
   }> {
-    const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
-    const lastDay = lastDayNumberOf(month);
-    for (let day = 1; day <= lastDay; day++) {
-      const ymd = `${month}-${String(day).padStart(2, '0')}`;
-      out.previsto[ymd] = 0;
-      out.efetivado[ymd] = 0;
-    }
-    const rows = await this.db.getAllAsync<{
-      id: string; tx_status: string | null; tx_date: string | null;
+    const rows = await this.loadFluxAdjustRows(scopeAccountIds, month, month);
+    return this.computeFluxAdjustFromRows(month, rows);
+  }
+
+  private async loadFluxAdjustRows(scopeAccountIds: string[], fromMonth: string, toMonth: string) {
+    return await this.db.getAllAsync<{
+      id: string; entry_month: string; tx_status: string | null; tx_date: string | null;
       impact_prev: number | null; impact_efet: number | null;
     }>(
-      `SELECT se.id, t.status AS tx_status, t.occurred_on AS tx_date,
+      `SELECT se.id, se.month AS entry_month, t.status AS tx_status, t.occurred_on AS tx_date,
               (SELECT COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END), 0)
                  FROM financial_moves fm
                 WHERE fm.transaction_id = t.id
@@ -867,11 +908,38 @@ export class SavingsService {
                   AND fm.account_id IN (${scopeAccountIds.length ? scopeAccountIds.map(() => '?').join(',') : "''"})) AS impact_efet
          FROM savings_entries se
          JOIN transactions t ON t.id = se.transaction_id
-        WHERE se.month = ?`,
+        WHERE se.month >= ? AND se.month <= ?`,
       [
-        ...scopeAccountIds, ...scopeAccountIds, month,
+        ...scopeAccountIds, ...scopeAccountIds, fromMonth, toMonth,
       ] as never
     );
+  }
+
+  /** Ajuste diário da poupança de uma faixa: linhas lidas 1 vez. */
+  async getMonthFluxAdjustsRange(
+    fromMonth: string,
+    toMonth: string,
+    scopeAccountIds: string[]
+  ): Promise<Map<string, { previsto: Record<string, number>; efetivado: Record<string, number> }>> {
+    const rows = await this.loadFluxAdjustRows(scopeAccountIds, fromMonth, toMonth);
+    const out = new Map<string, { previsto: Record<string, number>; efetivado: Record<string, number> }>();
+    for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) {
+      out.set(m, this.computeFluxAdjustFromRows(m, rows.filter((r) => r.entry_month === m)));
+    }
+    return out;
+  }
+
+  private computeFluxAdjustFromRows(
+    month: string,
+    rows: Awaited<ReturnType<SavingsService['loadFluxAdjustRows']>>
+  ): { previsto: Record<string, number>; efetivado: Record<string, number> } {
+    const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
+    const lastDay = lastDayNumberOf(month);
+    for (let day = 1; day <= lastDay; day++) {
+      const ymd = `${month}-${String(day).padStart(2, '0')}`;
+      out.previsto[ymd] = 0;
+      out.efetivado[ymd] = 0;
+    }
     // v34 — acumulação por INTERVALO: cada entry contribui do seu dia até o
     // fim do mês. Antes era um laço de 31 dias POR entry; o resultado é o
     // mesmo (soma acumulada) com 31 operações no total.

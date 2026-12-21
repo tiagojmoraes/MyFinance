@@ -139,7 +139,9 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
     (kind: 'primary' | number) => {
       close();
       const fn = kind === 'primary' ? callbacks.current.primary : callbacks.current.actions[kind];
-      if (fn) setTimeout(fn, 160);
+      // Efetivar dispara já (status otimista na tela); Alterar/Excluir
+      // esperam a linha fechar para não navegar por cima da animação.
+      if (fn) { if (kind === 'primary') fn(); else setTimeout(fn, 160); }
     },
     [close]
   );

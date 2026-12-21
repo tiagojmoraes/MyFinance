@@ -45,6 +45,12 @@ export class VersionedCache<T> {
     return p;
   }
 
+  /** Semeia um valor já calculado nesta versão (faixa do livro → card). */
+  set(key: string, version: number | undefined, value: T): void {
+    if (typeof version !== 'number') return;
+    this.map.set(key, { version, value });
+  }
+
   /** Invalida todas as entradas com a chave dada (ex.: após uma escrita). */
   invalidate(key: string): void {
     this.map.delete(key);

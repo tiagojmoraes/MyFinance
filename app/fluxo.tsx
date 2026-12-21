@@ -819,8 +819,11 @@ export default function FluxoScreen() {
       // linha velha (orçamento novo, Previsto do último dia velho) e só
       // acertar na carga seguinte. Aqui a linha nasce e a marca do livro
       // baixa antes de qualquer leitura de saldo.
+      let transitorySynced = false;
       if (budgetsFlag) {
-        await svc.budgets.syncTransitoryEntries().catch((err) => {
+        await svc.budgets.syncTransitoryEntries().then(() => {
+          transitorySynced = true;
+        }).catch((err) => {
           console.error('[Fluxo] sincronização da transitória falhou:', err);
         });
         if (!isCurrent()) return false;
@@ -902,6 +905,7 @@ export default function FluxoScreen() {
               const row = await svc.monthLedger.getMonthLedgerSummary(month, {
                 skipEnsureMaterialized: maintenanceRef.current.has(month),
                 shouldContinue: isCurrent,
+                dataVersion,
               });
               if (!isCurrent()) return;
               const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
@@ -967,7 +971,7 @@ export default function FluxoScreen() {
           try {
             const scopeIds = await new AccountRepo(svc.db).listScopeIds();
             const [ba, sa] = await Promise.all([
-              budgetsFlag ? svc.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
+              budgetsFlag ? svc.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion, { skipTransitorySync: transitorySynced }) : Promise.resolve(null),
               savingsFlag ? svc.savings.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
             ]);
             snap.budAdj = ba;
@@ -1467,6 +1471,48 @@ export default function FluxoScreen() {
     setExpansaoTick((t) => t + 1);
   };
 
+  // Status otimista do swipe: o selo vira na hora (só o status da linha;
+  // saldo/cards/livro continuam vindo da recarga autoritativa do bump).
+  // Falha ao gravar volta a foto anterior; trava por item evita 2º swipe
+  // ler o status otimista e disparar escrita concorrente.
+  const toggleInFlightRef = React.useRef<Set<string>>(new Set());
+  const optimisticStatus = React.useCallback((
+    txStatus: Map<string, string>,
+    instStatus: Map<string, string>
+  ): (() => void) => {
+    let previous: { month: string | null; snap: FluxoSnapshot } | null = null;
+    setPage((cur) => {
+      previous = cur;
+      const mapTx = (t: FlowTx) => txStatus.has(t.id) ? { ...t, status: txStatus.get(t.id)! } : t;
+      const mapInst = (i: InstAgg) => instStatus.has(i.installmentId)
+        ? { ...i, status: instStatus.get(i.installmentId)! } : i;
+      const groupMonths: Record<string, GroupMonth> = {};
+      for (const [gid, grp] of Object.entries(cur.snap.groupMonths)) {
+        groupMonths[gid] = {
+          ...grp,
+          header: mapTx(grp.header),
+          occurrences: grp.occurrences.map(mapTx),
+          installments: grp.installments.map(mapInst),
+        };
+      }
+      const childrenMap: Record<string, FlowTx[]> = {};
+      for (const [gid, list] of Object.entries(cur.snap.childrenMap)) {
+        childrenMap[gid] = list.map(mapTx);
+      }
+      return {
+        ...cur,
+        snap: {
+          ...cur.snap,
+          txs: cur.snap.txs.map(mapTx),
+          accountInst: cur.snap.accountInst.map(mapInst),
+          groupMonths,
+          childrenMap,
+        },
+      };
+    });
+    return () => { if (previous) setPage(previous); };
+  }, []);
+
   /** v13 (2.B): status do GRUPO — a ação vale para TODO o agrupamento contido
    *  no card (linhas à vista + ocorrências de fixas em conta + parcelas em
    *  conta; itens de CARTÃO não entram — são pagos pela fatura). */
@@ -1476,6 +1522,13 @@ export default function FluxoScreen() {
     if (!info) return;
     const next = !info.allDone;
     const { txs, insts } = groupStatusItems(grp, children);
+    const guardKey = `group:${grp.header.id}`;
+    if (toggleInFlightRef.current.has(guardKey)) return;
+    toggleInFlightRef.current.add(guardKey);
+    const rollback = optimisticStatus(
+      new Map(txs.map((t) => [t.id, next ? 'CONFIRMED' : 'PENDING'])),
+      new Map(insts.map((i) => [i.installmentId, next ? 'PAID' : 'PENDING']))
+    );
     try {
       // v87 (BUG MÉDIA): o grupo era marcado item a item SEM transação — uma
       // falha no meio deixava o grupo PARCIALMENTE pago. Agora é tudo ou nada.
@@ -1491,13 +1544,22 @@ export default function FluxoScreen() {
       });
       bump();
     } catch (err) {
+      rollback();
       showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      toggleInFlightRef.current.delete(guardKey);
     }
   };
 
   /** v9: alternar Pago/Não pago (despesa) e Recebido/Não recebido (receita). */
   const togglePayment = async (tx: FlowTx, child = false) => {
     const nowPaid = tx.status !== 'PENDING';
+    const guardKey = `tx:${tx.id}`;
+    if (toggleInFlightRef.current.has(guardKey)) return;
+    toggleInFlightRef.current.add(guardKey);
+    const rollback = optimisticStatus(
+      new Map([[tx.id, nowPaid ? 'PENDING' : 'CONFIRMED']]), new Map()
+    );
     try {
       // Linha filha do grupo efetivada sozinha (ex.: reembolso da Água que
       // entra antes do boleto): o dinheiro já mexeu hoje, então a baixa
@@ -1509,7 +1571,10 @@ export default function FluxoScreen() {
       );
       bump();
     } catch (err) {
+      rollback();
       showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      toggleInFlightRef.current.delete(guardKey);
     }
   };
 
@@ -1519,21 +1584,40 @@ export default function FluxoScreen() {
   /** v89: alterna Transferido/Não transferido da transferência do plano. */
   const toggleTransfer = async (tx: FlowTx) => {
     const nowTransferred = tx.status !== 'CONFIRMED';
+    const guardKey = `tx:${tx.id}`;
+    if (toggleInFlightRef.current.has(guardKey)) return;
+    toggleInFlightRef.current.add(guardKey);
+    const rollback = optimisticStatus(
+      new Map([[tx.id, nowTransferred ? 'PENDING' : 'CONFIRMED']]), new Map()
+    );
     try {
       await services.transactions.setTransferStatus(tx.id, nowTransferred);
       bump();
     } catch (err) {
+      rollback();
       showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      toggleInFlightRef.current.delete(guardKey);
     }
   };
 
   /** v10: toggle Pago/Não pago das PARCELAS em conta (mesmo visual dos comuns). */
   const toggleInstallment = async (inst: InstAgg) => {
+    const guardKey = `inst:${inst.installmentId}`;
+    if (toggleInFlightRef.current.has(guardKey)) return;
+    toggleInFlightRef.current.add(guardKey);
+    const rollback = optimisticStatus(
+      new Map(),
+      new Map([[inst.installmentId, inst.status !== 'PAID' ? 'PAID' : 'PENDING']])
+    );
     try {
       await services.installments.setPaymentStatus(inst.installmentId, inst.status !== 'PAID');
       bump();
     } catch (err) {
+      rollback();
       showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      toggleInFlightRef.current.delete(guardKey);
     }
   };
 
