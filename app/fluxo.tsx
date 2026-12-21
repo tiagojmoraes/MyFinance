@@ -906,6 +906,7 @@ export default function FluxoScreen() {
                 skipEnsureMaterialized: maintenanceRef.current.has(month),
                 shouldContinue: isCurrent,
                 dataVersion,
+                skipTransitorySync: transitorySynced,
               });
               if (!isCurrent()) return;
               const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');

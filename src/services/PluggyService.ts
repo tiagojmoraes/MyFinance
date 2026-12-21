@@ -215,11 +215,20 @@ export function mapPluggyAccountType(type: string): 'CHECKING' | 'SAVINGS' | 'CR
 export class PluggyService {
   private apiKey: string | null = null;
   private apiKeyExpiresAt = 0;
+  private apiKeyInFlight: Promise<string> | null = null;
+  private apiKeyGeneration = 0;
+  private syncAllTail: Promise<void> | null = null;
   private transactionsRepo: TransactionRepo;
   private installmentsRepo: InstallmentRepo;
   /** Chamadas iguais em voo compartilham a mesma busca (abertura:
    *  foco da Início + sincronização automática pediam a revisão 2x). */
   private inflight = new Map<string, Promise<unknown>>();
+
+  /** Mutação (config/vínculo/decisão/importação) desliga voos juntáveis:
+   *  quem pedir depois busca de novo, não recebe fotografia anterior. */
+  private invalidateSyncFlights(): void {
+    this.inflight.clear();
+  }
 
   private singleFlight<T>(key: string, run: () => Promise<T>): Promise<T> {
     const existing = this.inflight.get(key) as Promise<T> | undefined;
@@ -267,6 +276,9 @@ export class PluggyService {
     ]);
     this.apiKey = null;
     this.apiKeyExpiresAt = 0;
+    this.apiKeyGeneration++;
+    this.apiKeyInFlight = null;
+    this.invalidateSyncFlights();
   }
 
   async getAccountLinks(): Promise<Record<string, PluggyAccountLink>> {
@@ -280,6 +292,11 @@ export class PluggyService {
   }
 
   async saveAccountLinks(links: Record<string, PluggyAccountLink>): Promise<void> {
+    await this.writeAccountLinks(links);
+    this.invalidateSyncFlights();
+  }
+
+  private async writeAccountLinks(links: Record<string, PluggyAccountLink>): Promise<void> {
     await secureStore().setItemAsync(KEY_ACCOUNT_LINKS, JSON.stringify(links));
   }
 
@@ -335,7 +352,7 @@ export class PluggyService {
         changed = true;
       }
     }
-    if (changed) await this.saveAccountLinks(links);
+    if (changed) await this.writeAccountLinks(links);
   }
 
   /** v168 — ao carregar os investimentos, atualiza o saldo guardado dos
@@ -349,7 +366,7 @@ export class PluggyService {
       links[inv.id] = { ...link, ...investmentSnapshot(inv) };
       changed = true;
     }
-    if (changed) await this.saveAccountLinks(links);
+    if (changed) await this.writeAccountLinks(links);
   }
 
   /** v168 — saldo guardado do investimento vinculado a cada conta local
@@ -400,10 +417,12 @@ export class PluggyService {
       'INSERT OR IGNORE INTO pluggy_dismissed (pluggy_tx_id, dismissed_at) VALUES (?, ?)',
       [txId, nowIso()]
     );
+    this.invalidateSyncFlights();
   }
 
   async restorePluggyTx(txId: string): Promise<void> {
     await this.db.runAsync('DELETE FROM pluggy_dismissed WHERE pluggy_tx_id = ?', [txId]);
+    this.invalidateSyncFlights();
   }
 
   async listDismissedTxIds(): Promise<string[]> {
@@ -447,12 +466,24 @@ export class PluggyService {
   /** apiKey de 2h, guardada só em memória (nunca persistida). */
   async getApiKey(): Promise<string> {
     if (this.apiKey && Date.now() < this.apiKeyExpiresAt) return this.apiKey;
-    const data = await this.proxyPost('/auth', {});
-    const apiKey = data.apiKey;
-    if (typeof apiKey !== 'string' || !apiKey) throw new Error('O proxy não devolveu a chave da Pluggy');
-    this.apiKey = apiKey;
-    this.apiKeyExpiresAt = Date.now() + 110 * 60 * 1000; // 2h menos margem
-    return apiKey;
+    if (this.apiKeyInFlight) return this.apiKeyInFlight;
+    const generation = this.apiKeyGeneration;
+    const promise = (async () => {
+      const data = await this.proxyPost('/auth', {});
+      const apiKey = data.apiKey;
+      if (typeof apiKey !== 'string' || !apiKey) throw new Error('O proxy não devolveu a chave da Pluggy');
+      if (generation === this.apiKeyGeneration) {
+        this.apiKey = apiKey;
+        this.apiKeyExpiresAt = Date.now() + 110 * 60 * 1000; // 2h menos margem
+      }
+      return apiKey;
+    })();
+    this.apiKeyInFlight = promise;
+    const clear = () => {
+      if (this.apiKeyInFlight === promise) this.apiKeyInFlight = null;
+    };
+    void promise.then(clear, clear);
+    return promise;
   }
 
   /** Token de 30 min para o widget Connect (uso futuro / Demo no painel). */
@@ -474,7 +505,7 @@ export class PluggyService {
       });
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (res.status === 401) {
-        this.apiKey = null;
+        if (this.apiKey === apiKey) this.apiKey = null;
         throw new Error('A Pluggy recusou a chave — confira as credenciais no Worker');
       }
       if (!res.ok) throw new Error(`A Pluggy respondeu ${res.status}`);
@@ -718,17 +749,30 @@ export class PluggyService {
     opts: { requireLinks?: boolean } = {}
   ): Promise<PluggySyncAllResult> {
     const catKey = categories.map((c) => `${c.id}:${c.direction ?? ''}:${c.name}`).join('|');
-    return this.singleFlight(
-      `syncAll|${dateFrom}|${dateTo}|${opts.requireLinks ? 1 : 0}|${catKey}`,
-      () => this.syncAllInner(dateFrom, dateTo, categories, opts)
+    const result = await this.singleFlight(
+      `syncAll|${dateFrom}|${dateTo}|${catKey}`,
+      async () => {
+        // syncAll diferente espera o anterior: escritas de vínculos/
+        // encontrados nunca concorrem entre sincronizações.
+        const previous = this.syncAllTail;
+        const run = (async () => {
+          await previous;
+          return this.syncAllInner(dateFrom, dateTo, categories);
+        })();
+        this.syncAllTail = run.then(() => undefined, () => undefined);
+        return run;
+      }
     );
+    if (opts.requireLinks && Object.keys(await this.getAccountLinks()).length === 0) {
+      throw new Error('Nenhuma conta vinculada — ligue as contas em Ajustes → Bancos');
+    }
+    return result;
   }
 
   private async syncAllInner(
     dateFrom: string,
     dateTo: string,
-    categories: Array<{ id: string; name: string; direction: string | null }>,
-    opts: { requireLinks?: boolean } = {}
+    categories: Array<{ id: string; name: string; direction: string | null }>
   ): Promise<PluggySyncAllResult> {
     const cfg = await this.getConfig();
     const accounts: PluggyAccount[] = [];
@@ -750,7 +794,7 @@ export class PluggyService {
     ).catch(() => {});
     const links = await this.getAccountLinks();
     let review: PluggyReview = { items: [], bills: [] };
-    if (Object.values(links).some((l) => l.kind !== 'declined') || opts.requireLinks) {
+    if (Object.values(links).some((l) => l.kind !== 'declined')) {
       review = await this.fetchReview(dateFrom, dateTo, categories);
     }
     return { accounts, failedItemIds, investments, review };
@@ -1054,6 +1098,14 @@ export class PluggyService {
    *  Lançamento de conta fixa: vale só aquela ocorrência/mês (a baixa é
    *  na transação da ocorrência, sem mexer na regra nem nos próximos). */
   async confirmPending(item: PluggyReviewItem): Promise<void> {
+    try {
+      await this.confirmPendingOnce(item);
+    } finally {
+      this.invalidateSyncFlights();
+    }
+  }
+
+  private async confirmPendingOnce(item: PluggyReviewItem): Promise<void> {
     if (item.groupId && item.groupMonth) {
       // v202 — só os itens DESTE MÊS mudam de data (para a data do movimento
       // do banco). Não mexe no grupo como um todo nem em parcelas futuras.
@@ -1184,6 +1236,7 @@ export class PluggyService {
         errors.push(`${item.description}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    this.invalidateSyncFlights();
     return { created, skipped, errors };
   }
 

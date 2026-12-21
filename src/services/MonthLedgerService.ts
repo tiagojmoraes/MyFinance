@@ -111,6 +111,8 @@ export interface GetMonthOpts {
   shouldContinue?: () => boolean;
   /** Versão da carga da tela: semeia caches dos derivados reaproveitados. */
   dataVersion?: number;
+  /** Transitória já sincronizada nesta carga, depois da manutenção. */
+  skipTransitorySync?: boolean;
 }
 
 /** Recálculo abandonado por navegação — não é erro, não tenta de novo. */
@@ -639,7 +641,7 @@ export class MonthLedgerService {
       this.settings.getBool('poupanca_ativado'),
       this.settings.getBool('wishlist_na_home'),
     ]);
-    if (budgetsOn) await this.budgets.syncTransitoryEntries().catch(() => undefined);
+    if (budgetsOn && !opts.skipTransitorySync) await this.budgets.syncTransitoryEntries().catch(() => undefined);
     const [dualByMonth, lastActivityByMonth] = await Promise.all([
       this.balance.getDailyBalancesDualRange(fromMonth, target),
       this.balance.getLastActivityDateRange(fromMonth, target),

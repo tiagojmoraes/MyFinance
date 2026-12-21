@@ -575,12 +575,15 @@ export class SavingsService {
       'SELECT id FROM accounts WHERE include_in_general_balance = 1 AND archived_at IS NULL'
     );
     const scopeIds = scope.map((row) => row.id);
+    // Transitória sincronizada uma vez para os dois números lerem o
+    // mesmo retrato (antes ajuste e fechamento sincronizavam em paralelo).
+    if (budgetsOn) await this.budgets.syncTransitoryEntries().catch(() => undefined);
     const [budgetSummary, budgetAdjust, transitoryClosingAdjust, savingsAdjust, monthlySavings, wishlistClasses] = await Promise.all([
       budgetsOn ? this.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
-      budgetsOn ? this.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
+      budgetsOn ? this.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion, { skipTransitorySync: true }) : Promise.resolve(null),
       // Transitória só no fechamento, junto do saldo do orçamento.
       budgetsOn && month >= monthOf(todaySP())
-        ? this.budgets.getTransitoryClosingAdjustCents(month) : Promise.resolve(0),
+        ? this.budgets.getTransitoryClosingAdjustCents(month, { skipTransitorySync: true }) : Promise.resolve(0),
       savingsOn ? this.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
       savingsOn
         ? this.db.getFirstAsync<{ total: number }>(

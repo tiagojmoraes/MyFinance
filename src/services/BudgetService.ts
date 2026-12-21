@@ -105,6 +105,7 @@ export class BudgetService {
   private summaryCache = new VersionedCache<BudgetMonthSummary>();
   private adjustCache = new VersionedCache<{ previsto: Record<string, number>; efetivado: Record<string, number> }>();
   private transitorySyncPromise: Promise<number> | null = null;
+  private transitoryTableExists = false;
 
   constructor(private db: DbDriver) {}
 
@@ -815,9 +816,12 @@ export class BudgetService {
   }
 
   private async syncTransitoryEntriesInner(): Promise<number> {
-    const table = await this.db.getFirstAsync<{ name: string }>(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='budget_transitory_entries'");
-    if (!table) return 0;
+    if (!this.transitoryTableExists) {
+      const table = await this.db.getFirstAsync<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='budget_transitory_entries'");
+      if (!table) return 0;
+      this.transitoryTableExists = true;
+    }
     const budgets = (await this.list()).filter((b) => b.is_active === 1);
     const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
       'SELECT id, parent_id FROM categories');
@@ -898,14 +902,21 @@ export class BudgetService {
            JOIN cards c ON c.id=p.card_id
           WHERE p.card_id IS NOT NULL AND t.status!='VOIDED' AND t.category_id IN (${marks})`,
         ids as never);
-      for (const p of plans) {
-        if (p.anchor_sequence == null || !p.anchor_due_date) continue;
-        const physical = await this.db.getAllAsync<{
-          id: string; sequence_number: number; amount_cents: number; due_date: string;
-          status: string; invoice_id: string | null; inv_due: string | null;
-          inv_status: string | null; inv_total: number | null; inv_paid: number | null; paid_on: string | null;
-        }>(
-          `SELECT i.id, i.sequence_number, i.amount_cents, i.due_date, i.status,
+      // Parcelas físicas de todos os planos em lote (antes 1 consulta
+      // por plano orçado no cartão).
+      type Physical = {
+        id: string; plan_id: string; sequence_number: number; amount_cents: number; due_date: string;
+        status: string; invoice_id: string | null; inv_due: string | null;
+        inv_status: string | null; inv_total: number | null; inv_paid: number | null; paid_on: string | null;
+      };
+      const physicalByPlan = new Map<string, Physical[]>();
+      const anchoredPlanIds = plans
+        .filter((pl) => pl.anchor_sequence != null && pl.anchor_due_date)
+        .map((pl) => pl.id);
+      for (let i = 0; i < anchoredPlanIds.length; i += 500) {
+        const chunk = anchoredPlanIds.slice(i, i + 500);
+        const rows = await this.db.getAllAsync<Physical>(
+          `SELECT i.id, i.plan_id, i.sequence_number, i.amount_cents, i.due_date, i.status,
                   inv.id AS invoice_id, inv.due_date AS inv_due, inv.status AS inv_status,
                   inv.total_cents AS inv_total, pp.paid AS inv_paid, pp.first_paid AS paid_on
              FROM installments i
@@ -914,7 +925,16 @@ export class BudgetService {
              LEFT JOIN (SELECT invoice_id, MIN(paid_on) AS first_paid, SUM(amount_cents) AS paid
                           FROM invoice_payments WHERE status='CONFIRMED' AND paid_on IS NOT NULL
                          GROUP BY invoice_id) pp ON pp.invoice_id=inv.id
-            WHERE i.plan_id=?`, [p.id] as never);
+            WHERE i.plan_id IN (${chunk.map(() => '?').join(',')})`, chunk as never);
+        for (const r of rows) {
+          const list = physicalByPlan.get(r.plan_id) ?? [];
+          list.push(r);
+          physicalByPlan.set(r.plan_id, list);
+        }
+      }
+      for (const p of plans) {
+        if (p.anchor_sequence == null || !p.anchor_due_date) continue;
+        const physical = physicalByPlan.get(p.id) ?? [];
         const bySeq = new Map(physical.map((i) => [i.sequence_number, i]));
         for (let seq = p.anchor_sequence; seq <= p.total_installments; seq++) {
           const phys = bySeq.get(seq);
@@ -958,47 +978,50 @@ export class BudgetService {
     const existingByKey = new Map(existing.map((e) => [e.origin_key, e]));
     const today = todaySP();
     const now = nowIso();
+    // Escrita só se algo mudou: sem mudança não abre BEGIN/COMMIT.
+    const deletes = existing.filter((e) => !desired.has(e.origin_key));
+    const upserts: Array<{ d: Desired; status: string }> = [];
+    for (const d of desired.values()) {
+      if (!existingKeys.has(d.origin) && d.due && d.due < today) continue;
+      const status = d.open === 0 ? 'CLOSED' : 'OPEN';
+      const cur = existingByKey.get(d.origin);
+      if (cur && cur.transaction_id === d.tx && cur.plan_id === d.plan
+        && cur.installment_id === d.inst && cur.sequence_number === d.seq
+        && cur.category_id === d.cat && cur.budget_category_id === d.budgetCat
+        && cur.amount_cents === d.amount && cur.open_cents === d.open
+        && cur.purchased_on === d.purchased && cur.due_date === d.due
+        && cur.invoice_id === d.invoice && cur.status === status
+        && cur.closed_on === d.closedOn && cur.paid_on === d.paidOn) continue;
+      upserts.push({ d, status });
+    }
     let changed = 0;
-    await this.db.transactionAsync(async () => {
-      for (const e of existing) {
-        if (!desired.has(e.origin_key)) {
+    if (deletes.length > 0 || upserts.length > 0) {
+      await this.db.transactionAsync(async () => {
+        for (const e of deletes) {
           await this.db.runAsync('DELETE FROM budget_transitory_entries WHERE id=?', [e.id] as never);
           changed++;
         }
-      }
-      for (const d of desired.values()) {
-        // Varredura: fatura já vencida não entra como linha nova.
-        if (!existingKeys.has(d.origin) && d.due && d.due < today) continue;
-        const status = d.open === 0 ? 'CLOSED' : 'OPEN';
-        // Linha idêntica não reescreve: mudança real é o que invalida
-        // cache/livro abaixo — upsert cego contava mudança sempre.
-        const cur = existingByKey.get(d.origin);
-        if (cur && cur.transaction_id === d.tx && cur.plan_id === d.plan
-          && cur.installment_id === d.inst && cur.sequence_number === d.seq
-          && cur.category_id === d.cat && cur.budget_category_id === d.budgetCat
-          && cur.amount_cents === d.amount && cur.open_cents === d.open
-          && cur.purchased_on === d.purchased && cur.due_date === d.due
-          && cur.invoice_id === d.invoice && cur.status === status
-          && cur.closed_on === d.closedOn && cur.paid_on === d.paidOn) continue;
-        const res = await this.db.runAsync(
-          `INSERT INTO budget_transitory_entries
-             (id, origin_key, transaction_id, plan_id, installment_id, sequence_number,
-              category_id, budget_category_id, amount_cents, open_cents, purchased_on,
-              due_date, invoice_id, status, closed_on, paid_on, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-           ON CONFLICT(origin_key) DO UPDATE SET
-             transaction_id=excluded.transaction_id, plan_id=excluded.plan_id,
-             installment_id=excluded.installment_id, sequence_number=excluded.sequence_number,
-             category_id=excluded.category_id, budget_category_id=excluded.budget_category_id,
-             amount_cents=excluded.amount_cents, open_cents=excluded.open_cents,
-             purchased_on=excluded.purchased_on, due_date=excluded.due_date,
-             invoice_id=excluded.invoice_id, status=excluded.status,
-             closed_on=excluded.closed_on, paid_on=excluded.paid_on, updated_at=excluded.updated_at`,
-          [genId(), d.origin, d.tx, d.plan, d.inst, d.seq, d.cat, d.budgetCat,
-           d.amount, d.open, d.purchased, d.due, d.invoice, status, d.closedOn, d.paidOn, now, now] as never);
-        changed += res?.changes ?? 0;
-      }
-    });
+        for (const { d, status } of upserts) {
+          const res = await this.db.runAsync(
+            `INSERT INTO budget_transitory_entries
+               (id, origin_key, transaction_id, plan_id, installment_id, sequence_number,
+                category_id, budget_category_id, amount_cents, open_cents, purchased_on,
+                due_date, invoice_id, status, closed_on, paid_on, created_at, updated_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             ON CONFLICT(origin_key) DO UPDATE SET
+               transaction_id=excluded.transaction_id, plan_id=excluded.plan_id,
+               installment_id=excluded.installment_id, sequence_number=excluded.sequence_number,
+               category_id=excluded.category_id, budget_category_id=excluded.budget_category_id,
+               amount_cents=excluded.amount_cents, open_cents=excluded.open_cents,
+               purchased_on=excluded.purchased_on, due_date=excluded.due_date,
+               invoice_id=excluded.invoice_id, status=excluded.status,
+               closed_on=excluded.closed_on, paid_on=excluded.paid_on, updated_at=excluded.updated_at`,
+            [genId(), d.origin, d.tx, d.plan, d.inst, d.seq, d.cat, d.budgetCat,
+             d.amount, d.open, d.purchased, d.due, d.invoice, status, d.closedOn, d.paidOn, now, now] as never);
+          changed += res?.changes ?? 0;
+        }
+      });
+    }
     if (changed > 0) {
       // Transitória mudou: ajuste/resumo cacheados e livro gravado estão
       // velhos — invalida para a tela segurar o valor na mesma carga.
