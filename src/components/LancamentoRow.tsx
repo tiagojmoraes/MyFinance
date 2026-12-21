@@ -4,7 +4,7 @@
  * Linha padrão (todos os tipos):
  *   Linha 1: título + valor à direita.
  *   Linha 2: subtítulo "categoria · conta" à esquerda e status à direita.
- *   Status ("Pago", "Não pago", "Recebido", "Não recebido", "Venceu dd/mm")
+ *   Status ("Pago", "Não pago", "Recebido", "Não recebido", "Venceu")
  *   na mesma linha do subtítulo, alinhado à direita — o mesmo lugar em
  *   todas as linhas.
  *   Faixa lateral esquerda de 4px na cor do tipo (quando `accentClass` é passado)
@@ -38,7 +38,7 @@ export interface LancamentoRowProps {
   title: string;
   voided?: boolean;
   subtitle: string;
-  /** Texto pequeno de status na linha do subtítulo, à direita (ex.: "Pago", "Não pago", "Venceu 02/12"). */
+  /** Texto pequeno de status na linha do subtítulo, à direita (ex.: "Pago", "Não pago", "Venceu"). */
   statusText?: string | null;
   /** Asterisco vermelho no meio do chip do status — vencimento empurrado para o dia útil. */
   statusMark?: boolean;

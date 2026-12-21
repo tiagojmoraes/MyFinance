@@ -1659,7 +1659,7 @@ export default function FluxoScreen() {
     if (tx.kind !== 'SIMPLE' || tx.card_id) return {};
     if (tx.status === 'CONFIRMED') return { text: tx.type === 'INCOME' ? 'Recebido' : 'Pago' };
     if (tx.type === 'EXPENSE' && tx.occurred_on < today) {
-      return { text: `Venceu ${ymdToBr(tx.occurred_on).slice(0, 5)}`, cls: 'text-rose-600 font-semibold' };
+      return { text: 'Venceu', cls: 'text-rose-600 font-semibold' };
     }
     // v116 — não efetivado volta a aparecer: "Não pago" / "Não recebido".
     return { text: tx.type === 'INCOME' ? 'Não recebido' : 'Não pago' };
@@ -2077,7 +2077,7 @@ export default function FluxoScreen() {
     const isIncome = inst.type === 'INCOME';
     const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} settled={paid} />;
     const late = !paid && !isIncome && inst.dueDate < today;
-    const statusText = paid ? (isIncome ? 'Recebido' : 'Pago') : late ? `Venceu ${ymdToBr(inst.dueDate).slice(0, 5)}` : (isIncome ? 'Não recebido' : 'Não pago');
+    const statusText = paid ? (isIncome ? 'Recebido' : 'Pago') : late ? 'Venceu' : (isIncome ? 'Não recebido' : 'Não pago');
     const primary: SwipeAction | null = opts.child
       ? null
       : paid
