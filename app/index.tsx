@@ -124,7 +124,7 @@ export default function HomeScreen() {
     try {
       const cats = await loadCategories(svc.db);
       const dateTo = todaySP();
-      const synced = await svc.pluggy.syncAll(addDays(dateTo, -30), dateTo, cats);
+      const synced = await svc.pluggy.syncAll(addDays(dateTo, -30), dateTo, cats, { force: true });
       const invBalances = await svc.pluggy.getInvestmentBalancesByAccount();
       setAccounts((prev) =>
         prev.map((account) => {

@@ -218,13 +218,61 @@ export class PluggyService {
   private apiKeyInFlight: Promise<string> | null = null;
   private apiKeyGeneration = 0;
   private syncAllTail: Promise<void> | null = null;
-  /** Última revisão buscada nesta abertura do app: a tela Revisão pinta
-   *  esta lista na hora e atualiza por trás, em vez de "Buscando…"
-   *  infinito esperando a rede (2026-12-21). Só memória, não persiste. */
+  /** Última revisão buscada: a tela Revisão pinta esta lista na hora e
+   *  atualiza por trás, em vez de "Buscando…" esperando a rede
+   *  (2026-12-21). Persiste em app_settings: nem a abertura a frio
+   *  depende da rede para pintar. `lastReviewAt/Key` dão o TTL: abrir a
+   *  Revisão logo depois da sincronização da Início NÃO refaz a busca
+   *  inteira (medido: 10 chamadas + ~500 consultas por abertura). */
   private lastReview: PluggyReview | null = null;
+  private lastReviewAt = 0;
+  private lastReviewKey = '';
+  private lastSyncAll: PluggySyncAllResult | null = null;
+  private lastSyncAllAt = 0;
+  private lastSyncAllKey = '';
 
   getLastReview(): PluggyReview | null {
     return this.lastReview;
+  }
+
+  /** Lista guardada no aparelho (abertura a frio): lê 1 linha local. */
+  async getPersistedReview(): Promise<PluggyReview | null> {
+    if (this.lastReview) return this.lastReview;
+    try {
+      const row = await this.db.getFirstAsync<{ value: string }>(
+        "SELECT value FROM app_settings WHERE key = 'pluggy_last_review'"
+      );
+      if (!row?.value) return null;
+      const parsed = JSON.parse(row.value) as { at?: number; key?: string; review?: PluggyReview };
+      if (!parsed.review || !Array.isArray(parsed.review.items)) return null;
+      this.lastReview = parsed.review;
+      this.lastReviewAt = parsed.at ?? 0;
+      this.lastReviewKey = parsed.key ?? '';
+      return this.lastReview;
+    } catch {
+      return null;
+    }
+  }
+
+  private persistReview(): void {
+    if (!this.lastReview) return;
+    const value = JSON.stringify({ at: this.lastReviewAt, key: this.lastReviewKey, review: this.lastReview });
+    void this.db
+      .runAsync("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pluggy_last_review', ?)", [value])
+      .catch(() => {});
+  }
+
+  private setLastReview(review: PluggyReview, key: string): void {
+    this.lastReview = review;
+    this.lastReviewAt = Date.now();
+    this.lastReviewKey = key;
+    this.persistReview();
+  }
+
+  /** Revisão fresca o bastante para não refazer rede+classificação. */
+  private freshReview(key: string): PluggyReview | null {
+    if (!this.lastReview || this.lastReviewKey !== key) return null;
+    return Date.now() - this.lastReviewAt < 5 * 60 * 1000 ? this.lastReview : null;
   }
 
   /** Ação otimista da Revisão reflete na lista guardada, para voltar à
@@ -240,6 +288,7 @@ export class PluggyService {
         return u ? { ...i, status: u.status, reason: u.reason } : i;
       }),
     };
+    this.persistReview();
   }
   private transactionsRepo: TransactionRepo;
   private installmentsRepo: InstallmentRepo;
@@ -251,6 +300,10 @@ export class PluggyService {
    *  quem pedir depois busca de novo, não recebe fotografia anterior. */
   private invalidateSyncFlights(): void {
     this.inflight.clear();
+    // Mutação expira o TTL (a lista guardada continua pintando a tela,
+    // mas a próxima abertura busca de novo em vez de reusar fotografia).
+    this.lastReviewAt = 0;
+    this.lastSyncAllAt = 0;
   }
 
   private singleFlight<T>(key: string, run: () => Promise<T>): Promise<T> {
@@ -575,13 +628,24 @@ export class PluggyService {
    *  `next` é a query pronta da página anterior; devolva-a como veio. */
   async listTransactionsPage(
     accountId: string,
-    opts: { dateFrom?: string; dateTo?: string; after?: string } = {}
+    opts: { dateFrom?: string; dateTo?: string; next?: string } = {}
   ): Promise<{ results: PluggyTransaction[]; next: string | null }> {
     const params = new URLSearchParams({ accountId });
     if (opts.dateFrom) params.set('dateFrom', opts.dateFrom);
     if (opts.dateTo) params.set('dateTo', opts.dateTo);
     let path = `/v2/transactions?${params.toString()}`;
-    if (opts.after) path = `/v2/transactions?after=${encodeURIComponent(opts.after)}`;
+    if (opts.next) {
+      // Doc da Pluggy: `next` é a query pronta da página seguinte (já
+      // carrega accountId, filtros e o cursor) — usar EXATAMENTE como
+      // veio. Extrair só o `after` jogava fora conta e período: a 2ª
+      // página ia sem accountId (obrigatório) e a busca quebrava/voltava
+      // sem filtro. URL completa só vale se for do próprio host.
+      const next = opts.next;
+      if (next.startsWith('?')) path = `/v2/transactions${next}`;
+      else if (next.startsWith('/v2/transactions')) path = next;
+      else if (next.startsWith(`${PLUGGY_API}/v2/transactions`)) path = next.slice(PLUGGY_API.length);
+      else throw new Error('A sincronização devolveu uma página inválida — tente de novo');
+    }
     const data = await this.pluggyGet(path);
     const results = ((data.results as Array<Record<string, unknown>> | undefined) ?? []).map((t) => ({
       id: String(t.id ?? ''),
@@ -604,15 +668,12 @@ export class PluggyService {
     opts: { dateFrom?: string; dateTo?: string } = {}
   ): Promise<PluggyTransaction[]> {
     const all: PluggyTransaction[] = [];
-    let after: string | undefined;
+    let next: string | undefined;
     for (let page = 0; page < 50; page++) {
-      const { results, next } = await this.listTransactionsPage(accountId, { ...opts, after });
-      all.push(...results);
-      if (!next) break;
-      // `next` vem como query pronta ("?after=...&...") — extrai só o after.
-      const m = /[?&]after=([^&]+)/.exec(next);
-      after = m ? decodeURIComponent(m[1]) : undefined;
-      if (!after) break;
+      const res = await this.listTransactionsPage(accountId, { ...opts, next });
+      all.push(...res.results);
+      if (!res.next || res.next === next) break;
+      next = res.next;
     }
     return all;
   }
@@ -766,23 +827,37 @@ export class PluggyService {
     dateFrom: string,
     dateTo: string,
     categories: Array<{ id: string; name: string; direction: string | null }>,
-    opts: { requireLinks?: boolean } = {}
+    opts: { requireLinks?: boolean; force?: boolean } = {}
   ): Promise<PluggySyncAllResult> {
     const catKey = categories.map((c) => `${c.id}:${c.direction ?? ''}:${c.name}`).join('|');
+    const key = `syncAll|${dateFrom}|${dateTo}|${catKey}`;
+    // TTL: a Início sincroniza ao abrir; abrir a Revisão logo depois
+    // reusava NADA e refazia rede+classificação inteiras ("Buscando…"
+    // de segundos a cada abertura). Manual/abertura a frio usa force.
+    if (!opts.force && this.lastSyncAll && this.lastSyncAllKey === key &&
+        Date.now() - this.lastSyncAllAt < 5 * 60 * 1000) {
+      if (opts.requireLinks && Object.keys(await this.getAccountLinks()).length === 0) {
+        throw new Error('Nenhuma conta vinculada — ligue as contas em Ajustes → Bancos');
+      }
+      return this.lastSyncAll;
+    }
     const result = await this.singleFlight(
-      `syncAll|${dateFrom}|${dateTo}|${catKey}`,
+      key,
       async () => {
         // syncAll diferente espera o anterior: escritas de vínculos/
         // encontrados nunca concorrem entre sincronizações.
         const previous = this.syncAllTail;
         const run = (async () => {
           await previous;
-          return this.syncAllInner(dateFrom, dateTo, categories);
+          return this.syncAllInner(dateFrom, dateTo, categories, opts.force === true);
         })();
         this.syncAllTail = run.then(() => undefined, () => undefined);
         return run;
       }
     );
+    this.lastSyncAll = result;
+    this.lastSyncAllAt = Date.now();
+    this.lastSyncAllKey = key;
     if (opts.requireLinks && Object.keys(await this.getAccountLinks()).length === 0) {
       throw new Error('Nenhuma conta vinculada — ligue as contas em Ajustes → Bancos');
     }
@@ -792,12 +867,17 @@ export class PluggyService {
   private async syncAllInner(
     dateFrom: string,
     dateTo: string,
-    categories: Array<{ id: string; name: string; direction: string | null }>
+    categories: Array<{ id: string; name: string; direction: string | null }>,
+    force = false
   ): Promise<PluggySyncAllResult> {
     const cfg = await this.getConfig();
-    // Contas de cada banco e investimentos em paralelo (antes era um
-    // banco depois do outro, somando tempos e tetos na tela).
-    const [perItem, investments] = await Promise.all([
+    const links = await this.getAccountLinks();
+    const hasLinks = Object.values(links).some((l) => l.kind !== 'declined');
+    // Contas, investimentos E lançamentos em paralelo: a revisão só
+    // precisa dos vínculos (já lidos), não da lista de contas — esperar
+    // contas/investimentos antes de buscar lançamento somava uma rodada
+    // inteira de rede na tela.
+    const [perItem, investments, review] = await Promise.all([
       Promise.all(
         cfg.itemIds.map(async (itemId) => {
           try {
@@ -808,6 +888,9 @@ export class PluggyService {
         })
       ),
       this.listAllInvestments().catch(() => [] as PluggyInvestment[]),
+      hasLinks
+        ? this.fetchReview(dateFrom, dateTo, categories, { force })
+        : Promise.resolve({ items: [], bills: [] } as PluggyReview),
     ]);
     const accounts = perItem.flatMap((r) => r.accounts);
     const failedItemIds = perItem.filter((r) => r.failed).map((r) => r.itemId);
@@ -818,12 +901,6 @@ export class PluggyService {
       [...accounts.map((a) => a.id), ...investments.map((i) => i.id)],
       failedItemIds.length > 0
     ).catch(() => {});
-    const links = await this.getAccountLinks();
-    let review: PluggyReview = { items: [], bills: [] };
-    if (Object.values(links).some((l) => l.kind !== 'declined')) {
-      review = await this.fetchReview(dateFrom, dateTo, categories);
-      this.lastReview = review;
-    }
     return { accounts, failedItemIds, investments, review };
   }
 
@@ -833,13 +910,21 @@ export class PluggyService {
   async fetchReview(
     dateFrom: string,
     dateTo: string,
-    categories: Array<{ id: string; name: string; direction: string | null }>
+    categories: Array<{ id: string; name: string; direction: string | null }>,
+    opts: { force?: boolean } = {}
   ): Promise<PluggyReview> {
     const catKey = categories.map((c) => `${c.id}:${c.direction ?? ''}:${c.name}`).join('|');
-    return this.singleFlight(
-      `fetchReview|${dateFrom}|${dateTo}|${catKey}`,
+    const key = `fetchReview|${dateFrom}|${dateTo}|${catKey}`;
+    if (!opts.force) {
+      const fresh = this.freshReview(key);
+      if (fresh) return fresh;
+    }
+    const review = await this.singleFlight(
+      key,
       () => this.fetchReviewInner(dateFrom, dateTo, categories)
     );
+    this.setLastReview(review, key);
+    return review;
   }
 
   private async fetchReviewInner(
@@ -887,6 +972,53 @@ export class PluggyService {
         fetched.set(id, { txs, bills: cardBills });
       })
     );
+
+    // Classificação EM LOTE (2026-12-21): antes eram até 4 consultas
+    // POR lançamento (já importado x2 + candidatos efetivado/previsto),
+    // ~500 consultas para 120 itens — no aparelho, segundos de fila no
+    // banco. Agora: referências importadas numa leitura só e candidatos
+    // da janela inteira numa leitura por conta; o casamento é em memória,
+    // com a MESMA regra (valor exato, ±30 dias, mesmo escopo).
+    type CandidateRow = {
+      id: string; amountCents: number; occurredOn: string; type: string;
+      description: string | null; cardId: string | null; accountId: string | null;
+      transferAccountId: string | null; status: string;
+    };
+    const importedByRef = new Map<string, string>();
+    for (const row of await this.db.getAllAsync<{ id: string; source_system: string; external_ref_id: string }>(
+      "SELECT id, source_system, external_ref_id FROM transactions WHERE external_ref_id LIKE 'PLUGGY:%' OR source_system = 'PLUGGY'"
+    )) {
+      importedByRef.set(`${row.source_system}|${row.external_ref_id}`, row.id);
+    }
+    const candidatesByLink = new Map<string, Map<string, CandidateRow[]>>();
+    await Promise.all(activeIds.map(async (id) => {
+      const link = links[id];
+      const scope = link.kind === 'account' ? '(t.account_id = ? OR t.transfer_account_id = ?)' : 't.card_id = ?';
+      const rows = await this.db.getAllAsync<CandidateRow>(
+        `SELECT t.id AS "id", t.amount_cents AS "amountCents", t.occurred_on AS "occurredOn",
+                t.type AS "type", t.description AS "description",
+                t.card_id AS "cardId", t.account_id AS "accountId",
+                t.transfer_account_id AS "transferAccountId", t.status AS "status"
+           FROM transactions t
+          WHERE ${scope}
+            AND t.status IN ('CONFIRMED', 'PENDING')
+            AND t.occurred_on BETWEEN ? AND ?`,
+        link.kind === 'account'
+          ? [link.localId, link.localId, addDays(dateFrom, -30), addDays(dateTo, 30)]
+          : [link.localId, addDays(dateFrom, -30), addDays(dateTo, 30)]
+      );
+      const byAmountStatus = new Map<string, CandidateRow[]>();
+      for (const row of rows) {
+        const k = `${row.amountCents}|${row.status}`;
+        const list = byAmountStatus.get(k);
+        if (list) list.push(row);
+        else byAmountStatus.set(k, [row]);
+      }
+      candidatesByLink.set(id, byAmountStatus);
+    }));
+    const candidatesFor = (linkId: string, amountCents: number, date: string, status: 'CONFIRMED' | 'PENDING'): CandidateRow[] =>
+      (candidatesByLink.get(linkId)?.get(`${amountCents}|${status}`) ?? [])
+        .filter((c) => Math.abs(daysBetween(date, c.occurredOn)) <= 30);
 
     for (const pluggyAccountId of linkedIds) {
       const link = links[pluggyAccountId];
@@ -938,18 +1070,15 @@ export class PluggyService {
 
         // Idempotência ARQ-003: já importado antes, não aparece como novo.
         // Formato v110 (OFX_* + 'PLUGGY:<id>') ou legado ('PLUGGY').
-        const already = await this.findAlreadyImported(tx.id, link.kind);
-        if (already) {
-          items.push({ ...base, status: 'ALREADY_IMPORTED', matchedTxId: already.id, reason: 'Já importado antes' });
+        const alreadyId =
+          importedByRef.get(`${pluggySourceFor(link.kind)}|${pluggyRef(tx.id)}`) ??
+          importedByRef.get(`PLUGGY|${tx.id}`);
+        if (alreadyId) {
+          items.push({ ...base, status: 'ALREADY_IMPORTED', matchedTxId: alreadyId, reason: 'Já importado antes' });
           continue;
         }
 
-        const candidates = await this.transactionsRepo.listMatchCandidates(
-          { kind: link.kind, localId: link.localId },
-          amountCents,
-          addDays(date, -windowDays),
-          addDays(date, windowDays)
-        );
+        const candidates = candidatesFor(pluggyAccountId, amountCents, date, 'CONFIRMED');
         const result = matchOfxLine(
           { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
           candidates.map((c) => ({
@@ -990,13 +1119,7 @@ export class PluggyService {
         // app (ainda não efetivado): SÓ depois de tentar o efetivado —
         // se casou com um efetivado, vale o efetivado (acima) e nada muda.
         // Dois previstos empatados ficam ambíguos, mesmo princípio da v113.
-        const pendingCandidates = await this.transactionsRepo.listMatchCandidates(
-          { kind: link.kind, localId: link.localId },
-          amountCents,
-          addDays(date, -windowDays),
-          addDays(date, windowDays),
-          'PENDING'
-        );
+        const pendingCandidates = candidatesFor(pluggyAccountId, amountCents, date, 'PENDING');
         const pendingResult = matchOfxLine(
           { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
           pendingCandidates.map((c) => ({
@@ -1133,9 +1256,7 @@ export class PluggyService {
     }
 
     items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    const review = { items, bills };
-    this.lastReview = review;
-    return review;
+    return { items, bills };
   }
 
   /** v176 — efetiva o lançamento previsto (ou a parcela em aberto) que a
@@ -1299,7 +1420,7 @@ export class PluggyService {
     const lastSync = await this.getLastSyncAt();
     const dateTo = todaySP();
     const dateFrom = lastSync ? addDays(lastSync.slice(0, 10), -3) : addDays(dateTo, -30);
-    const { items } = await this.fetchReview(dateFrom, dateTo, categories);
+    const { items } = await this.fetchReview(dateFrom, dateTo, categories, { force: true });
     const novos = items.filter((i) => i.status === 'NEW_TX');
     const res = await this.importReviewed(
       novos.map((item) => ({ item, categoryId: item.suggestedCategoryId }))

@@ -162,7 +162,7 @@ export default function BancosConectarScreen() {
     try {
       const dateTo = todaySP();
       const dateFrom = addDays(dateTo, -30);
-      const res = await services.pluggy.syncAll(dateFrom, dateTo, categories);
+      const res = await services.pluggy.syncAll(dateFrom, dateTo, categories, { force: true });
       const failed = res.failedItemIds.map((id) => bankItemIds().find((b) => b.itemId === id)?.label ?? 'Banco');
       setAccounts(res.accounts);
       setFailedBanks(failed);

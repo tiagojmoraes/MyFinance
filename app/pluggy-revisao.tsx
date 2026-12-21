@@ -196,11 +196,13 @@ export default function PluggyRevisaoScreen() {
     });
   }, []);
 
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (force = false) => {
     const seq = ++loadSeqRef.current;
-    // Lista local primeiro: a última revisão desta abertura pinta na
-    // hora; a rede atualiza por trás sem apagar a tela.
-    const cached = services.pluggy.getLastReview();
+    // Lista local primeiro: a última revisão guardada no aparelho pinta
+    // na hora (nem a abertura a frio espera a rede); a rede atualiza por
+    // trás sem apagar a tela.
+    const cached = services.pluggy.getLastReview() ?? (await services.pluggy.getPersistedReview());
+    if (seq !== loadSeqRef.current) return;
     if (cached && !hasLoadedRef.current) {
       applyReview(cached.items);
       setLoading(false);
@@ -208,28 +210,36 @@ export default function PluggyRevisaoScreen() {
     if (hasLoadedRef.current) setRefreshing(true);
     else setLoading(true);
     try {
-      const cats = await loadCategories(services.db);
-      if (seq !== loadSeqRef.current) return;
-      setCategories(cats);
       const dateTo = todaySP();
       const dateFrom = addDays(dateTo, -30);
-      // v170 — rotina unificada: a Revisão busca tudo de uma vez (contas,
-      // investimentos com o saldo guardado atualizado, lançamentos e
-      // faturas) e usa só a revisão; a importação continua por swipe/toque.
-      const syncPromise = services.pluggy.syncAll(dateFrom, dateTo, cats, { requireLinks: true });
+      // Prazo cobre a carga INTEIRA (categorias + sincronização +
+      // contagem), não só a rede: qualquer etapa travada vira erro com
+      // "Tentar de novo", nunca "Buscando…" eterno.
+      const work = (async () => {
+        const cats = await loadCategories(services.db);
+        if (seq === loadSeqRef.current) setCategories(cats);
+        // v170 — rotina unificada: busca tudo de uma vez e usa só a
+        // revisão; dentro do TTL ela reusa a sincronização da Início.
+        const synced = await services.pluggy.syncAll(dateFrom, dateTo, cats, { requireLinks: true, force });
+        const undecidedCount = await services.pluggy.countUndecided().catch(() => 0);
+        return { synced, undecidedCount };
+      })();
       // Se estourar o prazo, a busca continua por trás e a lista entra
       // quando chegar — a tela é que não fica presa no "Buscando…".
-      void syncPromise.then((synced) => {
-        if (seq === loadSeqRef.current) applyReview(synced.review.items);
+      void work.then(({ synced, undecidedCount }) => {
+        if (seq === loadSeqRef.current) {
+          setUndecided(undecidedCount);
+          applyReview(synced.review.items);
+        }
       }).catch(() => {});
-      const synced = await Promise.race([
-        syncPromise,
+      const { synced, undecidedCount } = await Promise.race([
+        work,
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('A sincronização demorou demais — confira a internet e tente de novo')), 20000)
+          setTimeout(() => reject(new Error('A sincronização demorou demais — confira a internet e tente de novo')), 15000)
         ),
       ]);
       if (seq !== loadSeqRef.current) return;
-      setUndecided(await services.pluggy.countUndecided().catch(() => 0));
+      setUndecided(undecidedCount);
       applyReview(synced.review.items);
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
@@ -251,6 +261,19 @@ export default function PluggyRevisaoScreen() {
     if (version <= selfVersionRef.current) return;
     return load();
   }, []);
+
+  // Vigia do "Buscando…": a carga entra na fila global de telas — se ela
+  // nem começar (fila ocupada), o prazo de dentro do load nunca dispara
+  // e a tela ficava eternamente buscando. Em 8s sem lista, vira erro
+  // com "Tentar de novo"; se a lista chegar depois, ela entra sozinha.
+  React.useEffect(() => {
+    if (!loading || items.length > 0) return;
+    const timer = setTimeout(() => {
+      setLoading(false);
+      setLoadError('A sincronização demorou demais — confira a internet e tente de novo');
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [loading, items.length]);
 
   const group = (status: PluggyReviewItem['status']) => items.filter((i) => i.status === status);
   const importable = (item: PluggyReviewItem) => item.status === 'NEW_TX' || item.status === 'AMBIGUOUS';
@@ -560,7 +583,7 @@ export default function PluggyRevisaoScreen() {
           <Text className="font-semibold text-slate-900">Não consegui buscar agora</Text>
           <Text className="text-sm text-slate-500 mt-1">{loadError}</Text>
           <View className="mt-3">
-            <Button label="Tentar de novo" onPress={() => void load()} bg="bg-[#064E3B]" />
+            <Button label="Tentar de novo" onPress={() => void load(true)} bg="bg-[#064E3B]" />
           </View>
         </Card>
       ) : (
