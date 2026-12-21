@@ -154,6 +154,7 @@ import {
   type FlowTx,
   type GroupMonth,
   type InstAgg,
+  type GroupSortedItem,
 } from '../src/lib/flowModel';
 import { useAppStore } from '../src/store/appStore';
 import { SETTING_KEYS } from '../src/services/SettingsService';
@@ -190,7 +191,12 @@ type Entry =
 type FlowRow =
   | { kind: 'day'; key: string; day: string; prev?: number; efet?: number }
   | { kind: 'today'; key: string; day: string }
-  | { kind: 'entry'; key: string; entry: Entry };
+  | { kind: 'entry'; key: string; entry: Entry }
+  // Filho do consolidado aberto é LINHA PRÓPRIA da lista, não conteúdo
+  // dentro da célula do cabeçalho: célula virtualizada que cresce por
+  // dentro não redesenhava no aparelho (3 correções sem expandir,
+  // 2026-12-21). Linha nova nos dados a lista sempre pinta.
+  | { kind: 'groupChild'; key: string; item: GroupSortedItem; settled: boolean; first: boolean; last: boolean };
 
 type DailyBalState = {
   efetivado: Record<string, number>;
@@ -318,20 +324,6 @@ function weekdayOf(ymd: string): string {
   // da fatura com hora, vindo do banco) — normaliza e nunca devolve undefined.
   const { y, m, d } = partsOf(normalizeYmd(ymd));
   return WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—';
-}
-
-/** Chave { abraçando os filhos do grupo (escolha de Tiago, 2026-12-12).
- *  Glifo da fonte esticado na altura medida — desenhar com Views saiu
- *  torto duas vezes; a fonte já tem a curva certa. */
-function GroupBrace({ color }: { color: string }) {
-  // Mesmo desenho para grupo de 1 ou de 10 itens (Tiago, 2026-12-12):
-  // trilho com marca no início e no fim, cor neutra pelo status.
-  return (
-    <View pointerEvents="none" className="absolute left-[8px] top-1.5 bottom-1.5 w-[5px] rounded-full" style={{ backgroundColor: color }}>
-      <View className="absolute left-0 top-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
-      <View className="absolute left-0 bottom-0 h-[5px] w-[14px] rounded-full" style={{ backgroundColor: color }} />
-    </View>
-  );
 }
 
 function FlowSymbol({ kind, settled }: { kind: 'fixed' | 'cash' | 'group' | 'invoice'; settled?: boolean }) {
@@ -1346,21 +1338,43 @@ export default function FluxoScreen() {
         efet: dailyShown.efetivado[day],
       });
       list.forEach((entry, i) => {
-        // Expansão mora NA CHAVE da linha: abrir/fechar muda o `data`
-        // da FlashList e remonta aquela linha com os filhos. Só o
-        // extraData não bastava no aparelho (consolidado não abria,
-        // vídeo 2026-12-21) — estado visual fora dos dados é invisível
-        // para a lista virtualizada.
         const open =
-          entry.kind === 'group' ? !!expanded[entry.grp.header.id]
-          : entry.kind === 'invoice' ? !!expandedInv[entry.inv.invoiceId]
-          : false;
+          entry.kind === 'invoice' ? !!expandedInv[entry.inv.invoiceId] : false;
         rows.push({ kind: 'entry', key: `${day}:${i}:${entryId(entry)}:${open ? 'open' : 'closed'}`, entry });
+        // Consolidado aberto: cada filho vira linha própria logo abaixo
+        // do cabeçalho (ver FlowRow). Abrir/fechar muda o `data` de
+        // verdade — linhas entram/saem — sem depender de a célula do
+        // cabeçalho crescer por dentro.
+        if (entry.kind === 'group') {
+          const grp = entry.grp;
+          const search = searchIndex?.groups[grp.header.id];
+          if (search || expanded[grp.header.id]) {
+            const children = childrenMap[grp.header.id] ?? [];
+            const info = groupStatusInfo(grp, children);
+            const settled = grp.header.status !== 'VOIDED' && !!info?.allDone;
+            let items = sortGroupItems(grp.isHeaderMonth ? children : [], grp.occurrences, grp.installments);
+            if (search && !search.header) {
+              items = items.filter((it) =>
+                it.kind === 'tx'
+                  ? search.txIds.has((it.node as FlowTx).id)
+                  : search.instIds.has((it.node as InstAgg).installmentId)
+              );
+            }
+            items.forEach((item, j) => {
+              const itemId = item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId;
+              rows.push({
+                kind: 'groupChild',
+                key: `${day}:${i}:grpchild:${grp.header.id}:${itemId}`,
+                item, settled, first: j === 0, last: j === items.length - 1,
+              });
+            });
+          }
+        }
       });
     }
     pushToday();
     return rows;
-  }, [days, dailyShown, paintedMonth, today, searchQuery, expanded, expandedInv]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [days, dailyShown, paintedMonth, today, searchQuery, expanded, expandedInv, childrenMap, searchIndex]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Chave da 1ª linha que recebe a dica automática de swipe (1× por mês, v131). */
   const demoKey = React.useMemo(() => {
@@ -1437,6 +1451,7 @@ export default function FluxoScreen() {
 
   const visualTick = `${expansaoTick}|${searchQuery}|${filter}`;
   const renderEntryRef = React.useRef<(e: Entry, demo: boolean) => React.ReactNode>(() => null);
+  const renderGroupChildRef = React.useRef<(item: GroupSortedItem) => React.ReactNode>(() => null);
   const stableRenderEntry = React.useCallback(
     (e: Entry, demo: boolean) => renderEntryRef.current(e, demo),
     []
@@ -1477,6 +1492,20 @@ export default function FluxoScreen() {
             Ajuste previsto (poupança/fora do escopo): {formatBRL(adjustCents)}
           </Text>
         ) : null}
+        </View>
+      );
+    }
+    if (item.kind === 'groupChild') {
+      // Trilho abraçando os filhos (escolha de Tiago): segmento por
+      // linha, ponta no primeiro e no último filho.
+      const rail = item.settled ? '#94a3b8' : '#475569';
+      return (
+        <View className="relative ml-1 pl-7 pb-1.5 pt-px">
+          <View pointerEvents="none" className="absolute left-[9px] w-[5px] rounded-full"
+            style={{ backgroundColor: rail, top: item.first ? 6 : 0, bottom: item.last ? 6 : 0 }} />
+          {item.first ? <View pointerEvents="none" className="absolute left-[9px] top-[6px] h-[5px] w-[14px] rounded-full" style={{ backgroundColor: rail }} /> : null}
+          {item.last ? <View pointerEvents="none" className="absolute left-[9px] h-[5px] w-[14px] rounded-full" style={{ backgroundColor: rail, bottom: 6 }} /> : null}
+          {renderGroupChildRef.current(item.item)}
         </View>
       );
     }
@@ -2067,14 +2096,6 @@ export default function FluxoScreen() {
     const itemCount = (grp.isHeaderMonth ? tx.child_count : 0) + grp.occurrences.length + grp.installments.length;
     const search = searchIndex?.groups[tx.id];
     const isOpen = !!search || !!expanded[tx.id];
-    let items = sortGroupItems(grp.isHeaderMonth ? children : [], grp.occurrences, grp.installments);
-    if (search && !search.header) {
-      items = items.filter((it) =>
-        it.kind === 'tx'
-          ? search.txIds.has((it.node as FlowTx).id)
-          : search.instIds.has((it.node as InstAgg).installmentId)
-      );
-    }
     const primary: SwipeAction | null =
       !info || tx.status === 'VOIDED'
         ? null
@@ -2122,9 +2143,9 @@ export default function FluxoScreen() {
     const headInst = pureInstallmentGroup && expenseInsts.length > 0
       ? expenseInsts.reduce((a, b) => (b.totalInstallments > a.totalInstallments ? b : a))
       : null;
-    return (
-      <View key={tx.id} className="gap-1.5">
-        {renderFlowRow({
+    // Filhos abertos são linhas próprias da lista (flowRows), não
+    // conteúdo desta célula — ver FlowRow/groupChild.
+    return renderFlowRow({
           key: tx.id,
           arrow: {
             open: isOpen,
@@ -2156,22 +2177,7 @@ export default function FluxoScreen() {
           actions,
           demo: opts.demo,
           longPress: () => txMenuPress(tx.id),
-        })}
-        {isOpen ? (
-          // Chave { abraçando os filhos do primeiro ao último (escolha de
-          // Tiago, 2026-12-12): grossa, ponta no meio. Cor pelo padrão do
-          // app: efetivado verde escuro, não efetivado vermelho.
-          <View className="relative ml-1 pl-7">
-            <GroupBrace color={settled ? '#94a3b8' : '#475569'} />
-            <View className="gap-1.5">
-              {items.map((item) => item.kind === 'tx'
-                ? renderTxCard(item.node as FlowTx, { child: true })
-                : renderInstallmentRow(item.node as InstAgg, { child: true }))}
-            </View>
-          </View>
-        ) : null}
-      </View>
-    );
+        });
   };
 
   /** v9 → v68: fatura do cartão — mesma linha, ícone de cartão, cor vermelha
@@ -2334,6 +2340,10 @@ export default function FluxoScreen() {
     return renderTxCard(e.tx, { child: false, demo });
   };
   renderEntryRef.current = renderEntry;
+  renderGroupChildRef.current = (item) =>
+    item.kind === 'tx'
+      ? renderTxCard(item.node as FlowTx, { child: true })
+      : renderInstallmentRow(item.node as InstAgg, { child: true });
 
   // ---------- v90 — cards de ORÇAMENTO/POUPANÇA: ESCONDIDOS em meses anteriores
 //  à criação do plano/orçamento. O usuário vinha vendo o card com "N plano(s)
