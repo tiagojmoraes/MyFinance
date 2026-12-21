@@ -12,6 +12,8 @@ import { HISTORICAL_CONSTRUCTION } from './historicalConstruction';
 import { HISTORICAL_FINANCING } from './historicalFinancing';
 import { HISTORICAL_INSTALLMENTS } from './historicalInstallments';
 import { HISTORICAL_CONDO_CLOSED } from './historicalCondoClosed';
+import { isValidEan } from '../parsers/nfceItems';
+import { recomputeBudgetSplitDb } from '../services/nfce/budgetSplit';
 
 export interface Migration {
   version: number;
@@ -91,6 +93,89 @@ UPDATE installment_plans SET group_transaction_id = NULL;
 export const CLEAR_SAVINGS_SQL = /* sql */ `
 DELETE FROM savings_entries;
 `;
+
+/**
+ * v94 — classificação dos pendentes do Catálogo aprovada por Tiago em
+ * 2026-12-21 (lista conferida no backup dele daquele dia: 71 grupos,
+ * 76 itens). Cada linha: [cnpj só dígitos, código da loja, nome do
+ * produto no padrão do catálogo, subcategoria de Compra Mensal,
+ * unidade base]. A unidade respeita a nota: KG vira G; embalagem
+ * (UN/PC/FR/GF/LA/AM) vira UN. Produto existente só recebe o vínculo
+ * se a unidade dele for a mesma; senão o item continua pendente.
+ */
+const CATALOG_CLASSIFY_V94: Array<[string, string, string, string, 'G' | 'UN']> = [
+  ["06057223050861", "8189", "ABACATE", "FVL", "G"],
+  ["06057223050861", "1080922", "ABOBRINHA • ITALIANA • BDJ • 400G", "FVL", "UN"],
+  ["06057223050861", "46528", "ÁGUA SANITÁRIA • 2L", "Produto de Limpeza", "UN"],
+  ["71322150002022", "5596", "TEMPERO • ALECRIM • 6G", "Molhos e temperos", "UN"],
+  ["06057223050861", "3741", "ALFACE • CRESPA", "FVL", "UN"],
+  ["06057223050861", "1023580", "AMEIXA • BDJ • 500G", "FVL", "UN"],
+  ["71322150002022", "14525", "BACON • FATIADO • 250G", "Proteína", "UN"],
+  ["06057223050861", "8218", "BANANA • NANICA", "FVL", "G"],
+  ["06057223050861", "8162", "BATATA • DOCE • ROSA", "FVL", "G"],
+  ["06057223050861", "8129", "BATATA • MONALISA • LAVADA", "FVL", "G"],
+  ["06057223050861", "8134", "BETERRABA", "FVL", "G"],
+  ["06057223050861", "1111131", "BROCOLIS NINJA • BDJ • 300G", "FVL", "UN"],
+  ["06057223050861", "1050450", "CACAU • PÓ • 200G", "Mercearia seca", "UN"],
+  ["06057223050861", "7832", "CEBOLA • NACIONAL", "FVL", "G"],
+  ["06057223050861", "91497", "TEMPERO • CEBOLINHA • 5G", "Molhos e temperos", "UN"],
+  ["06057223050861", "8133", "CENOURA", "FVL", "G"],
+  ["06057223050861", "8295", "CEREJA • IMPORTADA", "FVL", "G"],
+  ["06057223050861", "1124905", "TEMPERO • CHIMICHU", "Molhos e temperos", "UN"],
+  ["06057223050861", "8136", "CHUCHU", "FVL", "G"],
+  ["06057223050861", "1020264", "LIMPADOR • CREMOSO • 250ML", "Produto de Limpeza", "UN"],
+  ["06057223050861", "57271", "REFRIGERANTE • ZERO • 1.5L", "Bebidas", "UN"],
+  ["06057223050861", "6419", "COCO • RALADO • 100G", "Mercearia seca", "UN"],
+  ["06057223050861", "89818", "COCO • RALADO • 50G", "Mercearia seca", "UN"],
+  ["06057223050861", "1178081", "CONTRAFILÉ", "Proteína", "G"],
+  ["06057223050861", "5167", "DESINFETANTE • 1L", "Produto de Limpeza", "UN"],
+  ["06057223050861", "30552", "DESODORANTE • 50ML", "Higiene Pessoal", "UN"],
+  ["06057223050861", "1223418", "DESODORANTE • ROLL-ON • 50ML", "Higiene Pessoal", "UN"],
+  ["06057223050861", "1221168", "DESINFETANTE • LAVANDA • 5L", "Produto de Limpeza", "UN"],
+  ["06057223050861", "1079839", "REFRIGERANTE • ZERO • 2L", "Bebidas", "UN"],
+  ["71322150002022", "95529", "FEIJÃO • CARIOCA", "Mercearia seca", "UN"],
+  ["71322150002022", "139853", "GEL ADESIVO • SANITÁRIO", "Produto de Limpeza", "UN"],
+  ["06057223050861", "8212", "GOIABA • VERMELHA", "FVL", "G"],
+  ["06057223050861", "8195", "KIWI", "FVL", "G"],
+  ["06057223050861", "1128790", "LIMPADOR • BANHEIRO • 500ML", "Produto de Limpeza", "UN"],
+  ["06057223050861", "8202", "LARANJA • PERA", "FVL", "G"],
+  ["06057223050861", "8139", "LIMÃO • TAITI", "FVL", "G"],
+  ["06057223050861", "8256", "MAÇÃ • GALA • NACIONAL", "FVL", "G"],
+  ["06057223050861", "8142", "MAMÃO • PAPAYA", "FVL", "G"],
+  ["06057223050861", "8140", "MANGA • PALMER", "FVL", "G"],
+  ["06057223050861", "63781", "MELÃO • AMARELO", "FVL", "G"],
+  ["06057223050861", "8226", "MILHO • BDJ • 750G", "FVL", "UN"],
+  ["06057223050861", "70680", "QUEIJO • MUSSARELA • PD", "Refrigerado", "G"],
+  ["06057223050861", "8126", "NECTARINA • NACIONAL", "FVL", "G"],
+  ["71322150002022", "2728", "TEMPERO • ORÉGANO • 10G", "Molhos e temperos", "UN"],
+  ["06057223050861", "86813", "OVOS • BCO • GD • 20UND", "Proteína", "UN"],
+  ["06057223050861", "1077730", "PAPEL • HIGIÊNICO", "Higiene Pessoal", "UN"],
+  ["06057223050861", "1225022", "PÃO • HAMBÚRGUER • BRIOCHE • 280G", "Padaria", "UN"],
+  ["06057223050861", "1155473", "PANETONE • TRUFADO • 450G", "Doces e biscoitos", "UN"],
+  ["06057223050861", "1117770", "PANETONE • FRUTAS • 400G", "Doces e biscoitos", "UN"],
+  ["06057223050861", "8455", "PEITO • PERU • DEFUMADO • FATIADO", "Proteína", "G"],
+  ["06057223050861", "1139456", "PEITO • BOVINO • SEM OSSO", "Proteína", "G"],
+  ["06057223050861", "8138", "PEPINO • COMUM", "FVL", "G"],
+  ["06057223050861", "8199", "PERA • PACKHAM", "FVL", "G"],
+  ["06057223050861", "9862", "PERA • PORTUGUESA", "FVL", "G"],
+  ["06057223050861", "8220", "PESSEGO • NACIONAL", "FVL", "G"],
+  ["06057223050861", "8117", "PIMENTÃO • VERDE", "FVL", "G"],
+  ["71322150002022", "30703", "REFRIGERANTE • ZERO • 2L", "Bebidas", "UN"],
+  ["06057223050861", "1131354", "REMOVEDOR • ESMALTE • 500ML", "Higiene Pessoal", "UN"],
+  ["06057223050861", "1117347", "REQUEIJÃO • 400G", "Refrigerado", "UN"],
+  ["06057223050861", "1202644", "SACO • ASSAR • 48X55", "Descartáveis", "UN"],
+  ["06057223050861", "3350", "SALSA • COMUM", "FVL", "UN"],
+  ["06057223050861", "76873", "TEMPERO • SALSA • 8G", "Molhos e temperos", "UN"],
+  ["06057223050861", "3745", "SALSA • CEBOLINHA", "FVL", "UN"],
+  ["06057223050861", "1187441", "SABONETE • LÍQUIDO • 2X200ML", "Higiene Pessoal", "UN"],
+  ["06057223050861", "1295771", "SACO • EMBALAGEM • ANTIBACTERIANO • 100UN", "Descartáveis", "UN"],
+  ["06057223050861", "1182583", "SACO • LIXO • 15L", "Descartáveis", "UN"],
+  ["71322150002022", "127911", "TEMPERO • CHURRASCO • 12G", "Molhos e temperos", "UN"],
+  ["06057223050861", "8186", "TOMATE", "FVL", "G"],
+  ["06057223050861", "91516", "TEMPERO • TOMILHO • 10G", "Molhos e temperos", "UN"],
+  ["71322150002022", "127912", "TEMPERO • TOMILHO • 10G", "Molhos e temperos", "UN"],
+  ["06057223050861", "1111035", "UVA • PRETA • SEM SEMENTE • BDJ • 500G", "FVL", "UN"],
+];
 
 export const MIGRATIONS: Migration[] = [
   {
@@ -2204,6 +2289,163 @@ END;
              VALUES (?, ?, ?, ?, ?, ?, 'CONFIRMED')`,
             [`${txId}-move`, txId, accId, cents > 0 ? 'CREDIT' : 'DEBIT',
              Math.abs(cents), date] as never);
+        }
+      },
+    },
+    {
+      // Classificação dos pendentes do Catálogo (aprovada 2026-12-21):
+      // vincula cada grupo (cnpj + código da loja) ao produto do nome
+      // aprovado — existente de mesma unidade é reaproveitado, novo
+      // nasce sem controle de estoque — grava o alias (próxima nota da
+      // loja resolve sozinha), aplica estoque só em produto que já era
+      // Com controle e recalcula o split de orçamento das notas.
+      // Grupo sem item pendente (já classificado na mão) é pulado:
+      // a decisão dele no aparelho manda.
+      version: 94,
+      name: 'v94_classifica_pendentes_catalogo',
+      sql: '',
+      fn: async (driver) => {
+        const now = '2026-12-21T12:00:00.000Z';
+        const affectedDocs = new Set<string>();
+        for (const [cnpj, code, name, subName, baseUnit] of CATALOG_CLASSIFY_V94) {
+          const items = await driver.getAllAsync<{
+            id: string; access_key: string; qty: number | null;
+            unit_original: string | null; ean_extracted: string | null;
+            stock_applied: number;
+          }>(
+            `SELECT ni.id, ni.access_key, ni.qty, ni.unit_original,
+                    ni.ean_extracted, ni.stock_applied
+               FROM nfce_items ni
+               JOIN nfce_documents d ON d.access_key = ni.access_key
+              WHERE ni.status = 'PARSED' AND ni.product_id IS NULL
+                AND ni.store_product_code = ?
+                AND replace(replace(replace(COALESCE(d.cnpj,''),'.',''),'/',''),'-','') = ?`,
+            [code, cnpj] as never);
+          if (items.length === 0) continue;
+          const sub = await driver.getFirstAsync<{ id: string }>(
+            `SELECT c.id FROM categories c
+               JOIN categories p ON p.id = c.parent_id
+              WHERE c.name = ? AND p.name = 'Compra Mensal'`,
+            [subName] as never);
+          if (!sub) continue;
+          const ean = items.map((i) => i.ean_extracted).find(
+            (e) => e && isValidEan(e)) ?? null;
+          type ProductRow = { id: string; name: string; ean: string | null;
+            base_unit: string | null; stock_control: number };
+          let product: ProductRow | null = null;
+          if (ean) {
+            product = await driver.getFirstAsync<ProductRow>(
+              'SELECT id, name, ean, base_unit, stock_control FROM products_catalog WHERE ean = ?',
+              [ean] as never) ?? null;
+          }
+          if (!product) {
+            const catalog = await driver.getAllAsync<ProductRow>(
+              `SELECT id, name, ean, base_unit, stock_control FROM products_catalog
+                WHERE status = 'ATIVO'`);
+            product = catalog.find(
+              (p) => productKey(p.name) === productKey(name)
+                && (p.base_unit ?? null) === baseUnit) ?? null;
+          }
+          // Unidade da nota manda: existente de outra unidade não recebe.
+          if (product && (product.base_unit ?? null) !== baseUnit) continue;
+          if (!product) {
+            const id = `cat94-${cnpj}-${code}`;
+            await driver.runAsync(
+              `INSERT OR IGNORE INTO products_catalog
+                 (id, ean, name, category_id, base_unit, origin,
+                  pantry_policy, stock_control, status)
+               VALUES (?, ?, ?, ?, ?, 'USER', 'NEVER', 0, 'ATIVO')`,
+              [id, ean, name, sub.id, baseUnit] as never);
+            product = await driver.getFirstAsync<ProductRow>(
+              'SELECT id, name, ean, base_unit, stock_control FROM products_catalog WHERE id = ?',
+              [id] as never) ?? null;
+            if (!product) continue;
+          }
+          // EAN da nota entra se o produto ainda não tem um (sem roubar
+          // EAN preso em outro produto).
+          if (ean && !product.ean) {
+            const taken = await driver.getFirstAsync<{ id: string }>(
+              'SELECT id FROM products_catalog WHERE ean = ? AND id <> ?',
+              [ean, product.id] as never);
+            if (!taken) {
+              await driver.runAsync(
+                'UPDATE products_catalog SET ean = ? WHERE id = ?',
+                [ean, product.id] as never);
+            }
+          }
+          // Alias (cnpj + código): decisão gravada para a próxima nota.
+          const alias = await driver.getFirstAsync<{ id: string }>(
+            'SELECT id FROM product_aliases WHERE cnpj = ? AND store_product_code = ?',
+            [cnpj, code] as never);
+          if (alias) {
+            await driver.runAsync(
+              'UPDATE product_aliases SET product_id = ? WHERE id = ?',
+              [product.id, alias.id] as never);
+          } else {
+            await driver.runAsync(
+              `INSERT OR IGNORE INTO product_aliases
+                 (id, product_id, store_product_code, cnpj)
+               VALUES (?, ?, ?, ?)`,
+              [`cat94-alias-${cnpj}-${code}`, product.id, code, cnpj] as never);
+          }
+          for (const item of items) {
+            await driver.runAsync(
+              `UPDATE nfce_items
+                  SET product_id = ?, match_type = 'MANUAL', match_score = 1
+                WHERE id = ?`,
+              [product.id, item.id] as never);
+            affectedDocs.add(item.access_key);
+            // Estoque só onde já era Com controle (mesmo caminho do
+            // classifyPendingBatch), com a unidade da nota convertida.
+            if ((product.stock_control ?? 0) === 1 && !item.stock_applied
+                && item.qty != null) {
+              const unit = (item.unit_original ?? 'UN').toUpperCase();
+              const delta = unit === 'KG' && baseUnit === 'G'
+                ? Math.round(item.qty * 1000)
+                : (unit === 'UN' || unit === 'PC') && baseUnit === 'UN'
+                  ? Math.round(item.qty)
+                  : null;
+              if (delta != null && delta > 0) {
+                const already = await driver.getFirstAsync<{ id: string }>(
+                  'SELECT id FROM pantry_ledger WHERE nfce_item_id = ?',
+                  [item.id] as never);
+                if (!already) {
+                  await driver.runAsync(
+                    `INSERT INTO pantry_ledger
+                       (id, product_id, delta_base, reason_code, nfce_item_id, created_at)
+                     VALUES (?, ?, ?, 'PURCHASE_NFCE', ?, ?)`,
+                    [`cat94-ledger-${item.id}`, product.id, delta, item.id, now] as never);
+                  const stock = await driver.getFirstAsync<{
+                    quantity_base: number; low_threshold_base: number | null }>(
+                    'SELECT quantity_base, low_threshold_base FROM pantry_stock WHERE product_id = ?',
+                    [product.id] as never);
+                  await driver.runAsync(
+                    `INSERT INTO pantry_stock
+                       (product_id, quantity_base, low_threshold_base, last_movement_at)
+                     VALUES (?, ?, ?, ?)
+                     ON CONFLICT(product_id) DO UPDATE SET
+                       quantity_base = excluded.quantity_base,
+                       last_movement_at = excluded.last_movement_at`,
+                    [product.id, (stock?.quantity_base ?? 0) + delta,
+                     stock?.low_threshold_base ?? null, now] as never);
+                  await driver.runAsync(
+                    'UPDATE nfce_items SET stock_applied = 1 WHERE id = ?',
+                    [item.id] as never);
+                }
+              }
+            }
+          }
+        }
+        for (const accessKey of affectedDocs) {
+          const pending = await driver.getFirstAsync<{ n: number }>(
+            `SELECT COUNT(*) AS n FROM nfce_items
+              WHERE access_key = ? AND status = 'PARSED'
+                AND (product_id IS NULL OR match_type IN ('NEW','FUZZY'))`,
+            [accessKey] as never);
+          await driver.runAsync(
+            'UPDATE nfce_documents SET needs_review = ? WHERE access_key = ?',
+            [(pending?.n ?? 0) > 0 ? 1 : 0, accessKey] as never);
+          await recomputeBudgetSplitDb(driver, accessKey);
         }
       },
     },
