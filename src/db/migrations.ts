@@ -2449,6 +2449,24 @@ END;
         }
       },
     },
+    // Pictogramas próprios das subcategorias da Compra Mensal
+    // (2026-12-21): Produto de Limpeza e Higiene Pessoal herdaram o
+    // carrinho da mãe e ficaram iguais no Catálogo/Orçamento.
+    // Vassoura = limpeza da casa; sabonete = higiene pessoal.
+    // Só troca quem ainda está com o carrinho herdado — pictograma
+    // escolhido na mão pelo Tiago não é sobrescrito.
+    {
+      version: 95,
+      name: 'v95_pictogramas_limpeza_higiene',
+      sql: `
+UPDATE categories SET icon = '🧹'
+ WHERE name = 'Produto de Limpeza' AND icon = '🛒'
+   AND parent_id IN (SELECT id FROM categories WHERE name = 'Compra Mensal');
+UPDATE categories SET icon = '🧼'
+ WHERE name = 'Higiene Pessoal' AND icon = '🛒'
+   AND parent_id IN (SELECT id FROM categories WHERE name = 'Compra Mensal');
+`,
+    },
 ];
 
 /**

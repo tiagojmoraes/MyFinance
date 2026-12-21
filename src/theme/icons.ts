@@ -89,8 +89,9 @@ export const CATEGORY_ICON_OPTIONS: string[] = [
   '🥩', // proteína / açougue
   '🥫', // enlatado
   '🧊', // refrigerado / congelado
-  '🧴', // higiene e limpeza
-  '🧹', // limpeza da casa
+  '🧴', // frasco / restante
+  '🧹', // produto de limpeza da casa
+  '🧼', // higiene pessoal
   '🍞', // padaria
   '🥛', // laticínios
   '🍺', // bebida
