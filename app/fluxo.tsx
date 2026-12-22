@@ -718,7 +718,7 @@ export default function FluxoScreen() {
   const [wishClassOpen, setWishClassOpen] = React.useState<Record<string, boolean>>({});
   // v68: ajustes DIÁRIOS do saldo do dia vindos de Orçamento/Poupança (null = módulo desligado)
   const [budgetOpen, setBudgetOpen] = React.useState(false);
-  const [budgetSheetOpen, setBudgetSheetOpen] = React.useState(false);
+  const [budgetSheetGroup, setBudgetSheetGroup] = React.useState<string | null>(null);
   const [resumoOpen, setResumoOpen] = React.useState(false);
   const [resumoRecolhido, setResumoRecolhido] = React.useState(false);
   const [savingsOpen, setSavingsOpen] = React.useState(false);
@@ -2698,17 +2698,22 @@ const buildResumoCards = !searchOpen && !loading && (resumoOpen || resumoModuleC
 // do resumo já calculado; folha só monta aberta. Sem consulta nova.
 const budgetGroups = React.useMemo(() => budgetCategoryGroups(budgetSum), [budgetSum]);
 const toggleBudget = React.useCallback(() => setBudgetOpen((v) => !v), []);
-const openBudgetSheet = React.useCallback(() => setBudgetSheetOpen(true), []);
-const closeBudgetSheet = React.useCallback(() => setBudgetSheetOpen(false), []);
+// Tocar numa categoria abre a folha só dela (pedido 2026-12-21):
+// o estado guarda só o nome; o grupo sai dos já derivados.
+const openBudgetCategory = React.useCallback(
+  (name: string) => setBudgetSheetGroup(name), []
+);
+const closeBudgetSheet = React.useCallback(() => setBudgetSheetGroup(null), []);
 const configureBudget = React.useCallback(() => {
-  setBudgetSheetOpen(false);
+  setBudgetSheetGroup(null);
   router.push({ pathname: '/orcamento', params: { month } });
 }, [month]);
-const budgetArrow = React.useMemo(() => ({
-  open: budgetOpen,
-  onPress: toggleBudget,
-  label: budgetOpen ? 'Recolher categorias do orçamento' : 'Expandir categorias do orçamento',
-}), [budgetOpen, toggleBudget]);
+const budgetSheetSelected = React.useMemo(
+  () => (budgetSheetGroup
+    ? budgetGroups.find((g) => g.name === budgetSheetGroup) ?? null
+    : null),
+  [budgetGroups, budgetSheetGroup]
+);
 
   /** v42 → v68 (BUGS 1 e 2): cards aglutinados de ORÇAMENTO e POUPANÇA no
    *  MESMO esqueleto LancamentoRow das demais linhas. Expandidos:
@@ -2720,20 +2725,20 @@ const budgetArrow = React.useMemo(() => ({
    *  do orçamento agora é DENTRO do saldo do dia (v68 BUG 1). */
   // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
   // cards separados embaixo do cabeçalho (antes era rodapé dentro do card).
-  // Resumo menor (2026-12-21): flechinha abre só as categorias
-  // principais sumarizadas; tocar no corpo abre a folha do
-  // Orçamento. Subitem não expande mais dentro do Fluxo.
+  // Resumo menor (2026-12-21, ajuste no vídeo): sem flechinha —
+  // tocar no Orçamento abre/recolhe as categorias principais;
+  // tocar numa categoria abre a folha só dela. Subitem não
+  // expande mais dentro do Fluxo.
   const budgetCard = buildResumoCards && showBudgetCard ? (
     <View key="card-orcamento" className="gap-1.5">
       <LancamentoRow
-        arrow={budgetArrow}
-        onBodyPress={openBudgetSheet}
+        onBodyPress={toggleBudget}
         accentClass="bg-emerald-700"
         title={`${ICONS.orcamento} Orçamento`}
         subtitle={budgetSum && budgetSum.items.length > 0
           ? orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.spentCents)
           : 'Nenhum orçamento ativo'}
-        amount={`falta ${formatBRL(budgetSum?.remainingCents ?? 0)} ›`}
+        amount={`falta ${formatBRL(budgetSum?.remainingCents ?? 0)}`}
         amountClass={(budgetSum?.remainingCents ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'}
         footer={budgetSum && budgetSum.items.length > 0 ? (
           <ProgressBar pct={budgetSum.budgetedCents > 0
@@ -2743,7 +2748,7 @@ const budgetArrow = React.useMemo(() => ({
       />
       {budgetOpen ? (
         budgetGroups.length > 0 ? (
-          <BudgetCategoryRows groups={budgetGroups} />
+          <BudgetCategoryRows groups={budgetGroups} onPress={openBudgetCategory} />
         ) : (
           <View className="gap-2">
             <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.</Text>
@@ -3401,10 +3406,9 @@ const budgetArrow = React.useMemo(() => ({
         </View>
       }
     >
-      {budgetSheetOpen ? (
+      {budgetSheetSelected ? (
         <BudgetSheet
-          summary={budgetSum}
-          groups={budgetGroups}
+          group={budgetSheetSelected}
           month={month}
           onClose={closeBudgetSheet}
           onConfigure={configureBudget}

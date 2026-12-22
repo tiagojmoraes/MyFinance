@@ -1,10 +1,11 @@
 /**
- * Resumo menor do Orçamento (aprovado 2026-12-21):
+ * Resumo menor do Orçamento (aprovado 2026-12-21; ajuste no
+ * vídeo da mesma noite):
  *  · no Fluxo, só as categorias principais sumarizadas — subitem
  *    não expande mais dentro do Resumo (tomava a tela);
- *  · tocar no Orçamento abre a folha rolável no meio da tela com
- *    o detalhe (categoria + subitens), fecha arrastando para
- *    baixo ou tocando fora.
+ *  · sem flechinha: tocar no Orçamento abre/recolhe as
+ *    categorias; tocar numa categoria abre a folha rolável só
+ *    dela (subitens), fecha arrastando para baixo ou tocando fora.
  * Eficiência: a folha só monta aberta (fechada = zero hosts) e
  * lê o resumo já calculado pelo Fluxo — nenhuma consulta nova.
  */
@@ -19,13 +20,15 @@ import { LancamentoRow } from './LancamentoRow';
 import { formatBRL } from '../lib/money';
 import { orcadoGastoLinha } from '../lib/fluxoFormat';
 import type { BudgetCategoryGroup } from '../lib/budgetSummaryView';
-import type { BudgetMonthSummary } from '../services/BudgetService';
 
-/** Categorias principais no card pequeno — sem subitem, sem setinha. */
+/** Categorias principais no card pequeno — sem subitem, sem
+ *  setinha; tocar numa abre a folha só dela. */
 export const BudgetCategoryRows = React.memo(function BudgetCategoryRows({
   groups,
+  onPress,
 }: {
   groups: BudgetCategoryGroup[];
+  onPress: (name: string) => void;
 }) {
   return (
     <View className="gap-1.5">
@@ -34,6 +37,7 @@ export const BudgetCategoryRows = React.memo(function BudgetCategoryRows({
           key={g.name}
           dashed
           muted
+          onBodyPress={() => onPress(g.name)}
           title={g.icon ? `${g.icon} ${g.name}` : g.name}
           subtitle={orcadoGastoLinha(g.amountCents, g.spentCents)}
           amount={`falta ${formatBRL(g.remainingCents)}`}
@@ -41,9 +45,6 @@ export const BudgetCategoryRows = React.memo(function BudgetCategoryRows({
           footer={<ProgressBar pct={g.pct} />}
         />
       ))}
-      <Text className="text-xs text-center font-semibold text-emerald-800 py-0.5">
-        toque no Orçamento para detalhar
-      </Text>
     </View>
   );
 });
@@ -55,14 +56,12 @@ function monthNameLong(month: string): string {
 }
 
 export const BudgetSheet = React.memo(function BudgetSheet({
-  summary,
-  groups,
+  group,
   month,
   onClose,
   onConfigure,
 }: {
-  summary: BudgetMonthSummary | null;
-  groups: BudgetCategoryGroup[];
+  group: BudgetCategoryGroup;
   month: string;
   onClose: () => void;
   onConfigure: () => void;
@@ -122,8 +121,6 @@ export const BudgetSheet = React.memo(function BudgetSheet({
   const closeRef = React.useRef(close);
   closeRef.current = close;
 
-  const hasItems = !!summary && summary.items.length > 0;
-
   return (
     <Modal transparent visible animationType="none" onRequestClose={close}>
       <View className="flex-1 justify-end">
@@ -142,59 +139,40 @@ export const BudgetSheet = React.memo(function BudgetSheet({
         >
           <View {...pan.panHandlers} className="pt-2.5 pb-1 px-5">
             <View className="self-center w-12 h-1.5 rounded-full bg-slate-300 mb-3" />
-            <Text className="text-2xl font-bold text-emerald-950">
-              Orçamento · {monthNameLong(month)}
+            <Text className="text-2xl font-bold text-emerald-950" numberOfLines={1}>
+              {group.icon ? `${group.icon} ` : ''}{group.name} · {monthNameLong(month)}
             </Text>
-            {hasItems ? (
-              <Text className="text-sm text-slate-500 mt-0.5">
-                {orcadoGastoLinha(summary.budgetedCents, summary.spentCents)}
-                {' · falta '}
-                {formatBRL(summary.remainingCents)}
-              </Text>
-            ) : null}
+            <Text className="text-sm text-slate-500 mt-0.5">
+              {orcadoGastoLinha(group.amountCents, group.spentCents)}
+              {' · falta '}
+              {formatBRL(group.remainingCents)}
+            </Text>
           </View>
           <ScrollView
             nestedScrollEnabled
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 28, gap: 12 }}
           >
-            {hasItems ? (
-              groups.map((g) => (
-                <View key={g.name} className="border border-slate-200 rounded-2xl px-4 py-3 gap-2">
-                  <View className="flex-row justify-between items-start gap-2">
-                    <Text className="font-bold text-slate-900 flex-1" numberOfLines={1}>
-                      {g.icon ? `${g.icon} ` : ''}{g.name}
-                    </Text>
-                    <Text className={`font-bold ${g.remainingCents < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                      falta {formatBRL(g.remainingCents)}
-                    </Text>
-                  </View>
-                  <Text className="text-xs text-slate-500 -mt-1">
-                    {orcadoGastoLinha(g.amountCents, g.spentCents)}
-                  </Text>
-                  <ProgressBar pct={g.pct} />
-                  {g.subs.map((sub) => (
-                    <View key={sub.key} className="ml-4 gap-0.5">
-                      <View className="flex-row justify-between items-start gap-2">
-                        <Text className="font-semibold text-slate-700 flex-1" numberOfLines={1}>
-                          {sub.name}
-                        </Text>
-                        <Text className={`font-semibold ${sub.remainingCents < 0 ? 'text-rose-600' : 'text-slate-700'}`}>
-                          falta {formatBRL(sub.remainingCents)}
-                        </Text>
-                      </View>
-                      <Text className="text-xs text-slate-500">
-                        {orcadoGastoLinha(sub.budgetCents, sub.spentCents)}
+            <ProgressBar pct={group.pct} />
+            {group.subs.length > 0 ? (
+              <View className="border border-slate-200 rounded-2xl px-4 py-3 gap-2">
+                {group.subs.map((sub) => (
+                  <View key={sub.key} className="gap-0.5">
+                    <View className="flex-row justify-between items-start gap-2">
+                      <Text className="font-semibold text-slate-700 flex-1" numberOfLines={1}>
+                        {sub.name}
+                      </Text>
+                      <Text className={`font-semibold ${sub.remainingCents < 0 ? 'text-rose-600' : 'text-slate-700'}`}>
+                        falta {formatBRL(sub.remainingCents)}
                       </Text>
                     </View>
-                  ))}
-                </View>
-              ))
-            ) : (
-              <Text className="text-sm text-center text-emerald-900/70 py-2">
-                Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.
-              </Text>
-            )}
+                    <Text className="text-xs text-slate-500">
+                      {orcadoGastoLinha(sub.budgetCents, sub.spentCents)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
             <Button
               label="Cadastrar / alterar orçamento ›"
               variant="primary"
