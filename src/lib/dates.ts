@@ -123,11 +123,18 @@ export function dayInMonth(ym: Ym, day: number): Ymd {
   return makeYmd(y, m, day);
 }
 
-/** Rótulo pt-BR de um 'YYYY-MM' (ex.: 'mai 2026'). */
+/** Rótulo pt-BR de um 'YYYY-MM' (ex.: 'mai 2026'). Formatador e
+ *  resultado em cache: criar Intl.DateTimeFormat a cada chamada
+ *  (hero, resumo e linha da Fatura a cada desenho) era desperdício. */
+const monthLabelFmt = new Intl.DateTimeFormat('pt-BR', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const monthLabelCache = new Map<string, string>();
 export function monthLabel(ym: Ym): string {
+  const hit = monthLabelCache.get(ym);
+  if (hit != null) return hit;
   const [y, m] = ym.split('-').map((x) => parseInt(x, 10));
-  const date = new Date(Date.UTC(y, m - 1, 1));
-  return new Intl.DateTimeFormat('pt-BR', { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date);
+  const label = monthLabelFmt.format(new Date(Date.UTC(y, m - 1, 1)));
+  monthLabelCache.set(ym, label);
+  return label;
 }
 
 /** Formata 'YYYY-MM-DD' como dd/mm/aaaa. */

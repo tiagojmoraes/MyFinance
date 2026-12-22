@@ -41,31 +41,63 @@ export interface DeckCard {
 
 /** Cor do cartão conforme o banco (predominante). Inter = laranja,
  *  Nubank = roxo; sem cor definida, o gradiente escuro de hoje. */
+const gradientCache = new Map<string, [string, string]>();
 export function bankCardGradient(cardName: string): [string, string] {
+  const hit = gradientCache.get(cardName);
+  if (hit) return hit;
   const name = (cardName || '').toLowerCase();
-  if (name.includes('inter')) return ['#FF7A00', '#E85D00'];
-  if (name.includes('nubank')) return ['#820AD1', '#5A0890'];
-  return ['#1E293B', colors.ink];
+  const gradient: [string, string] = name.includes('inter')
+    ? ['#FF7A00', '#E85D00']
+    : name.includes('nubank')
+      ? ['#820AD1', '#5A0890']
+      : ['#1E293B', colors.ink];
+  gradientCache.set(cardName, gradient);
+  return gradient;
 }
+
+const PEEK = 64; // quanto de cada cartão de trás espia para fora
+const CARD_H = 168; // altura do cartão no baralho (como no desenho aprovado)
 
 /** A cara de um cartão (a mesma da Início de hoje): ícone + nome, vencimento,
  *  selo de estado e "A pagar" com o valor. `tall` estica o cartão para a
  *  altura do baralho e empurra o "A pagar" para baixo; sem ele, a altura é
  *  a do conteúdo (como o cartão sozinho de hoje). */
-export function CreditCardFace({ card, showBalance, onPress, style, tall }: {
+export const CreditCardFace = React.memo(function CreditCardFace({ card, showBalance, onPress, onPressCard, index, offset, cardW, style, tall }: {
   card: DeckCard;
   showBalance: boolean;
-  onPress: () => void;
+  onPress?: () => void;
+  /** Baralho: toque despacha por índice (callback estável do pai);
+   *  posição/largura são primitivos — estilo nasce aqui, memoizado,
+   *  em vez de objeto novo por cartão a cada desenho da Início. */
+  onPressCard?: (index: number) => void;
+  index?: number;
+  offset?: number;
+  cardW?: number;
   style?: StyleProp<ViewStyle>;
   tall?: boolean;
 }) {
+  const handlePress = React.useCallback(() => {
+    if (onPressCard && index != null) onPressCard(index);
+    else onPress?.();
+  }, [onPress, onPressCard, index]);
+  const deckStyle = React.useMemo<ViewStyle | undefined>(
+    () => (offset == null || cardW == null ? undefined : {
+      position: 'absolute',
+      left: 16 + offset * PEEK,
+      top: 0,
+      width: cardW,
+      height: CARD_H,
+      zIndex: 100 - Math.abs(offset),
+    }),
+    [offset, cardW]
+  );
   return (
     <Pressable
-      onPress={onPress}
+      onPress={handlePress}
       accessibilityRole="button"
       accessibilityLabel={`Abrir fatura do cartão ${card.cardName}`}
       className={`rounded-card px-4 py-3.5 active:opacity-80 overflow-hidden${tall ? ' justify-between' : ''}`}
-      style={style}
+      style={deckStyle ?? style}
     >
       <LinearGradient
         colors={bankCardGradient(card.cardName)}
@@ -106,13 +138,10 @@ export function CreditCardFace({ card, showBalance, onPress, style, tall }: {
       </View>
     </Pressable>
   );
-}
-
-const PEEK = 64; // quanto de cada cartão de trás espia para fora
-const CARD_H = 168; // altura do cartão no baralho (como no desenho aprovado)
+});
 
 /** O baralho: cartões empilhados na horizontal, todos na mesma altura. */
-export function CreditCardDeck({ cards, showBalance, onOpenInvoice }: {
+export const CreditCardDeck = React.memo(function CreditCardDeck({ cards, showBalance, onOpenInvoice }: {
   cards: DeckCard[];
   showBalance: boolean;
   onOpenInvoice: (cardId: string) => void;
@@ -122,6 +151,8 @@ export function CreditCardDeck({ cards, showBalance, onOpenInvoice }: {
   const activeRef = React.useRef(0);
   const nRef = React.useRef(cards.length);
   nRef.current = cards.length;
+  const cardsRef = React.useRef(cards);
+  cardsRef.current = cards;
   const dragX = React.useRef(new Animated.Value(0)).current;
 
   const n = cards.length;
@@ -142,8 +173,11 @@ export function CreditCardDeck({ cards, showBalance, onOpenInvoice }: {
     setActiveIndex(clamped);
   }, []);
 
-  const panResponder = React.useRef(
-    PanResponder.create({
+  // Criado uma vez: useRef(PanResponder.create(...)) avaliava a
+  // criação a cada desenho e jogava o responder novo fora.
+  const panResponderRef = React.useRef<ReturnType<typeof PanResponder.create> | null>(null);
+  if (panResponderRef.current === null) {
+    panResponderRef.current = PanResponder.create({
       onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy),
       onPanResponderMove: (_e, g) => {
         // Não deixa arrastar para além das pontas do baralho.
@@ -175,8 +209,13 @@ export function CreditCardDeck({ cards, showBalance, onOpenInvoice }: {
       onPanResponderTerminate: () => {
         Animated.spring(dragX, { toValue: 0, useNativeDriver: true }).start();
       },
-    }),
-  ).current;
+    });
+  }
+  const panResponder = panResponderRef.current;
+  const pressCard = React.useCallback((i: number) => {
+    if (i === activeRef.current) onOpenInvoice(cardsRef.current[i].cardId);
+    else goTo(i);
+  }, [goTo, onOpenInvoice]);
 
   return (
     <View style={{ width: screenWidth, marginHorizontal: -16 }}>
@@ -184,45 +223,47 @@ export function CreditCardDeck({ cards, showBalance, onOpenInvoice }: {
         style={{ height: CARD_H, transform: [{ translateX: dragX }] }}
         {...panResponder.panHandlers}
       >
-        {cards.map((card, i) => {
-          const offset = i - activeIndex;
-          return (
-            <CreditCardFace
-              key={card.cardId}
-              card={card}
-              showBalance={showBalance}
-              onPress={() => {
-                if (i === activeIndex) onOpenInvoice(card.cardId);
-                else goTo(i);
-              }}
-              tall
-              style={{
-                position: 'absolute',
-                left: 16 + offset * PEEK,
-                top: 0,
-                width: cardW,
-                height: CARD_H,
-                zIndex: 100 - Math.abs(offset),
-              }}
-            />
-          );
-        })}
+        {cards.map((card, i) => (
+          <CreditCardFace
+            key={card.cardId}
+            card={card}
+            showBalance={showBalance}
+            onPressCard={pressCard}
+            index={i}
+            offset={i - activeIndex}
+            cardW={cardW}
+            tall
+          />
+        ))}
       </Animated.View>
       {/* Bolinhas + "N de M": tocar numa bolinha traz o cartão para a frente. */}
       <View className="flex-row items-center justify-center gap-1.5 mt-3">
         {cards.map((card, i) => (
-          <Pressable
-            key={card.cardId}
-            onPress={() => goTo(i)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={`Ir para o cartão ${i + 1} de ${n}`}
-          >
-            <View className={`rounded-full ${i === activeIndex ? 'bg-emerald-800 w-2.5 h-2.5' : 'bg-slate-300 w-2 h-2'}`} />
-          </Pressable>
+          <DeckDot key={card.cardId} index={i} total={n} active={i === activeIndex} onPress={goTo} />
         ))}
         <Text className="text-xs text-slate-500 ml-1">{`${activeIndex + 1} de ${n}`}</Text>
       </View>
     </View>
   );
-}
+});
+
+/** Bolinha do baralho memoizada: trocar o cartão da frente só
+ *  repinta as duas bolinhas que mudam de estado. */
+const DeckDot = React.memo(function DeckDot({ index, total, active, onPress }: {
+  index: number;
+  total: number;
+  active: boolean;
+  onPress: (index: number) => void;
+}) {
+  const handlePress = React.useCallback(() => onPress(index), [onPress, index]);
+  return (
+    <Pressable
+      onPress={handlePress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={`Ir para o cartão ${index + 1} de ${total}`}
+    >
+      <View className={`rounded-full ${active ? 'bg-emerald-800 w-2.5 h-2.5' : 'bg-slate-300 w-2 h-2'}`} />
+    </Pressable>
+  );
+});

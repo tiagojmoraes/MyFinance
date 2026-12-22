@@ -194,10 +194,10 @@ type Entry =
 type FlowRow =
   | { kind: 'day'; key: string; day: string; prev?: number; efet?: number; adjustCents: number; showDaily: boolean }
   | { kind: 'today'; key: string; day: string }
-  // Estado visual POR LINHA (open/demo/visualKey), não global: expandir
+  // Estado visual POR LINHA (open/demo), não global: expandir
   // um consolidado repinta só ele + filhos, não as ~25 linhas montadas
   // (auditoria 2026-12-21: extraData global = ~875 hosts por toque).
-  | { kind: 'entry'; key: string; entry: Entry; open: boolean; demo: boolean; visualKey: string }
+  | { kind: 'entry'; key: string; entry: Entry; open: boolean; demo: boolean }
   // Filho do consolidado aberto é LINHA PRÓPRIA da lista, não conteúdo
   // dentro da célula do cabeçalho: célula virtualizada que cresce por
   // dentro não redesenhava no aparelho (3 correções sem expandir,
@@ -273,7 +273,6 @@ const FlowEntryRow = React.memo(
     entry: Entry;
     demo: boolean;
     open: boolean;
-    visualKey: string;
     renderEntry: (e: Entry, demo: boolean) => React.ReactNode;
   }) {
     // Fatura aberta: sem respiro embaixo do cabeçalho — os itens são
@@ -284,7 +283,7 @@ const FlowEntryRow = React.memo(
   // Wrapper Entry é recriado a cada snapshot; quem manda é a identidade
   // do objeto subjacente + estado visual da própria linha.
   (a, b) =>
-    a.demo === b.demo && a.open === b.open && a.visualKey === b.visualKey &&
+    a.demo === b.demo && a.open === b.open &&
     a.entry.kind === b.entry.kind && entryNode(a.entry) === entryNode(b.entry)
 );
 /** Cabeçalho de dia memoizado por primitivos: expandir/buscar não o repinta. */
@@ -357,26 +356,27 @@ function searchTokens(q: string): SearchTokens {
     isText: /[a-z]/.test(tok),
   }));
 }
-function matchesQuery(tokens: SearchTokens, texts: Array<string | null | undefined>, amounts: number[]): boolean {
-  if (tokens.length === 0) return true;
-  const hay = texts.filter((t): t is string => !!t).map(foldSearch).join(' ');
-  // Dígitos do valor sem Intl: centavos com 2 casas = mesmos dígitos
-  // de formatBRL (ex.: 9111 -> "9111", 5 -> "005" de "R$ 0,05").
-  const digits = amounts.map((a) => String(Math.abs(a)).padStart(3, '0')).join(' ');
-  return tokens.every((tok) => (tok.isText ? hay.includes(tok.text) : digits.includes(tok.digits)));
+/** Texto+valor já dobrados (sem acento/caixa, dígitos do valor):
+ *  pré-dobra UMA vez por foto do mês — a tecla da busca só faz
+ *  includes, sem normalize/regex em todos os textos de novo. */
+interface FoldedSearch { hay: string; digits: string }
+function foldForSearch(texts: Array<string | null | undefined>, amounts: number[]): FoldedSearch {
+  return {
+    hay: texts.filter((t): t is string => !!t).map(foldSearch).join(' '),
+    // Dígitos do valor sem Intl: centavos com 2 casas = mesmos dígitos
+    // de formatBRL (ex.: 9111 -> "9111", 5 -> "005" de "R$ 0,05").
+    digits: amounts.map((a) => String(Math.abs(a)).padStart(3, '0')).join(' '),
+  };
 }
-
-function matchTxQuery(tx: FlowTx, q: SearchTokens): boolean {
-  return matchesQuery(
-    q,
-    [tx.description, tx.category_name, tx.account_name, tx.card_name, tx.transfer_account_name],
-    [tx.amount_cents]
-  );
+function matchesFolded(tokens: SearchTokens, f: FoldedSearch): boolean {
+  return tokens.every((tok) => (tok.isText ? f.hay.includes(tok.text) : f.digits.includes(tok.digits)));
 }
-
-function matchInstQuery(inst: InstAgg, q: SearchTokens): boolean {
-  return matchesQuery(q, [inst.description, inst.accountName], [inst.amountCents]);
-}
+const foldTx = (tx: FlowTx): FoldedSearch => foldForSearch(
+  [tx.description, tx.category_name, tx.account_name, tx.card_name, tx.transfer_account_name],
+  [tx.amount_cents]
+);
+const foldInst = (inst: InstAgg): FoldedSearch =>
+  foldForSearch([inst.description, inst.accountName], [inst.amountCents]);
 
 function isTxSettled(tx: FlowTx): boolean {
   return (
@@ -466,7 +466,10 @@ const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid,
  *  (shared value), sem render por pixel. Grupo ≤5 ou busca: sem faixa,
  *  filhos empilhados no mesmo card (busca nunca esconde resultado). */
 const GROUP_PAGE_SIZE = 5;
-function GroupChildrenCard({ groupId, items, settled, accentClass, paginate, pageWidth, renderChild }: {
+/** Memoizado por conteúdo: flowRows remonta o array de itens a cada
+ *  tecla/expansão alheia, mas filho é o mesmo objeto — carta aberta
+ *  não repinta os 5-10 filhos por redesenho da tela. */
+const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items, settled, accentClass, paginate, pageWidth, renderChild }: {
   groupId: string;
   items: GroupSortedItem[];
   settled: boolean;
@@ -602,7 +605,264 @@ function GroupChildrenCard({ groupId, items, settled, accentClass, paginate, pag
       </View>
     </View>
   );
-}
+}, (a, b) =>
+  a.groupId === b.groupId && a.settled === b.settled &&
+  a.accentClass === b.accentClass && a.paginate === b.paginate &&
+  a.pageWidth === b.pageWidth &&
+  a.items.length === b.items.length &&
+  a.items.every((it, i) => it.kind === b.items[i].kind && it.node === b.items[i].node)
+);
+
+/** Módulos do Resumo memoizados: redesenho alheio do Fluxo (tecla da
+ *  busca, balão, expandir lançamento) não reconstrói os três cards —
+ *  cada um só repinta quando o dado dele ou o aberto/fechado muda.
+ *  Antes o JSX dos três (maps, formatBRL, footer/arrow novos) nascia
+ *  a cada render da tela e furava o memo do LancamentoRow. */
+const BudgetResumoCard = React.memo(function BudgetResumoCard({
+  budgetSum, budgetGroups, open, onToggle, onOpenCategory, onConfigure,
+}: {
+  budgetSum: BudgetMonthSummary | null;
+  budgetGroups: ReturnType<typeof budgetCategoryGroups>;
+  open: boolean;
+  onToggle: () => void;
+  onOpenCategory: (name: string) => void;
+  onConfigure: () => void;
+}) {
+  const footer = React.useMemo(
+    () => (budgetSum && budgetSum.items.length > 0 ? (
+      <ProgressBar pct={budgetSum.budgetedCents > 0
+        ? Math.round((budgetSum.spentCents / budgetSum.budgetedCents) * 100)
+        : 0} />
+    ) : null),
+    [budgetSum]
+  );
+  return (
+    <View className="gap-1.5">
+      <LancamentoRow
+        onBodyPress={onToggle}
+        accentClass="bg-emerald-700"
+        title={`${ICONS.orcamento} Orçamento`}
+        subtitle={budgetSum && budgetSum.items.length > 0
+          ? orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.spentCents)
+          : 'Nenhum orçamento ativo'}
+        amount={`falta ${formatBRL(budgetSum?.remainingCents ?? 0)}`}
+        amountClass={(budgetSum?.remainingCents ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'}
+        footer={footer}
+      />
+      {open ? (
+        budgetGroups.length > 0 ? (
+          <BudgetCategoryRows groups={budgetGroups} onPress={onOpenCategory} />
+        ) : (
+          <View className="gap-2">
+            <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.</Text>
+            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+          </View>
+        )
+      ) : null}
+    </View>
+  );
+});
+
+const WishlistResumoCard = React.memo(function WishlistResumoCard({
+  wishClasses, wishMonthPlan, month, open, classOpen,
+  onToggle, onToggleClass, onConfigure,
+}: {
+  wishClasses: WishlistClassView[];
+  wishMonthPlan: ReturnType<typeof projectionMonthPlan>;
+  month: string;
+  open: boolean;
+  classOpen: Record<string, boolean>;
+  onToggle: () => void;
+  onToggleClass: (cls: string) => void;
+  onConfigure: () => void;
+}) {
+  // Itens visíveis por classificação, estáveis: filter novo a cada
+  // desenho furava o memo da linha da classificação. v38: item 100%
+  // reservado some do card nos meses seguintes ao da última reserva.
+  const visByClass = React.useMemo(() => {
+    const m = new Map<string, WishlistClassView['items']>();
+    for (const c of wishClasses) {
+      m.set(c.cls, c.items.filter(
+        (it) => !(it.pronto && it.lastReserveMonth && it.lastReserveMonth < month)
+      ));
+    }
+    return m;
+  }, [wishClasses, month]);
+  const totalItens = wishClasses.reduce(
+    (a, c) => a + c.items.filter((it) => !(it.pronto && it.lastReserveMonth && it.lastReserveMonth < month)).length,
+    0
+  );
+  const subtitle = totalItens === 0
+    ? 'Nenhum item cadastrado'
+    : wishMonthPlan.planoCents > 0
+      ? `${totalItens} item(ns) · cabe neste mês`
+      : `${totalItens} item(ns) na lista`;
+  const arrow = React.useMemo(
+    () => ({ open, onPress: onToggle, label: open ? 'Recolher programação de compra' : 'Expandir programação de compra' }),
+    [open, onToggle]
+  );
+  return (
+    <View className="gap-1.5">
+      <LancamentoRow
+        arrow={arrow}
+        accentClass="bg-amber-500"
+        title={`${ICONS.listaDesejos} Programação de Compra`}
+        subtitle={subtitle}
+        amount={formatBRL(wishMonthPlan.planoCents)}
+        amountClass={wishMonthPlan.planoCents > 0 ? 'text-violet-700' : 'text-emerald-700'}
+      />
+      {open ? (
+        <View className="gap-1.5">
+          {wishClasses.map((cOrig) => {
+            const visItems = visByClass.get(cOrig.cls) ?? [];
+            if (visItems.length === 0) return null;
+            const faltaGrupoCents = visItems.reduce((a, it) => a + it.faltaCents, 0);
+            const clsPlan = wishMonthPlan.classes.find((x) => x.cls === cOrig.cls);
+            const cabeCents = clsPlan?.abatidoCents ?? 0;
+            // v36: grupo sem nada a abater neste mês (cabe 0,00) não aparece.
+            if (cabeCents <= 0) return null;
+            return (
+              <WishlistClassRow
+                key={cOrig.cls}
+                cls={cOrig.cls}
+                label={cOrig.label}
+                items={visItems}
+                faltaGrupoCents={faltaGrupoCents}
+                cabeCents={cabeCents}
+                open={!!classOpen[cOrig.cls]}
+                onToggleClass={onToggleClass}
+              />
+            );
+          })}
+          <Button label="Cadastrar / alterar programação ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+/** Classificação da Programação memoizada: abrir uma não repinta as outras. */
+const WishlistClassRow = React.memo(function WishlistClassRow({
+  cls, label, items, faltaGrupoCents, cabeCents, open, onToggleClass,
+}: {
+  cls: string;
+  label: string;
+  items: WishlistClassView['items'];
+  faltaGrupoCents: number;
+  cabeCents: number;
+  open: boolean;
+  onToggleClass: (cls: string) => void;
+}) {
+  const handleToggle = React.useCallback(() => onToggleClass(cls), [onToggleClass, cls]);
+  const arrow = React.useMemo(
+    () => ({ open, onPress: handleToggle, label: open ? `Recolher ${label}` : `Expandir ${label}` }),
+    [open, handleToggle, label]
+  );
+  const footer = React.useMemo(
+    () => (open ? (
+      <View className="gap-1">
+        {items.map((it) => (
+          <View key={it.id} className="gap-0.5">
+            <View className="flex-row justify-between items-center gap-2">
+              <Text className="text-xs text-slate-700 flex-1" numberOfLines={1}>
+                {it.description}{it.pronto ? ' · ✓ Pronto para comprar' : ''}
+              </Text>
+              <Text className="text-xs font-semibold text-slate-800">{formatBRL(it.target_cents)}</Text>
+            </View>
+            <Text className="text-xs text-slate-400">
+              reservado {formatBRL(it.reserved_cents)} · falta {formatBRL(it.faltaCents)}
+            </Text>
+            <ProgressBar pct={it.pct} />
+          </View>
+        ))}
+      </View>
+    ) : null),
+    [open, items]
+  );
+  return (
+    <View className="gap-1">
+      <LancamentoRow
+        muted
+        arrow={arrow}
+        dashed
+        title={label}
+        subtitle={`Falta ${formatBRL(faltaGrupoCents)} — ${items.length} item(ns)`}
+        amount={`cabe ${formatBRL(cabeCents)}`}
+        amountClass={cabeCents > 0 ? 'text-violet-700' : 'text-slate-400'}
+        footerOpen={open}
+        footer={footer}
+      />
+    </View>
+  );
+});
+
+const SavingsResumoCard = React.memo(function SavingsResumoCard({
+  savingsSum, open, efetivando, onToggle, onEfetivar, onConfigure,
+}: {
+  savingsSum: SavingsMonthOverview | null;
+  open: boolean;
+  efetivando: boolean;
+  onToggle: () => void;
+  onEfetivar: () => void;
+  onConfigure: () => void;
+}) {
+  const arrow = React.useMemo(
+    () => ({ open, onPress: onToggle, label: open ? 'Recolher poupança' : 'Expandir poupança' }),
+    [open, onToggle]
+  );
+  return (
+    <View className="gap-1.5">
+      <LancamentoRow
+        arrow={arrow}
+        accentClass="bg-teal-600"
+        title={`${ICONS.poupanca} Poupança`}
+        subtitle={
+          savingsSum && savingsSum.plans.length > 0
+            ? `Guardado no mês ${formatBRL(savingsSum.effectedCents)} de ${formatBRL(savingsSum.programadoCents || 1)}`
+            : 'Nenhum plano de poupança'
+        }
+        amount={formatBRL(savingsSum?.programadoCents ?? 0)}
+        amountClass={(savingsSum?.programadoCents ?? 0) < 0 ? 'text-rose-600' : 'text-slate-900'}
+      />
+      {open ? (
+        savingsSum && savingsSum.plans.length > 0 ? (
+          <Card muted className="!py-3">
+            <View className="gap-1.5">
+            <View className="flex-row justify-between items-center gap-2">
+              <Text className="text-sm text-slate-700">Poupança · Mensal</Text>
+              <Text className="text-sm font-bold text-slate-900">{formatBRL(savingsSum.plannedCents)}</Text>
+            </View>
+            <View className="flex-row justify-between items-center gap-2">
+              <Text className="text-sm text-slate-700">Poupança · Fechamento</Text>
+              <Text className={`text-sm font-bold ${(savingsSum.closingSuggestion?.amountCents ?? 0) > 0 ? 'text-violet-700' : 'text-emerald-700'}`}>
+                {formatBRL(savingsSum.closingSuggestion?.amountCents ?? 0)}
+              </Text>
+            </View>
+            {(savingsSum.closingSuggestion && savingsSum.closingSuggestion.amountCents > 0) ||
+            savingsSum.entries.some((e) => e.kind === 'CLOSING' && !e.effected) ? (
+              <Button
+                label={efetivando ? 'Efetivando…' : 'Efetivar fechamento'}
+                variant="primary"
+                onPress={onEfetivar}
+                loading={efetivando}
+              />
+            ) : null}
+            <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+            </View>
+          </Card>
+        ) : (
+          <Card muted className="!py-3">
+            <View className="gap-2">
+              <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
+              <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+            </View>
+          </Card>
+        )
+      ) : null}
+    </View>
+  );
+});
+
 
 export default function FluxoScreen() {
   const services = useServices(); // sem useFocusEffect dobrado só para pegar services
@@ -1555,35 +1815,73 @@ export default function FluxoScreen() {
   type GroupSearch = { header: boolean; txIds: Set<string>; instIds: Set<string>; any: boolean };
   type InvoiceSearch = { header: boolean; itemIdx: Set<number>; any: boolean };
   const searchQuery = query.trim();
+  // Corpus pré-dobrado da foto do mês: cabeçalho/filhos do grupo,
+  // fatura/itens e linhas soltas dobram uma vez; digitar não
+  // re-dobra texto nenhum (antes: normalize em tudo, a cada tecla).
+  const searchActive = searchOpen || !!searchQuery;
+  const searchCorpus = React.useMemo(() => {
+    // Só dobra quando a busca abre: trocar de mês sem buscar não
+    // paga a dobra de todos os textos da foto. A dependência é o
+    // booleano — o texto da tecla NÃO reconstrói o corpus.
+    if (!searchActive) {
+      return {
+        groups: {} as Record<string, { header: FoldedSearch; txs: Array<{ id: string; f: FoldedSearch }>; insts: Array<{ id: string; f: FoldedSearch }> }>,
+        invoices: {} as Record<string, { header: FoldedSearch; items: FoldedSearch[] }>,
+        txById: new Map<string, FoldedSearch>(),
+        instById: new Map<string, FoldedSearch>(),
+      };
+    }
+    const groups: Record<string, {
+      header: FoldedSearch;
+      txs: Array<{ id: string; f: FoldedSearch }>;
+      insts: Array<{ id: string; f: FoldedSearch }>;
+    }> = {};
+    for (const grp of Object.values(groupMonths)) {
+      const totals = totalsByGroupV48.get(grp.header.id) ?? groupMonthTotals(grp);
+      const kids = grp.isHeaderMonth ? (childrenMap[grp.header.id] ?? []) : [];
+      groups[grp.header.id] = {
+        header: foldForSearch(
+          [grp.header.description, grp.header.category_name, grp.header.account_name, grp.header.card_name, 'saldo do grupo'],
+          [totals.credits - totals.debits]
+        ),
+        txs: [...kids, ...grp.occurrences].map((t) => ({ id: t.id, f: foldTx(t) })),
+        insts: grp.installments.map((i) => ({ id: i.installmentId, f: foldInst(i) })),
+      };
+    }
+    const invoices: Record<string, { header: FoldedSearch; items: FoldedSearch[] }> = {};
+    for (const inv of invoicesDue) {
+      invoices[inv.invoiceId] = {
+        header: foldForSearch([`Fatura ${inv.cardName}`, inv.cardName, 'fatura'], [inv.dueCents]),
+        items: inv.items.map((it) => foldForSearch([it.description], [it.amountCents])),
+      };
+    }
+    const txById = new Map(txs.map((t) => [t.id, foldTx(t)]));
+    const instById = new Map(accountInst.map((i) => [i.installmentId, foldInst(i)]));
+    return { groups, invoices, txById, instById };
+  }, [searchActive, groupMonths, childrenMap, invoicesDue, totalsByGroupV48, txs, accountInst]);
   const searchIndex = React.useMemo(() => {
     if (!searchQuery) return null;
     const tokens = searchTokens(searchQuery);
     const groups: Record<string, GroupSearch> = {};
-    for (const grp of Object.values(groupMonths)) {
-      const totals = totalsByGroupV48.get(grp.header.id) ?? groupMonthTotals(grp);
-      const header = matchesQuery(
-        tokens,
-        [grp.header.description, grp.header.category_name, grp.header.account_name, grp.header.card_name, 'saldo do grupo'],
-        [totals.credits - totals.debits]
-      );
+    for (const [gid, corpus] of Object.entries(searchCorpus.groups)) {
+      const header = matchesFolded(tokens, corpus.header);
       const txIds = new Set<string>();
       const instIds = new Set<string>();
-      const kids = grp.isHeaderMonth ? (childrenMap[grp.header.id] ?? []) : [];
-      for (const t of [...kids, ...grp.occurrences]) if (matchTxQuery(t, tokens)) txIds.add(t.id);
-      for (const i of grp.installments) if (matchInstQuery(i, tokens)) instIds.add(i.installmentId);
-      groups[grp.header.id] = { header, txIds, instIds, any: header || txIds.size > 0 || instIds.size > 0 };
+      for (const t of corpus.txs) if (matchesFolded(tokens, t.f)) txIds.add(t.id);
+      for (const i of corpus.insts) if (matchesFolded(tokens, i.f)) instIds.add(i.id);
+      groups[gid] = { header, txIds, instIds, any: header || txIds.size > 0 || instIds.size > 0 };
     }
     const invoices: Record<string, InvoiceSearch> = {};
-    for (const inv of invoicesDue) {
-      const header = matchesQuery(tokens, [`Fatura ${inv.cardName}`, inv.cardName, 'fatura'], [inv.dueCents]);
+    for (const [invoiceId, corpus] of Object.entries(searchCorpus.invoices)) {
+      const header = matchesFolded(tokens, corpus.header);
       const itemIdx = new Set<number>();
-      inv.items.forEach((it, idx) => {
-        if (matchesQuery(tokens, [it.description], [it.amountCents])) itemIdx.add(idx);
+      corpus.items.forEach((f, idx) => {
+        if (matchesFolded(tokens, f)) itemIdx.add(idx);
       });
-      invoices[inv.invoiceId] = { header, itemIdx, any: header || itemIdx.size > 0 };
+      invoices[invoiceId] = { header, itemIdx, any: header || itemIdx.size > 0 };
     }
     return { groups, invoices };
-  }, [searchQuery, groupMonths, childrenMap, invoicesDue, totalsByGroupV48]);
+  }, [searchQuery, searchCorpus]);
 
   const days = React.useMemo(() => {
     const tokens = searchQuery ? searchTokens(searchQuery) : [];
@@ -1591,8 +1889,14 @@ export default function FluxoScreen() {
     for (const e of entries) {
       if (!passesFilter(e)) continue;
       if (searchIndex) {
-        if (e.kind === 'tx' && !matchTxQuery(e.tx, tokens)) continue;
-        if (e.kind === 'installment' && !matchInstQuery(e.inst, tokens)) continue;
+        if (e.kind === 'tx') {
+          const f = searchCorpus.txById.get(e.tx.id);
+          if (!f || !matchesFolded(tokens, f)) continue;
+        }
+        if (e.kind === 'installment') {
+          const f = searchCorpus.instById.get(e.inst.installmentId);
+          if (!f || !matchesFolded(tokens, f)) continue;
+        }
         if (e.kind === 'group' && !searchIndex.groups[e.grp.header.id]?.any) continue;
         if (e.kind === 'invoice' && !searchIndex.invoices[e.inv.invoiceId]?.any) continue;
       }
@@ -1602,7 +1906,7 @@ export default function FluxoScreen() {
     }
     return Array.from(byDay.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entries, filter, showDaily, closingRegendo, searchIndex, searchQuery]);
+  }, [entries, filter, showDaily, closingRegendo, searchIndex, searchQuery, searchCorpus]);
 
   // ---------- v86: linhas da lista virtualizada ----------
   // Cada linha é OU o cabeçalho de um dia, o divisor "Hoje" OU um lançamento.
@@ -1648,13 +1952,13 @@ export default function FluxoScreen() {
             : entry.kind === 'group'
               ? !!searchIndex?.groups[entry.grp.header.id] || !!expanded[entry.grp.header.id]
               : false;
-        // Busca muda o desenho só de grupo/fatura (abrir + filtrar
-        // itens); lançamento comum não repinta por tecla.
-        const visualKey =
-          entry.kind === 'group' || entry.kind === 'invoice' ? searchQuery : '';
+        // Cabeçalho de grupo/fatura não muda com o texto da busca —
+        // só abre (open) e os filhos filtram em linhas próprias.
+        // visualKey = searchQuery repintava todo cabeçalho a cada
+        // tecla sem mudar desenho nenhum; saiu.
         const demo = !demoAssigned && insertedToday;
         if (demo) demoAssigned = true;
-        rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo, visualKey });
+        rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo });
         // Fatura aberta: itens (3 primeiros) + rodapé viram linhas
         // próprias logo abaixo do cabeçalho, como os filhos do
         // consolidado. Nada cresce dentro da célula virtualizada.
@@ -1803,6 +2107,10 @@ export default function FluxoScreen() {
     (e: Entry, demo: boolean) => renderEntryRef.current(e, demo),
     []
   );
+  const stableRenderGroupChild = React.useCallback(
+    (item: GroupSortedItem) => renderGroupChildRef.current(item),
+    []
+  );
   const renderRow = React.useCallback(({ item }: { item: FlowRow }) => {
     if (item.kind === 'today') {
       return (
@@ -1835,7 +2143,6 @@ export default function FluxoScreen() {
         entry={item.entry}
         demo={item.demo}
         open={item.open}
-        visualKey={item.visualKey}
         renderEntry={stableRenderEntry}
       />
     );
@@ -2748,7 +3055,7 @@ export default function FluxoScreen() {
       accentClass={row.accentClass}
       paginate={row.paginate}
       pageWidth={Math.max(200, windowWidth - 14)}
-      renderChild={(item) => renderGroupChildRef.current(item)}
+      renderChild={stableRenderGroupChild}
     />
   );
 
@@ -2798,6 +3105,15 @@ const buildModule = (key: string) =>
 // do resumo já calculado; folha só monta aberta. Sem consulta nova.
 const budgetGroups = React.useMemo(() => budgetCategoryGroups(budgetSum), [budgetSum]);
 const toggleBudget = React.useCallback(() => setBudgetOpen((v) => !v), []);
+const toggleWish = React.useCallback(() => setWishOpen((v) => !v), []);
+const toggleSavings = React.useCallback(() => setSavingsOpen((v) => !v), []);
+const toggleWishClass = React.useCallback(
+  (cls: string) => setWishClassOpen((cur) => ({ ...cur, [cls]: !cur[cls] })), []
+);
+const configureWish = React.useCallback(() => {
+  router.push({ pathname: '/lista-desejos', params: { month } });
+}, [month]);
+const configureSavings = React.useCallback(() => router.push('/poupanca'), []);
 // Tocar numa categoria abre a folha só dela (pedido 2026-12-21):
 // o estado guarda só o nome; o grupo sai dos já derivados.
 const openBudgetCategory = React.useCallback(
@@ -2830,33 +3146,15 @@ const budgetSheetSelected = React.useMemo(
   // tocar numa categoria abre a folha só dela. Subitem não
   // expande mais dentro do Fluxo.
   const budgetCard = buildModule('orcamento') && showBudgetCard ? (
-    <View key="card-orcamento" className="gap-1.5">
-      <LancamentoRow
-        onBodyPress={toggleBudget}
-        accentClass="bg-emerald-700"
-        title={`${ICONS.orcamento} Orçamento`}
-        subtitle={budgetSum && budgetSum.items.length > 0
-          ? orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.spentCents)
-          : 'Nenhum orçamento ativo'}
-        amount={`falta ${formatBRL(budgetSum?.remainingCents ?? 0)}`}
-        amountClass={(budgetSum?.remainingCents ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'}
-        footer={budgetSum && budgetSum.items.length > 0 ? (
-          <ProgressBar pct={budgetSum.budgetedCents > 0
-            ? Math.round((budgetSum.spentCents / budgetSum.budgetedCents) * 100)
-            : 0} />
-        ) : null}
-      />
-      {budgetOpen ? (
-        budgetGroups.length > 0 ? (
-          <BudgetCategoryRows groups={budgetGroups} onPress={openBudgetCategory} />
-        ) : (
-          <View className="gap-2">
-            <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.</Text>
-            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={configureBudget} />
-          </View>
-        )
-      ) : null}
-    </View>
+    <BudgetResumoCard
+      key="card-orcamento"
+      budgetSum={budgetSum}
+      budgetGroups={budgetGroups}
+      open={budgetOpen}
+      onToggle={toggleBudget}
+      onOpenCategory={openBudgetCategory}
+      onConfigure={configureBudget}
+    />
   ) : null;
 
   // ---------- v70 (BUG 1.1 + MELHORIA 2.1) → v95: BLOCO PRÓPRIO da PROGRAMAÇÃO DE COMPRA
@@ -2874,98 +3172,24 @@ const budgetSheetSelected = React.useMemo(
   //    do grupo) e "cabe R$ …" (o plano daquela classificação no mês visto,
   //    na ordem P → N → D);
   //  · o botão dentro do card virou "Cadastrar / alterar programação ›".
-  const wishTotalItens = buildModule('programacao') ? wishClasses.reduce(
-    (a, c) => a + c.items.filter((it) => !(it.pronto && it.lastReserveMonth && it.lastReserveMonth < month)).length,
-    0
-  ) : 0;
-  const wishCardSubtitle =
-    wishTotalItens === 0
-      ? 'Nenhum item cadastrado'
-      : wishMonthPlan.planoCents > 0
-        ? `${wishTotalItens} item(ns) · cabe neste mês`
-        : `${wishTotalItens} item(ns) na lista`;
-  // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
-  // cards separados embaixo do cabeçalho (antes era rodapé dentro do card).
   const wishlistCard = buildModule('programacao') && wishlistOn ? (
-    <View key="card-lista-desejos" className="gap-1.5">
-      <LancamentoRow
-        arrow={{ open: wishOpen, onPress: () => setWishOpen((v) => !v), label: wishOpen ? 'Recolher programação de compra' : 'Expandir programação de compra' }}
-        accentClass="bg-amber-500"
-        title={`${ICONS.listaDesejos} Programação de Compra`}
-        subtitle={wishCardSubtitle}
-        amount={formatBRL(wishMonthPlan.planoCents)}
-        amountClass={wishMonthPlan.planoCents > 0 ? 'text-violet-700' : 'text-emerald-700'}
-      />
-      {wishOpen ? (
-        <View className="gap-1.5">
-          {/* v94: a barra de progress\u00e3o por m\u00eas (v90) saiu do rodap\u00e9
-              (o saldo din\u00e2mico do cabe\u00e7alho j\u00e1 mostra o resultado). */}
-          {wishClasses.map((cOrig) => {
-            // v38 — item 100% reservado some do card nos meses SEGUINTES ao da
-            // última reserva (a lista corrida segue na tela de cadastro).
-            const visItems = cOrig.items.filter(
-              (it) => !(it.pronto && it.lastReserveMonth && it.lastReserveMonth < month)
-            );
-            if (visItems.length === 0) return null;
-            const c = { ...cOrig, items: visItems, itemCount: visItems.length };
-            const clsOpen = !!wishClassOpen[c.cls];
-            // v97: o subcard mostra o que AINDA FALTA PAGAR no grupo e quanto
-            // CABE NESTE MÊS (`abatidoCents` da cascata) — o total planejado
-            // não aparece mais no cabeçalho nem como valor único do grupo.
-            const faltaGrupoCents = c.items.reduce((a, it) => a + it.faltaCents, 0);
-            const clsPlan = wishMonthPlan.classes.find((x) => x.cls === c.cls);
-            const cabeCents = clsPlan?.abatidoCents ?? 0;
-            // v36 — grupo sem nada a abater neste mês (cabe 0,00) não aparece.
-            if (cabeCents <= 0) return null;
-            return (
-              <View key={c.cls} className="gap-1">
-                <LancamentoRow
-                  muted
-                  arrow={{
-                    open: clsOpen,
-                    onPress: () => setWishClassOpen((cur) => ({ ...cur, [c.cls]: !clsOpen })),
-                    label: clsOpen ? `Recolher ${c.label}` : `Expandir ${c.label}`,
-                  }}
-                  dashed
-                  title={c.label}
-                  subtitle={`Falta ${formatBRL(faltaGrupoCents)} — ${c.itemCount} item(ns)`}
-                  amount={`cabe ${formatBRL(cabeCents)}`}
-                  amountClass={cabeCents > 0 ? 'text-violet-700' : 'text-slate-400'}
-                  footerOpen={clsOpen}
-                  footer={clsOpen ? (
-                    <View className="gap-1">
-                      {c.items.map((it) => (
-                        <View key={it.id} className="gap-0.5">
-                          <View className="flex-row justify-between items-center gap-2">
-                            <Text className="text-xs text-slate-700 flex-1" numberOfLines={1}>
-                              {it.description}{it.pronto ? ' · ✓ Pronto para comprar' : ''}
-                            </Text>
-                            <Text className="text-xs font-semibold text-slate-800">{formatBRL(it.target_cents)}</Text>
-                          </View>
-                          <Text className="text-xs text-slate-400">
-                            reservado {formatBRL(it.reserved_cents)} · falta {formatBRL(it.faltaCents)}
-                          </Text>
-                          <ProgressBar pct={it.pct} />
-                        </View>
-                      ))}
-                    </View>
-                  ) : null}
-                />
-              </View>
-            );
-          })}
-          {/* v94: "Cadastrar / alterar" (o link verde do LancamentoRow saiu —
-              regra geral dos cards aqui). */}
-          <Button label="Cadastrar / alterar programação ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push({ pathname: '/lista-desejos', params: { month } })} />
-        </View>
-      ) : null}
-    </View>
+    <WishlistResumoCard
+      key="card-lista-desejos"
+      wishClasses={wishClasses}
+      wishMonthPlan={wishMonthPlan}
+      month={month}
+      open={wishOpen}
+      classOpen={wishClassOpen}
+      onToggle={toggleWish}
+      onToggleClass={toggleWishClass}
+      onConfigure={configureWish}
+    />
   ) : null;
 
   // v94: estado/busy do botão "Efetivar" do Fechamento do Mês (cria+efetiva
   // a transferência de fechamento quando o mês ainda não foi confirmado).
   const [efetivandoFechamento, setEfetivandoFechamento] = React.useState(false);
-  const onEfetivarFechamento = async () => {
+  const onEfetivarFechamento = React.useCallback(async () => {
     if (!savingsSum) return;
     if (efetivandoFechamento) return;
     setEfetivandoFechamento(true);
@@ -2982,72 +3206,19 @@ const budgetSheetSelected = React.useMemo(
     } finally {
       setEfetivandoFechamento(false);
     }
-  };
+  }, [services, month, savingsSum, efetivandoFechamento, bump]);
   // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
   // um card separado embaixo do cabeçalho (antes era rodapé dentro do card).
   const savingsCard = buildModule('poupanca') && showSavingsCard ? (
-    <View key="card-poupanca" className="gap-1.5">
-      <LancamentoRow
-        arrow={{ open: savingsOpen, onPress: () => setSavingsOpen((v) => !v), label: savingsOpen ? 'Recolher poupança' : 'Expandir poupança' }}
-        accentClass="bg-teal-600"
-        title={`${ICONS.poupanca} Poupança`}
-        // v94: cabeçalho mantém o QUE importa — quanto JÁ está guardado e quanto
-        // falta — sem contar "N plano(s) cadastrado(s)".
-        subtitle={
-          savingsSum && savingsSum.plans.length > 0
-            ? `Guardado no mês ${formatBRL(savingsSum.effectedCents)} de ${formatBRL(savingsSum.programadoCents || 1)}`
-            : 'Nenhum plano de poupança'
-        }
-        amount={formatBRL(savingsSum?.programadoCents ?? 0)}
-        amountClass={(savingsSum?.programadoCents ?? 0) < 0 ? 'text-rose-600' : 'text-slate-900'}
-      />
-      {savingsOpen ? (
-        savingsSum && savingsSum.plans.length > 0 ? (
-          <Card muted className="!py-3">
-            <View className="gap-1.5">
-            {/* v94 — Card Poupança expandido: DUAS informações (a lista por
-                plano saiu — o usuário só precisa do CONSOLIDADO por modalidade).
-                · Linha 1 — Mensal: soma de TODAS as programações planejadas
-                  (plannedCents já considera apenas planos ATIVOS, v87).
-                · Linha 2 — Fechamento: saldo que SOBRA no fim do mês (sugestão
-                  viva) ou 0 quando já foi confirmado/efetivado. */}
-            <View className="flex-row justify-between items-center gap-2">
-              <Text className="text-sm text-slate-700">Poupança · Mensal</Text>
-              <Text className="text-sm font-bold text-slate-900">{formatBRL(savingsSum.plannedCents)}</Text>
-            </View>
-            <View className="flex-row justify-between items-center gap-2">
-              <Text className="text-sm text-slate-700">Poupança · Fechamento</Text>
-              <Text className={`text-sm font-bold ${(savingsSum.closingSuggestion?.amountCents ?? 0) > 0 ? 'text-violet-700' : 'text-emerald-700'}`}>
-                {formatBRL(savingsSum.closingSuggestion?.amountCents ?? 0)}
-              </Text>
-            </View>
-            {/* v94 — botão Efetivar (Fechamento). SÓ aparece quando existe plano
-                CLOSING ativo e o fechamento do mês ainda não foi confirmado
-                (uma sugestão de valor positiva OU uma transferência pendente). */}
-            {(savingsSum.closingSuggestion && savingsSum.closingSuggestion.amountCents > 0) ||
-            savingsSum.entries.some((e) => e.kind === 'CLOSING' && !e.effected) ? (
-              <Button
-                label={efetivandoFechamento ? 'Efetivando…' : 'Efetivar fechamento'}
-                variant="primary"
-                onPress={onEfetivarFechamento}
-                loading={efetivandoFechamento}
-              />
-            ) : null}
-            {/* v94 — botão "Cadastrar / alterar" (o link verde do
-                LancamentoRow saiu — regra geral dos cards aqui). */}
-            <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push('/poupanca')} />
-            </View>
-          </Card>
-        ) : (
-          <Card muted className="!py-3">
-            <View className="gap-2">
-              <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
-              <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push('/poupanca')} />
-            </View>
-          </Card>
-        )
-      ) : null}
-    </View>
+    <SavingsResumoCard
+      key="card-poupanca"
+      savingsSum={savingsSum}
+      open={savingsOpen}
+      efetivando={efetivandoFechamento}
+      onToggle={toggleSavings}
+      onEfetivar={onEfetivarFechamento}
+      onConfigure={configureSavings}
+    />
   ) : null;
 
   /** v25 (menos é mais) + opção C aprovada (2026-12-18): com 2+
@@ -3529,7 +3700,7 @@ const budgetSheetSelected = React.useMemo(
           style={[{ flex: 1 }, resumoListStyle] as never}
           data={flowRows}
           // Sem extraData global: estado visual mora na própria linha
-          // (open/demo/visualKey) — expandir repinta só o tocado.
+          // (open/demo) — expandir repinta só o tocado.
           // Reciclagem por tipo: cabeçalho de dia, divisor e lançamento
           // têm alturas/árvores diferentes — sem separar, a lista
           // remonta linha errada na troca de mês e a pintura engasga.

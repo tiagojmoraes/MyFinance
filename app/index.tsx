@@ -60,6 +60,24 @@ function parseShortcutOrder(raw: string | null): ShortcutId[] {
   return [...ids, ...DEFAULT_SHORTCUT_ORDER.filter((id) => !seen.has(id))];
 }
 
+/** Ícones e destinos dos atalhos: elementos estáveis — mudar a
+ *  bolinha do Mensagens não recria ícone/onPress dos outros três. */
+const SHORTCUT_ICONS: Record<ShortcutId, React.ReactNode> = {
+  ofx: <Feather name="download" size={24} color="#047857" />,
+  despensa: <MaterialCommunityIcons name="basket-outline" size={26} color="#047857" />,
+  relatorios: <MaterialCommunityIcons name="chart-pie" size={26} color="#047857" />,
+  mensagens: <Ionicons name="chatbubble-ellipses-outline" size={24} color="#047857" />,
+};
+const SHORTCUT_PRESS: Record<ShortcutId, () => void> = {
+  ofx: () => router.push('/ofx'),
+  despensa: () => router.push('/despensa'),
+  relatorios: () => router.push('/relatorios'),
+  mensagens: () => router.push('/mensagens'),
+};
+const SHORTCUT_LABELS: Record<ShortcutId, string> = {
+  ofx: 'OFX', despensa: 'Despensa', relatorios: 'Relatórios', mensagens: 'Mensagens',
+};
+
 interface CardInvoiceSummary {
   cardId: string;
   cardName: string;
@@ -120,7 +138,14 @@ export default function HomeScreen() {
   // v173 — sincronização automática (syncAll unificado da v170), em segundo
   // plano: atualiza o saldo guardado dos investimentos e conta os pendentes.
   // Sem internet ou com erro, fica com os últimos valores, sem aviso.
-  const runAutoSync = React.useCallback(async (svc: Services) => {
+  // Bolinhas sem trabalho dobrado: sincronização automática e
+  // refresh da bolinha não rodam juntos (os dois buscavam a revisão
+  // e contavam os sem-decisão); refresh simultâneo coalesce num só.
+  const autoSyncRef = React.useRef<Promise<boolean> | null>(null);
+  const badgeRefreshRef = React.useRef<Promise<void> | null>(null);
+  const runAutoSync = React.useCallback((svc: Services): Promise<boolean> => {
+    if (autoSyncRef.current) return autoSyncRef.current;
+    const run = (async (): Promise<boolean> => {
     try {
       const cats = await loadCategories(svc.db);
       const dateTo = todaySP();
@@ -142,24 +167,43 @@ export default function HomeScreen() {
       });
       setPendingCount(countPending(synced.review.items));
       setUndecidedCount(await svc.pluggy.countUndecided().catch(() => 0));
+      return true;
     } catch {
       // v173 — sem internet ou com erro: abre normal com os últimos valores.
+      return false;
     }
+    })();
+    autoSyncRef.current = run;
+    void run.finally(() => {
+      if (autoSyncRef.current === run) autoSyncRef.current = null;
+    });
+    return run;
   }, []);
 
   // v173 — atualiza só a contagem da bolinha, sem refazer a sincronização
   // completa (a Revisão já sincronizou ao abrir); sem internet ou com erro,
   // a bolinha fica com o último valor.
-  const refreshPendingCount = React.useCallback(async (svc: Services) => {
-    try {
-      const cats = await loadCategories(svc.db);
-      const dateTo = todaySP();
-      const review = await svc.pluggy.fetchReview(addDays(dateTo, -30), dateTo, cats);
-      setPendingCount(countPending(review.items));
-      setUndecidedCount(await svc.pluggy.countUndecided().catch(() => 0));
-    } catch {
-      // v173 — sem internet ou com erro: mantém a última contagem.
-    }
+  const refreshPendingCount = React.useCallback((svc: Services): Promise<void> => {
+    if (badgeRefreshRef.current) return badgeRefreshRef.current;
+    const run = (async () => {
+      // Sincronização automática em andamento já conta as bolinhas
+      // com dado mais novo: esperar ela em vez de buscar de novo.
+      if (autoSyncRef.current && await autoSyncRef.current) return;
+      try {
+        const cats = await loadCategories(svc.db);
+        const dateTo = todaySP();
+        const review = await svc.pluggy.fetchReview(addDays(dateTo, -30), dateTo, cats);
+        setPendingCount(countPending(review.items));
+        setUndecidedCount(await svc.pluggy.countUndecided().catch(() => 0));
+      } catch {
+        // v173 — sem internet ou com erro: mantém a última contagem.
+      }
+    })();
+    badgeRefreshRef.current = run;
+    void run.finally(() => {
+      if (badgeRefreshRef.current === run) badgeRefreshRef.current = null;
+    });
+    return run;
   }, []);
   // v48 #2 — totais memoizados: recalcula só quando accounts/cards mudam, não a cada setState
   const totalAccounts = React.useMemo(() => accounts.reduce((s, a) => s + a.balanceCents, 0), [accounts]);
@@ -239,8 +283,9 @@ export default function HomeScreen() {
   const badgeRefreshRun = React.useRef(0);
   useFocusEffect(
     React.useCallback(() => {
+      // refreshPendingCount já conta pendentes + sem-decisão:
+      // a chamada solta de countUndecided daqui dobrava a leitura.
       void refreshPendingCount(services);
-      void services.pluggy.countUndecided().then(setUndecidedCount).catch(() => {});
       const run = ++badgeRefreshRun.current;
       // v201 — a bolinha do Mensagens tem que mostrar quantas mensagens
       // ele ainda não resolveu, mesmo antes de abrir a tela: importa
@@ -289,16 +334,15 @@ export default function HomeScreen() {
   // é só OFX, Despensa e Mensagens (regra v88). A ordem é a que o usuário
   // definiu arrastando (shortcutOrder); atalho desligado não ocupa lugar.
   const visibleShortcuts = React.useMemo(() => {
-    const defs: Record<ShortcutId, { icon: React.ReactNode; label: string; onPress: () => void; badge?: number }> = {
-      ofx: { icon: <Feather name="download" size={24} color="#047857" />, label: 'OFX', onPress: () => router.push('/ofx') },
-      despensa: { icon: <MaterialCommunityIcons name="basket-outline" size={26} color="#047857" />, label: 'Despensa', onPress: () => router.push('/despensa') },
-      // v69→v70: Mensagens do banco (toggle em Ajustes) — com a bolinha de
-      // sem classificar (mesmo estilo da do botão sincronizar).
-      relatorios: { icon: <MaterialCommunityIcons name="chart-pie" size={26} color="#047857" />, label: 'Relatórios', onPress: () => router.push('/relatorios') },
-      mensagens: { icon: <Ionicons name="chatbubble-ellipses-outline" size={24} color="#047857" />, label: 'Mensagens', onPress: () => router.push('/mensagens'), badge: msgCount },
-    };
     const isOn = (id: ShortcutId) => (id === 'ofx' ? showOfx : id === 'despensa' ? showDespensa : id === 'relatorios' ? showRelatorios : showMensagens);
-    return shortcutOrder.filter(isOn).map((id) => ({ id, ...defs[id] }));
+    return shortcutOrder.filter(isOn).map((id) => ({
+      id,
+      icon: SHORTCUT_ICONS[id],
+      label: SHORTCUT_LABELS[id],
+      onPress: SHORTCUT_PRESS[id],
+      // Bolinha de sem classificar (mesmo estilo da do sincronizar).
+      badge: id === 'mensagens' ? msgCount : undefined,
+    }));
   }, [shortcutOrder, showOfx, showDespensa, showMensagens, showRelatorios, msgCount]);
 
   // Nova ordem vinda do arrastar: os desligados ficam no fim, na ordem
@@ -308,6 +352,17 @@ export default function HomeScreen() {
     setShortcutOrder(next);
     void services.settings.set(SETTING_KEYS.atalhosOrdem, next.join(',')).catch(() => undefined);
   }, [services, shortcutOrder]);
+
+  const toggleAccountOpen = React.useCallback((key: string) => {
+    setAccountOpen((cur) => ({ ...cur, [key]: !cur[key] }));
+  }, []);
+  const openInvoice = React.useCallback((cardId: string) => {
+    router.push(`/cartoes/${cardId}/fatura/${todaySP().slice(0, 7)}`);
+  }, []);
+  const singleCardId = cardsSummary.length === 1 ? cardsSummary[0].cardId : null;
+  const openSingleInvoice = React.useCallback(() => {
+    if (singleCardId) openInvoice(singleCardId);
+  }, [singleCardId, openInvoice]);
 
   // Hero no formato do esboço: título + botão de sincronizar com a bolinha
   // dos pendentes, "Saldo geral" com olho e valor grande.
@@ -376,112 +431,32 @@ export default function HomeScreen() {
       ) : (
         <ListGroup>
           {otherAccounts.map((acc, i) => (
-            <ListRow
+            <AccountRow
               key={acc.accountId}
+              acc={acc}
               last={savingsAccounts.length === 0 && i === otherAccounts.length - 1}
-              avatar={<Avatar tile size={48}><MaterialCommunityIcons name="bank" size={24} color="#047857" /></Avatar>}
-              title={acc.name}
-              subtitle={acc.includeInGeneral ? undefined : 'fora do saldo geral'}
-              value={showBalance ? <Amount cents={acc.balanceCents} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
-            >
-            {/* v69 (5.5): FECHINHA da conta que guarda reserva da Programação de Compra —
-                separa "Poupança normal" / "Reserva Programação de Compra" (a caixinha
-                "Reserva · Programação de Compra" fica fora do saldo geral) e mostra a
-                barrinha de cada item: valor total, quanto já reservou e quanto falta. */}
-            {reservas[acc.accountId] ? (
-              <ReservaChevron
-                accName={acc.name}
-                accBalance={acc.balanceCents}
-                info={reservas[acc.accountId]}
-                hidden={!showBalance}
-                open={!!accountOpen[acc.accountId]}
-                onToggle={() => setAccountOpen((cur) => ({ ...cur, [acc.accountId]: !cur[acc.accountId] }))}
-              />
-            ) : null}
-            {/* v179: META da poupança — setinha que abre a barrinha de
-                progresso (saldo atual de meta, porcentagem). Só aparece
-                quando a poupança tem meta; sem meta, a linha fica como está. */}
-            {acc.type === 'SAVINGS' && acc.targetCents != null && acc.targetCents > 0 ? (
-              <MetaChevron
-                accName={acc.name}
-                accBalance={acc.balanceCents}
-                targetCents={acc.targetCents}
-                hidden={!showBalance}
-                open={!!accountOpen[`meta:${acc.accountId}`]}
-                onToggle={() => setAccountOpen((cur) => ({ ...cur, [`meta:${acc.accountId}`]: !cur[`meta:${acc.accountId}`] }))}
-              />
-            ) : null}
-            </ListRow>
+              showBalance={showBalance}
+              reserva={reservas[acc.accountId]}
+              reservaOpen={!!accountOpen[acc.accountId]}
+              metaOpen={!!accountOpen[`meta:${acc.accountId}`]}
+              onToggle={toggleAccountOpen}
+            />
           ))}
           {/* v181: POUPANÇA aglutinada — uma linha com o total das poupanças;
               a setinha abre uma linha por poupança, com Meta + barrinha
               (se tiver meta) e Depósito/Juros (se vinculada). Com 1 poupança,
               o total é o dela. Sem poupança, a linha não aparece. */}
           {savingsAccounts.length > 0 ? (
-            <ListRow
-              last
-              avatar={<Avatar tile size={48}><MaterialCommunityIcons name="piggy-bank-outline" size={26} color="#047857" /></Avatar>}
-              title={`${accountOpen.savings ? ICONS.recolher : ICONS.expandir} Poupança`}
-              subtitle={`fora do saldo geral · ${savingsAccounts.length === 1 ? '1 poupança' : `${savingsAccounts.length} poupanças`}`}
-              value={showBalance ? <Amount cents={savingsTotal} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
-              onPress={() => setAccountOpen((cur) => ({ ...cur, savings: !cur.savings }))}
-              accessibilityLabel={`${accountOpen.savings ? 'Recolher' : 'Expandir'} poupanças`}
-            >
-              {accountOpen.savings ? (
-                <View className="gap-3 px-4 pb-3">
-                  {savingsAccounts.map((acc) => {
-                    // v183: Depósito e Rendimento numa linha só; lucro guardado
-                    // quando existe, senão saldo − depósito.
-                    const det = invDetails[acc.accountId];
-                    const investedCents = det?.investedCents ?? null;
-                    const profitCents = det?.profitCents ?? (investedCents != null ? acc.balanceCents - investedCents : null);
-                    return (
-                    <View key={acc.accountId} className="border-t border-dashed border-line pt-3 gap-1">
-                      <View className="flex-row justify-between items-center">
-                        <Text className="font-semibold text-slate-900 flex-1 min-w-0" numberOfLines={1}>{acc.name}</Text>
-                        <Text className={`font-bold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
-                          {showBalance ? formatBRL(acc.balanceCents) : 'R$ ••••••'}
-                        </Text>
-                      </View>
-                      {/* v183: uma linha só — "Depósito: R$ X • Rendimento: R$ Y";
-                          só quando vinculada (lucro guardado ou saldo − depósito). */}
-                      {investedCents != null || profitCents != null ? (
-                        <Text className="text-xs text-slate-500">
-                          {investedCents != null ? `Depósito: ${showBalance ? formatBRL(investedCents) : 'R$ ••••••'}` : null}
-                          {investedCents != null && profitCents != null ? ' • ' : null}
-                          {profitCents != null ? (
-                            <Text className={profitCents < 0 ? 'text-rose-600' : 'text-slate-500'}>
-                              {profitCents < 0 ? 'Prejuízo' : 'Rendimento'}: {showBalance ? formatBRL(profitCents) : 'R$ ••••••'}
-                            </Text>
-                          ) : null}
-                        </Text>
-                      ) : null}
-                      {reservas[acc.accountId] ? (
-                        <ReservaChevron
-                          accName={acc.name}
-                          accBalance={acc.balanceCents}
-                          info={reservas[acc.accountId]}
-                          hidden={!showBalance}
-                          open={!!accountOpen[acc.accountId]}
-                          onToggle={() => setAccountOpen((cur) => ({ ...cur, [acc.accountId]: !cur[acc.accountId] }))}
-                        />
-                      ) : null}
-                      {acc.targetCents != null && acc.targetCents > 0 ? (
-                        <MetaChevron
-                          accName={acc.name}
-                          accBalance={acc.balanceCents}
-                          targetCents={acc.targetCents}
-                          hidden={!showBalance}
-                          open={!!accountOpen[`meta:${acc.accountId}`]}
-                          onToggle={() => setAccountOpen((cur) => ({ ...cur, [`meta:${acc.accountId}`]: !cur[`meta:${acc.accountId}`] }))}
-                        />
-                      ) : null}
-                    </View>
-                    );
-                  })}
-                </View>
-              ) : null}
-            </ListRow>
+            <SavingsAccountsRow
+              accounts={savingsAccounts}
+              totalCents={savingsTotal}
+              open={!!accountOpen.savings}
+              showBalance={showBalance}
+              reservas={reservas}
+              accountOpen={accountOpen}
+              invDetails={invDetails}
+              onToggle={toggleAccountOpen}
+            />
           ) : null}
         </ListGroup>
       )}
@@ -496,13 +471,13 @@ export default function HomeScreen() {
         <CreditCardFace
           card={cardsSummary[0]}
           showBalance={showBalance}
-          onPress={() => router.push(`/cartoes/${cardsSummary[0].cardId}/fatura/${todaySP().slice(0, 7)}`)}
+          onPress={openSingleInvoice}
         />
       ) : (
         <CreditCardDeck
           cards={cardsSummary}
           showBalance={showBalance}
-          onOpenInvoice={(cardId) => router.push(`/cartoes/${cardId}/fatura/${todaySP().slice(0, 7)}`)}
+          onOpenInvoice={openInvoice}
         />
       )}
 
@@ -511,6 +486,164 @@ export default function HomeScreen() {
     </Screen>
   );
 }
+
+
+/** Linha de conta memoizada: abrir uma fechinha/olho/bolinha não
+ *  repinta as outras contas (avatar/valor nascem aqui dentro). */
+const AccountRow = React.memo(function AccountRow({
+  acc, last, showBalance, reserva, reservaOpen, metaOpen, onToggle,
+}: {
+  acc: AccountBalance;
+  last: boolean;
+  showBalance: boolean;
+  reserva?: ReservaAccountInfo;
+  reservaOpen: boolean;
+  metaOpen: boolean;
+  onToggle: (key: string) => void;
+}) {
+  return (
+    <ListRow
+      last={last}
+      avatar={<Avatar tile size={48}><MaterialCommunityIcons name="bank" size={24} color="#047857" /></Avatar>}
+      title={acc.name}
+      subtitle={acc.includeInGeneral ? undefined : 'fora do saldo geral'}
+      value={showBalance ? <Amount cents={acc.balanceCents} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
+    >
+      {reserva ? (
+        <ReservaChevron
+          accName={acc.name}
+          accBalance={acc.balanceCents}
+          info={reserva}
+          hidden={!showBalance}
+          open={reservaOpen}
+          toggleKey={acc.accountId}
+          onToggle={onToggle}
+        />
+      ) : null}
+      {acc.type === 'SAVINGS' && acc.targetCents != null && acc.targetCents > 0 ? (
+        <MetaChevron
+          accName={acc.name}
+          accBalance={acc.balanceCents}
+          targetCents={acc.targetCents}
+          hidden={!showBalance}
+          open={metaOpen}
+          toggleKey={`meta:${acc.accountId}`}
+          onToggle={onToggle}
+        />
+      ) : null}
+    </ListRow>
+  );
+});
+
+/** Poupança aglutinada memoizada; cada poupança é linha própria
+ *  memoizada — abrir a reserva de uma não repinta as outras. */
+const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
+  accounts, totalCents, open, showBalance, reservas, accountOpen, invDetails, onToggle,
+}: {
+  accounts: AccountBalance[];
+  totalCents: number;
+  open: boolean;
+  showBalance: boolean;
+  reservas: Record<string, ReservaAccountInfo>;
+  accountOpen: Record<string, boolean>;
+  invDetails: Record<string, { investedCents: number | null; profitCents: number | null }>;
+  onToggle: (key: string) => void;
+}) {
+  const handlePress = React.useCallback(() => onToggle('savings'), [onToggle]);
+  return (
+    <ListRow
+      last
+      avatar={<Avatar tile size={48}><MaterialCommunityIcons name="piggy-bank-outline" size={26} color="#047857" /></Avatar>}
+      title={`${open ? ICONS.recolher : ICONS.expandir} Poupança`}
+      subtitle={`fora do saldo geral · ${accounts.length === 1 ? '1 poupança' : `${accounts.length} poupanças`}`}
+      value={showBalance ? <Amount cents={totalCents} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
+      onPress={handlePress}
+      accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} poupanças`}
+    >
+      {open ? (
+        <View className="gap-3 px-4 pb-3">
+          {accounts.map((acc) => {
+            const det = invDetails[acc.accountId];
+            const investedCents = det?.investedCents ?? null;
+            const profitCents = det?.profitCents ?? (investedCents != null ? acc.balanceCents - investedCents : null);
+            return (
+              <SavingsAccountRow
+                key={acc.accountId}
+                acc={acc}
+                showBalance={showBalance}
+                investedCents={investedCents}
+                profitCents={profitCents}
+                reserva={reservas[acc.accountId]}
+                reservaOpen={!!accountOpen[acc.accountId]}
+                metaOpen={!!accountOpen[`meta:${acc.accountId}`]}
+                onToggle={onToggle}
+              />
+            );
+          })}
+        </View>
+      ) : null}
+    </ListRow>
+  );
+});
+
+const SavingsAccountRow = React.memo(function SavingsAccountRow({
+  acc, showBalance, investedCents, profitCents, reserva, reservaOpen, metaOpen, onToggle,
+}: {
+  acc: AccountBalance;
+  showBalance: boolean;
+  investedCents: number | null;
+  profitCents: number | null;
+  reserva?: ReservaAccountInfo;
+  reservaOpen: boolean;
+  metaOpen: boolean;
+  onToggle: (key: string) => void;
+}) {
+  return (
+    <View className="border-t border-dashed border-line pt-3 gap-1">
+      <View className="flex-row justify-between items-center">
+        <Text className="font-semibold text-slate-900 flex-1 min-w-0" numberOfLines={1}>{acc.name}</Text>
+        <Text className={`font-bold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+          {showBalance ? formatBRL(acc.balanceCents) : 'R$ ••••••'}
+        </Text>
+      </View>
+      {/* v183: uma linha só — "Depósito: R$ X • Rendimento: R$ Y";
+          só quando vinculada (lucro guardado ou saldo − depósito). */}
+      {investedCents != null || profitCents != null ? (
+        <Text className="text-xs text-slate-500">
+          {investedCents != null ? `Depósito: ${showBalance ? formatBRL(investedCents) : 'R$ ••••••'}` : null}
+          {investedCents != null && profitCents != null ? ' • ' : null}
+          {profitCents != null ? (
+            <Text className={profitCents < 0 ? 'text-rose-600' : 'text-slate-500'}>
+              {profitCents < 0 ? 'Prejuízo' : 'Rendimento'}: {showBalance ? formatBRL(profitCents) : 'R$ ••••••'}
+            </Text>
+          ) : null}
+        </Text>
+      ) : null}
+      {reserva ? (
+        <ReservaChevron
+          accName={acc.name}
+          accBalance={acc.balanceCents}
+          info={reserva}
+          hidden={!showBalance}
+          open={reservaOpen}
+          toggleKey={acc.accountId}
+          onToggle={onToggle}
+        />
+      ) : null}
+      {acc.targetCents != null && acc.targetCents > 0 ? (
+        <MetaChevron
+          accName={acc.name}
+          accBalance={acc.balanceCents}
+          targetCents={acc.targetCents}
+          hidden={!showBalance}
+          open={metaOpen}
+          toggleKey={`meta:${acc.accountId}`}
+          onToggle={onToggle}
+        />
+      ) : null}
+    </View>
+  );
+});
 
 /** Atalhos refeitos do zero (2026-12-10) — sem reanimated e sem
  *  gesture-handler, só PanResponder + Animated do próprio React Native.
@@ -578,6 +711,14 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
     relatorios: new Animated.Value(0),
   }), []);
   const selectedClearTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Escala do selecionado pré-computada: interpolate novo por atalho
+  // a cada desenho da fileira era objeto animado jogado fora.
+  const liftScales = React.useMemo<Record<ShortcutId, Animated.AnimatedInterpolation<number>>>(() => ({
+    ofx: lifts.ofx.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }),
+    despensa: lifts.despensa.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }),
+    mensagens: lifts.mensagens.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }),
+    relatorios: lifts.relatorios.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }),
+  }), [lifts]);
 
   // Cresce/encolhe suave quando a seleção muda.
   React.useEffect(() => {
@@ -637,7 +778,7 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
   // Quando o CONJUNTO de atalhos muda (ligar/desligar em Ajustes), a lista
   // é reconstruída na ordem salva e todo mundo volta ao lugar. A ordem
   // sozinha não reconstrói nada: a lista fica fixa na sessão.
-  const setKey = items.map((it) => it.id).sort().join(',');
+  const setKey = React.useMemo(() => items.map((it) => it.id).sort().join(','), [items]);
   React.useEffect(() => {
     const ids = items.map((it) => it.id);
     if (ids.length === layoutOrder.length && ids.every((id) => layoutOrder.includes(id))) return;
@@ -895,7 +1036,7 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
   // Os dados de cada atalho vêm de `items` (busca por id); a ordem da
   // lista é a fixa da sessão (layoutOrder) — a ordem de `items` não move
   // a lista.
-  const byId = new Map(items.map((it) => [it.id, it]));
+  const byId = React.useMemo(() => new Map(items.map((it) => [it.id, it])), [items]);
   // Com menos de 2 atalhos não há o que reordenar: fileira normal.
   if (layoutOrder.length < 2) {
     return (
@@ -906,9 +1047,9 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
           return (
             <Animated.View
               key={it.id}
-              style={{ flex: 1, transform: [{ scale: lifts[it.id].interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) }] }}
+              style={{ flex: 1, transform: [{ scale: liftScales[it.id] }] }}
             >
-              <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} selected={selectedId === it.id} onLongPress={() => armLongPress(it.id)} onPressOut={() => clearLongPress(it.id)} />
+              <TileShortcut id={it.id} icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} selected={selectedId === it.id} onLongPress={armLongPress} onPressOut={clearLongPress} />
             </Animated.View>
           );
         })}
@@ -937,14 +1078,14 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
                 { translateX: offsets[it.id] },
                 // Selecionado cresce 8% (só desenho: não empurra vizinho
                 // nem muda o lugar lógico).
-                { scale: lifts[it.id].interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) },
+                { scale: liftScales[it.id] },
               ],
               // O selecionado/arrastado pinta por cima no cruzamento.
               zIndex: draggingId === it.id || selectedId === it.id ? 1 : 0,
             }}
             {...responders[it.id].panHandlers}
           >
-            <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} selected={selectedId === it.id} onLongPress={() => armLongPress(it.id)} onPressOut={() => clearLongPress(it.id)} />
+            <TileShortcut id={it.id} icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} selected={selectedId === it.id} onLongPress={armLongPress} onPressOut={clearLongPress} />
           </Animated.View>
         );
       })}
@@ -956,7 +1097,8 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
  *  arredondados (52px, fundo verde-claro) com o ícone de linha e o rótulo
  *  embaixo. Os atalhos ficam numa linha só, dentro de um cartão branco
  *  logo abaixo do hero (ver `quickActions`). */
-function TileShortcut({ icon, label, onPress, badge, selected, onLongPress, onPressOut }: {
+const TileShortcut = React.memo(function TileShortcut({ id, icon, label, onPress, badge, selected, onLongPress, onPressOut }: {
+  id: ShortcutId;
   icon: React.ReactNode;
   label: string;
   onPress: () => void;
@@ -970,9 +1112,11 @@ function TileShortcut({ icon, label, onPress, badge, selected, onLongPress, onPr
    *  depois disso); soltar sem arrastar desarma. O onLongPress do Pressable
    *  é o único lugar confiável para armar — o Pressable é o responder do
    *  toque, então ele dispara; o onStartShouldSetPanResponder do pai não. */
-  onLongPress?: () => void;
-  onPressOut?: () => void;
+  onLongPress?: (id: ShortcutId) => void;
+  onPressOut?: (id: ShortcutId) => void;
 }) {
+  const handleLongPress = React.useCallback(() => onLongPress?.(id), [onLongPress, id]);
+  const handlePressOut = React.useCallback(() => onPressOut?.(id), [onPressOut, id]);
   // Sem feedback de transparência no toque nem no arrastar: o `active:opacity-70`
   // do botão brigava com o gesto de arrastar e fazia o atalho piscar enquanto
   // segurava. O feedback é o de selecionado: cor mais forte + borda + sombra
@@ -980,9 +1124,9 @@ function TileShortcut({ icon, label, onPress, badge, selected, onLongPress, onPr
   return (
     <Pressable
       onPress={onPress}
-      onLongPress={onLongPress}
+      onLongPress={handleLongPress}
       delayLongPress={250}
-      onPressOut={onPressOut}
+      onPressOut={handlePressOut}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint="Segure e arraste para mudar a posição"
@@ -1003,25 +1147,27 @@ function TileShortcut({ icon, label, onPress, badge, selected, onLongPress, onPr
       <Text className={`text-xs text-center leading-tight ${selected ? 'font-bold text-brand-800' : 'font-medium text-ink'}`} numberOfLines={2}>{label}</Text>
     </Pressable>
   );
-}
+});
 
 /** v69 (5.5) — fechinha da conta com RESERVA da Programação de Compra:
  *  expande para separar "Poupança normal" x "Reserva Programação de Compra" e ver
  *  a barrinha de cada item (total, reservado, falta). */
-function ReservaChevron({ accName, accBalance, info, hidden, open, onToggle }: {
+const ReservaChevron = React.memo(function ReservaChevron({ accName, accBalance, info, hidden, open, toggleKey, onToggle }: {
   accName: string;
   accBalance: number;
   info: ReservaAccountInfo;
   hidden: boolean;
   open: boolean;
-  onToggle: () => void;
+  toggleKey: string;
+  onToggle: (key: string) => void;
 }) {
+  const handleToggle = React.useCallback(() => onToggle(toggleKey), [onToggle, toggleKey]);
   const ehCaixinha = accName === RESERVA_ACCOUNT_NAME;
   const normal = Math.max(0, accBalance - info.totalCents);
   return (
     <View className="mt-2 border-t border-dashed border-line pt-2 gap-1">
       <Pressable
-        onPress={onToggle}
+        onPress={handleToggle}
         accessibilityRole="button"
         accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} reserva da Programação de Compra em ${accName}`}
         className="flex-row items-center gap-2 self-start"
@@ -1061,26 +1207,28 @@ function ReservaChevron({ accName, accBalance, info, hidden, open, onToggle }: {
       ) : null}
     </View>
   );
-}
+});
 
 /** v179 — META da poupança: setinha que abre a barrinha de progresso
  *  (saldo atual de meta, porcentagem) — mesmo padrão da fechinha da
  *  Programação de Compra (v69). O saldo é o da conta (da sincronização
  *  quando vinculada, v168); acima da meta, a barrinha fica vermelha
  *  (o ProgressBar já faz isso). */
-function MetaChevron({ accName, accBalance, targetCents, hidden, open, onToggle }: {
+const MetaChevron = React.memo(function MetaChevron({ accName, accBalance, targetCents, hidden, open, toggleKey, onToggle }: {
   accName: string;
   accBalance: number;
   targetCents: number;
   hidden: boolean;
   open: boolean;
-  onToggle: () => void;
+  toggleKey: string;
+  onToggle: (key: string) => void;
 }) {
+  const handleToggle = React.useCallback(() => onToggle(toggleKey), [onToggle, toggleKey]);
   const pct = targetCents > 0 ? Math.round((accBalance / targetCents) * 100) : 0;
   return (
     <View className="mt-2 border-t border-dashed border-line pt-2 gap-1">
       <Pressable
-        onPress={onToggle}
+        onPress={handleToggle}
         accessibilityRole="button"
         accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} meta da poupança ${accName}`}
         className="flex-row items-center gap-2 self-start"
@@ -1097,4 +1245,4 @@ function MetaChevron({ accName, accBalance, targetCents, hidden, open, onToggle 
       ) : null}
     </View>
   );
-}
+});

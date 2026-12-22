@@ -70,10 +70,15 @@ interface Detail {
 
 /** v157 — "24 de junho" (ou "Sem data"). */
 const dayMonthFmt = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+const dayMonthLabelCache = new Map<string, string>();
 function dayMonthLabel(ymd: string | null): string {
   if (!ymd) return 'Sem data';
+  const hit = dayMonthLabelCache.get(ymd);
+  if (hit != null) return hit;
   const [y, m, d] = ymd.split('-').map((x) => parseInt(x, 10));
-  return dayMonthFmt.format(new Date(Date.UTC(y, m - 1, d)));
+  const label = dayMonthFmt.format(new Date(Date.UTC(y, m - 1, d)));
+  dayMonthLabelCache.set(ymd, label);
+  return label;
 }
 
 /** v157 — itens agrupados por data (ordem original preservada). */
@@ -179,6 +184,123 @@ const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked,
 
 type InvoiceItem = Detail['items'][number];
 
+/** Card do item memoizado: tecla da busca refaz a lista filtrada,
+ *  mas card que continua nela não repinta (item é o mesmo objeto da
+ *  carga; ações despacham por callbacks estáveis da tela). Antes o
+ *  Card + botões + formatBRL de TODOS os itens nasciam a cada tecla. */
+const InvoiceItemCard = React.memo(function InvoiceItemCard({
+  item, locked, isFixed, isRefunded, canRefund,
+  showNameBalloon, onRefund, onConfirmTx, onConfirmParcela,
+}: {
+  item: InvoiceItem;
+  locked: boolean;
+  isFixed: boolean;
+  isRefunded: boolean;
+  canRefund: boolean;
+  showNameBalloon: (title: string, rect: NameRect) => void;
+  onRefund: (item: InvoiceItem) => void;
+  onConfirmTx: (txId: string, label: string) => void;
+  onConfirmParcela: (planId: string, sequence: number, label: string) => void;
+}) {
+  const handleRefund = React.useCallback(() => onRefund(item), [onRefund, item]);
+  const handleAlterar = React.useCallback(() => {
+    if (item.transaction_id) {
+      router.push({ pathname: '/lancamento', params: { edit: item.transaction_id } });
+    } else if (!item.plan_id) {
+      showToast('Parcelamento não encontrado', 'err');
+    } else {
+      router.push({ pathname: '/plano/[id]', params: { id: item.plan_id } });
+    }
+  }, [item]);
+  const handleAjuste = React.useCallback(() => {
+    if (!item.plan_id) { showToast('Parcelamento não encontrado', 'err'); return; }
+    router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: item.plan_id } });
+  }, [item]);
+  const handleExcluir = React.useCallback(() => {
+    if (item.transaction_id) onConfirmTx(item.transaction_id, item.description);
+    else if (item.plan_id && item.sequence_number != null) {
+      onConfirmParcela(item.plan_id, item.sequence_number, item.description);
+    }
+  }, [item, onConfirmTx, onConfirmParcela]);
+  return (
+    <Card className="!p-0 !rounded-[10px] overflow-hidden mb-px">
+      {/* v3 aprovada: card de 32, pílula mini na borda, título
+          numa linha sem colidir com o valor, balão ao tocar.
+          Fatura paga = padrão cinza (pílula settled), sem vermelho. */}
+      <InvoiceItemRow
+        description={item.description}
+        locked={locked}
+        isFixed={isFixed}
+        sequence={item.sequence_number}
+        total={item.total_installments}
+        isRefunded={isRefunded}
+        amount={`${item.amount_cents < 0 ? '+' : ''}${formatBRL(item.amount_cents)}`}
+        amountClassName={locked ? 'text-slate-400' : item.amount_cents < 0 ? 'text-emerald-600' : 'text-rose-600'}
+        onShowFullName={showNameBalloon}
+      />
+      {/* v10 (Req 6): Ações Alterar/Excluir — fatura paga trava tudo */}
+      {!locked ? (
+      <View className="flex-row gap-1 px-2 pb-1.5 justify-end">
+        {/* v149: Estornar — crédito do item na fatura escolhida */}
+        {canRefund ? (
+          <Pressable
+            onPress={handleRefund}
+            accessibilityLabel={`Estornar ${item.description}`}
+            className="px-2 py-1 rounded-lg bg-emerald-50"
+          >
+            <Text className="text-xs font-semibold text-emerald-700">Estornar</Text>
+          </Pressable>
+        ) : null}
+        {item.transaction_id ? (
+          <>
+            <Pressable
+              onPress={handleAlterar}
+              accessibilityLabel={`Alterar ${item.description}`}
+              className="px-2 py-1 rounded-lg bg-slate-100"
+            >
+              <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
+            </Pressable>
+            <Pressable
+              onPress={handleExcluir}
+              accessibilityLabel={`Excluir ${item.description}`}
+              className="px-2 py-1 rounded-lg bg-rose-50"
+            >
+              <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
+            </Pressable>
+          </>
+        ) : item.installment_id ? (
+          <>
+            <Pressable
+              onPress={handleAlterar}
+              accessibilityLabel={`Alterar parcelamento ${item.description}`}
+              className="px-2 py-1 rounded-lg bg-slate-100"
+            >
+              <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
+            </Pressable>
+            {item.amount_cents >= 0 ? (
+              <Pressable
+                onPress={handleAjuste}
+                accessibilityLabel={`Ajustar parcelas ${item.description}`}
+                className="px-2 py-1 rounded-lg bg-violet-50"
+              >
+                <Text className="text-xs font-semibold text-violet-700">{ICONS.ajuste} Ajuste</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={handleExcluir}
+              accessibilityLabel={`Excluir ${item.description} da parcela em diante`}
+              className="px-2 py-1 rounded-lg bg-rose-50"
+            >
+              <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
+            </Pressable>
+          </>
+        ) : null}
+      </View>
+      ) : null}
+    </Card>
+  );
+});
+
 /** Lista de itens memoizada: balão do nome, pagamentos e medidas do
  *  cabeçalho repintam a tela, mas NÃO reconstróem os N itens (antes:
  *  agrupar + formatBRL + closures por item a cada estado da tela —
@@ -227,7 +349,6 @@ return (
             {g.label}
           </Text>
           {g.items.map((item) => {
-        // v149: item já estornado (crédito registrado) — sem botão, com marca.
         const refundKey = item.transaction_id
           ? `TX:${item.transaction_id}`
           : item.installment_id
@@ -238,98 +359,22 @@ return (
         // Estornar em nenhuma parcela do plano. À vista não muda.
         const refundBlocked = item.installment_id != null
           && refundBlockedSet.has(item.installment_id);
-        // Parcela que não é a 1ª (ex.: 2/2, a última) não tem Estornar —
-        // não faz sentido estornar uma coisa que já está terminando de pagar.
-        // Item fixo também não tem Estornar na fatura.
         const isLaterInstallment = item.sequence_number != null && item.sequence_number > 1;
         const isFixed = item.source_system === 'RECURRENCE';
         const canRefund = !locked && item.amount_cents > 0 && !isRefunded && refundKey != null && !refundBlocked && !isLaterInstallment && !isFixed;
         return (
-        <Card key={item.id} className="!p-0 !rounded-[10px] overflow-hidden mb-px">
-          {/* v3 aprovada: card de 32, pílula mini na borda, título
-              numa linha sem colidir com o valor, balão ao tocar.
-              Fatura paga = padrão cinza (pílula settled), sem vermelho. */}
-          <InvoiceItemRow
-            description={item.description}
+          <InvoiceItemCard
+            key={item.id}
+            item={item}
             locked={locked}
             isFixed={isFixed}
-            sequence={item.sequence_number}
-            total={item.total_installments}
             isRefunded={isRefunded}
-            amount={`${item.amount_cents < 0 ? '+' : ''}${formatBRL(item.amount_cents)}`}
-            amountClassName={locked ? 'text-slate-400' : item.amount_cents < 0 ? 'text-emerald-600' : 'text-rose-600'}
-            onShowFullName={showNameBalloon}
+            canRefund={canRefund}
+            showNameBalloon={showNameBalloon}
+            onRefund={onRefund}
+            onConfirmTx={onConfirmTx}
+            onConfirmParcela={onConfirmParcela}
           />
-          {/* v10 (Req 6): Ações Alterar/Excluir — fatura paga trava tudo */}
-          {!locked ? (
-          <View className="flex-row gap-1 px-2 pb-1.5 justify-end">
-            {/* v149: Estornar — crédito do item na fatura escolhida */}
-            {canRefund ? (
-              <Pressable
-                onPress={() => onRefund(item)}
-                accessibilityLabel={`Estornar ${item.description}`}
-                className="px-2 py-1 rounded-lg bg-emerald-50"
-              >
-                <Text className="text-xs font-semibold text-emerald-700">Estornar</Text>
-              </Pressable>
-            ) : null}
-            {item.transaction_id ? (
-              <>
-                <Pressable
-                  onPress={() => router.push({ pathname: '/lancamento', params: { edit: item.transaction_id! } })}
-                  accessibilityLabel={`Alterar ${item.description}`}
-                  className="px-2 py-1 rounded-lg bg-slate-100"
-                >
-                  <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => onConfirmTx(item.transaction_id!, item.description)}
-                  accessibilityLabel={`Excluir ${item.description}`}
-                  className="px-2 py-1 rounded-lg bg-rose-50"
-                >
-                  <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
-                </Pressable>
-              </>
-            ) : item.installment_id ? (
-              <>
-                <Pressable
-                  onPress={() => {
-                    if (!item.plan_id) { showToast('Parcelamento não encontrado', 'err'); return; }
-                    router.push({ pathname: '/plano/[id]', params: { id: item.plan_id } });
-                  }}
-                  accessibilityLabel={`Alterar parcelamento ${item.description}`}
-                  className="px-2 py-1 rounded-lg bg-slate-100"
-                >
-                  <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
-                </Pressable>
-                {item.amount_cents >= 0 ? (
-                  <Pressable
-                    onPress={() => {
-                      if (!item.plan_id) { showToast('Parcelamento não encontrado', 'err'); return; }
-                      router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: item.plan_id } });
-                    }}
-                    accessibilityLabel={`Ajustar parcelas ${item.description}`}
-                    className="px-2 py-1 rounded-lg bg-violet-50"
-                  >
-                    <Text className="text-xs font-semibold text-violet-700">{ICONS.ajuste} Ajuste</Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  onPress={() => {
-                    if (item.plan_id && item.sequence_number != null) {
-                      onConfirmParcela(item.plan_id, item.sequence_number, item.description);
-                    }
-                  }}
-                  accessibilityLabel={`Excluir ${item.description} da parcela em diante`}
-                  className="px-2 py-1 rounded-lg bg-rose-50"
-                >
-                  <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
-                </Pressable>
-              </>
-            ) : null}
-          </View>
-          ) : null}
-        </Card>
         );
           })}
         </View>
@@ -340,6 +385,10 @@ return (
 );
 
 });
+
+/** Maior mês já mantido nesta versão/dia (sessão): trocar de mês na
+ *  Fatura não refaz parcela/fixa que já nasceu. */
+let faturaMaintainedThrough: { month: string; version: number; day: string } | null = null;
 
 export default function FaturaScreen() {
   const { id, mes } = useLocalSearchParams<{ id: string; mes: string }>();
@@ -553,13 +602,31 @@ export default function FaturaScreen() {
   } | null;
   const [refund, setRefund] = React.useState<RefundState>(null);
 
-  const load = React.useCallback(async (svc: Services, isCurrent: IsCurrent) => {
-    // v189 (DESEMPENHO): as 5 leituras independentes da troca de mês
-    // arrancam juntas (em vez de uma esperar a outra) — mesmos dados.
-    // SEQUENCIAL: as duas escrevem em transações na mesma conexão;
-    // em paralelo uma fura a fila e entra na transação da outra.
-    await svc.installments.ensureThrough(mes).catch(() => undefined);
-    await svc.recurrences.ensureForecastThrough(mes).catch(() => undefined);
+  const load = React.useCallback(async (svc: Services, isCurrent: IsCurrent, dataVersion: number) => {
+    // Manutenção (parcelas + fixas até o mês) trava a pintura: rodava
+    // as duas varreduras inteiras a CADA troca de mês/recarga, mesmo
+    // sem nada a criar. Guarda igual à do Fluxo: mês já coberto nesta
+    // versão dos dados/dia não refaz — qualquer gravação dá bump
+    // (versão muda) e rearma; materialização é "até", então mês
+    // anterior ao coberto já está pronto.
+    const covered = faturaMaintainedThrough;
+    const jaCoberto = covered != null
+      && covered.version === dataVersion
+      && covered.day === todaySP()
+      && mes <= covered.month;
+    if (!jaCoberto) {
+      // SEQUENCIAL: as duas escrevem em transações na mesma conexão;
+      // em paralelo uma fura a fila e entra na transação da outra.
+      await svc.installments.ensureThrough(mes).catch(() => undefined);
+      await svc.recurrences.ensureForecastThrough(mes).catch(() => undefined);
+      faturaMaintainedThrough = {
+        month: covered && covered.version === dataVersion && covered.day === todaySP() && covered.month > mes
+          ? covered.month
+          : mes,
+        version: dataVersion,
+        day: todaySP(),
+      };
+    }
     const [d, extras] = await Promise.all([
       svc.invoices.getInvoiceDetailByCardMonth(id, mes),
       // Mês mínimo + estornados/bloqueados só desta fatura.

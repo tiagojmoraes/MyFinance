@@ -106,8 +106,11 @@ export const BudgetSheet = React.memo(function BudgetSheet({
 
   // Arrastar só pela faixa do pegador/cabeçalho: a rolagem do
   // conteúdo continua dona do gesto dela, sem briga.
-  const pan = React.useRef(
-    PanResponder.create({
+  // Criado uma vez: useRef(PanResponder.create(...)) avaliava a
+  // criação a cada desenho e jogava o responder novo fora.
+  const panRef = React.useRef<ReturnType<typeof PanResponder.create> | null>(null);
+  if (panRef.current === null) {
+    panRef.current = PanResponder.create({
       onMoveShouldSetPanResponder: (_e, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
       onPanResponderMove: (_e, g) => {
         translateY.setValue(Math.max(0, g.dy));
@@ -130,8 +133,9 @@ export const BudgetSheet = React.memo(function BudgetSheet({
           bounciness: 0,
         }).start();
       },
-    })
-  ).current;
+    });
+  }
+  const pan = panRef.current;
   const closeRef = React.useRef(close);
   closeRef.current = close;
 
@@ -171,19 +175,7 @@ export const BudgetSheet = React.memo(function BudgetSheet({
             {group.subs.length > 0 ? (
               <View className="border border-slate-200 rounded-2xl px-4 py-3 gap-2">
                 {group.subs.map((sub) => (
-                  <View key={sub.key} className="gap-0.5">
-                    <View className="flex-row justify-between items-start gap-2">
-                      <Text className="font-semibold text-slate-700 flex-1" numberOfLines={1}>
-                        {sub.name}
-                      </Text>
-                      <Text className={`font-semibold ${sub.remainingCents < 0 ? 'text-rose-600' : 'text-slate-700'}`}>
-                        falta {formatBRL(sub.remainingCents)}
-                      </Text>
-                    </View>
-                    <Text className="text-xs text-slate-500">
-                      {orcadoGastoLinha(sub.budgetCents, sub.spentCents)}
-                    </Text>
-                  </View>
+                  <BudgetSheetSubRow key={sub.key} sub={sub} />
                 ))}
               </View>
             ) : null}
@@ -200,5 +192,28 @@ export const BudgetSheet = React.memo(function BudgetSheet({
         </Animated.View>
       </View>
     </Modal>
+  );
+});
+
+/** Sublinha da folha memoizada por sub estável do grupo derivado. */
+const BudgetSheetSubRow = React.memo(function BudgetSheetSubRow({
+  sub,
+}: {
+  sub: BudgetCategoryGroup['subs'][number];
+}) {
+  return (
+    <View className="gap-0.5">
+      <View className="flex-row justify-between items-start gap-2">
+        <Text className="font-semibold text-slate-700 flex-1" numberOfLines={1}>
+          {sub.name}
+        </Text>
+        <Text className={`font-semibold ${sub.remainingCents < 0 ? 'text-rose-600' : 'text-slate-700'}`}>
+          falta {formatBRL(sub.remainingCents)}
+        </Text>
+      </View>
+      <Text className="text-xs text-slate-500">
+        {orcadoGastoLinha(sub.budgetCents, sub.spentCents)}
+      </Text>
+    </View>
   );
 });
