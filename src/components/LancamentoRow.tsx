@@ -54,8 +54,6 @@ export interface LancamentoRowProps {
   statusTone?: 'income' | 'expense' | 'neutral' | 'warning';
   /** Selo sólido mesmo sem vencer (fatura Aberta/Parcial do desenho). */
   statusSolid?: boolean;
-  /** Cor do feedback de apertar: verde normal, âmbar na exceção. */
-  pressTone?: 'green' | 'amber';
   /** Marcador do item interno (bolinha ✓ / pill X/N) ANTES do subtítulo. */
   subLeading?: React.ReactNode | null;
   /** Press no corpo da linha (fatura abre a tela da fatura). */
@@ -216,13 +214,15 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     bodyPress?.();
   }, [truncated, expandableOpen, showName, bodyPress]);
   // Feedback de apertar (aprovado 2026-12-22): dedo pousa e o card
-  // responde NA HORA — afunda um pouquinho (escala 0,978), acende
-  // verde suave a partir do ponto do dedo; soltar volta com elástico
-  // curto. Tudo em shared value/worklet: nenhum render, nenhuma
-  // consulta. Se o dedo arrastar para o swipe, o Pressable cancela,
-  // onPressOut dispara e o efeito volta — vale o deslize.
-  // Filho/cabeçalho do cartão fusão não escala (quebraria a borda
-  // única); só acende o verde.
+  // responde NA HORA — afunda um pouquinho (escala 0,978), fundo
+  // neutro quente (#FBF7EE), borda âmbar clara (#E3C98F) e toque de
+  // âmbar leve onde o dedo pousou (desenho aprovado 2026-12-22, sem
+  // a luz verde). Soltar volta com elástico curto. Tudo em shared
+  // value/worklet: nenhum render, nenhuma consulta. Se o dedo
+  // arrastar para o swipe, o Pressable cancela, onPressOut dispara
+  // e o efeito volta — vale o deslize.
+  // Filho/cabeçalho do cartão fusão não escala nem ganha borda
+  // própria (quebraria a borda única); só o fundo quente e o âmbar.
   const pressSV = useSharedValue(0);
   const rippleX = useSharedValue(0);
   const rippleY = useSharedValue(0);
@@ -313,14 +313,14 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             <Animated.View
               pointerEvents="none"
               style={[
-                { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: a.pressTone === 'amber' ? 'rgba(180,83,9,0.08)' : 'rgba(5,150,105,0.08)', zIndex: 5 },
+                { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: '#FBF7EE', borderWidth: fusedPart ? 0 : 1, borderColor: '#E3C98F', borderRadius: a.attachedBelow ? 0 : 15, borderTopLeftRadius: 15, borderTopRightRadius: 15, zIndex: 0 },
                 pressTintStyle,
               ]}
             />
             <Animated.View
               pointerEvents="none"
               style={[
-                { position: 'absolute', left: 0, top: 0, width: 220, height: 220, borderRadius: 110, backgroundColor: a.pressTone === 'amber' ? 'rgba(180,83,9,0.13)' : 'rgba(5,150,105,0.13)', zIndex: 6 },
+                { position: 'absolute', left: 0, top: 0, width: 220, height: 220, borderRadius: 110, backgroundColor: 'rgba(180,83,9,0.10)', zIndex: 6 },
                 rippleStyle,
               ]}
             />

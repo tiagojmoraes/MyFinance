@@ -2669,7 +2669,6 @@ export default function FluxoScreen() {
     statusClassName?: string;
     statusTone?: 'income' | 'expense' | 'neutral' | 'warning';
     statusSolid?: boolean;
-    pressTone?: 'green' | 'amber';
     /** Asterisco vermelho no meio do chip do status — vencimento empurrado para o dia útil. */
     statusMark?: boolean;
     subLeading?: React.ReactNode | null;
@@ -2716,7 +2715,6 @@ export default function FluxoScreen() {
         statusClassName={a.statusClassName}
         statusTone={a.statusTone}
         statusSolid={a.statusSolid}
-        pressTone={a.pressTone}
         statusMark={a.statusMark}
         subLeading={a.subLeading}
         onBodyPress={a.onBodyPress}
@@ -2962,7 +2960,6 @@ export default function FluxoScreen() {
               : 'Aberta',
       statusTone: partial || inv.liveStatus === 'PARTIALLY_PAID' ? 'warning' : 'expense',
       statusSolid: !paid,
-      pressTone: 'amber',
       amount: `−${formatBRL(paid ? inv.totalCents : inv.dueCents)}`,
       amountClass: paid ? undefined : 'text-rose-600',
       accentClass: paid ? 'bg-slate-300' : overdue ? 'bg-rose-600' : 'bg-rose-500',
