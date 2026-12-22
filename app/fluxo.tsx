@@ -494,23 +494,38 @@ function GroupChildrenCard({ groupId, items, settled, accentClass, paginate, pag
     setPage(t);
     translateX.value = withSpring(-t * widthSV.value, { damping: 28, stiffness: 380, mass: 0.5 });
   }, [pages, pageSV, translateX, widthSV]);
+  // Faixa de baixo (pedido do Tiago, vídeo 2026-12-21): sem o texto
+  // "arraste aqui embaixo" — só o símbolo de arrastar + "1 de 2"
+  // centralizados; TOCAR na faixa já vai para a próxima página (na
+  // última, volta à primeira) e arrastar continua funcionando.
+  // Exclusive: o Pan só vence com movimento; toque parado é do Tap.
+  const nextPage = React.useCallback(() => {
+    goPage(pageSV.value >= pages - 1 ? 0 : pageSV.value + 1);
+  }, [goPage, pageSV, pages]);
   const dragGesture = React.useMemo(
     () =>
-      Gesture.Pan()
-        .activeOffsetX([-8, 8])
-        .failOffsetY([-12, 12])
-        .onUpdate((e) => {
-          const base = -pageSV.value * widthSV.value;
-          const min = -(pages - 1) * widthSV.value;
-          translateX.value = Math.max(min, Math.min(0, base + e.translationX));
-        })
-        .onEnd((e) => {
-          let target = Math.round(-translateX.value / Math.max(1, widthSV.value));
-          if (e.velocityX < -500) target = pageSV.value + 1;
-          else if (e.velocityX > 500) target = pageSV.value - 1;
-          runOnJS(goPage)(target);
-        }),
-    [pages, goPage, pageSV, translateX, widthSV]
+      Gesture.Exclusive(
+        Gesture.Pan()
+          .activeOffsetX([-8, 8])
+          .failOffsetY([-12, 12])
+          .onUpdate((e) => {
+            const base = -pageSV.value * widthSV.value;
+            const min = -(pages - 1) * widthSV.value;
+            translateX.value = Math.max(min, Math.min(0, base + e.translationX));
+          })
+          .onEnd((e) => {
+            let target = Math.round(-translateX.value / Math.max(1, widthSV.value));
+            if (e.velocityX < -500) target = pageSV.value + 1;
+            else if (e.velocityX > 500) target = pageSV.value - 1;
+            runOnJS(goPage)(target);
+          }),
+        Gesture.Tap()
+          .maxDistance(10)
+          .onEnd(() => {
+            runOnJS(nextPage)();
+          })
+      ),
+    [pages, goPage, nextPage, pageSV, translateX, widthSV]
   );
   const pagesStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
@@ -551,16 +566,15 @@ function GroupChildrenCard({ groupId, items, settled, accentClass, paginate, pag
         {pages > 1 ? (
           <GestureDetector gesture={dragGesture}>
             <View
-              className="items-center pt-1.5 pb-2"
+              className="items-center justify-center pt-2 pb-2"
               style={{ backgroundColor: '#DCFCE7' }}
-              accessibilityLabel={`Arraste para ver os outros itens do grupo. Página ${page + 1} de ${pages}`}
+              accessibilityLabel={`Toque para a próxima página ou arraste para ver os outros itens do grupo. Página ${page + 1} de ${pages}`}
               accessibilityRole="adjustable"
               accessibilityActions={[{ name: 'increment', label: 'Próxima página' }, { name: 'decrement', label: 'Página anterior' }]}
               onAccessibilityAction={(e) => goPage(page + (e.nativeEvent.actionName === 'increment' ? 1 : -1))}
             >
-              <View className="rounded-full" style={{ width: 44, height: 5, backgroundColor: '#059669' }} />
-              <View className="flex-row items-center gap-2 mt-1">
-                <Text className="font-bold" style={{ fontSize: 13.5, color: '#065F46' }}>‹ arraste aqui embaixo ›</Text>
+              <View className="flex-row items-center gap-2">
+                <Text className="font-bold" style={{ fontSize: 16, lineHeight: 18, color: '#059669' }}>⇄</Text>
                 <View className="flex-row items-center gap-1">
                   {pages <= 7 ? Array.from({ length: pages }, (_, pg) => (
                     <View
@@ -663,6 +677,12 @@ export default function FluxoScreen() {
   // v12 (bug A): o consolidado por mês — cabeçalho + ocorrências/parcelas do mês
   // v9: expansor das faturas de cartão
   const [expandedInv, setExpandedInv] = React.useState<Record<string, boolean>>({});
+  // Espelhos síncronos para o toque saber se está abrindo ou recolhendo
+  // sem depender do desenho anterior da linha memoizada.
+  const expandedRef = React.useRef(expanded);
+  expandedRef.current = expanded;
+  const expandedInvRef = React.useRef(expandedInv);
+  expandedInvRef.current = expandedInv;
   // Balão do nome completo: desenhado AQUI, por cima da lista inteira.
   // Dentro da célula ele abria por baixo do card vizinho (a célula
   // seguinte da FlashList desenha depois e cobre o balão).
@@ -670,6 +690,16 @@ export default function FluxoScreen() {
   const nameBalloonTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const listWrapRef = React.useRef<React.ElementRef<typeof View>>(null);
   const nameBalloonOpenRef = React.useRef(false);
+  // Recolher NÃO mostra o balão (vídeo 2026-12-21: "continua aparecendo
+  // duas vezes"). A guarda da linha (arrow.open) sozinha não bastou no
+  // aparelho: o balão é medido de forma assíncrona (measureInWindow) e
+  // pode pousar depois do recolhimento. Ao recolher, o título fica
+  // suprimido por 1,5 s e qualquer balão visível some na hora — abrir
+  // continua mostrando, como ele pediu.
+  const balloonSuppressRef = React.useRef<Map<string, number>>(new Map());
+  const suppressNameBalloon = React.useCallback((title: string) => {
+    balloonSuppressRef.current.set(title, Date.now() + 1500);
+  }, []);
   const hideNameBalloon = React.useCallback(() => {
     if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
     nameBalloonTimer.current = null;
@@ -678,6 +708,7 @@ export default function FluxoScreen() {
     setNameBalloon(null);
   }, []);
   const showNameBalloon = React.useCallback((title: string, rect: { x: number; y: number; width: number; height: number }) => {
+    if ((balloonSuppressRef.current.get(title) ?? 0) > Date.now()) return;
     const place = (wrapX: number, wrapY: number, wrapW: number, wrapH: number) => {
       if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
       const relY = rect.y - wrapY;
@@ -2083,8 +2114,14 @@ export default function FluxoScreen() {
     const grp = groupByIdRef.current[id]; if (grp) void rowHandlersRef.current.toggleGroupPayment(grp);
   }, []);
   const groupTogglePress = React.useCallback((id: string) => {
-    const grp = groupByIdRef.current[id]; if (grp) rowHandlersRef.current.toggleGroup(grp);
-  }, []);
+    const grp = groupByIdRef.current[id]; if (!grp) return;
+    // Recolhendo: balão não repete (só no abrir) e some se estiver na tela.
+    if (expandedRef.current[id]) {
+      suppressNameBalloon(grp.header.description);
+      hideNameBalloon();
+    }
+    rowHandlersRef.current.toggleGroup(grp);
+  }, [suppressNameBalloon, hideNameBalloon]);
   const groupAlterarPress = React.useCallback((id: string) => {
     router.push({ pathname: '/lancamento', params: { edit: id, month: paintedMonthRefForActions.current ?? undefined } });
   }, []);
@@ -2105,8 +2142,13 @@ export default function FluxoScreen() {
   // Alterna pelo estado ATUAL: clicar de novo recolhe, sem depender
   // do isOpen capturado no desenho anterior da linha memoizada.
   const invoiceTogglePress = React.useCallback((id: string) => {
+    if (expandedInvRef.current[id]) {
+      const inv = invoiceByIdRef.current.find((i) => i.invoiceId === id);
+      if (inv) suppressNameBalloon(`Fatura ${inv.cardName}`);
+      hideNameBalloon();
+    }
     setExpandedInv((cur) => ({ ...cur, [id]: !cur[id] }));
-  }, []);
+  }, [suppressNameBalloon, hideNameBalloon]);
   const instPrimaryPress = React.useCallback((id: string) => {
     const inst = instByIdRef.current.get(id); if (inst) void rowHandlersRef.current.toggleInstallment(inst);
   }, []);
