@@ -15,9 +15,9 @@
  */
 
 import React from 'react';
-import { View, Text, Alert } from 'react-native';
+import { View, Text } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Screen, Card, Button, Select, KeyValue, Badge, HeaderAction } from '../../../../../src/components/ui';
 import { MoneyInput } from '../../../../../src/components/MoneyInput';
 import { useDataEffect, useServices } from '../../../../../src/components/useDataEffect';

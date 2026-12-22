@@ -9,7 +9,6 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import '../global.css';
 import { getServices } from '../src/services';
-import { theme } from '../src/theme';
 import { SETTING_KEYS } from '../src/services/SettingsService';
 import { showToast } from '../src/lib/toast';
 // v201.1: tela de bloqueio por digital na abertura do app.

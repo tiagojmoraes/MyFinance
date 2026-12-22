@@ -30,7 +30,7 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { nowIso, lastDayNumberOf, monthRange, monthOf, todaySP, addMonths, addDays, monthAdd, dayInMonth } from '../lib/dates';
+import { nowIso, lastDayNumberOf, monthRange, todaySP, addMonths, addDays, monthAdd, dayInMonth } from '../lib/dates';
 import { VersionedCache } from '../lib/versionedCache';
 
 export interface BudgetRow {

@@ -26,7 +26,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as SQLite from 'expo-sqlite';
 import { router } from 'expo-router';
 import { Screen, Card, Button, KeyValue, ToggleRow } from '../src/components/ui';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';

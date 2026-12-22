@@ -22,7 +22,7 @@
 import React from 'react';
 import { View, Text,  Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { showToast } from '../lib/toast';
 import { Screen, Card, TextField, Button, Segmented, EmptyState, SectionTitle } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';

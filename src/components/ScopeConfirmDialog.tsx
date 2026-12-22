@@ -4,7 +4,6 @@
  * Alterar conta fixa — só mudavam os rótulos. Sem escopo (só `confirmLabel`),
  * vira a confirmação simples de um botão.
  */
-import React from 'react';
 import { ConfirmDialog } from './ConfirmDialog';
 
 export type ScopeChoice = 'ONE' | 'FROM_HERE';

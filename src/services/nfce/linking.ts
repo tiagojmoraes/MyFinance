@@ -1,29 +1,13 @@
 /** Vínculo e aplicação — ligar itens a produtos, estoque, orçamento e importação. */
 
-import type { DbDriver } from '../../db/types';
 import { genId } from '../../lib/id';
-import { spDateOfIso, nowIso, noonUtcIsoOf } from '../../lib/dates';
-import { nfceLog, nfceHtmlSummary, nfceStep, nfceMs, nfceBRL, nfceClip, NFCE_STEP } from '../../lib/nfcelog';
+import { nowIso } from '../../lib/dates';
+import { nfceLog, nfceStep, NFCE_STEP } from '../../lib/nfcelog';
 import { normalizeEan } from '../../lib/productsCatalog';
 import {
-  extractAccessKey,
-  listConsultUrls,
-  parseNfceHeader,
-  parseNfceItems,
   convertToBaseUnit,
-  isFirewallRejectionPage,
-  looksLikeNfcePage,
   isValidEan,
-  type NfceHeader,
 } from '../../parsers/nfce';
-import { nfceWebEngine, WEBENGINE_TIMEOUT_MS } from '../NfceWebEngine';
-import { nfcePortao } from '../NfcePortao';
-import { NfceDocumentRepo, NfceItemRepo } from '../../repos/misc';
-import type { NfceDocumentRow, NfceItemRow } from '../../repos/misc';
-import { TransactionRepo } from '../../repos/finance';
-import type { TransactionRow } from '../../repos/finance';
-import { ProductService } from '../ProductService';
-import { PantryService } from '../PantryService';
 import type { NfceContext } from './context';
 import { hasPendingReview } from './queries';
 import { computeBudgetSplitDb, recomputeBudgetSplitDb } from './budgetSplit';

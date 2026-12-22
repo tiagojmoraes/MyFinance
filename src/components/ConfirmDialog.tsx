@@ -9,7 +9,7 @@
  */
 
 import React from 'react';
-import { Modal, View, Text, Pressable } from 'react-native';
+import { Modal, Text, Pressable } from 'react-native';
 
 export interface DialogButton {
   label: string;

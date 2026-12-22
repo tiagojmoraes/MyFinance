@@ -122,7 +122,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { LancamentoRow } from '../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
 import { BudgetCategoryRows, BudgetSheet } from '../src/components/BudgetResumo';
@@ -143,7 +143,7 @@ import { useDataEffect, useServices } from '../src/components/useDataEffect';
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList) as typeof FlashList;
 import { formatBRL } from '../src/lib/money';
 import { AccountRepo } from '../src/repos/accounts';
-import { orcadoPrevistoGastoLinha, orcadoGastoLinha } from '../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
+import { orcadoGastoLinha } from '../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../src/lib/monthEndBalance';
 import { diffExtrato } from '../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
 import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf, normalizeYmd, wasShiftedToBusinessDay, dayInMonth, monthAdd, addDays, daysBetween, addMonths } from '../src/lib/dates';

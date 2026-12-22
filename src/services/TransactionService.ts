@@ -9,12 +9,12 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { todaySP, nowIso, noonUtcIsoOf, spDateOfIso, monthAdd, monthRange } from '../lib/dates';
+import { todaySP, nowIso, noonUtcIsoOf, monthAdd, monthRange } from '../lib/dates';
 import { TransactionRepo } from '../repos/finance';
 import { FinancialMoveRepo } from '../repos/finance';
 import { InvoiceRepo, InvoiceItemRepo } from '../repos/invoices';
 import { InstallmentRepo, InstallmentPlanRepo } from '../repos/finance';
-import type { TransactionRow, FinancialMoveRow } from '../repos/finance';
+import type { TransactionRow } from '../repos/finance';
 
 export interface CreateAccountExpenseInput {
   description: string;

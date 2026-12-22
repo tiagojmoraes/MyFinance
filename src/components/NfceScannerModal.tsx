@@ -14,7 +14,6 @@
  * categoria, pagamento e estoque; a tela NFC-e mantém o registro automático.
  */
 
-import React from 'react';
 import { View, Text, Modal, Pressable, ActivityIndicator, ScrollView } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { NfceCameraArea } from './NfceCameraArea';

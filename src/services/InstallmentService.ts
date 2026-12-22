@@ -109,7 +109,10 @@ export class InstallmentService {
   /** Janela física da unificação: mês atual + 2. Fora dela só a regra. */
   static horizonMonth(today = todaySP()): string { return monthAdd(today.slice(0, 7), 2); }
 
-  private dueForSequence(plan: InstallmentPlanRow, sequence: number): string {
+  private dueForSequence(
+    plan: Pick<InstallmentPlanRow, 'anchor_sequence' | 'anchor_due_date' | 'first_due_date' | 'step_days' | 'step_months'>,
+    sequence: number
+  ): string {
     const anchorSeq = plan.anchor_sequence ?? sequence;
     const anchorDate = plan.anchor_due_date ?? plan.first_due_date;
     const offset = sequence - anchorSeq;
@@ -119,7 +122,10 @@ export class InstallmentService {
       : addMonths(anchorDate, offset * Math.max(1, plan.step_months ?? 1)));
   }
 
-  private amountForSequence(plan: InstallmentPlanRow, sequence: number): number {
+  private amountForSequence(
+    plan: Pick<InstallmentPlanRow, 'total_installments' | 'last_amount_cents' | 'anchor_amount_cents' | 'fixed_amount_cents'>,
+    sequence: number
+  ): number {
     if (sequence === plan.total_installments && plan.last_amount_cents != null) return plan.last_amount_cents;
     return plan.anchor_amount_cents ?? plan.fixed_amount_cents ?? 0;
   }
@@ -319,21 +325,26 @@ export class InstallmentService {
    * exceção personalizada (valor/data fora da regra), paga e fatura paga ficam. */
   async pruneMaterialized(today = todaySP()): Promise<number> {
     const horizon = InstallmentService.horizonMonth(today);
-    // Em lote (2026-12-21): planos + parcelas em 2 consultas e DELETE
-    // por IN em blocos numa transação só. Antes: 1 leitura por plano,
-    // 1 transação por plano e 2 DELETE por parcela (poda de 251
-    // parcelas = ~530 idas ao banco no backup). Mesmos critérios e
-    // mesmas linhas removidas — só o caminho muda.
-    const [plans, allInstallments] = await Promise.all([
-      this.db.getAllAsync<InstallmentPlanRow>('SELECT * FROM installment_plans'),
-      this.db.getAllAsync<InstallmentRow>('SELECT * FROM installments'),
-    ]);
-    const byPlan = new Map<string, InstallmentRow[]>();
-    for (const inst of allInstallments) {
-      const list = byPlan.get(inst.plan_id) ?? [];
-      list.push(inst);
-      byPlan.set(inst.plan_id, list);
-    }
+    // Em lote (2026-12-21): DELETE por IN em blocos numa transação só.
+    // Filtrado no SQL: só pendência além do horizonte vem do banco (com
+    // os campos do plano que a regra usa) — antes lia TODOS os planos e
+    // TODAS as parcelas para podar meia dúzia. Os critérios abaixo são
+    // os mesmos de antes, conferidos linha a linha.
+    type Candidate = Pick<InstallmentPlanRow,
+      'total_installments' | 'fixed_amount_cents' | 'first_due_date' | 'card_id'
+      | 'step_months' | 'step_days' | 'anchor_sequence' | 'anchor_due_date'
+      | 'anchor_amount_cents' | 'last_amount_cents'> & {
+      inst_id: string; sequence_number: number; amount_cents: number; due_date: string;
+    };
+    const candidates = await this.db.getAllAsync<Candidate>(
+      `SELECT i.id AS inst_id, i.sequence_number, i.amount_cents, i.due_date,
+              p.total_installments, p.fixed_amount_cents, p.first_due_date,
+              p.card_id, p.step_months, p.step_days, p.anchor_sequence,
+              p.anchor_due_date, p.anchor_amount_cents, p.last_amount_cents
+         FROM installments i
+         JOIN installment_plans p ON p.id = i.plan_id
+        WHERE i.status = 'PENDING' AND substr(i.due_date, 1, 7) > ?`,
+      [horizon]);
     const deleteIn = async (sql: string, ids: string[]) => {
       for (let i = 0; i < ids.length; i += 400) {
         const chunk = ids.slice(i, i + 400);
@@ -345,14 +356,11 @@ export class InstallmentService {
     };
     const targetIds: string[] = [];
     const cardTargetIds: string[] = [];
-    for (const plan of plans) {
-      for (const inst of byPlan.get(plan.id) ?? []) {
-        if (inst.status === 'PENDING' && inst.due_date.slice(0, 7) > horizon
-          && inst.amount_cents === this.amountForSequence(plan, inst.sequence_number)
-          && inst.due_date === this.dueForSequence(plan, inst.sequence_number)) {
-          targetIds.push(inst.id);
-          if (plan.card_id) cardTargetIds.push(inst.id);
-        }
+    for (const inst of candidates) {
+      if (inst.amount_cents === this.amountForSequence(inst, inst.sequence_number)
+        && inst.due_date === this.dueForSequence(inst, inst.sequence_number)) {
+        targetIds.push(inst.inst_id);
+        if (inst.card_id) cardTargetIds.push(inst.inst_id);
       }
     }
     if (targetIds.length > 0) {
@@ -382,7 +390,14 @@ export class InstallmentService {
          AND NOT EXISTS (SELECT 1 FROM installments i WHERE i.plan_id = installment_plans.id AND i.status = 'PAID')`,
       [horizon]);
     if (futureCycles.length > 0) {
-      const cycleInstIds = futureCycles.flatMap((plan) => (byPlan.get(plan.id) ?? []).map((i) => i.id));
+      const cycleInstIds: string[] = [];
+      for (let i = 0; i < futureCycles.length; i += 400) {
+        const chunk = futureCycles.slice(i, i + 400).map((plan) => plan.id);
+        const rows = await this.db.getAllAsync<{ id: string }>(
+          `SELECT id FROM installments WHERE plan_id IN (${chunk.map(() => '?').join(',')})`,
+          chunk as never);
+        for (const r of rows) cycleInstIds.push(r.id);
+      }
       const cycleTxIds = futureCycles
         .map((plan) => plan.original_transaction_id)
         .filter((id): id is string => !!id);
@@ -394,12 +409,12 @@ export class InstallmentService {
         await deleteIn('DELETE FROM transactions WHERE id', cycleTxIds);
       });
     }
-    if (plans.some((plan) => !plan.materialized_through || plan.materialized_through !== horizon)) {
-      await this.db.runAsync(
-        'UPDATE installment_plans SET materialized_through = ? WHERE materialized_through IS NULL OR materialized_through <> ?',
-        [horizon, horizon]
-      );
-    }
+    // O WHERE já filtra quem muda: sem ler todos os planos só para
+    // decidir. UPDATE sem linha correspondente não escreve nada.
+    await this.db.runAsync(
+      'UPDATE installment_plans SET materialized_through = ? WHERE materialized_through IS NULL OR materialized_through <> ?',
+      [horizon, horizon]
+    );
     return targetIds.length;
   }
 

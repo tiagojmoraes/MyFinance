@@ -36,7 +36,7 @@ import Animated, {
 import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
 import { useLocalSearchParams, router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Screen, Card, Badge, Button, FixedDot, InstallmentPill, HeaderAction } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { MonthScroller, shortMonthName } from '../../../../../src/components/MonthScroller';

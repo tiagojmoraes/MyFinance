@@ -8,10 +8,6 @@ import { SCHEMA_V1_SQL, PRESET_CATEGORIES } from './schema';
 import { productKey } from '../lib/productName';
 import { spDateOfIso } from '../lib/dates';
 import { distributeProportional } from '../parsers/nfceTotals';
-import { HISTORICAL_CONSTRUCTION } from './historicalConstruction';
-import { HISTORICAL_FINANCING } from './historicalFinancing';
-import { HISTORICAL_INSTALLMENTS } from './historicalInstallments';
-import { HISTORICAL_CONDO_CLOSED } from './historicalCondoClosed';
 import { isValidEan } from '../parsers/nfceItems';
 import { recomputeBudgetSplitDb } from '../services/nfce/budgetSplit';
 
@@ -1998,6 +1994,8 @@ INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','00
           accountIds.set(origin, id);
           return id;
         };
+        // require preguiçoso: histórico só é avaliado se esta migração rodar.
+        const { HISTORICAL_CONSTRUCTION } = require('./historicalConstruction') as typeof import('./historicalConstruction');
         let seq = 0;
         for (const [date, description, cents, origin, sub] of HISTORICAL_CONSTRUCTION) {
           seq += 1;
@@ -2072,6 +2070,8 @@ INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','00
           accountIds.set(origin, id);
           return id;
         };
+        // require preguiçoso: histórico só é avaliado se esta migração rodar.
+        const { HISTORICAL_FINANCING } = require('./historicalFinancing') as typeof import('./historicalFinancing');
         let seq = 0;
         for (const [date, description, cents, origin, cat] of HISTORICAL_FINANCING) {
           seq += 1;
@@ -2144,6 +2144,8 @@ INSERT OR REPLACE INTO app_settings (key, value) VALUES ('ledger_dirty_from','00
           accountIds.set(origin, id);
           return id;
         };
+        // require preguiçoso: histórico só é avaliado se esta migração rodar.
+        const { HISTORICAL_INSTALLMENTS } = require('./historicalInstallments') as typeof import('./historicalInstallments');
         let seq = 0;
         for (const [date, description, cents, origin, group] of HISTORICAL_INSTALLMENTS) {
           seq += 1;
@@ -2270,6 +2272,8 @@ END;
           accountIds.set(origin, id);
           return id;
         };
+        // require preguiçoso: histórico só é avaliado se esta migração rodar.
+        const { HISTORICAL_CONDO_CLOSED } = require('./historicalCondoClosed') as typeof import('./historicalCondoClosed');
         let seq = 0;
         for (const [date, description, cents, origin, group] of HISTORICAL_CONDO_CLOSED) {
           seq += 1;

@@ -18,7 +18,7 @@
  */
 
 import type { DbDriver } from '../db/types';
-import { todaySP, monthOf, lastDayOfMonth, monthRange } from '../lib/dates';
+import { todaySP, lastDayOfMonth, monthRange } from '../lib/dates';
 
 /** Subfiltro SQL reutilizável: movimento só conta DA ÂNCORA da própria conta em diante. */
 const ANCHOR_FILTER_FM = `AND fm.effective_date >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')`; // v50: JOIN em vez de subquery correlacionada por linha (200 linhas = 200 subqueries antes)

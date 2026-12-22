@@ -58,7 +58,7 @@
 import React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, Button, EmptyState } from '../src/components/ui';
+import { Screen, Card, Button } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';

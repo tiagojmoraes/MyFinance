@@ -4,7 +4,6 @@
  *  "Catálogo de Produtos" (no plural) com o texto dos produtos vindos de NFC-e.
  *  v70 (MELHORIA 2.4): o item se chama "Cartões de Crédito" em todo o app. */
 
-import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router } from 'expo-router';
 import { Screen, Card } from '../src/components/ui';

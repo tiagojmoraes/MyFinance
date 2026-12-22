@@ -20,9 +20,11 @@
  */
 
 import React from 'react'; // v48 #2 — useMemo para totais da Home
-import { View, Text, Pressable, StyleSheet, Animated, PanResponder } from 'react-native';
+import { View, Text, Pressable, Animated, PanResponder } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import Feather from '@expo/vector-icons/Feather';
 import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton, HeaderAction } from '../src/components/ui';
 import { CreditCardDeck, CreditCardFace } from '../src/components/CreditCardDeck';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';

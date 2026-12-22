@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { View, Text, ActivityIndicator, Pressable, AppState } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as LocalAuthentication from 'expo-local-authentication';
 
 export function BiometricLock({ onUnlocked, onNotAvailable }: {

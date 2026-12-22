@@ -1,12 +1,8 @@
 /** Extração e resolução dos itens da nota (prepare/process) — o que a tela de revisão usa. */
 
-import type { DbDriver } from '../../db/types';
 import { genId } from '../../lib/id';
-import { spDateOfIso, nowIso, noonUtcIsoOf } from '../../lib/dates';
-import { nfceLog, nfceHtmlSummary, nfceStep, nfceMs, nfceBRL, nfceClip, NFCE_STEP } from '../../lib/nfcelog';
-import { normalizeEan } from '../../lib/productsCatalog';
+import { nfceLog, nfceHtmlSummary, nfceStep, nfceBRL, nfceClip, NFCE_STEP } from '../../lib/nfcelog';
 import {
-  extractAccessKey,
   listConsultUrls,
   parseNfceHeader,
   parseNfceItems,
@@ -18,13 +14,8 @@ import {
   type NfceHeader,
 } from '../../parsers/nfce';
 import { nfceWebEngine, WEBENGINE_TIMEOUT_MS } from '../NfceWebEngine';
-import { nfcePortao } from '../NfcePortao';
-import { NfceDocumentRepo, NfceItemRepo } from '../../repos/misc';
-import type { NfceDocumentRow, NfceItemRow } from '../../repos/misc';
-import { TransactionRepo } from '../../repos/finance';
-import type { TransactionRow } from '../../repos/finance';
-import { ProductService } from '../ProductService';
-import { PantryService } from '../PantryService';
+import { NfceItemRepo } from '../../repos/misc';
+import type { NfceDocumentRow } from '../../repos/misc';
 import type { NfceContext } from './context';
 import { getCapturedHtml, findRegisteredTransactionId, readHtmlViaEngine } from './ingest';
 import { hasPendingReview } from './queries';

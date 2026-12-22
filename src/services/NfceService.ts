@@ -94,10 +94,10 @@ import { createNfceContext, type NfceContext } from './nfce/context';
 
 /** Tira o 1º parâmetro (ctx) da função da etapa — a API pública não recebe ctx. */
 type SemCtx<F> = F extends (ctx: NfceContext, ...args: infer P) => infer R ? (...args: P) => R : never;
-import { readHtmlViaEngine, ingestViaWebEngine, getCapturedHtml, findRegisteredTransactionId, ingestByDirectFetch, ingestFromHtml, persistHeader } from './nfce/ingest';
-import { processItems, storeAndResolveItems, prepareFromHtml, toPreparedItems, prepareByDirectFetch, prepareFromDocument } from './nfce/items';
-import { getRememberedCategoryByCnpj, getItemEan, getCategoryByNfceItem, hasPendingReview, countIgnoredMatching, getDocument, listDocuments, listPendingItems } from './nfce/queries';
-import { attachToTransaction, computeBudgetSplit, recomputeBudgetSplit, confirmItemProduct, learnEan, linkItemToProduct, ignoreItem, createProductFromItem, setItemProductCategory, decideImport, classifyPendingBatch, ignorePendingBatch, listIgnoredRules, restoreIgnoreRule } from './nfce/linking';
+import { ingestViaWebEngine, getCapturedHtml, findRegisteredTransactionId, ingestByDirectFetch, ingestFromHtml } from './nfce/ingest';
+import { processItems, prepareFromHtml, prepareByDirectFetch, prepareFromDocument } from './nfce/items';
+import { getRememberedCategoryByCnpj, getItemEan, getCategoryByNfceItem, countIgnoredMatching, getDocument, listDocuments, listPendingItems } from './nfce/queries';
+import { attachToTransaction, confirmItemProduct, linkItemToProduct, ignoreItem, createProductFromItem, setItemProductCategory, decideImport, classifyPendingBatch, ignorePendingBatch, listIgnoredRules, restoreIgnoreRule } from './nfce/linking';
 
 export type { NfcePreparedItem } from './nfce/items';
 

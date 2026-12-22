@@ -990,8 +990,17 @@ export class PluggyService {
       transferAccountId: string | null; status: string;
     };
     const importedByRef = new Map<string, string>();
+    // Indexável (uq_tx_source_ref): faixa 'PLUGGY:'..'PLUGGY;' = prefixo
+    // 'PLUGGY:' e só nas origens que a consulta abaixo procura
+    // (OFX_BANK/OFX_CARD + legado 'PLUGGY' com referência) — antes o
+    // LIKE ... OR varria `transactions` inteira a cada sincronização.
+    // Linhas fora disso (outra origem, 'pluggy:' minúsculo, legado sem
+    // referência) geravam chave que nenhuma consulta lê.
     for (const row of await this.db.getAllAsync<{ id: string; source_system: string; external_ref_id: string }>(
-      "SELECT id, source_system, external_ref_id FROM transactions WHERE external_ref_id LIKE 'PLUGGY:%' OR source_system = 'PLUGGY'"
+      `SELECT id, source_system, external_ref_id FROM transactions
+        WHERE (source_system IN ('OFX_BANK', 'OFX_CARD')
+               AND external_ref_id >= 'PLUGGY:' AND external_ref_id < 'PLUGGY;')
+           OR (source_system = 'PLUGGY' AND external_ref_id IS NOT NULL)`
     )) {
       importedByRef.set(`${row.source_system}|${row.external_ref_id}`, row.id);
     }

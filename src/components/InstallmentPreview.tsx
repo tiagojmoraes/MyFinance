@@ -4,7 +4,6 @@
  * simples e linha do consolidado) e em Plano — só mudavam a cor e o sufixo.
  * (Em Parcelamentos o card já tinha sumido na v78; não há o que extrair lá.)
  */
-import React from 'react';
 import { Text } from 'react-native';
 import { formatBRL, divideCents } from '../lib/money';
 

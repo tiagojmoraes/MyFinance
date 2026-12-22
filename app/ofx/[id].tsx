@@ -10,7 +10,7 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { showToast } from '../../lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, Badge, SectionTitle, EmptyState, Button } from '../../src/components/ui';
+import { Screen, Card, SectionTitle, Button } from '../../src/components/ui';
 import { ICONS } from '../../src/theme/icons';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';

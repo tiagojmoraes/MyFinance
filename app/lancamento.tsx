@@ -37,7 +37,6 @@ import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-nati
 import { showToast } from '../lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button, DateField, Segmented, QrGlyph } from '../src/components/ui';
-import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { ScopeConfirmDialog } from '../src/components/ScopeConfirmDialog';
 import { InstallmentPreview } from '../src/components/InstallmentPreview';
 import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';

@@ -13,7 +13,7 @@ import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import {
   monthAdd, monthOf, effectiveClosingDay, dayInMonth, addDays,
-  monthLabel, firstDayOf, lastDayNumberOf, spDateOfIso, todaySP, monthRange, noonUtcIsoOf,
+  monthLabel, lastDayNumberOf, spDateOfIso, todaySP, monthRange, noonUtcIsoOf,
 } from '../lib/dates';
 import { InvoiceRepo, InvoiceItemRepo, InvoicePaymentRepo } from '../repos/invoices';
 import { FinancialMoveRepo, InstallmentRepo, TransactionRepo } from '../repos/finance';
