@@ -8,11 +8,10 @@ import { ymdToBr } from '../src/lib/dates';
 
 type Item = { name: string; date: string; cents: number; categoryName: string; qty: number; unit: string };
 
-/** Quantidade + unidade da nota: medida (kg/g/l/ml) aparece sempre — 0,470 kg
- *  é informação; unidade/embalagem só quando difere de 1, como antes. */
+/** Quantidade + unidade da nota sempre: 0,470 kg e 1 un são informação —
+ *  sem o rótulo, 1 unidade parecia quantidade faltando. */
 function qtyLabel(it: Item): string {
-  const measured = it.unit === 'kg' || it.unit === 'g' || it.unit === 'l' || it.unit === 'ml';
-  if (!(it.qty > 0) || (!measured && it.qty === 1)) return '';
+  if (!(it.qty > 0)) return '';
   const qty = Number.isInteger(it.qty) ? String(it.qty) : it.qty.toFixed(3).replace('.', ',');
   return ` · ${qty} ${it.unit}`;
 }
