@@ -505,10 +505,10 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
     setPage(t);
     translateX.value = withSpring(-t * widthSV.value, { damping: 28, stiffness: 380, mass: 0.5 });
   }, [pages, pageSV, translateX, widthSV]);
-  // Faixa de baixo (pedido do Tiago, vídeo 2026-12-21): sem o texto
-  // "arraste aqui embaixo" — só o símbolo de arrastar + "1 de 2"
-  // centralizados; TOCAR na faixa já vai para a próxima página (na
-  // última, volta à primeira) e arrastar continua funcionando.
+  // Faixa de baixo (pedido do Tiago, 2026-12-22): só o joguinho de
+  // pontinhos, sem ⇄ nem "1 de 2", faixa baixa; TOCAR na faixa já vai
+  // para a próxima página (na última, volta à primeira) e arrastar
+  // continua funcionando.
   // Exclusive: o Pan só vence com movimento; toque parado é do Tap.
   const nextPage = React.useCallback(() => {
     goPage(pageSV.value >= pages - 1 ? 0 : pageSV.value + 1);
@@ -577,27 +577,26 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
         {pages > 1 ? (
           <GestureDetector gesture={dragGesture}>
             <View
-              className="items-center justify-center pt-2 pb-2"
-              style={{ backgroundColor: '#DCFCE7' }}
+              className="items-center justify-center"
+              style={{ height: 34, backgroundColor: '#DCFCE7' }}
               accessibilityLabel={`Toque para a próxima página ou arraste para ver os outros itens do grupo. Página ${page + 1} de ${pages}`}
               accessibilityRole="adjustable"
               accessibilityActions={[{ name: 'increment', label: 'Próxima página' }, { name: 'decrement', label: 'Página anterior' }]}
               onAccessibilityAction={(e) => goPage(page + (e.nativeEvent.actionName === 'increment' ? 1 : -1))}
             >
-              <View className="flex-row items-center gap-2">
-                <Text className="font-bold" style={{ fontSize: 16, lineHeight: 18, color: '#059669' }}>⇄</Text>
-                <View className="flex-row items-center gap-1">
-                  {pages <= 7 ? Array.from({ length: pages }, (_, pg) => (
+              <View className="flex-row items-center" style={{ gap: 7 }}>
+                {Array.from({ length: Math.min(pages, 7) }, (_, i) => {
+                  const pg = (pages <= 7 ? 0 : Math.max(0, Math.min(page - 3, pages - 7))) + i;
+                  return (
                     <View
                       key={pg}
                       className="rounded-full"
                       style={pg === page
-                        ? { width: 18, height: 7, backgroundColor: '#059669' }
-                        : { width: 7, height: 7, backgroundColor: '#A7F3D0' }}
+                        ? { width: 24, height: 8, backgroundColor: '#059669' }
+                        : { width: 8, height: 8, backgroundColor: '#A7D8BC' }}
                     />
-                  )) : null}
-                </View>
-                <Text className="font-bold" style={{ fontSize: 13.5, color: '#065F46' }}>{page + 1} de {pages}</Text>
+                  );
+                })}
               </View>
             </View>
           </GestureDetector>
