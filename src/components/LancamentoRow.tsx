@@ -148,10 +148,13 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   // ação do corpo roda (consolidado expande). Antes era um OU outro —
   // consolidado de nome comprido (Condomínio/Financiamento/Aluguel)
   // só mostrava o balão e nunca expandia pelo corpo.
+  // Card expansível já aberto: recolher NÃO repete o balão — ele é só
+  // do momento de abrir (pedido do Tiago, vídeo 2026-12-21).
+  const expandableOpen = !!a.arrow?.open;
   const handlePress = React.useCallback(() => {
-    if (truncated) showName();
+    if (truncated && !expandableOpen) showName();
     bodyPress?.();
-  }, [truncated, showName, bodyPress]);
+  }, [truncated, expandableOpen, showName, bodyPress]);
   // v130 — status em chip redondo na cor da receita/despesa (como o chip
   // v10): pago/recebido = cor forte com texto branco; não pago = fundo
   // claro com borda. Sem ✓ — o texto já diz que foi pago.
