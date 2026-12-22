@@ -539,8 +539,9 @@ export interface ShortcutItem {
  *  O toque rápido continua abrindo a tela (o Pressable do atalho cuida do
  *  toque; o arrastar só rouba o gesto depois do segurar + mover na
  *  horizontal, e roubar o gesto cancela o toque, então não abre a tela
- *  depois de arrastar). O arrastado SÓ muda de lugar (sem crescer, sem
- *  sombra, sem transparência) e os vizinhos deslizam com mola para abrir
+ *  depois de arrastar). Ao segurar/arrastar, o atalho ganha sensação de
+ *  selecionado (cresce um pouco, quadrado verde mais forte com borda e
+ *  sombra, rótulo em negrito) e os vizinhos deslizam com mola para abrir
  *  espaço — cedo, quando o arrastado já andou 30% do lugar, para não
  *  empilhar por cima do vizinho. */
 const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
@@ -556,6 +557,9 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
   // Qual atalho está sendo arrastado agora (estado, para o zIndex pintar
   // o arrastado por cima dos vizinhos no cruzamento).
   const [draggingId, setDraggingId] = React.useState<ShortcutId | null>(null);
+  // Atalho segurado/arrastado: sensação de selecionado (cor + tamanho).
+  // Nasce no segurar (onLongPress), continua no arrastar e sai ao soltar.
+  const [selectedId, setSelectedId] = React.useState<ShortcutId | null>(null);
 
   // Deslocamento (translateX) de cada atalho — um Animated.Value por id,
   // criado uma vez. É a ÚNICA coisa que posiciona o atalho.
@@ -565,6 +569,30 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
     mensagens: new Animated.Value(0),
     relatorios: new Animated.Value(0),
   }), []);
+  // "Levantar" do selecionado (0 = normal, 1 = selecionado): só escala,
+  // na thread nativa, sem redesenhar a fileira a cada quadro.
+  const lifts = React.useMemo<Record<ShortcutId, Animated.Value>>(() => ({
+    ofx: new Animated.Value(0),
+    despensa: new Animated.Value(0),
+    mensagens: new Animated.Value(0),
+    relatorios: new Animated.Value(0),
+  }), []);
+  const selectedClearTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Cresce/encolhe suave quando a seleção muda.
+  React.useEffect(() => {
+    (Object.keys(lifts) as ShortcutId[]).forEach((id) => {
+      Animated.timing(lifts[id], {
+        toValue: selectedId === id ? 1 : 0,
+        duration: 140,
+        useNativeDriver: true,
+      }).start();
+    });
+  }, [lifts, selectedId]);
+
+  React.useEffect(() => () => {
+    if (selectedClearTimer.current) clearTimeout(selectedClearTimer.current);
+  }, []);
   // Estado do arrastar, tudo em refs — os callbacks do PanResponder leem
   // daqui, então não precisam recriar o responder nem re-renderizar.
   const centersRef = React.useRef<number[]>([]);
@@ -614,20 +642,36 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
     const ids = items.map((it) => it.id);
     if (ids.length === layoutOrder.length && ids.every((id) => layoutOrder.includes(id))) return;
     setLayoutOrder(ids);
+    setSelectedId(null);
     (Object.keys(offsets) as ShortcutId[]).forEach((id) => offsets[id].setValue(0));
+    (Object.keys(lifts) as ShortcutId[]).forEach((id) => lifts[id].setValue(0));
     targetsRef.current = { ofx: 0, despensa: 0, mensagens: 0, relatorios: 0 };
   }, [setKey]); // intencional: só o conjunto dispara
 
-  const clearLongPress = React.useCallback(() => {
-    // Sem temporizador: o segurar é armado pelo onLongPress do Pressable.
-    // Só desarma a flag (toque rápido / fim do gesto / soltar sem arrastar).
+  const clearLongPress = React.useCallback((id?: ShortcutId) => {
+    // Desarma a flag (toque rápido / fim do gesto / soltar sem arrastar).
     longPressedRef.current = false;
+    if (!id || draggingRef.current === id) return;
+    // O Pressable pode avisar "soltou" quando o PanResponder rouba o
+    // gesto para arrastar; esperar um instante evita piscar a seleção
+    // entre o segurar e o começo do arrastar (o grant cancela isto).
+    if (selectedClearTimer.current) clearTimeout(selectedClearTimer.current);
+    selectedClearTimer.current = setTimeout(() => {
+      selectedClearTimer.current = null;
+      setSelectedId((cur) => (cur === id ? null : cur));
+    }, 80);
   }, []);
 
   // Arma o segurar: chamado pelo onLongPress do Pressable do atalho (250 ms
-  // segurando). É o que libera o arrastar no onMoveShouldSetPanResponder.
-  const armLongPress = React.useCallback(() => {
+  // segurando). É o que libera o arrastar no onMoveShouldSetPanResponder —
+  // e já mostra o atalho selecionado (cor + tamanho) antes de mover.
+  const armLongPress = React.useCallback((id: ShortcutId) => {
+    if (selectedClearTimer.current) {
+      clearTimeout(selectedClearTimer.current);
+      selectedClearTimer.current = null;
+    }
     longPressedRef.current = true;
+    setSelectedId(id);
   }, []);
 
   // Fim do gesto: só limpa o estado do arrastar. Os deslocamentos NÃO
@@ -637,6 +681,7 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
     fromRef.current = -1;
     toRef.current = -1;
     setDraggingId(null);
+    setSelectedId(null);
   }, []);
 
   // Desliza os vizinhos para os lugares lógicos novos (quando o destino do
@@ -721,6 +766,11 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
           // andado.
           startOffsetRef.current = targetsRef.current[id];
           grantDxRef.current = gs.dx;
+          if (selectedClearTimer.current) {
+            clearTimeout(selectedClearTimer.current);
+            selectedClearTimer.current = null;
+          }
+          setSelectedId(id);
           setDraggingId(id);
         },
         onPanResponderMove: (_evt, gs) => {
@@ -766,6 +816,9 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
             return;
           }
           clearLongPress();
+          // Soltou: perde a cor/tamanho de selecionado enquanto assenta
+          // no lugar (o zIndex do arrastado fica até a mola terminar).
+          setSelectedId(null);
           const from = fromRef.current;
           const to = toRef.current;
           const cs = centersRef.current;
@@ -812,6 +865,7 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
             return;
           }
           clearLongPress();
+          setSelectedId(null);
           const orderIds = orderRef.current;
           const cs = centersRef.current;
           const homes = homeOfRef.current;
@@ -850,9 +904,12 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
           const it = byId.get(id);
           if (!it) return null;
           return (
-            <View key={it.id} className="flex-1">
-              <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} onLongPress={armLongPress} onPressOut={clearLongPress} />
-            </View>
+            <Animated.View
+              key={it.id}
+              style={{ flex: 1, transform: [{ scale: lifts[it.id].interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) }] }}
+            >
+              <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} selected={selectedId === it.id} onLongPress={() => armLongPress(it.id)} onPressOut={() => clearLongPress(it.id)} />
+            </Animated.View>
           );
         })}
       </View>
@@ -876,15 +933,18 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
               // flex no style, não no className: Animated.View + className
               // perdia o flex quando a tela redesenhava (poupança expandida).
               flex: 1,
-              transform: [{ translateX: offsets[it.id] }],
-              // O arrastado SÓ muda de lugar: sem crescer, sem sombra, sem
-              // transparência. O zIndex só decide quem pinta por cima no
-              // cruzamento.
-              zIndex: draggingId === it.id ? 1 : 0,
+              transform: [
+                { translateX: offsets[it.id] },
+                // Selecionado cresce 8% (só desenho: não empurra vizinho
+                // nem muda o lugar lógico).
+                { scale: lifts[it.id].interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) },
+              ],
+              // O selecionado/arrastado pinta por cima no cruzamento.
+              zIndex: draggingId === it.id || selectedId === it.id ? 1 : 0,
             }}
             {...responders[it.id].panHandlers}
           >
-            <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} onLongPress={armLongPress} onPressOut={clearLongPress} />
+            <TileShortcut icon={it.icon} label={it.label} onPress={it.onPress} badge={it.badge} selected={selectedId === it.id} onLongPress={() => armLongPress(it.id)} onPressOut={() => clearLongPress(it.id)} />
           </Animated.View>
         );
       })}
@@ -896,10 +956,13 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
  *  arredondados (52px, fundo verde-claro) com o ícone de linha e o rótulo
  *  embaixo. Os atalhos ficam numa linha só, dentro de um cartão branco
  *  logo abaixo do hero (ver `quickActions`). */
-function TileShortcut({ icon, label, onPress, badge, onLongPress, onPressOut }: {
+function TileShortcut({ icon, label, onPress, badge, selected, onLongPress, onPressOut }: {
   icon: React.ReactNode;
   label: string;
   onPress: () => void;
+  /** Segurado/arrastando: quadrado verde mais forte com borda e sombra e
+   *  rótulo em negrito (o tamanho quem muda é a escala do pai). */
+  selected?: boolean;
   /** Bolinha vermelha com a quantidade (ex.: mensagens sem classificar);
    *  só aparece quando > 0, no mesmo estilo da do botão sincronizar. */
   badge?: number;
@@ -912,8 +975,8 @@ function TileShortcut({ icon, label, onPress, badge, onLongPress, onPressOut }: 
 }) {
   // Sem feedback de transparência no toque nem no arrastar: o `active:opacity-70`
   // do botão brigava com o gesto de arrastar e fazia o atalho piscar enquanto
-  // segurava; e o nome sumindo/voltando era outra piscada. O arrastado só
-  // muda de lugar, sem crescer, sem sombra e sem sumir.
+  // segurava. O feedback é o de selecionado: cor mais forte + borda + sombra
+  // aqui, tamanho pela escala animada do pai — sem sumir nem piscar.
   return (
     <Pressable
       onPress={onPress}
@@ -923,9 +986,13 @@ function TileShortcut({ icon, label, onPress, badge, onLongPress, onPressOut }: 
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint="Segure e arraste para mudar a posição"
+      accessibilityState={{ selected: !!selected }}
       className="flex-1 items-center gap-1.5 py-1"
     >
-      <View className="relative w-[52px] h-[52px] rounded-2xl bg-brand-50 items-center justify-center">
+      <View
+        className={`relative w-[52px] h-[52px] rounded-2xl items-center justify-center border-2 ${selected ? 'bg-[#A7F3D0] border-[#047857]' : 'bg-brand-50 border-transparent'}`}
+        style={selected ? { elevation: 6, shadowColor: '#064E3B', shadowOpacity: 0.35, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } } : undefined}
+      >
         {icon}
         {badge != null && badge > 0 ? (
           <View className="absolute -top-1.5 -right-1.5 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
@@ -933,7 +1000,7 @@ function TileShortcut({ icon, label, onPress, badge, onLongPress, onPressOut }: 
           </View>
         ) : null}
       </View>
-      <Text className="text-xs font-medium text-ink text-center leading-tight" numberOfLines={2}>{label}</Text>
+      <Text className={`text-xs text-center leading-tight ${selected ? 'font-bold text-[#064E3B]' : 'font-medium text-ink'}`} numberOfLines={2}>{label}</Text>
     </Pressable>
   );
 }
