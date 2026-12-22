@@ -1297,6 +1297,12 @@ export default function FluxoScreen() {
   // e se o dedo já assumiu a rolagem (não corrigir posição por cima).
   const resumoReservaRef = React.useRef(16);
   const userDraggedRef = React.useRef(false);
+  // Expandir consolidado/fatura alinha o topo do cartão logo abaixo
+  // do Resumo (pedido de Tiago, 2026-12-22): refs para o toque ler
+  // linhas/geometria atuais sem recriar handler nem redesenhar nada.
+  const flowRowsRef = React.useRef<FlowRow[]>([]);
+  const resumoOverlayRef = React.useRef({ visible: false, open: false, reservaH: 76 });
+  const expandScrollTokenRef = React.useRef(0);
 
   // v86 (DESEMPENHO): a manutenção roda uma vez por mês (ver maintenanceRef).
   useDataEffect(async (svc, isCurrentRaw, dataVersion) => {
@@ -2068,6 +2074,7 @@ export default function FluxoScreen() {
     }
     return rows;
   }, [days, dailyShown, paintedMonth, today, searchQuery, expanded, expandedInv, childrenMap, searchIndex, budAdj, savAdj, showDaily, swipeHintSeen, searchOpen, totalsByGroupV48]); // eslint-disable-line react-hooks/exhaustive-deps
+  flowRowsRef.current = flowRows;
 
   const markSwipeHintSeen = React.useCallback(() => {
     setPage((cur) => ({ ...cur, snap: { ...cur.snap, swipeHintSeen: true } }));
@@ -2256,6 +2263,47 @@ export default function FluxoScreen() {
    *  BUG 1.B resolvido: a expansão NÃO refaz busca nem acumula linhas — o que
    *  aparece é exatamente o conteúdo real do mês do grupo. */
   const groupTimers = React.useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  // Topo do cartão expandido logo abaixo do Resumo visível: título
+  // (8+44) + módulos ainda não recolhidos pela rolagem + respiro 16.
+  // Sem Resumo sobre a lista (busca/módulo único), respiro de 8.
+  const alinharExpandido = React.useCallback((key: string) => {
+    const token = ++expandScrollTokenRef.current;
+    hideNameBalloon(); // balão medido na posição antiga não acompanha a rolagem
+    const topoDesejado = () => {
+      const o = resumoOverlayRef.current;
+      return o.visible
+        ? 68 + (o.open ? (o.reservaH + 12) * (1 - resumoProgress.value) : 0)
+        : 8;
+    };
+    // Dois frames: o estado de aberto já pintou e a linha nova
+    // (cartão fusão) já tem altura medida antes de rolar.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (expandScrollTokenRef.current !== token) return;
+      const index = flowRowsRef.current.findIndex((r) => r.key === key);
+      if (index < 0) return; // sem filhos/itens: nada expandiu
+      const rolar = (topo: number) => {
+        try {
+          return listRef.current?.scrollToIndex({
+            index, animated: true, viewPosition: 0, viewOffset: -topo,
+          }) ?? Promise.resolve();
+        } catch {
+          return Promise.resolve();
+        }
+      };
+      const topo = topoDesejado();
+      // A rolagem recolhe/expande o Resumo no caminho: quando ela
+      // assenta, uma correção curta alinha pelo Resumo final.
+      // Teto de espera: promessa que não resolve não trava nada.
+      void Promise.race([
+        rolar(topo),
+        new Promise((resolve) => setTimeout(resolve, 700)),
+      ]).then(() => {
+        if (expandScrollTokenRef.current !== token) return;
+        const topoFinal = topoDesejado();
+        if (Math.abs(topoFinal - topo) > 2) void rolar(topoFinal);
+      });
+    }));
+  }, [resumoProgress, hideNameBalloon]);
   const toggleGroup = (grp: GroupMonth) => {
     const tx = grp.header;
     const willOpen = !expanded[tx.id];
@@ -2268,7 +2316,9 @@ export default function FluxoScreen() {
         }, 20000);
     }
     setExpanded((cur) => ({ ...cur, [tx.id]: !cur[tx.id] }));
-    // v87: avisa o FlashList que o desenho mudou (a lista é virtualizada)
+    // Abrindo: topo do cartão na vista, rolando suave. Recolhendo
+    // (toque ou timer) a lista fica onde está, sem salto.
+    if (willOpen) alinharExpandido(`grpexpanded:${tx.id}`);
   };
 
   // Status otimista do swipe: o selo vira na hora (só o status da linha;
@@ -2532,13 +2582,15 @@ export default function FluxoScreen() {
   // Alterna pelo estado ATUAL: clicar de novo recolhe, sem depender
   // do isOpen capturado no desenho anterior da linha memoizada.
   const invoiceTogglePress = React.useCallback((id: string) => {
-    if (expandedInvRef.current[id]) {
+    const willOpen = !expandedInvRef.current[id];
+    if (!willOpen) {
       const inv = invoiceByIdRef.current.find((i) => i.invoiceId === id);
       if (inv) suppressNameBalloon(`Fatura ${inv.cardName}`);
       hideNameBalloon();
     }
     setExpandedInv((cur) => ({ ...cur, [id]: !cur[id] }));
-  }, [suppressNameBalloon, hideNameBalloon]);
+    if (willOpen) alinharExpandido(`invexpanded:${id}`);
+  }, [suppressNameBalloon, hideNameBalloon, alinharExpandido]);
   const instPrimaryPress = React.useCallback((id: string) => {
     const inst = instByIdRef.current.get(id); if (inst) void rowHandlersRef.current.toggleInstallment(inst);
   }, []);
@@ -3666,6 +3718,9 @@ const budgetSheetSelected = React.useMemo(
     ? 8 + 44 + (resumoOpen ? resumoReservaH + 12 : 0) + 16
     : 16;
   resumoReservaRef.current = resumoReserva;
+  resumoOverlayRef.current.visible = resumoOverlayVisivel;
+  resumoOverlayRef.current.open = resumoOpen;
+  resumoOverlayRef.current.reservaH = resumoReservaH;
 
   const searchField = (
     <View className="flex-row items-center bg-slate-100 rounded-xl px-3 min-h-[44px]">
@@ -3772,7 +3827,12 @@ const budgetSheetSelected = React.useMemo(
           keyExtractor={flowKeyExtractor}
           renderItem={renderRow}
           onScroll={resumoScrollHandler as never}
-          onScrollBeginDrag={() => { userDraggedRef.current = true; hideNameBalloon(); }}
+          onScrollBeginDrag={() => {
+            userDraggedRef.current = true;
+            // Dedo assumiu: cancela o alinhamento do expandir.
+            expandScrollTokenRef.current++;
+            hideNameBalloon();
+          }}
           scrollEventThrottle={16}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
