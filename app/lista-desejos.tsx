@@ -169,8 +169,7 @@ export default function ListaDesejosScreen() {
         await services.wishlist.addItem({ classificacao: formCls, description: formDesc, targetCents: formCents, link: formLink, startMonth: month });
       }
       resetForm();
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
@@ -204,8 +203,7 @@ export default function ListaDesejosScreen() {
       });
       showToast(`Reserva de ${formatBRL(reserveCents)} feita — o dinheiro saiu do Saldo para a caixinha`);
       setReserving(null);
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
@@ -218,8 +216,7 @@ export default function ListaDesejosScreen() {
     try {
       await services.wishlist.removeItem(deleting.id);
       setDeleting(null);
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }

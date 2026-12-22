@@ -116,6 +116,7 @@ export class InvoiceItemRepo {
     sequence_number: number | null;
     total_installments: number | null;
     source_system: string | null;
+    plan_id: string | null;
   })[]> {
     return this.db.getAllAsync(
       `SELECT ii.*,
@@ -123,7 +124,8 @@ export class InvoiceItemRepo {
               COALESCE(t.occurred_on, ins.due_date) AS occurred_on,
               ins.sequence_number AS sequence_number,
               ip.total_installments AS total_installments,
-              t.source_system AS source_system
+              t.source_system AS source_system,
+              ip.id AS plan_id
          FROM invoice_items ii
          LEFT JOIN transactions t ON t.id = ii.transaction_id
          LEFT JOIN installments ins ON ins.id = ii.installment_id
@@ -145,6 +147,7 @@ export class InvoiceItemRepo {
     sequence_number: number | null;
     total_installments: number | null;
     source_system: string | null;
+    plan_id: string | null;
   })[]> {
     if (invoiceIds.length === 0) return Promise.resolve([]);
     const marks = invoiceIds.map(() => '?').join(',');
@@ -154,7 +157,8 @@ export class InvoiceItemRepo {
               COALESCE(t.occurred_on, ins.due_date) AS occurred_on,
               ins.sequence_number AS sequence_number,
               ip.total_installments AS total_installments,
-              t.source_system AS source_system
+              t.source_system AS source_system,
+              ip.id AS plan_id
          FROM invoice_items ii
          LEFT JOIN transactions t ON t.id = ii.transaction_id
          LEFT JOIN installments ins ON ins.id = ii.installment_id
@@ -234,9 +238,13 @@ export class InvoicePaymentRepo {
     return this.db.getFirstAsync<InvoicePaymentRow>('SELECT * FROM invoice_payments WHERE id = ?', [id]);
   }
 
-  getByInvoice(invoiceId: string): Promise<InvoicePaymentRow[]> {
-    return this.db.getAllAsync<InvoicePaymentRow>(
-      "SELECT * FROM invoice_payments WHERE invoice_id = ? AND status = 'CONFIRMED' ORDER BY paid_on",
+  getByInvoice(invoiceId: string): Promise<Array<InvoicePaymentRow & { account_name: string | null }>> {
+    return this.db.getAllAsync(
+      `SELECT p.*, a.name AS account_name
+         FROM invoice_payments p
+         LEFT JOIN accounts a ON a.id = p.from_account_id
+        WHERE p.invoice_id = ? AND p.status = 'CONFIRMED'
+        ORDER BY p.paid_on`,
       [invoiceId]
     );
   }

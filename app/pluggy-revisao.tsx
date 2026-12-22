@@ -166,6 +166,8 @@ export default function PluggyRevisaoScreen() {
   /** Sem lista guardada e a busca estourou o prazo/falhou: erro com retry. */
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const loadSeqRef = React.useRef(0);
+  /** Carga já aplicada: o caminho do prazo e o da chegada não aplicam 2×. */
+  const appliedSeqRef = React.useRef(0);
   // v201.1 — contas novas sem decisão (bolinha do sincronizar): atalho
   // daqui para Bancos, senão ele clica na bolinha e não sabe do que é.
   const [undecided, setUndecided] = React.useState(0);
@@ -228,21 +230,20 @@ export default function PluggyRevisaoScreen() {
       })();
       // Se estourar o prazo, a busca continua por trás e a lista entra
       // quando chegar — a tela é que não fica presa no "Buscando…".
-      void work.then(({ synced, undecidedCount }) => {
-        if (seq === loadSeqRef.current) {
-          setUndecided(undecidedCount);
-          applyReview(synced.review.items);
-        }
-      }).catch(() => {});
+      const applyOnce = (synced: { review: { items: PluggyReviewItem[] } }, undecidedCount: number) => {
+        if (seq !== loadSeqRef.current || appliedSeqRef.current === seq) return;
+        appliedSeqRef.current = seq;
+        setUndecided(undecidedCount);
+        applyReview(synced.review.items);
+      };
+      void work.then(({ synced, undecidedCount }) => applyOnce(synced, undecidedCount)).catch(() => {});
       const { synced, undecidedCount } = await Promise.race([
         work,
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('A sincronização demorou demais — confira a internet e tente de novo')), 15000)
         ),
       ]);
-      if (seq !== loadSeqRef.current) return;
-      setUndecided(undecidedCount);
-      applyReview(synced.review.items);
+      applyOnce(synced, undecidedCount);
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
       const message = err instanceof Error ? err.message : String(err);

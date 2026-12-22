@@ -233,6 +233,48 @@ export class CardInvoiceService {
     return rows.map((r) => r.external_ref_id.replace('REFUND:', ''));
   }
 
+  /** Extras da tela da fatura escopados ao mês visto: mês mínimo do
+   *  carrossel + estornados/bloqueados só dos itens desta fatura. Antes a
+   *  tela lia todas as faturas, todos os estornos e todas as parcelas dos
+   *  planos pagos do cartão a cada troca de mês. */
+  async getInvoiceScreenExtras(cardId: string, referenceMonth: string) {
+    const [minRow, refunded, blocked] = await Promise.all([
+      this.db.getFirstAsync<{ min_month: string | null }>(
+        'SELECT MIN(reference_month) AS min_month FROM invoices WHERE card_id = ?',
+        [cardId]
+      ),
+      this.db.getAllAsync<{ external_ref_id: string }>(
+        `SELECT t.external_ref_id
+           FROM transactions t
+           JOIN invoices inv ON inv.card_id = t.card_id AND inv.reference_month = ?
+           JOIN invoice_items ii ON ii.invoice_id = inv.id
+            AND t.external_ref_id = 'REFUND:' || CASE
+                  WHEN ii.transaction_id IS NOT NULL THEN 'TX:' || ii.transaction_id
+                  ELSE 'INST:' || ii.installment_id END
+          WHERE t.card_id = ? AND t.source_system = 'MANUAL'
+            AND t.external_ref_id LIKE 'REFUND:%' AND t.status != 'VOIDED'`,
+        [referenceMonth, cardId]
+      ),
+      this.db.getAllAsync<{ id: string }>(
+        `SELECT ii.installment_id AS id
+           FROM invoice_items ii
+           JOIN invoices inv ON inv.id = ii.invoice_id
+           JOIN installments i ON i.id = ii.installment_id
+          WHERE inv.card_id = ? AND inv.reference_month = ?
+            AND EXISTS (
+              SELECT 1 FROM installments paid
+               WHERE paid.plan_id = i.plan_id AND paid.status = 'PAID'
+            )`,
+        [cardId, referenceMonth]
+      ),
+    ]);
+    return {
+      minMonth: minRow?.min_month ?? referenceMonth,
+      refundedKeys: refunded.map((r) => r.external_ref_id.replace('REFUND:', '')),
+      refundBlockedInstallmentIds: blocked.map((r) => r.id),
+    };
+  }
+
   /**
    * v9 — BLOQUEIO DE FATURA FECHADA: não permite novo lançamento quando a
    * fatura do mês escolhido já foi PAGA e a data da compra é posterior ao dia
@@ -692,8 +734,8 @@ export class CardInvoiceService {
   }
 
   /** Detalhe completo da fatura (tela de fatura). */
-  async getInvoiceDetail(invoiceId: string) {
-    const invoice = await this.invoices.getById(invoiceId);
+  async getInvoiceDetail(invoiceId: string, knownInvoice?: InvoiceRow) {
+    const invoice = knownInvoice ?? await this.invoices.getById(invoiceId);
     if (!invoice) return null;
     const [items, payments, card] = await Promise.all([
       this.items.getByInvoice(invoiceId),
@@ -716,7 +758,41 @@ export class CardInvoiceService {
   async getInvoiceDetailByCardMonth(cardId: string, referenceMonth: string) {
     const invoice = await this.invoices.getByCardAndMonth(cardId, referenceMonth);
     if (!invoice) return null;
-    return this.getInvoiceDetail(invoice.id);
+    return this.getInvoiceDetail(invoice.id, invoice);
+  }
+
+  /** Resumo leve para Registrar Pagamento: só a fatura, sem itens/pagamentos. */
+  async getInvoiceSummaryByCardMonth(cardId: string, referenceMonth: string) {
+    const invoice = await this.invoices.getByCardAndMonth(cardId, referenceMonth);
+    if (!invoice) return null;
+    return {
+      invoice,
+      liveStatus: this.computeLiveStatus(invoice),
+      dueCents: Math.max(0, invoice.total_cents - invoice.credit_from_prev_cents - invoice.paid_cents),
+    };
+  }
+
+  /** Próxima fatura em aberto de TODOS os cartões numa consulta só
+   *  (lista de cartões: antes 1 consulta por cartão, relendo todas as
+   *  faturas de cada um em sequência). Mesma regra do getNextOpenInvoice. */
+  async listNextOpenInvoiceByCard() {
+    const rows = await this.db.getAllAsync<InvoiceRow>(
+      `SELECT * FROM invoices
+        WHERE total_cents - credit_from_prev_cents - paid_cents > 0
+        ORDER BY card_id, reference_month`
+    );
+    const byCard = new Map<string, { invoice: InvoiceRow; liveStatus: InvoiceStatusView; dueCents: number }>();
+    for (const inv of rows) {
+      if (byCard.has(inv.card_id)) continue;
+      const liveStatus = this.computeLiveStatus(inv);
+      if (liveStatus === 'PAID') continue;
+      byCard.set(inv.card_id, {
+        invoice: inv,
+        liveStatus,
+        dueCents: Math.max(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents),
+      });
+    }
+    return byCard;
   }
 
   /** Mês da fatura de um lançamento no cartão (edição do lançamento). */

@@ -89,8 +89,7 @@ export default function PoupancaScreen() {
         showToast('Fechamento de mês ativado — a estimativa aparece no card da Poupança');
       }
       resetForm();
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
@@ -101,8 +100,7 @@ export default function PoupancaScreen() {
   const toggleActive = async (p: SavingsPlanRow) => {
     try {
       await services.savings.setActive(p.id, p.is_active !== 1);
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -113,8 +111,7 @@ export default function PoupancaScreen() {
     try {
       await services.savings.removePlan(deleting.id);
       setDeleting(null);
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }

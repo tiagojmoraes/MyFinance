@@ -267,7 +267,8 @@ export class PluggyService {
     this.lastReview = review;
     this.lastReviewAt = Date.now();
     this.lastReviewKey = key;
-    this.persistReview();
+    // Quem chama grava (fetchReview aguarda persistReview): gravar aqui
+    // também dobrava stringify+INSERT da revisão inteira.
   }
 
   /** Revisão fresca o bastante para não refazer rede+classificação. */

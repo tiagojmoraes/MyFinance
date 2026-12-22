@@ -34,13 +34,16 @@ export default function CartoesScreen() {
 
   useDataEffect(async (svc) => {
     // v94: a lista mora no CardRepo.
-    const rows = await new CardRepo(svc.db).listWithArchived();
-    const items: CardItem[] = [];
-    for (const card of rows) {
+    const [rows, nextByCard] = await Promise.all([
+      new CardRepo(svc.db).listWithArchived(),
       // v67 (BUG 6): topo de cada cartão = a PRÓXIMA fatura em aberto (a mais
       // antiga ainda em aberto — a próxima a pagar), NÃO a mais nova.
-      const next = await svc.invoices.getNextOpenInvoice(card.id);
-      items.push({
+      // Uma consulta para todos os cartões (antes: 1 por cartão, em sequência).
+      svc.invoices.listNextOpenInvoiceByCard(),
+    ]);
+    const items: CardItem[] = rows.map((card) => {
+      const next = nextByCard.get(card.id) ?? null;
+      return {
         id: card.id,
         name: card.name,
         last_four_digits: card.last_four_digits,
@@ -49,10 +52,10 @@ export default function CartoesScreen() {
         limit_cents: card.limit_cents,
         archived: !!card.archived_at,
         openInvoice: next ? { id: next.invoice.id, dueCents: next.dueCents, liveStatus: next.liveStatus } : null,
-      });
-    }
+      };
+    });
     setCards(items);
-  });
+  }, [], 'cartoes', 0);
 
   const active = cards.filter((c) => !c.archived);
   const archived = cards.filter((c) => c.archived);

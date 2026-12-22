@@ -45,10 +45,19 @@ export default function CartaoDetalheScreen() {
   const [invoices, setInvoices] = React.useState<Array<{ invoice: { id: string; reference_month: string; total_cents: number }; dueCents: number; liveStatus: string }>>([]);
   /** v67 (BUG 6): saldo do topo = próxima fatura em aberto (null → R$ 0,00). */
   const [nextOpen, setNextOpen] = React.useState<NextOpenInvoice | null>(null);
+  const [movements, setMovements] = React.useState(true);
 
   const load = React.useCallback(async (svc: typeof services) => {
-    // v92: as consultas moram no CardRepo.
-    const row = await new CardRepo(svc.db).getDetailById(id);
+    // v92: as consultas moram no CardRepo. Tudo junto: cartão, faturas e
+    // movimentações numa rodada só (antes 4 cargas em sequência + uma
+    // segunda assinatura só para movimentações, redesenhando a tela a
+    // cada chegada).
+    const repo = new CardRepo(svc.db);
+    const [row, list, hasMovements] = await Promise.all([
+      repo.getDetailById(id),
+      svc.invoices.listInvoicesByCard(id),
+      repo.hasMovements(id),
+    ]);
     setCard(row ? {
       id: row.id,
       name: row.name,
@@ -59,20 +68,21 @@ export default function CartaoDetalheScreen() {
       limit_cents: row.limit_cents,
       archived: !!row.archived_at,
     } : null);
-    const list = await svc.invoices.listInvoicesByCard(id);
     setInvoices(list.map((i) => ({
       invoice: { id: i.invoice.id, reference_month: i.invoice.reference_month, total_cents: i.invoice.total_cents },
       dueCents: i.dueCents,
       liveStatus: i.liveStatus,
     })));
-    // v67 (BUG 6): topo = a PRÓXIMA fatura em aberto (mais antiga não quitada)
-    const next = await svc.invoices.getNextOpenInvoice(id);
+    // v67 (BUG 6): topo = a PRÓXIMA fatura em aberto (mais antiga não quitada),
+    // derivada da lista já lida (antes relia todas as faturas do cartão).
+    const next = [...list].reverse().find((i) => i.dueCents > 0 && i.liveStatus !== 'PAID') ?? null;
     setNextOpen(next ? { dueCents: next.dueCents, liveStatus: next.liveStatus, referenceMonth: next.invoice.reference_month } : null);
+    setMovements(hasMovements);
   }, [services, id]);
 
   useDataEffect(async (svc) => {
     await load(svc);
-  });
+  }, [id], 'cartao-detalhe', 0);
 
   const doArchive = async () => {
     if (!card) return;
@@ -115,11 +125,6 @@ export default function CartaoDetalheScreen() {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
   };
-
-  const [movements, setMovements] = React.useState(true);
-  useDataEffect(async (svc) => {
-    setMovements(await new CardRepo(svc.db).hasMovements(id));
-  }, [id]);
 
   const ensureCurrent = async () => {
     // Garante fatura do mês corrente (útil para pagamento avulso/crédito)

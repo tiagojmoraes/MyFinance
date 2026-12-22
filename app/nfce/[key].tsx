@@ -167,8 +167,7 @@ export default function NfceReviewScreen() {
         showToast(err instanceof Error ? err.message : String(err), 'err');
       } finally {
         setAutoProcessing(false);
-        bump();
-        await load();
+        bump(); // useDataEffect recarrega (load manual dobrava a carga)
       }
     })();
   }, [doc, items.length, key, services, load, bump]);
@@ -176,8 +175,7 @@ export default function NfceReviewScreen() {
   const confirmFuzzy = async (item: ItemRow) => {
     try {
       await services.nfce.confirmItemProduct(item.id);
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -196,8 +194,7 @@ export default function NfceReviewScreen() {
       await services.products.setPantryPolicy(productId, linkPolicy);
       showToast('Vínculo gravado — a próxima nota desta loja resolve sozinha');
       setLinkingId(null);
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -211,8 +208,7 @@ export default function NfceReviewScreen() {
       showToast('Produto criado e classificado — decisão gravada');
       setCreatingId(null);
       setNewCatId(null);
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -224,8 +220,7 @@ export default function NfceReviewScreen() {
       await services.nfce.ignoreItem(item.id);
       setStockAskId(null);
       showToast('Item fora do estoque — apenas nesta nota');
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -241,8 +236,7 @@ export default function NfceReviewScreen() {
       await services.nfce.ignoreItem(item.id);
       setStockAskId(null);
       showToast('Este produto não entra no estoque.');
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -254,8 +248,7 @@ export default function NfceReviewScreen() {
     try {
       await services.nfce.ignoreItem(item.id);
       setDecidedCount((c) => c + 1);
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -283,8 +276,7 @@ export default function NfceReviewScreen() {
       setWizard(null);
       setCreatingId(null);
       setNewCatId(null);
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }

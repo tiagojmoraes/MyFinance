@@ -87,14 +87,13 @@ export default function CategoriasScreen() {
   // Exclusão / arquivamento (v17 — regra por uso)
 
   const load = React.useCallback(async (svc: typeof services) => {
-    const rows = await svc.categories.list();
+    const [rows, usage] = await Promise.all([
+      svc.categories.list(),
+      // v17 (melhoria 5): uso de cada categoria — decide entre Excluir e
+      // Arquivar. Uma consulta agrupada (antes 5 por categoria, em sequência).
+      svc.categories.usageTotalsByCategory(),
+    ]);
     setCats(rows as unknown as CategoryRow[]);
-    // v17 (melhoria 5): uso de cada categoria — decide entre Excluir e Arquivar
-    const usage: Record<string, number> = {};
-    for (const c of rows) {
-      const u = await svc.categories.usageCount(c.id);
-      usage[c.id] = u.total;
-    }
     setUsageById(usage);
   }, [services]);
 

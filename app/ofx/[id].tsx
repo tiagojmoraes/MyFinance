@@ -46,8 +46,7 @@ export default function OfxReviewScreen() {
   const createForLine = async (line: LineRow) => {
     try {
       await services.ofx.createTransactionForLine(line.id);
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -61,8 +60,7 @@ export default function OfxReviewScreen() {
           ? 'Vinculado à NFC-e — o lançamento foi movido para a conta do extrato'
           : 'Vinculado à NFC-e — sem lançamento duplicado'
       );
-      bump();
-      await load();
+      bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -109,7 +107,7 @@ export default function OfxReviewScreen() {
       {group('AMBIGUOUS').length === 0 ? (
         <Card><Text className="text-slate-500 text-sm">Nada a revisar.</Text></Card>
       ) : (
-        group('AMBIGUOUS').map((line) => <AmbiguousCard key={line.id} line={line} services={services} reload={async () => { bump(); await load(); }} />)
+        group('AMBIGUOUS').map((line) => <AmbiguousCard key={line.id} line={line} services={services} reload={async () => { bump(); }} />)
       )}
 
       <SectionTitle>Novos lançamentos ({group('NEW_TX').length})</SectionTitle>

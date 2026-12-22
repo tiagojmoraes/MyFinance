@@ -24,7 +24,6 @@ import { useDataEffect, useServices } from '../../../../../src/components/useDat
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
 import { monthLabel } from '../../../../../src/lib/dates';
-import { loadAccounts } from '../../../../../src/lib/formOptions';
 import { showToast } from '../../../../../lib/toast';
 
 export default function RegistrarPagamentoScreen() {
@@ -43,10 +42,14 @@ export default function RegistrarPagamentoScreen() {
   const [loaded, setLoaded] = React.useState(false);
 
   useDataEffect(async (svc) => {
-    const d = await svc.invoices.getInvoiceDetailByCardMonth(id, mes);
-    const accs = await loadAccounts(svc.db);
-    setAccounts(accs);
-    setBalances(await svc.balance.listAccountBalances());
+    // Resumo leve (sem itens/pagamentos da fatura) + contas + saldos juntos.
+    const [d, bals] = await Promise.all([
+      svc.invoices.getInvoiceSummaryByCardMonth(id, mes),
+      svc.balance.listAccountBalances(),
+    ]);
+    // Opções do Select = mesmas contas não-arquivadas dos saldos.
+    setAccounts(bals.map((b) => ({ id: b.accountId, label: b.name })));
+    setBalances(bals);
     if (d) {
       setInvoiceId(d.invoice.id);
       setDueCents(d.dueCents);
@@ -55,7 +58,7 @@ export default function RegistrarPagamentoScreen() {
       setLiveStatus(d.liveStatus);
     }
     setLoaded(true);
-  }, [id, mes]);
+  }, [id, mes], 'pagamento-fatura', 0);
 
   const confirmar = async () => {
     try {

@@ -147,6 +147,21 @@ export class CategoryService {
     };
   }
 
+  /** Uso total de TODAS as categorias numa consulta só (tela Categorias:
+   *  antes 5 COUNT sequenciais por categoria). Mesma soma do usageCount. */
+  async usageTotalsByCategory(): Promise<Record<string, number>> {
+    const rows = await this.db.getAllAsync<{ id: string; total: number }>(
+      `SELECT id, SUM(n) AS total FROM (
+         SELECT category_id AS id, COUNT(*) AS n FROM transactions WHERE category_id IS NOT NULL GROUP BY category_id
+         UNION ALL SELECT category_id, COUNT(*) FROM products_catalog WHERE category_id IS NOT NULL GROUP BY category_id
+         UNION ALL SELECT parent_id, COUNT(*) FROM categories WHERE parent_id IS NOT NULL GROUP BY parent_id
+         UNION ALL SELECT category_id, COUNT(*) FROM recurrence_rules WHERE category_id IS NOT NULL GROUP BY category_id
+         UNION ALL SELECT category_id, COUNT(*) FROM budgets WHERE category_id IS NOT NULL GROUP BY category_id
+       ) GROUP BY id`
+    );
+    return Object.fromEntries(rows.map((r) => [r.id, r.total]));
+  }
+
   async remove(id: string): Promise<void> {
     const current = await this.getById(id);
     if (!current) throw new Error('Categoria não encontrada');

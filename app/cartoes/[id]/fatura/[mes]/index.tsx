@@ -44,7 +44,6 @@ import { useDataEffect, type IsCurrent, useServices } from '../../../../../src/c
 import type { Services } from '../../../../../src/services';
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
-import { loadAccounts } from '../../../../../src/lib/formOptions';
 import { ymdToBr, monthLabel, todaySP, monthAdd } from '../../../../../src/lib/dates';
 import { ICONS } from '../../../../../src/theme/icons';
 import { normalizeText } from '../../../../../src/lib/text';
@@ -64,28 +63,32 @@ interface Detail {
   items: Array<{
     id: string; amount_cents: number; description: string; occurred_on: string | null;
     sequence_number: number | null; total_installments: number | null; source_system: string | null;
-    transaction_id: string | null; installment_id: string | null;
+    transaction_id: string | null; installment_id: string | null; plan_id: string | null;
   }>;
   payments: Array<{ id: string; amount_cents: number; paid_on: string | null; account_name: string | null }>;
 }
 
 /** v157 — "24 de junho" (ou "Sem data"). */
+const dayMonthFmt = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 function dayMonthLabel(ymd: string | null): string {
   if (!ymd) return 'Sem data';
   const [y, m, d] = ymd.split('-').map((x) => parseInt(x, 10));
-  return new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(
-    new Date(Date.UTC(y, m - 1, d))
-  );
+  return dayMonthFmt.format(new Date(Date.UTC(y, m - 1, d)));
 }
 
 /** v157 — itens agrupados por data (ordem original preservada). */
 function groupItemsByDate(items: Detail['items']): Array<{ key: string; label: string; items: Detail['items'] }> {
   const groups: Array<{ key: string; label: string; items: Detail['items'] }> = [];
+  const byKey = new Map<string, Detail['items']>();
   for (const item of items) {
     const key = item.occurred_on ?? 'sem-data';
-    const found = groups.find((g) => g.key === key);
-    if (found) found.items.push(item);
-    else groups.push({ key, label: dayMonthLabel(item.occurred_on), items: [item] });
+    const found = byKey.get(key);
+    if (found) found.push(item);
+    else {
+      const arr = [item];
+      byKey.set(key, arr);
+      groups.push({ key, label: dayMonthLabel(item.occurred_on), items: arr });
+    }
   }
   return groups;
 }
@@ -101,15 +104,11 @@ export default function FaturaScreen() {
   /** v164: a carga terminou (com fatura ou sem) — sem isso, mês sem fatura
    *  ficava preso no "Carregando..." para sempre. */
   const [loaded, setLoaded] = React.useState(false);
-  /** Faturas do cartão — só para o carrossel começar na mais antiga. */
-  const [otherInvoices, setOtherInvoices] = React.useState<Awaited<ReturnType<Services['invoices']['listInvoicesByCard']>>>([]);
   /** v201.1 — busca nos itens da fatura (mesma lupa do Fluxo). */
   const [searchOpen, setSearchOpen] = React.useState(false);
-  // v201.1 — carrossel começa na fatura mais antiga do cartão.
-  const minMonth = otherInvoices.reduce<string>(
-    (min, o) => (o.invoice.reference_month < min ? o.invoice.reference_month : min),
-    mes
-  );
+  // v201.1 — carrossel começa na fatura mais antiga do cartão (MIN no banco,
+  // sem ler todas as faturas a cada troca de mês).
+  const [minMonth, setMinMonth] = React.useState(mes);
   const [query, setQuery] = React.useState('');
   /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
@@ -268,28 +267,23 @@ export default function FaturaScreen() {
   const load = React.useCallback(async (svc: Services, isCurrent: IsCurrent) => {
     // v189 (DESEMPENHO): as 5 leituras independentes da troca de mês
     // arrancam juntas (em vez de uma esperar a outra) — mesmos dados.
+    // SEQUENCIAL: as duas escrevem em transações na mesma conexão;
+    // em paralelo uma fura a fila e entra na transação da outra.
     await svc.installments.ensureThrough(mes).catch(() => undefined);
     await svc.recurrences.ensureForecastThrough(mes).catch(() => undefined);
-    const [d, accounts, refundedKeys, refundBlockedInstallmentIds, others] = await Promise.all([
+    const [d, extras] = await Promise.all([
       svc.invoices.getInvoiceDetailByCardMonth(id, mes),
-      loadAccounts(svc.db, { includeArchived: true }),
-      svc.invoices.listRefundedItemKeys(id),
-      // v166: parcelas de planos com alguma parcela já paga (sem botão Estornar).
-      svc.invoices.listRefundBlockedInstallmentIds(id),
-      // Faturas do cartão (mês mínimo do carrossel).
-      svc.invoices.listInvoicesByCard(id),
+      // Mês mínimo + estornados/bloqueados só desta fatura.
+      svc.invoices.getInvoiceScreenExtras(id, mes),
     ]);
+    const { refundedKeys, refundBlockedInstallmentIds } = extras;
     if (!isCurrent()) return;
-    setOtherInvoices(others);
+    setMinMonth(extras.minMonth < mes ? extras.minMonth : mes);
     // v164: mês sem fatura (ainda não existe) — NÃO cria a fatura só por olhar
     // o mês; marca a carga como pronta para sair do "Carregando...".
     // v190: sem fatura no mês novo — só agora limpa o detalhe (para mostrar
     // "Sem fatura neste mês"); até aqui, a fatura do mês anterior seguia visível.
     if (!d) { setDetail(null); setLoaded(true); return; }
-    const accNames = new Map<string, string>(
-      accounts.map((a) => [a.id, a.label])
-    );
-    if (!isCurrent()) return;
     setDetail({
       liveStatus: d.liveStatus,
       dueCents: d.dueCents,
@@ -306,24 +300,26 @@ export default function FaturaScreen() {
         source_system: i.source_system ?? null,
         transaction_id: i.transaction_id ?? null,
         installment_id: i.installment_id ?? null,
+        plan_id: i.plan_id ?? null,
       })),
       payments: (d.payments ?? []).map((p) => ({
         id: p.id,
         amount_cents: p.amount_cents,
         paid_on: p.paid_on,
-        account_name: p.from_account_id ? accNames.get(p.from_account_id) ?? null : null,
+        account_name: p.account_name ?? null,
       })),
     });
     setLoaded(true);
   }, [id, mes]);
 
-  useDataEffect(load, [id, mes]);
+  useDataEffect(load, [id, mes], 'fatura', 0);
 
   /** Voltar — o hero não tem o botão padrão do cabeçalho. */
   const goBack = React.useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace('/');
   }, []);
+  const changeMonth = React.useCallback((m: string) => router.setParams({ mes: m }), []);
 
   if (!loaded) {
     return <Screen title="Fatura"><Card><Text className="text-slate-500">Carregando...</Text></Card></Screen>;
@@ -347,9 +343,8 @@ export default function FaturaScreen() {
         )}
         headerArea={
           <MonthScroller
-            key={minMonth}
             value={mes}
-            onChange={(m) => router.setParams({ mes: m })}
+            onChange={changeMonth}
             minMonth={minMonth}
           />
         }
@@ -492,9 +487,12 @@ export default function FaturaScreen() {
    *  Só reabre estornando o pagamento. Parcial editável normal. */
   const locked = detail.liveStatus === 'PAID';
 
-  const filteredItems = query.trim()
-    ? detail.items.filter((i) => normalizeText(i.description).includes(normalizeText(query)))
+  const normalizedQuery = normalizeText(query.trim());
+  const filteredItems = normalizedQuery
+    ? detail.items.filter((i) => normalizeText(i.description).includes(normalizedQuery))
     : detail.items;
+  const refundedSet = new Set(detail.refundedKeys);
+  const refundBlockedSet = new Set(detail.refundBlockedInstallmentIds);
 
   /** Itens: conteúdo da lista que rola por baixo do
    *  conjunto sobreposto e do ITENS travado. */
@@ -513,11 +511,11 @@ export default function FaturaScreen() {
             : item.installment_id
               ? `INST:${item.installment_id}`
               : null;
-          const isRefunded = refundKey != null && detail.refundedKeys.includes(refundKey);
+          const isRefunded = refundKey != null && refundedSet.has(refundKey);
           // v166: parcela de plano com alguma parcela já PAGA — sem botão
           // Estornar em nenhuma parcela do plano. À vista não muda.
           const refundBlocked = item.installment_id != null
-            && detail.refundBlockedInstallmentIds.includes(item.installment_id);
+            && refundBlockedSet.has(item.installment_id);
           // Parcela que não é a 1ª (ex.: 2/2, a última) não tem Estornar —
           // não faz sentido estornar uma coisa que já está terminando de pagar.
           // Item fixo também não tem Estornar na fatura.
@@ -581,20 +579,9 @@ export default function FaturaScreen() {
               ) : item.installment_id ? (
                 <>
                   <Pressable
-                    onPress={async () => {
-                      // v21 (bug 1): abre a TELA ESPECÍFICA do plano (todos os campos)
-                      // v87: sem try/catch (erro virava unhandled rejection) e sem
-                      // navegar com id VAZIO (a tela do plano abria em branco).
-                      try {
-                        const row = await services.installments.getPlanRefByInstallment(item.installment_id!);
-                        if (!row?.plan_id) {
-                          showToast('Parcelamento não encontrado', 'err');
-                          return;
-                        }
-                        router.push({ pathname: '/plano/[id]', params: { id: row.plan_id } });
-                      } catch (err) {
-                        showToast(err instanceof Error ? err.message : String(err), 'err');
-                      }
+                    onPress={() => {
+                      if (!item.plan_id) { showToast('Parcelamento não encontrado', 'err'); return; }
+                      router.push({ pathname: '/plano/[id]', params: { id: item.plan_id } });
                     }}
                     accessibilityLabel={`Alterar parcelamento ${item.description}`}
                     className="px-2 py-1 rounded-lg bg-slate-100"
@@ -603,17 +590,9 @@ export default function FaturaScreen() {
                   </Pressable>
                   {item.amount_cents >= 0 ? (
                     <Pressable
-                      onPress={async () => {
-                        try {
-                          const row = await services.installments.getPlanRefByInstallment(item.installment_id!);
-                          if (!row?.plan_id) {
-                            showToast('Parcelamento não encontrado', 'err');
-                            return;
-                          }
-                          router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: row.plan_id } });
-                        } catch (err) {
-                          showToast(err instanceof Error ? err.message : String(err), 'err');
-                        }
+                      onPress={() => {
+                        if (!item.plan_id) { showToast('Parcelamento não encontrado', 'err'); return; }
+                        router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: item.plan_id } });
                       }}
                       accessibilityLabel={`Ajustar parcelas ${item.description}`}
                       className="px-2 py-1 rounded-lg bg-violet-50"
@@ -622,16 +601,9 @@ export default function FaturaScreen() {
                     </Pressable>
                   ) : null}
                   <Pressable
-                    onPress={async () => {
-                      // v87: sem try/catch (erro virava unhandled rejection)
-                      try {
-                        const row = await services.installments.getPlanRefByInstallment(item.installment_id!);
-                        if (row) {
-                          // v21 (bug 4): exclusão com confirmação (escopo no modal)
-                          setConfirm({ kind: 'parcela', planId: row.plan_id, sequence: row.sequence_number, label: item.description });
-                        }
-                      } catch (err) {
-                        showToast(err instanceof Error ? err.message : String(err), 'err');
+                    onPress={() => {
+                      if (item.plan_id && item.sequence_number != null) {
+                        setConfirm({ kind: 'parcela', planId: item.plan_id, sequence: item.sequence_number, label: item.description });
                       }
                     }}
                     accessibilityLabel={`Excluir ${item.description} da parcela em diante`}
@@ -658,9 +630,8 @@ export default function FaturaScreen() {
       hero={hero}
       headerArea={(
         <MonthScroller
-          key={minMonth}
           value={mes}
-          onChange={(m) => router.setParams({ mes: m })}
+          onChange={changeMonth}
           minMonth={minMonth}
         />
       )}
