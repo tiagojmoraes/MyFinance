@@ -110,9 +110,8 @@ export default function AjustarParcelasScreen() {
       ]);
       const plans = plansAll.filter((p) => p.type !== 'INCOME');
       if (plans.length === 0) return null;
-      // Em série: getPlanEditData pode materializar parcelas (transação
-      // na conexão única). O ganho aqui é não buscar o 1º plano de novo
-      // no fim só pela conta, como era antes.
+      // Em série só para montar os componentes na ordem dos planos
+      // (getPlanEditData é leitura pura, não materializa mais).
       const comps: Componente[] = [];
       let firstAccountId: string | null = null;
       for (const p of plans) {

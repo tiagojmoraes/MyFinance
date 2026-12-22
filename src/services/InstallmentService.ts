@@ -1678,14 +1678,36 @@ export class InstallmentService {
    *  (descrição, categoria, data da compra) + parcelas + destino.
    */
   async getPlanEditData(planId: string) {
-    await this.ensurePlanAll(planId);
+    // Leitura NÃO materializa: abrir a tela de edição/ajuste gravava o
+    // plano inteiro (parcelas + movimentos/itens) só para mostrar. As
+    // que faltam nascer são sintetizadas em memória pela mesma regra
+    // do ensurePlanAll (missingForPlan até 9999-12) e mescladas às
+    // físicas vivas, ordenadas por sequência — lista, contadores e
+    // firstPending idênticos aos de antes. Exceção física (valor/data
+    // fora da regra) fica como está e seq cancelada não ressuscita:
+    // virtual só nasce onde não há física alguma, igual ao ensure
+    // (que pula seq existente, cancelada incluída) + o filtro live
+    // abaixo. Id virtual leva prefixo 'virtual:' para nunca ser
+    // confundido com linha do banco; a escrita continua
+    // materializando (ensurePlanAll nos métodos de edição/ajuste).
     const plan = await this.plans.getById(planId);
     if (!plan) return null;
     const anchor = plan.original_transaction_id
       ? await this.transactions.getById(plan.original_transaction_id)
       : null;
     const all = await this.installments.getByPlan(planId);
-    const live = all.filter((i) => i.status !== 'CANCELED');
+    const existentes = new Set(all.map((i) => i.sequence_number));
+    const virtuais: InstallmentRow[] = this.missingForPlan(plan, '9999-12', existentes).map((m) => ({
+      id: `virtual:${planId}:${m.seq}`,
+      plan_id: planId,
+      sequence_number: m.seq,
+      amount_cents: m.amount,
+      due_date: m.dueDate,
+      invoice_id: null,
+      status: 'PENDING',
+    }));
+    const live = [...all.filter((i) => i.status !== 'CANCELED'), ...virtuais]
+      .sort((a, b) => a.sequence_number - b.sequence_number);
     return {
       plan,
       anchor: anchor
