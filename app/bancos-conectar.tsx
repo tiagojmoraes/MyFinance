@@ -54,7 +54,7 @@ import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr, spDateOfIso, todaySP, addDays } from '../src/lib/dates';
-import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
+import { loadAllAndSavingsAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
 import type { CategoryOption } from '../src/components/CategorySelect';
 import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink, type PluggyInvestment } from '../src/services/PluggyService';
 
@@ -169,7 +169,7 @@ export default function BancosConectarScreen() {
       setInvestments(res.investments);
       setLinks(await services.pluggy.getAccountLinks());
       setTested(true);
-      return { count: res.accounts.length, failed };
+      return { count: res.accounts.length, failed, review: res.review, dateFrom };
     } finally {
       setBusy(false);
     }
@@ -197,9 +197,11 @@ export default function BancosConectarScreen() {
       setSaveStep('Salvando…');
       await persistConfig();
       setSaveStep('Buscando contas…');
-      await runTest();
+      const tested = await runTest();
       setSaveStep('Sincronizando…');
-      await syncNow();
+      // Reaproveita a revisão que o syncAll acabou de buscar: sincronizar
+      // de novo aqui era a segunda busca completa no mesmo toque.
+      await syncNow({ items: tested.review.items, dateFrom: tested.dateFrom });
       setSaveStep('Pronto');
       setTimeout(() => setSaveStep(null), 4000);
     } catch (err) {
@@ -209,10 +211,10 @@ export default function BancosConectarScreen() {
   };
 
   /** v107 — sincronização em 1 toque (só os novos entram sozinhos). */
-  const syncNow = async () => {
+  const syncNow = async (prefetched?: { items: Awaited<ReturnType<typeof services.pluggy.syncAll>>['review']['items']; dateFrom: string }) => {
     setSyncing(true);
     try {
-      const res = await services.pluggy.syncNow(categories);
+      const res = await services.pluggy.syncNow(categories, prefetched);
       setLastSync(await services.pluggy.getLastSyncAt());
       showToast(
         res.errors.length
@@ -228,11 +230,10 @@ export default function BancosConectarScreen() {
   };
 
   useDataEffect(async (svc) => {
-    const [cfg, savedLinks, accs, savings, cards, cats, last] = await Promise.all([
+    const [cfg, savedLinks, accs, cards, cats, last] = await Promise.all([
       svc.pluggy.getConfig(),
       svc.pluggy.getAccountLinks(),
-      loadAccounts(svc.db),
-      loadAccounts(svc.db, { type: 'SAVINGS' }),
+      loadAllAndSavingsAccounts(svc.db),
       loadCards(svc.db),
       loadCategories(svc.db),
       svc.pluggy.getLastSyncAt(),
@@ -247,8 +248,8 @@ export default function BancosConectarScreen() {
     setItemIdNubank(cfg.itemIds[2] ?? '');
     setExtraItemIds(cfg.itemIds.slice(3));
     setLinks(savedLinks);
-    setLocalAccounts(accs);
-    setLocalSavings(savings);
+    setLocalAccounts(accs.all);
+    setLocalSavings(accs.savings);
     setLocalCards(cards);
     setCategories(cats);
     setLastSync(last);
@@ -314,6 +315,18 @@ export default function BancosConectarScreen() {
     return `Tipo ${type} (sem destino no app)`;
   };
 
+  const cardOptions = React.useMemo(
+    () => [...localCards, { id: '__declined__', label: 'Não quero vincular' }],
+    [localCards]
+  );
+  const accountOptions = React.useMemo(
+    () => [...localAccounts, { id: '__declined__', label: 'Não quero vincular' }],
+    [localAccounts]
+  );
+  const savingsOptions = React.useMemo(
+    () => [...localSavings, { id: '__declined__', label: 'Não quero vincular' }],
+    [localSavings]
+  );
   const itemIdsCount = bankItemIds().length + extraItemIds.length;
   const configured = proxyUrl !== '' && proxyKey !== '' && itemIdsCount > 0;
   const linkedCount = [...accounts, ...investments].filter(
@@ -442,7 +455,7 @@ export default function BancosConectarScreen() {
                   {mapped === 'CREDIT' ? (
                     <Select
                       label="Cartão no MyFinance"
-                      items={[...localCards, { id: '__declined__', label: 'Não quero vincular' }]}
+                      items={cardOptions}
                       selectedId={link?.kind === 'declined' ? '__declined__' : link?.kind === 'card' ? link.localId : null}
                       allowEmpty
                       emptyLabel="Nova — sem decisão"
@@ -456,7 +469,7 @@ export default function BancosConectarScreen() {
                   ) : mapped ? (
                     <Select
                       label="Conta no MyFinance"
-                      items={[...localAccounts, { id: '__declined__', label: 'Não quero vincular' }]}
+                      items={accountOptions}
                       selectedId={link?.kind === 'declined' ? '__declined__' : link?.kind === 'account' ? link.localId : null}
                       allowEmpty
                       emptyLabel="Nova — sem decisão"
@@ -503,7 +516,7 @@ export default function BancosConectarScreen() {
                   </View>
                   <Select
                     label="Poupança no MyFinance"
-                    items={[...localSavings, { id: '__declined__', label: 'Não quero vincular' }]}
+                    items={savingsOptions}
                     selectedId={link?.kind === 'declined' ? '__declined__' : link?.kind === 'investment' ? link.localId : null}
                     allowEmpty
                     emptyLabel="Novo — sem decisão"

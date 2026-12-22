@@ -345,6 +345,48 @@ export class BankMessageService {
     return { inserted: true, id, motivo: null, status: 'NEW' };
   }
 
+  /**
+   * Auto-importação em lote das capturas da barra: só o que é NOVO entra
+   * no ingest (chave do dedupe: corpo + valor + data, qualquer status —
+   * inclusive DESCARTADA), sem valor nem é tentado, e os novos vão em
+   * paralelo. Antes a tela chamava ingest um a um, em série, para TODAS
+   * as capturas a cada abertura — as já conhecidas pagavam parse +
+   * consulta de dedupe à toa. Capturas repetidas da mesma chave tentam
+   * em ordem dentro do grupo (como no laço antigo), grupos em paralelo.
+   */
+  async ingestNew(captures: Array<{
+    sender: string | null; body: string; receivedAt?: string; title?: string | null;
+  }>): Promise<void> {
+    if (captures.length === 0) return;
+    const rows = await this.db.getAllAsync<{ body: string; amount_cents: number; tx_date: string | null }>(
+      'SELECT body, amount_cents, tx_date FROM bank_messages'
+    );
+    const known = new Set(rows.map((r) => `${r.body}|${r.amount_cents}|${r.tx_date ?? ''}`));
+    const groups = new Map<string, Array<{ sender: string | null; body: string; receivedAt: string; title?: string | null }>>();
+    for (const c of captures) {
+      if (!c.body) continue;
+      const parsed = parseBankMessage(c.title ? `${c.title} ${c.body}` : c.body);
+      if (!parsed) continue; // sem valor: fica só no grid
+      const receivedAt = c.receivedAt ?? nowIso();
+      const txDate = parsed.date ?? spDateOfIso(receivedAt);
+      const key = `${c.body.trim()}|${parsed.amountCents}|${txDate}`;
+      if (known.has(key)) continue;
+      const group = groups.get(key) ?? [];
+      group.push({ sender: c.sender, body: c.body, receivedAt, title: c.title });
+      groups.set(key, group);
+    }
+    await Promise.all([...groups.values()].map(async (group) => {
+      for (const c of group) {
+        try {
+          await this.ingest(c.sender, c.body, c.receivedAt, c.title);
+          break;
+        } catch {
+          // tenta a próxima captura da mesma chave; sem sucesso, fica no grid.
+        }
+      }
+    }));
+  }
+
   /** Mensagens aguardando decisão (status NEW) — mais recentes primeiro. */
   async listPending(): Promise<BankMessageRow[]> {
     return this.db.getAllAsync<BankMessageRow>(

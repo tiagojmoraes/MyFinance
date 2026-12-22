@@ -68,6 +68,21 @@ export async function loadCheckingAndSavingsAccounts(
   };
 }
 
+/** Todas as contas ativas + só as poupanças em UMA consulta (a segunda
+ *  lista contém a primeira): a tela de Bancos pedia as duas e o SELECT
+ *  rodava 2×. Mesma ordem (ORDER BY name) nas duas listas. */
+export async function loadAllAndSavingsAccounts(
+  db: DbDriver
+): Promise<{ all: FormOption[]; savings: FormOption[] }> {
+  const rows = await db.getAllAsync<{ id: string; name: string; type: string }>(
+    'SELECT id, name, type FROM accounts WHERE archived_at IS NULL ORDER BY name'
+  );
+  return {
+    all: rows.map((a) => ({ id: a.id, label: a.name })),
+    savings: rows.filter((a) => a.type === 'SAVINGS').map((a) => ({ id: a.id, label: a.name })),
+  };
+}
+
 /** Cartões ativos, já mapeados para { id, label, closingDay }. */
 export async function loadCards(db: DbDriver): Promise<CardOption[]> {
   const rows = await db.getAllAsync<{ id: string; name: string; last_four_digits: string | null; closing_day: number }>(

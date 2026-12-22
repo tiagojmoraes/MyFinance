@@ -423,6 +423,108 @@ export class OfxService {
     return { movedAccount: tx.account_id != null && tx.account_id !== importRow.account_id };
   }
 
+  /**
+   * Candidatos + sugestões NFC-e de TODAS as linhas da revisão em lote:
+   * 2 consultas no total (antes: 1–2 por cartão, N+1 na abertura).
+   * Mesmas regras de getLineCandidates/findNfceSuggestions — valor exato,
+   * candidatos ±10 dias na conta do extrato, sugestão ±5 dias, no máximo 3
+   * da mais perto para a mais longe, nota já vinculada a OUTRA linha fora.
+   */
+  async getReviewExtras(importId: string): Promise<{
+    candidatesByLine: Record<string, Array<{ id: string; description: string; occurred_on: string; amount_cents: number; category_name: string | null }>>;
+    suggestionsByLine: Record<string, Array<{
+      id: string; description: string; occurred_on: string; amount_cents: number;
+      account_id: string | null; account_name: string | null; store_name: string | null;
+    }>>;
+  }> {
+    const candidatesByLine: Record<string, Array<{ id: string; description: string; occurred_on: string; amount_cents: number; category_name: string | null }>> = {};
+    const suggestionsByLine: Record<string, Array<{
+      id: string; description: string; occurred_on: string; amount_cents: number;
+      account_id: string | null; account_name: string | null; store_name: string | null;
+    }>> = {};
+    const [importRow, lines] = await Promise.all([
+      this.imports.getById(importId),
+      this.lines.getByImport(importId),
+    ]);
+    const relevant = lines.filter(
+      (l) => (l.match_status === 'AMBIGUOUS' || l.match_status === 'NEW_TX') &&
+        l.amount_cents != null && l.posted_on
+    );
+    if (!importRow || relevant.length === 0) return { candidatesByLine, suggestionsByLine };
+    const dates = relevant.map((l) => l.posted_on!).sort();
+    const minDate = dates[0];
+    const maxDate = dates[dates.length - 1];
+    const ambiguous = relevant.filter((l) => l.match_status === 'AMBIGUOUS');
+    const [candidateRows, suggestionRows] = await Promise.all([
+      ambiguous.length === 0
+        ? Promise.resolve([] as Array<{ id: string; description: string; occurred_on: string; amount_cents: number; category_name: string | null }>)
+        : this.db.getAllAsync<{ id: string; description: string; occurred_on: string; amount_cents: number; category_name: string | null }>(
+            `SELECT t.id, t.description, t.occurred_on, t.amount_cents, c.name AS category_name
+               FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+              WHERE t.account_id = ?
+                AND t.status = 'CONFIRMED'
+                AND t.occurred_on BETWEEN ? AND ?
+              ORDER BY t.occurred_on`,
+            [importRow.account_id, addDays(minDate, -10), addDays(maxDate, 10)]
+          ),
+      this.db.getAllAsync<{
+        id: string; description: string; occurred_on: string; amount_cents: number;
+        account_id: string | null; account_name: string | null; store_name: string | null;
+        matched_line_id: string | null;
+      }>(
+        `SELECT t.id, t.description, t.occurred_on, t.amount_cents, t.account_id,
+                a.name AS account_name, d.store_name, o.id AS matched_line_id
+           FROM transactions t
+           LEFT JOIN accounts a ON a.id = t.account_id
+           LEFT JOIN nfce_documents d ON d.access_key = t.external_ref_id
+           LEFT JOIN ofx_statement_lines o ON o.matched_transaction_id = t.id
+          WHERE t.source_system = 'NFCE'
+            AND t.status = 'CONFIRMED' AND t.type = 'EXPENSE'
+            AND t.occurred_on BETWEEN ? AND ?
+          ORDER BY t.occurred_on`,
+        [addDays(minDate, -5), addDays(maxDate, 5)] as never
+      ),
+    ]);
+    // Nota pode vir repetida (uma por linha OFX vinculada a ela): junta os
+    // vínculos para aplicar o "não existe outra linha" por linha da revisão.
+    const suggById = new Map<string, (typeof suggestionRows)[number] & { matchedLineIds: Set<string> }>();
+    for (const row of suggestionRows) {
+      const prev = suggById.get(row.id);
+      if (prev) {
+        if (row.matched_line_id) prev.matchedLineIds.add(row.matched_line_id);
+      } else {
+        suggById.set(row.id, {
+          ...row,
+          matchedLineIds: new Set(row.matched_line_id ? [row.matched_line_id] : []),
+        });
+      }
+    }
+    const suggestions = [...suggById.values()];
+    for (const line of relevant) {
+      const amount = Math.abs(line.amount_cents!);
+      const posted = line.posted_on!;
+      if (line.match_status === 'AMBIGUOUS') {
+        const from = addDays(posted, -10);
+        const to = addDays(posted, 10);
+        candidatesByLine[line.id] = candidateRows.filter(
+          (c) => c.amount_cents === amount && c.occurred_on >= from && c.occurred_on <= to
+        );
+      }
+      const from5 = addDays(posted, -5);
+      const to5 = addDays(posted, 5);
+      const postedMs = Date.parse(`${posted}T00:00:00Z`);
+      suggestionsByLine[line.id] = suggestions
+        .filter((t) => t.amount_cents === amount && t.occurred_on >= from5 && t.occurred_on <= to5)
+        .filter((t) => ![...t.matchedLineIds].some((id) => id !== line.id))
+        .sort((a, b) =>
+          Math.abs(Date.parse(`${a.occurred_on}T00:00:00Z`) - postedMs) -
+          Math.abs(Date.parse(`${b.occurred_on}T00:00:00Z`) - postedMs))
+        .slice(0, 3)
+        .map(({ matched_line_id: _m, matchedLineIds: _ids, ...t }) => t);
+    }
+    return { candidatesByLine, suggestionsByLine };
+  }
+
   async getImportDetail(importId: string) {
     const imp = await this.imports.getById(importId);
     if (!imp) return null;

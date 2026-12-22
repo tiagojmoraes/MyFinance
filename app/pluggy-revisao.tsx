@@ -72,26 +72,27 @@ import type { PluggyReviewItem } from '../src/services/PluggyService';
 
 /** v126 — agrupa os itens por conta/cartão vinculado, na ordem em que aparecem. */
 function groupByLocalLabel(items: PluggyReviewItem[]): Array<{ label: string; items: PluggyReviewItem[] }> {
-  const groups: Array<{ label: string; items: PluggyReviewItem[] }> = [];
+  const byLabel = new Map<string, PluggyReviewItem[]>();
   for (const item of items) {
-    const found = groups.find((g) => g.label === item.localLabel);
-    if (found) found.items.push(item);
-    else groups.push({ label: item.localLabel, items: [item] });
+    const arr = byLabel.get(item.localLabel) ?? [];
+    arr.push(item);
+    byLabel.set(item.localLabel, arr);
   }
-  return groups;
+  return [...byLabel.entries()].map(([label, groupItems]) => ({ label, items: groupItems }));
 }
 
 /** v153 — agrupa os itens por ano/mês, do mês mais recente para o mais antigo. */
 function groupByMonth(items: PluggyReviewItem[]): Array<{ ym: string; label: string; items: PluggyReviewItem[] }> {
-  const groups: Array<{ ym: string; label: string; items: PluggyReviewItem[] }> = [];
+  const byYm = new Map<string, PluggyReviewItem[]>();
   for (const item of items) {
     const ym = item.date.slice(0, 7);
-    const found = groups.find((g) => g.ym === ym);
-    if (found) found.items.push(item);
-    else groups.push({ ym, label: monthLabel(ym), items: [item] });
+    const arr = byYm.get(ym) ?? [];
+    arr.push(item);
+    byYm.set(ym, arr);
   }
-  groups.sort((a, b) => (a.ym < b.ym ? 1 : a.ym > b.ym ? -1 : 0));
-  return groups;
+  return [...byYm.entries()]
+    .sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0))
+    .map(([ym, groupItems]) => ({ ym, label: monthLabel(ym), items: groupItems }));
 }
 
 /** v159 — cores dos cabeçalhos de seção (classes literais, para o NativeWind gerar). */
@@ -142,9 +143,6 @@ function MonthHead({ label, count, open, onPress }: {
 export default function PluggyRevisaoScreen() {
   const services = useServices();
   const bump = useAppStore((s) => s.bump);
-  const dataVersion = useAppStore((s) => s.dataVersion);
-  const dataVersionRef = React.useRef(dataVersion);
-  dataVersionRef.current = dataVersion;
   /** Maior dataVersion gerada por ação DESTA tela (importar/efetivar/
    *  ignorar/restaurar): a lista já foi atualizada otimisticamente, então
    *  o useDataEffect não pode recarregar a Revisão por causa dela — era
@@ -152,7 +150,9 @@ export default function PluggyRevisaoScreen() {
    *  telas continuam recarregando ao ganhar foco. */
   const selfVersionRef = React.useRef(0);
   const bumpSelf = React.useCallback(() => {
-    selfVersionRef.current = Math.max(selfVersionRef.current, dataVersionRef.current) + 1;
+    // Sem assinar dataVersion: lê o valor corrente só na hora do bump
+    // (assinar fazia a tela inteira repintar a cada bump de qualquer tela).
+    selfVersionRef.current = Math.max(selfVersionRef.current, useAppStore.getState().dataVersion) + 1;
     bump();
   }, [bump]);
   /** Já pintou a lista uma vez: recarga não apaga a tela com "Buscando…". */
@@ -293,7 +293,6 @@ export default function PluggyRevisaoScreen() {
     return () => clearTimeout(timer);
   }, [loading, items.length]);
 
-  const group = (status: PluggyReviewItem['status']) => items.filter((i) => i.status === status);
   const importable = (item: PluggyReviewItem) => item.status === 'NEW_TX' || item.status === 'AMBIGUOUS';
 
   /** Otimista: muda o status na hora (o item sai da seção no swipe) e
@@ -369,14 +368,19 @@ export default function PluggyRevisaoScreen() {
     showToast('Não efetivado — ficou como novo para importar');
   };
 
-  /** v136 — nome da categoria para o textinho ("Categoria: Mercado"). */
-  const categoryLabel = (id: string | null): string | null => {
-    if (!id) return null;
-    const cat = categories.find((c) => c.id === id);
-    if (!cat) return null;
-    const parent = cat.parent_id ? categories.find((c) => c.id === cat.parent_id) : null;
-    return parent ? `${parent.name} › ${cat.name}` : cat.name;
-  };
+  /** v136 — nome da categoria para o textinho ("Categoria: Mercado"),
+   *  pré-calculado por id (antes: 2 finds por item a cada render). */
+  const categoryLabels = React.useMemo(() => {
+    const byId = new Map(categories.map((c) => [c.id, c]));
+    const labels = new Map<string, string>();
+    for (const cat of categories) {
+      const parent = cat.parent_id ? byId.get(cat.parent_id) : null;
+      labels.set(cat.id, parent ? `${parent.name} › ${cat.name}` : cat.name);
+    }
+    return labels;
+  }, [categories]);
+  const categoryLabel = (id: string | null): string | null =>
+    id ? categoryLabels.get(id) ?? null : null;
 
   const renderItem = (item: PluggyReviewItem, withActions: boolean) => {
     const isBusy = busyKey === item.key;
@@ -493,16 +497,39 @@ export default function PluggyRevisaoScreen() {
     }
   };
 
-  const novos = group('NEW_TX');
-  const ambiguos = group('AMBIGUOUS');
-  const aEfetivar = group('TO_CONFIRM');
-  const existentes = items.filter((i) => ['MATCHED_AUTO', 'ALREADY_IMPORTED', 'INSTALLMENT_MATCHED'].includes(i.status));
-  const ignorados = group('DISMISSED');
+  // Seções e agrupamentos memoizados: repintar (busy, categoria aberta)
+  // não refaz filter/group da lista inteira.
+  const { novos, ambiguos, aEfetivar, existentes, ignorados } = React.useMemo(() => {
+    const out = {
+      novos: [] as PluggyReviewItem[], ambiguos: [] as PluggyReviewItem[],
+      aEfetivar: [] as PluggyReviewItem[], existentes: [] as PluggyReviewItem[],
+      ignorados: [] as PluggyReviewItem[],
+    };
+    for (const i of items) {
+      if (i.status === 'NEW_TX') out.novos.push(i);
+      else if (i.status === 'AMBIGUOUS') out.ambiguos.push(i);
+      else if (i.status === 'TO_CONFIRM') out.aEfetivar.push(i);
+      else if (i.status === 'DISMISSED') out.ignorados.push(i);
+      else out.existentes.push(i);
+    }
+    return out;
+  }, [items]);
+  const novosGrouped = React.useMemo(() => groupByLocalLabel(novos), [novos]);
+  const aEfetivarGrouped = React.useMemo(() => groupByLocalLabel(aEfetivar), [aEfetivar]);
+  const ambiguosGrouped = React.useMemo(() => groupByLocalLabel(ambiguos), [ambiguos]);
+  const existentesByMonth = React.useMemo(
+    () => (existentesOpen ? groupByMonth(existentes) : []),
+    [existentesOpen, existentes]
+  );
+  const ignoradosByMonth = React.useMemo(
+    () => (ignoradosOpen ? groupByMonth(ignorados) : []),
+    [ignoradosOpen, ignorados]
+  );
 
   /** v126 — cada seção sai agrupada por conta/cartão vinculado. */
-  const renderGrouped = (list: PluggyReviewItem[], withActions: boolean) => (
+  const renderGrouped = (grouped: Array<{ label: string; items: PluggyReviewItem[] }>, withActions: boolean) => (
     <>
-      {groupByLocalLabel(list).map((g) => (
+      {grouped.map((g) => (
         <View key={g.label} className="mb-2">
           <Text className="text-sm font-semibold text-slate-900 mb-1">{g.label} ({g.items.length})</Text>
           {g.items.map((item) => renderItem(item, withActions))}
@@ -515,9 +542,9 @@ export default function PluggyRevisaoScreen() {
    *  dentro da lista (mesmo padrão da Fatura, v157), sem blocos separados
    *  por conta — a conta já aparece na linha de cada item. v163 — cada mês
    *  tem sua própria setinha e começa recolhido. */
-  const renderByMonth = (section: string, list: PluggyReviewItem[], renderFn: (item: PluggyReviewItem) => React.ReactNode) => (
+  const renderByMonth = (section: string, grouped: Array<{ ym: string; label: string; items: PluggyReviewItem[] }>, renderFn: (item: PluggyReviewItem) => React.ReactNode) => (
     <>
-      {groupByMonth(list).map((m) => {
+      {grouped.map((m) => {
         const key = `${section}:${m.ym}`;
         const open = openMonths[key] ?? false;
         return (
@@ -634,7 +661,7 @@ export default function PluggyRevisaoScreen() {
             <View className="gap-1">
               <SectionHead tone="emerald" title="Novos lançamentos" count={novos.length} />
               <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} bg="bg-[#064E3B]" />
-              {renderGrouped(novos, true)}
+              {renderGrouped(novosGrouped, true)}
             </View>
           ) : null}
 
@@ -644,7 +671,7 @@ export default function PluggyRevisaoScreen() {
               <View className="self-start rounded-full bg-amber-50 border border-amber-200 px-3 py-1.5">
                 <Text className="text-xs font-semibold text-amber-700">Arraste para a direita: efetiva · para a esquerda: deixa como novo</Text>
               </View>
-              {renderGrouped(aEfetivar, false)}
+              {renderGrouped(aEfetivarGrouped, false)}
             </View>
           ) : null}
 
@@ -654,21 +681,21 @@ export default function PluggyRevisaoScreen() {
               <View className="self-start rounded-full bg-amber-50 border border-amber-200 px-3 py-1.5">
                 <Text className="text-xs font-semibold text-amber-700">Arraste para a direita: importa · para a esquerda: ignora</Text>
               </View>
-              {renderGrouped(ambiguos, true)}
+              {renderGrouped(ambiguosGrouped, true)}
             </View>
           ) : null}
 
           {existentes.length > 0 ? (
             <View className="gap-1">
               <SectionHead tone="emerald" title="Já existe" count={existentes.length} open={existentesOpen} onPress={() => setExistentesOpen((v) => !v)} />
-              {existentesOpen ? renderByMonth('existentes', existentes, (item) => renderItem(item, false)) : null}
+              {existentesOpen ? renderByMonth('existentes', existentesByMonth, (item) => renderItem(item, false)) : null}
             </View>
           ) : null}
 
           {ignorados.length > 0 ? (
             <View className="gap-1">
               <SectionHead tone="slate" title="Ignorados" count={ignorados.length} open={ignoradosOpen} onPress={() => setIgnoradosOpen((v) => !v)} />
-              {ignoradosOpen ? renderByMonth('ignorados', ignorados, renderIgnoredItem) : null}
+              {ignoradosOpen ? renderByMonth('ignorados', ignoradosByMonth, renderIgnoredItem) : null}
             </View>
           ) : null}
         </>

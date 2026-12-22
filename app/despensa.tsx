@@ -55,7 +55,87 @@ interface PantryItem {
   isLow: boolean;
   /** v101: indica controle de estoque — vem de listClassifiedActive() (Com/Sem). */
   stock_control?: number | null;
+  /** Chave de busca e rótulo de quantidade prontos na carga (não por tecla/render). */
+  searchKey: string;
+  qtyLabel: string;
 }
+
+const pantryKeyExtractor = (item: PantryItem) => item.product_id;
+const FLASH_CONTENT_STYLE = { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 32 } as const;
+
+function fmtQty(item: PantryItem): string {
+  if ((item.stock_control ?? 0) !== 1) return 'Sem controle';
+  return formatStockQty(item.base_unit, item.quantity_base);
+}
+
+function priceLabel(offer: ListaCompraOffer): string {
+  if (offer.dim === 'G') return `${formatBRL(Math.round(offer.unitPriceBaseCents * 1000))}/KG`;
+  if (offer.dim === 'ML') return `${formatBRL(Math.round(offer.unitPriceBaseCents * 1000))}/L`;
+  const u = (offer.unitOriginal ?? '').trim().toUpperCase();
+  const isPackaging = !!u && !['UN', 'UND', 'UNIDADE', 'UNIDADES'].includes(u);
+  if (isPackaging && offer.notePriceCents > 0) {
+    if (Math.abs(offer.unitFactor - 1) < 0.001) {
+      return `${formatBRL(Math.round(offer.notePriceCents))}/${u}`;
+    }
+    return `${formatBRL(Math.round(offer.unitPriceBaseCents * 100) / 100)}/UN · ${formatBRL(Math.round(offer.notePriceCents))}/${u}`;
+  }
+  return `${formatBRL(Math.round(offer.unitPriceBaseCents * 100) / 100)}/UN`;
+}
+
+const itemTotalCents = (p: ListaCompraProduct, o: ListaCompraOffer): number =>
+  p.qtyBase * o.unitPriceBaseCents;
+
+const catLabel = (p: ListaCompraProduct): string =>
+  p.parentCategoryName ? `${p.parentCategoryName} ▸ ${p.categoryName}` : p.categoryName ?? 'Sem categoria';
+
+type PorCategoriaGroup = {
+  cat: string;
+  items: Array<{ p: ListaCompraProduct; melhor: ListaCompraOffer | null; subtotalCents: number }>;
+  totalCents: number;
+};
+
+function buildPorCategoria(data: ListaCompraProduct[]): PorCategoriaGroup[] {
+  const groups = new Map<string, PorCategoriaGroup['items']>();
+  for (const p of data) {
+    const melhor = p.offers.length > 0
+      ? p.offers.reduce((a, b) => (b.unitPriceBaseCents < a.unitPriceBaseCents ? b : a))
+      : null;
+    const key = catLabel(p);
+    const arr = groups.get(key) ?? [];
+    arr.push({ p, melhor, subtotalCents: melhor ? itemTotalCents(p, melhor) : 0 });
+    groups.set(key, arr);
+  }
+  return [...groups.entries()]
+    .map(([cat, items]) => ({ cat, items, totalCents: items.reduce((a, b) => a + b.subtotalCents, 0) }))
+    .sort((a, b) => a.cat.localeCompare(b.cat));
+}
+
+function buildPorLoja(data: ListaCompraProduct[]): PorLojaGroup[] {
+  const lojaMap = new Map<string, Map<string, PorLojaItem[]>>();
+  for (const p of data) {
+    const key = catLabel(p);
+    for (const o of p.offers) {
+      const cats = lojaMap.get(o.storeName) ?? new Map<string, PorLojaItem[]>();
+      const arr = cats.get(key) ?? [];
+      arr.push({ p, offer: o, subtotalCents: itemTotalCents(p, o) });
+      cats.set(key, arr);
+      lojaMap.set(o.storeName, cats);
+    }
+  }
+  return [...lojaMap.entries()]
+    .map(([loja, cats]) => {
+      const todos = [...cats.values()].flat();
+      return {
+        loja,
+        cats: [...cats.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+        total: todos.reduce((a, b) => a + b.subtotalCents, 0),
+        faltam: data.length - todos.length,
+      };
+    })
+    .sort((a, b) => a.total - b.total);
+}
+
+const fmtListTotal = (c: number) => formatBRL(Math.round(c * 100) / 100);
 
 export default function DespensaScreen() {
   const services = useServices();
@@ -67,13 +147,14 @@ export default function DespensaScreen() {
   const filteredItems = React.useMemo(() => {
     const q = productKey(search);
     if (!q) return items;
-    return items.filter((i) => productKey(i.name).includes(q));
+    return items.filter((i) => i.searchKey.includes(q));
   }, [items, search]);
   /** v101 — base da aba Lista de Compra: classificados pelo usuário (USER) com ou
    *  sem controle — independentes de `listPantry` que filtra Com controle. */
   // const [classifiedActive, setClassifiedActive] = React.useState<PantryItem[]>([]);
   // v104: o carrinho único saiu — as listas vêm de shoppingList.listSummaries().
   const [lists, setLists] = React.useState<ShoppingListSummary[]>([]);
+  const [listCount, setListCount] = React.useState(0);
   const [previewListId, setPreviewListId] = React.useState<string | null>(null);
   const [previewListData, setPreviewListData] = React.useState<ListaCompraProduct[]>([]);
   const [previewListMeta, setPreviewListMeta] = React.useState<{
@@ -86,6 +167,7 @@ export default function DespensaScreen() {
   const reloadLists = React.useCallback(async () => {
     const summaries = await services.shoppingList.listSummaries();
     setLists(summaries);
+    setListCount(summaries.length);
   }, [services]);
 
   const reloadPreview = React.useCallback(async (listId: string) => {
@@ -110,29 +192,46 @@ export default function DespensaScreen() {
     }
   }, [services]);
 
-  const load = React.useCallback(async () => {
-    const lst = await services.pantry.listPantry();
-    setItems(lst as unknown as PantryItem[]);
-    await reloadLists();
-    if (previewListId) await reloadPreview(previewListId);
-  }, [services, previewListId, reloadLists, reloadPreview]);
+  // Carga POR ABA: Estoque não busca listas/preview e Lista de Compra não
+  // busca o estoque. Aba já carregada nesta versão dos dados não recarrega
+  // ao voltar para ela; bump (versão nova) recarrega só a aba ativa e a
+  // outra atualiza quando for aberta. A contagem da aba vem de um COUNT
+  // barato, sem montar os resumos (preços) das listas.
+  const loadedTabRef = React.useRef<{ ESTOQUE: number; COMPRA: number }>({ ESTOQUE: -1, COMPRA: -1 });
+  const load = React.useCallback(async (_svc: unknown, _isCurrent: unknown, version: number) => {
+    if (loadedTabRef.current[listaTab] === version) return;
+    if (listaTab === 'ESTOQUE') {
+      const [lst, count] = await Promise.all([
+        services.pantry.listPantry(),
+        services.shoppingList.countLists(),
+      ]);
+      setItems((lst as unknown as PantryItem[]).map((i) => ({
+        ...i, searchKey: productKey(i.name), qtyLabel: fmtQty(i),
+      })));
+      setListCount(count);
+    } else {
+      await reloadLists();
+      if (previewListId) await reloadPreview(previewListId);
+    }
+    loadedTabRef.current[listaTab] = version;
+  }, [services, listaTab, previewListId, reloadLists, reloadPreview]);
 
-  useDataEffect(load);
+  useDataEffect(load, [listaTab]);
 
   // v104 — abrir uma lista do menu "Ver lista"
-  const openList = async (listId: string) => {
+  const openList = React.useCallback(async (listId: string) => {
     setPreviewListId(listId);
     await reloadPreview(listId);
-  };
+  }, [reloadPreview]);
 
   // v104 — voltar do preview para a lista de listas (botão dentro do preview)
-  const closeList = () => {
+  const closeList = React.useCallback(() => {
     setPreviewListId(null);
     setPreviewListData([]);
     setPreviewListMeta(null);
-  };
+  }, []);
 
-  const deleteList = async (listId: string) => {
+  const deleteList = React.useCallback(async (listId: string) => {
     try {
       await services.shoppingList.delete(listId);
       bump();
@@ -140,124 +239,56 @@ export default function DespensaScreen() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
-  };
+  }, [services, bump, previewListId, closeList]);
 
   // v68: handler por id (estável) — as linhas memoizadas não mudam de callbacks.
   // v104: o `deltaUi` aqui é na ESCALA DA UI (±1 = 1 passo visível). Para
   // produtos em Kilos a base é grama, então o passo de "1" = 0,1 kg = 100 g na
   // base (delta em GRAMA). Para UN/ML, o passo = a própria unidade.
-  const moveById = React.useCallback(async (productId: string, deltaUi: number, reason: 'CONSUMPTION' | 'WASTE' | 'CORRECTION') => {
+  const moveById = React.useCallback(async (productId: string, deltaUi: number, reason: 'CONSUMPTION' | 'WASTE' | 'CORRECTION', baseUnit: PantryItem['base_unit']) => {
     try {
-      const item = items.find((i) => i.product_id === productId);
-      const baseUnit = item?.base_unit ?? null;
       const step = baseUnit === 'G' ? 100 : 1; // KG → 100 g; UN/ML → 1 un/ml
-      const deltaBase = deltaUi * step;
-      await services.pantry.registerManualMovement({ productId, deltaBase, reason });
+      await services.pantry.registerManualMovement({ productId, deltaBase: deltaUi * step, reason });
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
-  }, [services, bump, items]);
+  }, [services, bump]);
 
   // v133 (item 24) — quantidade digitada: ajusta o estoque para o valor
   // absoluto (diferença vira movimento de CORRECTION). 0 zera o estoque.
-  const setQtyById = React.useCallback(async (productId: string, targetBase: number) => {
+  const setQtyById = React.useCallback(async (productId: string, targetBase: number, currentBase: number) => {
     try {
-      const item = items.find((i) => i.product_id === productId);
-      if (!item) return;
-      const delta = targetBase - item.quantity_base;
+      const delta = targetBase - currentBase;
       if (delta === 0) return;
       await services.pantry.registerManualMovement({ productId, deltaBase: delta, reason: 'CORRECTION' });
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
-  }, [services, bump, items]);
+  }, [services, bump]);
 
-  const fmtQty = (item: PantryItem): string => {
-    // v104: a seleção `pc.stock_control` agora chega do repo, então esta
-    // checagem está correta (antes chegava undefined). Para ESTOQUE, o
-    // listPantry JÁ filtra stock_control=1 — esta defesa é mantida só se um
-    // item escapar do filtro em uma corrida futura.
-    if ((item.stock_control ?? 0) !== 1) return 'Sem controle';
-    return formatStockQty(item.base_unit, item.quantity_base);
-  };
-
-  // ---------- v104: formatação dos preços da lista ----------
-  const priceLabel = (offer: ListaCompraOffer): string => {
-    if (offer.dim === 'G') return `${formatBRL(Math.round(offer.unitPriceBaseCents * 1000))}/KG`;
-    if (offer.dim === 'ML') return `${formatBRL(Math.round(offer.unitPriceBaseCents * 1000))}/L`;
-    // v32: mostra a embalagem da nota (BDJ, PCT, CX...) quando o preço por
-    // unidade base é o mesmo da embalagem; para DZ (12 un) mostra os dois.
-    const u = (offer.unitOriginal ?? '').trim().toUpperCase();
-    const isPackaging = !!u && !['UN', 'UND', 'UNIDADE', 'UNIDADES'].includes(u);
-    if (isPackaging && offer.notePriceCents > 0) {
-      if (Math.abs(offer.unitFactor - 1) < 0.001) {
-        return `${formatBRL(Math.round(offer.notePriceCents))}/${u}`;
-      }
-      return `${formatBRL(Math.round(offer.unitPriceBaseCents * 100) / 100)}/UN · ${formatBRL(Math.round(offer.notePriceCents))}/${u}`;
-    }
-    return `${formatBRL(Math.round(offer.unitPriceBaseCents * 100) / 100)}/UN`;
-  };
-
-  /** v104 — helper de cálculo: preço do ITEM na loja = qty × unitPriceBase,
-   *  SEMPRE na UNIDADE BASE. Para KG (g) e ML (ml) o unitPriceBase já é
-   *  por grama/ml — multiplicar pela qty em g/ml dá o total em REAL. UN é
-   *  análogo (preço por unidade × quantidade de unidades). */
-  const itemTotalCents = (p: ListaCompraProduct, o: ListaCompraOffer): number =>
-    p.qtyBase * o.unitPriceBaseCents;
-
-  const catLabel = (p: ListaCompraProduct): string =>
-    p.parentCategoryName ? `${p.parentCategoryName} ▸ ${p.categoryName}` : p.categoryName ?? 'Sem categoria';
-
-  /** VISÃO ① — POR CATEGORIA: menor preço de cada item + loja + data +
-   *  subtotal = qty × preço unitário BASE. */
-  const porCategoria = React.useMemo(() => {
-    const groups = new Map<string, Array<{ p: ListaCompraProduct; melhor: ListaCompraOffer | null; subtotalCents: number }>>();
+  // Preview: só a visão ATIVA é agrupada (a outra não é montada); fora do
+  // preview (aba Estoque ou lista de listas) nenhum agrupamento roda.
+  const previewActive = listaTab === 'COMPRA' && previewListId != null;
+  const porCategoria = React.useMemo(
+    () => (previewActive && visao === 'CATEGORIA' ? buildPorCategoria(previewListData) : []),
+    [previewActive, visao, previewListData]
+  );
+  const porLoja = React.useMemo(
+    () => (previewActive && visao === 'LOJA' ? buildPorLoja(previewListData) : []),
+    [previewActive, visao, previewListData]
+  );
+  const previewTotals = React.useMemo(() => {
+    if (!previewActive) return { totalCents: 0, semPreco: 0 };
+    let totalCents = 0;
+    let semPreco = 0;
     for (const p of previewListData) {
-      const melhor = p.offers.length > 0
-        ? p.offers.reduce((a, b) => (b.unitPriceBaseCents < a.unitPriceBaseCents ? b : a))
-        : null;
-      const subtotalCents = melhor ? itemTotalCents(p, melhor) : 0;
-      const key = catLabel(p);
-      const arr = groups.get(key) ?? [];
-      arr.push({ p, melhor, subtotalCents });
-      groups.set(key, arr);
+      if (p.offers.length === 0) { semPreco++; continue; }
+      totalCents += itemTotalCents(p, p.offers.reduce((a, b) => (b.unitPriceBaseCents < a.unitPriceBaseCents ? b : a)));
     }
-    return [...groups.entries()]
-      .map(([cat, items]) => ({
-        cat,
-        items,
-        totalCents: items.reduce((a, b) => a + b.subtotalCents, 0),
-      }))
-      .sort((a, b) => a.cat.localeCompare(b.cat));
-  }, [previewListData]);
-
-  /** VISÃO ② — POR LOJA: loja ▸ categoria ▸ item (preço NA loja) +
-   *  total da loja = soma de qty × unitPriceBaseCents para cada item (correto
-   *  para KG/UN/ML). v104 — antes somava só `unitPriceBaseCents` (preço
-   *  unitário) e ignorava a quantidade. */
-  const porLoja = React.useMemo(() => {
-    const lojaMap = new Map<string, Map<string, Array<{ p: ListaCompraProduct; offer: ListaCompraOffer; subtotalCents: number }>>>();
-    for (const p of previewListData) {
-      for (const o of p.offers) {
-        const cats = lojaMap.get(o.storeName) ?? new Map();
-        const key = catLabel(p);
-        const arr = cats.get(key) ?? [];
-        arr.push({ p, offer: o, subtotalCents: itemTotalCents(p, o) });
-        cats.set(key, arr);
-        lojaMap.set(o.storeName, cats);
-      }
-    }
-    return [...lojaMap.entries()]
-      .map(([loja, cats]) => {
-        const todos = [...cats.values()].flat();
-        const total = todos.reduce((a, b) => a + b.subtotalCents, 0);
-        const faltam = previewListData.length - todos.length;
-        return { loja, cats: [...cats.entries()].sort((a, b) => a[0].localeCompare(b[0])), total, faltam };
-      })
-      .sort((a, b) => a.total - b.total);
-  }, [previewListData]);
+    return { totalCents, semPreco };
+  }, [previewActive, previewListData]);
 
   // v104 — ações do menu "⋮" das listas salvas:
   // "Ver lista" abre previewListId (mantém layout e visões atuais).
@@ -275,8 +306,12 @@ export default function DespensaScreen() {
     const fileName = `Lista_Compra_${pad(stamp.getDate())}-${pad(stamp.getMonth() + 1)}-${stamp.getFullYear()}_${pad(stamp.getHours())}-${pad(stamp.getMinutes())}.pdf`;
     try {
       const { printListaPdf } = await import('../src/lib/listaPdf');
+      const pdfPorCategoria = grouping === 'CATEGORIA'
+        ? (visao === 'CATEGORIA' ? porCategoria : buildPorCategoria(previewListData)) : [];
+      const pdfPorLoja = grouping === 'LOJA'
+        ? (visao === 'LOJA' ? porLoja : buildPorLoja(previewListData)) : [];
       const groups = grouping === 'CATEGORIA'
-        ? porCategoria.map((g) => ({
+        ? pdfPorCategoria.map((g) => ({
             title: g.cat,
             lines: g.items.map(({ p, melhor, subtotalCents }) => ({
               productName: displayProductName(p.name),
@@ -289,7 +324,7 @@ export default function DespensaScreen() {
             })),
             totalLabel: formatBRL(Math.round(g.totalCents * 100) / 100),
           }))
-        : porLoja.map((g) => ({
+        : pdfPorLoja.map((g) => ({
             title: `${g.loja} · ${formatBRL(Math.round(g.total * 100) / 100)}`,
             lines: g.cats.flatMap(([cat, prods]) => prods.map(({ p, offer, subtotalCents }) => ({
               productName: displayProductName(p.name),
@@ -299,8 +334,8 @@ export default function DespensaScreen() {
             }))),
           }));
       const grandTotalCents = grouping === 'CATEGORIA'
-        ? porCategoria.reduce((a, b) => a + b.totalCents, 0)
-        : porLoja.reduce((a, b) => a + b.total, 0);
+        ? pdfPorCategoria.reduce((a, b) => a + b.totalCents, 0)
+        : pdfPorLoja.reduce((a, b) => a + b.total, 0);
       const input = {
         title: previewListMeta?.name ?? 'Lista de Compra',
         subtitle: grouping === 'LOJA' ? 'Agrupado por loja' : 'Agrupado por categoria',
@@ -361,6 +396,17 @@ export default function DespensaScreen() {
     }
   };
 
+  const removePreviewItem = React.useCallback(async (productId: string) => {
+    if (!previewListId) return;
+    await services.shoppingList.removeItem(previewListId, productId);
+    bump(); // recarrega lista e preview pelo useDataEffect
+  }, [services, bump, previewListId]);
+  const setPreviewQty = React.useCallback(async (productId: string, qtyBase: number) => {
+    if (!previewListId) return;
+    await services.shoppingList.setItemQty(previewListId, productId, qtyBase);
+    bump(); // recarrega lista e preview pelo useDataEffect
+  }, [services, bump, previewListId]);
+
   // v86 (DESEMPENHO): as abas ficam FIXAS no topo (headerArea) e a lista do
   // estoque é VIRTUALIZADA (FlashList) — antes cada produto da despensa era
   // montado de uma vez dentro da ScrollView.
@@ -379,11 +425,17 @@ export default function DespensaScreen() {
         accessibilityRole="button"
       >
         <Text className={`text-xs font-semibold ${listaTab === 'COMPRA' ? 'text-white' : 'text-slate-600'}`}>
-          Lista de Compra{lists.length > 0 ? ` (${lists.length})` : ''}
+          Lista de Compra{listCount > 0 ? ` (${listCount})` : ''}
         </Text>
       </Pressable>
     </View>
   );
+
+  const renderPantryItem = React.useCallback(({ item }: { item: PantryItem }) => (
+    <View className="pb-1.5">
+      <PantryRow item={item} onMove={moveById} onSetQty={setQtyById} />
+    </View>
+  ), [moveById, setQtyById]);
 
   // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
   // ＋ no cabeçalho, no mesmo nível do título — padrão do sistema (decidido por Tiago, 2026-12-09): o botão grande do rodapé saiu. O ＋ abre o que a aba ativa mostra: novo produto (Estoque) ou nova lista (Lista de Compra).
@@ -439,13 +491,9 @@ export default function DespensaScreen() {
         listaTab === 'ESTOQUE' ? (
           <FlashList
             data={filteredItems}
-            keyExtractor={(item) => item.product_id}
-            renderItem={({ item }) => (
-              <View className="pb-1.5">
-                <PantryRow item={item} qtyLabel={fmtQty(item)} onMove={moveById} onSetQty={setQtyById} />
-              </View>
-            )}
-            contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 32 }}
+            keyExtractor={pantryKeyExtractor}
+            renderItem={renderPantryItem}
+            contentContainerStyle={FLASH_CONTENT_STYLE}
             ListEmptyComponent={
               <View className="pt-4">
                 {search.trim() ? (
@@ -472,19 +520,13 @@ export default function DespensaScreen() {
             setVisao={setVisao}
             porCategoria={porCategoria}
             porLoja={porLoja}
-            priceLabel={priceLabel}
-            formatBRL={formatBRL}
+            totalCents={previewTotals.totalCents}
+            semPreco={previewTotals.semPreco}
             pdfBusy={pdfBusy}
             onClose={closeList}
             onGeneratePdf={generatePdf}
-            onRemoveItem={async (productId) => {
-              await services.shoppingList.removeItem(previewListId, productId);
-              bump(); // recarrega lista e preview pelo useDataEffect
-            }}
-            onSetQty={async (productId, qtyBase) => {
-              await services.shoppingList.setItemQty(previewListId, productId, qtyBase);
-              bump(); // recarrega lista e preview pelo useDataEffect
-            }}
+            onRemoveItem={removePreviewItem}
+            onSetQty={setPreviewQty}
           />
         ) : (
           /* v104 — LISTA DE LISTAS salvas. */
@@ -511,9 +553,8 @@ export default function DespensaScreen() {
                 <ListRow
                   key={lst.id}
                   list={lst}
-                  fmtTotal={(c) => formatBRL(Math.round(c * 100) / 100)}
-                  onPress={() => openList(lst.id)}
-                  onDelete={() => deleteList(lst.id)}
+                  onPress={openList}
+                  onDelete={deleteList}
                 />
               ))
             )}
@@ -543,11 +584,10 @@ function formatQtyForPdf(p: ListaCompraProduct): string {
  *  v133 (item 24) — tocar no número da quantidade abre campo para digitar
  *  (kg com vírgula, ex.: 0,5); confirmar ajusta o estoque para o valor.
  *  v133 (item 26) — tocar no nome abre a edição do produto. */
-const PantryRow = React.memo(function PantryRow({ item, qtyLabel, onMove, onSetQty }: {
+const PantryRow = React.memo(function PantryRow({ item, onMove, onSetQty }: {
   item: PantryItem;
-  qtyLabel: string;
-  onMove: (productId: string, deltaUi: number, reason: 'CONSUMPTION' | 'WASTE' | 'CORRECTION') => void;
-  onSetQty: (productId: string, targetBase: number) => void;
+  onMove: (productId: string, deltaUi: number, reason: 'CONSUMPTION' | 'WASTE' | 'CORRECTION', baseUnit: PantryItem['base_unit']) => void;
+  onSetQty: (productId: string, targetBase: number, currentBase: number) => void;
 }) {
   const editable = (item.stock_control ?? 0) === 1;
   const isKg = item.base_unit === 'G';
@@ -569,7 +609,7 @@ const PantryRow = React.memo(function PantryRow({ item, qtyLabel, onMove, onSetQ
     setEditing(false);
     const target = isKg ? parseKgToGrams(text) : Number.parseInt(text.replace(',', '.'), 10);
     if (!Number.isFinite(target) || target < 0) return;
-    onSetQty(item.product_id, Math.round(target));
+    onSetQty(item.product_id, Math.round(target), item.quantity_base);
   };
   return (
     <Card className="!py-3">
@@ -598,16 +638,16 @@ const PantryRow = React.memo(function PantryRow({ item, qtyLabel, onMove, onSetQ
             />
           ) : (
             <Pressable onPress={startEditing} accessibilityRole="button" accessibilityLabel={editable ? 'Editar quantidade' : undefined} disabled={!editable}>
-              <Text className={`text-sm font-bold ${item.isLow ? 'text-rose-600' : 'text-emerald-700'}`}>{qtyLabel}</Text>
+              <Text className={`text-sm font-bold ${item.isLow ? 'text-rose-600' : 'text-emerald-700'}`}>{item.qtyLabel}</Text>
             </Pressable>
           )}
           {item.isLow ? <Text className="text-xs text-rose-500 mt-0.5">⚠ Estoque baixo</Text> : null}
         </View>
         <View className="flex-row gap-1">
-          <Pressable onPress={() => onMove(item.product_id, -1, 'CONSUMPTION')} accessibilityRole="button" className="bg-slate-100 rounded-lg px-3 py-2">
+          <Pressable onPress={() => onMove(item.product_id, -1, 'CONSUMPTION', item.base_unit)} accessibilityRole="button" className="bg-slate-100 rounded-lg px-3 py-2">
             <Text className="font-bold text-slate-700">−1</Text>
           </Pressable>
-          <Pressable onPress={() => onMove(item.product_id, +1, 'CORRECTION')} accessibilityRole="button" className="bg-emerald-50 rounded-lg px-3 py-2">
+          <Pressable onPress={() => onMove(item.product_id, +1, 'CORRECTION', item.base_unit)} accessibilityRole="button" className="bg-emerald-50 rounded-lg px-3 py-2">
             <Text className="font-bold text-emerald-700">+1</Text>
           </Pressable>
         </View>
@@ -618,21 +658,20 @@ const PantryRow = React.memo(function PantryRow({ item, qtyLabel, onMove, onSetQ
 
 /** v104 — linha da lista de listas salvas (nome · data · nº itens · total
  *  estimado · menu ⋮ com Ver lista / Gerar Lista / Excluir). */
-function ListRow({ list, fmtTotal, onPress, onDelete }: {
+const ListRow = React.memo(function ListRow({ list, onPress, onDelete }: {
   list: ShoppingListSummary;
-  fmtTotal: (cents: number) => string;
-  onPress: () => void;
-  onDelete: () => void;
+  onPress: (listId: string) => void;
+  onDelete: (listId: string) => void;
 }) {
   const [menuOpen, setMenuOpen] = React.useState(false);
   return (
     <View className="relative">
       <Card className="!py-3">
         <View className="flex-row justify-between items-center">
-          <Pressable onPress={onPress} accessibilityRole="button" className="flex-1" accessibilityLabel={`Abrir ${list.name}`}>
+          <Pressable onPress={() => onPress(list.id)} accessibilityRole="button" className="flex-1" accessibilityLabel={`Abrir ${list.name}`}>
             <Text className="font-semibold text-slate-900" numberOfLines={1}>{list.name}</Text>
             <Text className="text-xs text-slate-500 mt-0.5">
-              {ymdToBr(list.updated_at.slice(0, 10))} · {list.itemCount} item(ns) · {fmtTotal(list.estimatedTotalCents)}
+              {ymdToBr(list.updated_at.slice(0, 10))} · {list.itemCount} item(ns) · {fmtListTotal(list.estimatedTotalCents)}
             </Text>
           </Pressable>
           <Pressable
@@ -648,14 +687,14 @@ function ListRow({ list, fmtTotal, onPress, onDelete }: {
       {menuOpen ? (
         <View className={`absolute right-2 top-12 z-10 bg-white border border-slate-200 rounded-xl p-1 shadow-lg`}>
           <Pressable
-            onPress={() => { setMenuOpen(false); onPress(); }}
+            onPress={() => { setMenuOpen(false); onPress(list.id); }}
             accessibilityRole="button"
             className="px-4 py-2 rounded-lg"
           >
             <Text className="text-slate-800 font-medium">Ver lista</Text>
           </Pressable>
           <Pressable
-            onPress={() => { setMenuOpen(false); onDelete(); }}
+            onPress={() => { setMenuOpen(false); onDelete(list.id); }}
             accessibilityRole="button"
             className="px-4 py-2 rounded-lg"
           >
@@ -665,7 +704,7 @@ function ListRow({ list, fmtTotal, onPress, onDelete }: {
       ) : null}
     </View>
   );
-}
+});
 
 /** v106 — item agrupado por loja (preço daquela loja + subtotal). */
 type PorLojaItem = { p: ListaCompraProduct; offer: ListaCompraOffer; subtotalCents: number };
@@ -682,7 +721,7 @@ type PorLojaGroup = {
  *  botões para alterar quantidade / excluir / gerar PDF).
  *  v106 — recebe `porLoja` pré-calculada (com subtotalCents e `faltam`),
  *  e expõe `pdfBusy` para travar o botão enquanto gera/compartilha. */
-function ListPreview(props: {
+const ListPreview = React.memo(function ListPreview(props: {
   listName: string;
   updatedAt: string;
   data: ListaCompraProduct[];
@@ -690,16 +729,16 @@ function ListPreview(props: {
   setVisao: (v: 'CATEGORIA' | 'LOJA') => void;
   porCategoria: Array<{ cat: string; items: Array<{ p: ListaCompraProduct; melhor: ListaCompraOffer | null; subtotalCents: number }>; totalCents: number }>;
   porLoja: PorLojaGroup[];
-  priceLabel: (offer: ListaCompraOffer) => string;
-  formatBRL: (cents: number) => string;
+  totalCents: number;
+  semPreco: number;
   pdfBusy: boolean;
   onClose: () => void;
   onGeneratePdf: (grouping: 'CATEGORIA' | 'LOJA') => Promise<void>;
   onRemoveItem: (productId: string) => Promise<void>;
   onSetQty: (productId: string, qtyBase: number) => Promise<void>;
 }) {
-  const totalLista = props.porCategoria.reduce((a, b) => a + b.totalCents, 0);
-  const semPreco = props.data.filter((p) => p.offers.length === 0).length;
+  const totalLista = props.totalCents;
+  const semPreco = props.semPreco;
   return (
     <>
       <Card className="gap-2">
@@ -740,7 +779,7 @@ function ListPreview(props: {
               </Text>
             </View>
             <Text className="text-xl font-bold text-emerald-700">
-              {props.formatBRL(Math.round(totalLista * 100) / 100)}
+              {fmtListTotal(Math.round(totalLista * 100) / 100)}
             </Text>
           </Card>
           <View className="flex-row gap-1.5">
@@ -767,19 +806,18 @@ function ListPreview(props: {
                   <View className="flex-row justify-between items-center mt-1 px-1">
                     <Text className="font-semibold text-slate-900 flex-1">{gCat.cat}</Text>
                     <Text className="text-sm font-bold text-slate-700">
-                      {props.formatBRL(Math.round(gCat.totalCents * 100) / 100)}
+                      {fmtListTotal(Math.round(gCat.totalCents * 100) / 100)}
                     </Text>
                   </View>
                   {gCat.items.map(({ p, melhor, subtotalCents }) => (
                     <PreviewItemCard
                       key={p.productId}
                       p={p}
-                      rightLabel={melhor ? props.priceLabel(melhor) : 'sem preço em notas lidas'}
+                      rightLabel={melhor ? priceLabel(melhor) : 'sem preço em notas lidas'}
                       rightSubLabel={melhor ? `${melhor.storeName} · ${melhor.date ? ymdToBr(melhor.date) : '—'}` : undefined}
-                      subtotalLabel={melhor ? props.formatBRL(Math.round(subtotalCents * 100) / 100) : undefined}
-                      priceLabel={props.priceLabel}
-                      onRemove={() => props.onRemoveItem(p.productId)}
-                      onSetQty={(qty) => props.onSetQty(p.productId, qty)}
+                      subtotalLabel={melhor ? fmtListTotal(Math.round(subtotalCents * 100) / 100) : undefined}
+                      onRemove={props.onRemoveItem}
+                      onSetQty={props.onSetQty}
                     />
                   ))}
                 </View>
@@ -790,8 +828,7 @@ function ListPreview(props: {
             <ListPreviewPorLoja
               data={props.data}
               porLoja={props.porLoja}
-              priceLabel={props.priceLabel}
-              formatBRL={props.formatBRL}
+              semPreco={props.semPreco}
               onRemoveItem={props.onRemoveItem}
               onSetQty={props.onSetQty}
             />
@@ -800,15 +837,14 @@ function ListPreview(props: {
       )}
     </>
   );
-}
+});
 
 /** v104 — visão POR LOJA do preview: mesmo agrupamento do v72, mas totais
  *  MULTIPLICAM qty × preço (a regra correta do cálculo). */
-function ListPreviewPorLoja(props: {
+const ListPreviewPorLoja = React.memo(function ListPreviewPorLoja(props: {
   data: ListaCompraProduct[];
   porLoja: PorLojaGroup[];
-  priceLabel: (offer: ListaCompraOffer) => string;
-  formatBRL: (cents: number) => string;
+  semPreco: number;
   onRemoveItem: (productId: string) => Promise<void>;
   onSetQty: (productId: string, qtyBase: number) => Promise<void>;
 }) {
@@ -821,7 +857,7 @@ function ListPreviewPorLoja(props: {
           <View className="flex-row justify-between items-start gap-2">
             <Text className="flex-1 font-semibold text-slate-900" numberOfLines={2}>{loja}</Text>
             <View className="items-end flex-shrink-0">
-              <Text className="text-base font-bold text-emerald-700">{props.formatBRL(Math.round(total * 100) / 100)}</Text>
+              <Text className="text-base font-bold text-emerald-700">{fmtListTotal(Math.round(total * 100) / 100)}</Text>
               <Text className="text-xs text-slate-400">
                 {props.data.length - faltam} de {props.data.length} item(ns)
               </Text>
@@ -834,12 +870,11 @@ function ListPreviewPorLoja(props: {
                 <PreviewItemCard
                   key={p.productId}
                   p={p}
-                  rightLabel={props.priceLabel(offer)}
+                  rightLabel={priceLabel(offer)}
                   rightSubLabel={offer.date ? `compra em ${ymdToBr(offer.date)}` : undefined}
-                  subtotalLabel={props.formatBRL(Math.round(subtotalCents * 100) / 100)}
-                  priceLabel={props.priceLabel}
-                  onRemove={() => props.onRemoveItem(p.productId)}
-                  onSetQty={(qty) => props.onSetQty(p.productId, qty)}
+                  subtotalLabel={fmtListTotal(Math.round(subtotalCents * 100) / 100)}
+                  onRemove={props.onRemoveItem}
+                  onSetQty={props.onSetQty}
                 />
               ))}
             </View>
@@ -851,7 +886,7 @@ function ListPreviewPorLoja(props: {
           ) : null}
         </Card>
       ))}
-      {props.data.filter((p) => p.offers.length === 0).length > 0 ? (
+      {props.semPreco > 0 ? (
         <Card className="gap-1.5 !py-3 border-slate-200">
           <Text className="text-xs font-semibold text-slate-500">Sem preço em notas lidas</Text>
           {props.data
@@ -861,9 +896,8 @@ function ListPreviewPorLoja(props: {
                 key={p.productId}
                 p={p}
                 rightLabel="sem preço em notas lidas"
-                priceLabel={props.priceLabel}
-                onRemove={() => props.onRemoveItem(p.productId)}
-                onSetQty={(qty) => props.onSetQty(p.productId, qty)}
+                onRemove={props.onRemoveItem}
+                onSetQty={props.onSetQty}
               />
             ))}
         </Card>
@@ -874,18 +908,17 @@ function ListPreviewPorLoja(props: {
       </Text>
     </>
   );
-}
+});
 
 /** v104 — cartão de item dentro do preview: nome, quantidade editável,
  *  preço e botão remover. */
-function PreviewItemCard(props: {
+const PreviewItemCard = React.memo(function PreviewItemCard(props: {
   p: ListaCompraProduct;
   rightLabel: string;
   rightSubLabel?: string;
   subtotalLabel?: string;
-  priceLabel: (offer: ListaCompraOffer) => string;
-  onRemove: () => void | Promise<void>;
-  onSetQty: (qtyBase: number) => void | Promise<void>;
+  onRemove: (productId: string) => void | Promise<void>;
+  onSetQty: (productId: string, qtyBase: number) => void | Promise<void>;
 }) {
   const baseUnit = props.p.baseUnit ?? props.p.dim;
   const isKg = baseUnit === 'G';
@@ -907,7 +940,7 @@ function PreviewItemCard(props: {
     setEditing(false);
     const target = isKg ? parseKgToGrams(editText) : Number.parseInt(editText.replace(',', '.'), 10);
     if (!Number.isFinite(target) || target <= 0) return;
-    props.onSetQty(Math.round(target));
+    props.onSetQty(props.p.productId, Math.round(target));
   };
   return (
     <Card className="!py-2 !px-3 border-slate-100">
@@ -929,7 +962,7 @@ function PreviewItemCard(props: {
           <Pressable
             onPress={() => {
               const next = Math.max(step, props.p.qtyBase - step);
-              props.onSetQty(next);
+              props.onSetQty(props.p.productId, next);
             }}
             accessibilityRole="button"
             className="bg-slate-100 rounded-md px-2 py-1"
@@ -963,7 +996,7 @@ function PreviewItemCard(props: {
             </Pressable>
           )}
           <Pressable
-            onPress={() => props.onSetQty(props.p.qtyBase + step)}
+            onPress={() => props.onSetQty(props.p.productId, props.p.qtyBase + step)}
             accessibilityRole="button"
             className="bg-emerald-50 rounded-md px-2 py-1"
           >
@@ -972,7 +1005,7 @@ function PreviewItemCard(props: {
         </View>
         {/* v133 (item 27) — remover maior (alvo mínimo de 44px). */}
         <Pressable
-          onPress={props.onRemove}
+          onPress={() => props.onRemove(props.p.productId)}
           accessibilityRole="button"
           accessibilityLabel={`Remover ${props.p.name} da lista`}
           className="bg-rose-50 rounded-md px-4 py-2.5 min-h-[44px] items-center justify-center"
@@ -982,7 +1015,7 @@ function PreviewItemCard(props: {
       </View>
     </Card>
   );
-}
+});
 
 function toQtyText(qtyBase: number, isKg: boolean): string {
   if (isKg) {

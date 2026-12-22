@@ -57,6 +57,8 @@ interface ProductRow {
    *  Revisão). 'NFCE' = AUTO-criado na leitura — NUNCA entra em Despensa/
    *  Lista até o usuário classificar. */
   origin?: 'USER' | 'NFCE' | null;
+  /** Chave de busca pronta na carga (não recalculada por tecla). */
+  searchKey: string;
 }
 interface CategoryRow { id: string; name: string; parent_id: string | null; archived_at: string | null; icon?: string | null; }
 /** v102 — regra persistida em `nfce_item_ignores` (catálogo Inativos e excluídos). */
@@ -68,6 +70,8 @@ interface IgnoredRule {
   description_norm: string;
   created_at: string | null;
   store_name: string | null;
+  /** Chave de busca da loja pronta na carga. */
+  storeKey: string;
 }
 
 type Tab = 'PENDENTES' | 'CLASSIFICADOS' | 'INATIVO';
@@ -102,44 +106,44 @@ export default function ProdutosScreen() {
       svc.nfce.listPendingItems(),
       svc.nfce.listIgnoredRules(),
     ]);
-    setProducts(plist as unknown as ProductRow[]);
+    setProducts((plist as unknown as ProductRow[]).map((p) => ({ ...p, searchKey: productKey(p.name) })));
     setCategories(clist as unknown as CategoryRow[]);
     setPending(pend as unknown as PendingGroup[]);
-    setIgnoredRules(rules as unknown as IgnoredRule[]);
+    setIgnoredRules((rules as unknown as IgnoredRule[]).map((r) => ({
+      ...r, storeKey: productKey(r.store_name ?? ''),
+    })));
     setPendingLoaded(true);
   });
 
   // Catálogo é só informação do produto — NÃO envolve estoque: Classificados
   // é uma lista única (sem o Com/Sem Estoque da v106); o estoque mora na
   // Despensa e na Lista de Compra.
-  const classifiedProdutos = React.useMemo(() => {
-    // v128 — busca pela chave: ignora ` • `, acento e maiúscula, então
-    // digitar "ovos bco gd 12und" acha "OVOS • BCO GD 12UND".
+  // Uma passagem só separa classificados/inativos já filtrados pela busca
+  // (chaves pré-calculadas na carga; por tecla só a consulta é dobrada).
+  const { classifiedProdutos, inativos } = React.useMemo(() => {
     const q = productKey(search);
-    const match = (p: ProductRow): boolean => (q ? productKey(p.name).includes(q) : true);
-    const ativo = (p: ProductRow): boolean => (p.status ?? 'ATIVO') === 'ATIVO';
-    const userDecided = (p: ProductRow): boolean => (p.origin ?? 'NFCE') === 'USER';
-    return products
-      .filter((p) => userDecided(p) && ativo(p) && match(p))
-      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-  }, [products, search]);
-
-  const filteredByTab = React.useMemo(() => {
-    const q = productKey(search);
-    const match = (p: ProductRow): boolean => (q ? productKey(p.name).includes(q) : true);
-    return {
-      INATIVO: products.filter((p) => ((p.status ?? 'ATIVO') === 'INATIVO') && match(p)),
-    };
+    const classified: ProductRow[] = [];
+    const inactive: ProductRow[] = [];
+    for (const p of products) {
+      if (q && !p.searchKey.includes(q)) continue;
+      if ((p.status ?? 'ATIVO') === 'INATIVO') inactive.push(p);
+      else if ((p.origin ?? 'NFCE') === 'USER') classified.push(p);
+    }
+    classified.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    return { classifiedProdutos: classified, inativos: inactive };
   }, [products, search]);
 
   // v102 — regras ignoradas filtradas pela busca (descrição e loja).
   const ignoredFiltered = React.useMemo(() => {
     const q = productKey(search);
     if (!q) return ignoredRules;
-    return ignoredRules.filter((r) =>
-      r.description_norm.includes(q) || (r.store_name ?? '').toLowerCase().includes(q)
-    );
+    return ignoredRules.filter((r) => r.description_norm.includes(q) || r.storeKey.includes(q));
   }, [ignoredRules, search]);
+
+  const catById = React.useMemo(
+    () => new Map(categories.map((c) => [c.id, c])),
+    [categories]
+  );
 
   // v201.1 — agrupa produtos por categoria › subcategoria (produto direto na
   // categoria, sem subcategoria, fica logo abaixo do cabeçalho dela).
@@ -147,17 +151,19 @@ export default function ProdutosScreen() {
     type Sub = { key: string; name: string | null; icon: string | null; items: ProductRow[] };
     type Cat = { key: string; name: string; icon: string | null; total: number; subs: Sub[] };
     const cats = new Map<string, Cat>();
+    const subByCat = new Map<string, Map<string, Sub>>();
     for (const prod of list) {
-      const row = prod.category_id ? categories.find((c) => c.id === prod.category_id) : undefined;
-      const parent = row?.parent_id ? categories.find((c) => c.id === row.parent_id) : undefined;
+      const row = prod.category_id ? catById.get(prod.category_id) : undefined;
+      const parent = row?.parent_id ? catById.get(row.parent_id) : undefined;
       const catName = parent ? parent.name : (row ? row.name : 'Sem categoria');
       const catKey = parent ? parent.id : (row ? row.id : '__sem__');
       const subName = parent && row ? row.name : null;
       const subKey = parent && row ? row.id : '__direto__';
       let cat = cats.get(catKey);
-      if (!cat) { cat = { key: catKey, name: catName, icon: (parent ?? row)?.icon ?? null, total: 0, subs: [] }; cats.set(catKey, cat); }
-      let sub = cat.subs.find((x) => x.key === subKey);
-      if (!sub) { sub = { key: subKey, name: subName, icon: parent && row ? (row.icon ?? parent.icon ?? null) : ((parent ?? row)?.icon ?? null), items: [] }; cat.subs.push(sub); }
+      if (!cat) { cat = { key: catKey, name: catName, icon: (parent ?? row)?.icon ?? null, total: 0, subs: [] }; cats.set(catKey, cat); subByCat.set(catKey, new Map()); }
+      const subs = subByCat.get(catKey)!;
+      let sub = subs.get(subKey);
+      if (!sub) { sub = { key: subKey, name: subName, icon: parent && row ? (row.icon ?? parent.icon ?? null) : ((parent ?? row)?.icon ?? null), items: [] }; subs.set(subKey, sub); cat.subs.push(sub); }
       sub.items.push(prod);
       cat.total += 1;
     }
@@ -167,19 +173,27 @@ export default function ProdutosScreen() {
       ...cat,
       subs: cat.subs.sort((a, b) => (a.name === null ? -1 : b.name === null ? 1 : byName(a, b))),
     }));
-  }, [categories]);
+  }, [catById]);
+
+  // Agrupamento memoizado só da aba ativa e sem busca (buscando, a lista é direta).
+  const groupedActive = React.useMemo(() => {
+    if (search.trim()) return null;
+    if (tab === 'CLASSIFICADOS') return groupByCategory(classifiedProdutos);
+    if (tab === 'INATIVO') return groupByCategory(inativos);
+    return null;
+  }, [search, tab, classifiedProdutos, inativos, groupByCategory]);
 
   const renderGrouped = (list: ProductRow[]) => {
     if (search.trim()) {
       return list.map((prod) => {
-        const row = prod.category_id ? categories.find((c) => c.id === prod.category_id) : undefined;
-        const parent = row?.parent_id ? categories.find((c) => c.id === row.parent_id) : undefined;
+        const row = prod.category_id ? catById.get(prod.category_id) : undefined;
+        const parent = row?.parent_id ? catById.get(row.parent_id) : undefined;
         return (
           <ProductCard key={prod.id} product={prod} icon={row?.icon ?? parent?.icon ?? null} />
         );
       });
     }
-    return groupByCategory(list).map((cat) => {
+    return (groupedActive ?? groupByCategory(list)).map((cat) => {
       const catOpen = !closedCats.has(cat.key);
       return (
         <Card key={cat.key} className="!py-2">
@@ -242,12 +256,26 @@ export default function ProdutosScreen() {
     });
   };
 
+  const createFromPending = React.useCallback((g: PendingGroup) => {
+    router.push(`/produtos/novo?pending=${encodeURIComponent(JSON.stringify({
+      description: g.sampleDescription, cnpj: g.cnpj, storeName: g.storeName, storeProductCode: g.storeProductCode, itemId: g.sampleItemId,
+    }))}`);
+  }, []);
+  const ignorePending = React.useCallback(async (g: PendingGroup) => {
+    try { await services.nfce.ignorePendingBatch({ cnpj: g.cnpj, storeProductCode: g.storeProductCode }); bump(); }
+    catch (e) { showToast(e instanceof Error ? e.message : String(e), 'err'); }
+  }, [services, bump]);
+  const restoreRule = React.useCallback(async (id: string) => {
+    try { await services.nfce.restoreIgnoreRule(id); bump(); }
+    catch (e) { showToast(e instanceof Error ? e.message : String(e), 'err'); }
+  }, [services, bump]);
+
   // Render
-  const tabOptions: Array<{ value: Tab; label: string }> = [
+  const tabOptions = React.useMemo<Array<{ value: Tab; label: string }>>(() => [
     { value: 'PENDENTES', label: `Pendentes (${pending.length})` },
     { value: 'CLASSIFICADOS', label: `Classificados (${classifiedProdutos.length})` },
-    { value: 'INATIVO', label: `Inativos (${filteredByTab.INATIVO.length + ignoredFiltered.length})` },
-  ];
+    { value: 'INATIVO', label: `Inativos (${inativos.length + ignoredFiltered.length})` },
+  ], [pending.length, classifiedProdutos.length, inativos.length, ignoredFiltered.length]);
   // v103: aba inicial — pula para CLASSIFICADOS se NÃO houver pendência
   // (ao abrir com catálogo já todo classificado, sem precisar de 1 toque).
   React.useEffect(() => {
@@ -316,18 +344,13 @@ export default function ProdutosScreen() {
             </Text>
             <View className="mt-2 gap-2">
               {pending.map((g) => (
-                <PendingRow key={g.groupKey} group={g} onCreateNew={() => router.push(`/produtos/novo?pending=${encodeURIComponent(JSON.stringify({
-                  description: g.sampleDescription, cnpj: g.cnpj, storeName: g.storeName, storeProductCode: g.storeProductCode, itemId: g.sampleItemId,
-                }))}`)} onIgnore={async () => {
-                  try { await services.nfce.ignorePendingBatch({ cnpj: g.cnpj, storeProductCode: g.storeProductCode });bump(); }
-                  catch (e) { showToast(e instanceof Error ? e.message : String(e), 'err'); }
-                }} />
+                <PendingRow key={g.groupKey} group={g} onCreateNew={createFromPending} onIgnore={ignorePending} />
               ))}
             </View>
           </Card>
         )
       ) : tab === 'INATIVO' ? (
-        filteredByTab.INATIVO.length === 0 && ignoredFiltered.length === 0 ? (
+        inativos.length === 0 && ignoredFiltered.length === 0 ? (
           <EmptyState
             icon={ICONS.produtos}
             title="Sem inativos ou excluídos"
@@ -335,7 +358,7 @@ export default function ProdutosScreen() {
           />
         ) : (
           <>
-            {renderGrouped(filteredByTab.INATIVO)}
+            {renderGrouped(inativos)}
             {ignoredFiltered.length > 0 ? (
               <Card className="!py-3 border-slate-300 mt-3">
                 <Text className={`font-bold ${theme.primaryText}`}>Ignorados da NF (não é produto)</Text>
@@ -344,10 +367,7 @@ export default function ProdutosScreen() {
                 </Text>
                 <View className="mt-2 gap-2">
                   {ignoredFiltered.map((r) => (
-                    <IgnoredRuleRow key={r.id} rule={r} onRestore={async () => {
-                      try { await services.nfce.restoreIgnoreRule(r.id);bump(); }
-                      catch (e) { showToast(e instanceof Error ? e.message : String(e), 'err'); }
-                    }} />
+                    <IgnoredRuleRow key={r.id} rule={r} onRestore={restoreRule} />
                   ))}
                 </View>
               </Card>
@@ -408,8 +428,8 @@ const ProductCard = React.memo(function ProductCard({ product, nested, icon }: {
 
 const PendingRow = React.memo(function PendingRow({ group, onCreateNew, onIgnore }: {
   group: PendingGroup;
-  onCreateNew: () => void;
-  onIgnore: () => void;
+  onCreateNew: (group: PendingGroup) => void;
+  onIgnore: (group: PendingGroup) => void;
 }) {
   const sampleName = displayProductName(group.sampleDescription) || group.sampleDescription || '(sem descrição)';
   // v201.1 — tocar no cartão abre tudo que foi capturado da nota (conferir
@@ -418,7 +438,7 @@ const PendingRow = React.memo(function PendingRow({ group, onCreateNew, onIgnore
   const eanText = group.ean
     ? (isValidEan(group.ean) ? group.ean : `${group.ean} (não é código de barras válido)`)
     : 'não veio na leitura';
-  const rows: Array<[string, string]> = [
+  const rows: Array<[string, string]> = !open ? [] : [
     ['Descrição na nota', group.sampleDescription || '—'],
     ['Loja', group.storeName ?? '—'],
     ['CNPJ', group.cnpj ?? '—'],
@@ -432,8 +452,8 @@ const PendingRow = React.memo(function PendingRow({ group, onCreateNew, onIgnore
   ];
   return (
     <FlowSwipeRow
-      primary={{ label: 'Cadastrar', bgClass: 'bg-emerald-600', onPress: onCreateNew }}
-      actions={[{ label: 'Não é produto', bgClass: 'bg-rose-600', onPress: onIgnore }]}
+      primary={{ label: 'Cadastrar', bgClass: 'bg-emerald-600', onPress: () => onCreateNew(group) }}
+      actions={[{ label: 'Não é produto', bgClass: 'bg-rose-600', onPress: () => onIgnore(group) }]}
     >
       <Pressable onPress={() => setOpen((v) => !v)} className="border border-slate-200 rounded-lg p-3 bg-white">
         <Text className="font-medium text-slate-900">{sampleName}</Text>
@@ -458,7 +478,7 @@ const PendingRow = React.memo(function PendingRow({ group, onCreateNew, onIgnore
 /** v102 — cartão por regra ignorada (catálogo Inativos e excluídos). */
 const IgnoredRuleRow = React.memo(function IgnoredRuleRow({ rule, onRestore }: {
   rule: IgnoredRule;
-  onRestore: () => void;
+  onRestore: (id: string) => void;
 }) {
   const desc = rule.description_norm || '(sem descrição)';
   return (
@@ -468,7 +488,7 @@ const IgnoredRuleRow = React.memo(function IgnoredRuleRow({ rule, onRestore }: {
         {rule.store_name ?? 'Loja'}{rule.store_product_code ? ` · código ${rule.store_product_code}` : ''}
       </Text>
       <View className="mt-2 flex-row">
-        <Pressable onPress={onRestore} className="bg-emerald-50 px-3 py-2 rounded-lg" accessibilityRole="button">
+        <Pressable onPress={() => onRestore(rule.id)} className="bg-emerald-50 px-3 py-2 rounded-lg" accessibilityRole="button">
           <Text className="text-emerald-800 font-medium">Restaurar</Text>
         </Pressable>
       </View>

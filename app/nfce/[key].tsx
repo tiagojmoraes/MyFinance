@@ -72,6 +72,10 @@ function matchBadge(item: ItemRow): { text: string; tone: 'auto' | 'ask' | 'manu
   }
 }
 
+const LINK_POLICY_OPTIONS: Array<{ value: 'ALWAYS' | 'ASK' | 'NEVER'; label: string }> = [
+  { value: 'ALWAYS', label: 'Sempre' }, { value: 'ASK', label: 'Perguntar' }, { value: 'NEVER', label: 'Nunca' },
+];
+
 const badgeToneCls: Record<'auto' | 'ask' | 'manual', string> = {
   auto: 'text-emerald-700 bg-emerald-50',
   ask: 'text-amber-700 bg-amber-50',
@@ -89,7 +93,7 @@ export default function NfceReviewScreen() {
   const bump = useAppStore((s) => s.bump);
   const [doc, setDoc] = React.useState<{ store_name: string | null; cnpj: string | null; amount_paid_cents: number | null; issued_at: string | null; parse_status: string; needs_review: number; source_url: string | null; transaction_id: string | null } | null>(null);
   const [items, setItems] = React.useState<ItemRow[]>([]);
-  const [products, setProducts] = React.useState<Array<{ id: string; label: string }>>([]);
+  const [products, setProducts] = React.useState<Array<{ id: string; label: string; key: string }>>([]);
   const [cats, setCats] = React.useState<CatOption[]>([]);
   // v37 — classificação na revisão: seletor de produto e categoria/subitem
   const [linkingId, setLinkingId] = React.useState<string | null>(null);
@@ -145,7 +149,7 @@ export default function NfceReviewScreen() {
         services.products.listProducts(),
         services.categories.listActive().catch(() => []),
       ]);
-      setProducts(prods.map((p) => ({ id: p.id, label: p.name })));
+      setProducts(prods.map((p) => ({ id: p.id, label: p.name, key: normalizeText(p.name) })));
       const parents = new Map(rows.filter((c) => !c.parent_id).map((c) => [c.id, c.name]));
       const withChildren = new Set(rows.map((c) => c.parent_id).filter(Boolean));
       // v67 (MELHORIA 1): classificação de produto usa CATEGORIAS DE DÉBITO
@@ -300,11 +304,20 @@ export default function NfceReviewScreen() {
     }
   };
 
-  const filteredProducts = (q: string) => {
-    const nq = normalizeText(q);
-    const list = nq ? products.filter((p) => normalizeText(p.label).includes(nq)) : products;
-    return list.slice(0, 6);
-  };
+  // Filtro 1× por tecla (antes: 2× por render, normalizando cada rótulo).
+  const filteredProducts = React.useMemo(() => {
+    const nq = normalizeText(search);
+    const out: Array<{ id: string; label: string }> = [];
+    for (const p of products) {
+      if (!nq || p.key.includes(nq)) out.push(p);
+      if (out.length === 6) break;
+    }
+    return out;
+  }, [products, search]);
+  const hasPendingReview = React.useMemo(
+    () => items.some((it) => it.match_type === 'FUZZY' || it.match_type === 'NEW' || !it.product_id),
+    [items]
+  );
 
   // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
   const hero = (
@@ -388,7 +401,7 @@ export default function NfceReviewScreen() {
                 }}
                 disabled={items.length === 0}
               />
-              {doc.needs_review || items.some((it) => it.match_type === 'FUZZY' || it.match_type === 'NEW' || !it.product_id) ? (
+              {doc.needs_review || hasPendingReview ? (
                 <Text className="text-xs text-amber-700 bg-amber-50 rounded-lg px-2.5 py-2">
                   Há itens pendentes de revisão — finalize as decisões em cada item antes de confirmar.
                 </Text>
@@ -448,11 +461,11 @@ export default function NfceReviewScreen() {
             <View className="mt-2 gap-1.5">
               <TextField label="Buscar produto" value={search} onChangeText={setSearch} placeholder="Ex.: mamao" />
               <Text className="text-xs text-slate-500">Despensa para este produto (vale p/ as próximas notas)</Text>
-              <Segmented<'ALWAYS' | 'ASK' | 'NEVER'> options={[{ value: 'ALWAYS', label: 'Sempre' }, { value: 'ASK', label: 'Perguntar' }, { value: 'NEVER', label: 'Nunca' }]} value={linkPolicy} onChange={setLinkPolicy} />
-              {filteredProducts(search).map((p) => (
+              <Segmented<'ALWAYS' | 'ASK' | 'NEVER'> options={LINK_POLICY_OPTIONS} value={linkPolicy} onChange={setLinkPolicy} />
+              {filteredProducts.map((p) => (
                 <MiniAction key={p.id} label={`→ ${p.label}`} onPress={() => linkTo(item, p.id)} tone="primary" />
               ))}
-              {filteredProducts(search).length === 0 ? (
+              {filteredProducts.length === 0 ? (
                 <Text className="text-xs text-slate-400">Nenhum produto encontrado — use "Criar produto".</Text>
               ) : null}
               <MiniAction label="Cancelar" onPress={() => setLinkingId(null)} tone="muted" />
@@ -614,12 +627,13 @@ export default function NfceReviewScreen() {
 }
 
 /** v37: seletor de categoria/subitem ("Mercado ▸ Frutas") — decisão persistida. */
-function CategoriaSelect({ cats, value, onChange }: { cats: CatOption[]; value: string | null; onChange: (id: string | null) => void }) {
+const CategoriaSelect = React.memo(function CategoriaSelect({ cats, value, onChange }: { cats: CatOption[]; value: string | null; onChange: (id: string | null) => void }) {
+  const shown = React.useMemo(() => cats.slice(0, 12), [cats]);
   return (
     <View className="gap-1">
       <Text className="text-xs text-slate-500">Categoria (item ▸ subitem) — opcional</Text>
       <View className="flex-row flex-wrap gap-1.5">
-        {cats.slice(0, 12).map((c) => (
+        {shown.map((c) => (
           <Text
             key={c.id}
             onPress={() => onChange(value === c.id ? null : c.id)}
@@ -636,9 +650,9 @@ function CategoriaSelect({ cats, value, onChange }: { cats: CatOption[]; value: 
       ) : null}
     </View>
   );
-}
+});
 
-function MiniAction({ label, onPress, tone = 'primary' }: { label: string; onPress: () => void; tone?: 'primary' | 'muted' }) {
+const MiniAction = React.memo(function MiniAction({ label, onPress, tone = 'primary' }: { label: string; onPress: () => void; tone?: 'primary' | 'muted' }) {
   return (
     <View className={`rounded-lg px-2.5 py-1.5 ${tone === 'primary' ? 'bg-emerald-50' : 'bg-slate-100'}`}>
       <Text onPress={onPress} className={`text-xs font-semibold ${tone === 'primary' ? 'text-emerald-700' : 'text-slate-600'}`}>
@@ -646,4 +660,4 @@ function MiniAction({ label, onPress, tone = 'primary' }: { label: string; onPre
       </Text>
     </View>
   );
-}
+});

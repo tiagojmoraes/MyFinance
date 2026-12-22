@@ -1420,12 +1420,26 @@ export class PluggyService {
    *  seguem dos lançamentos criados, como no lançamento manual — o Fluxo
    *  mostra tudo sem mais nada a fazer. */
   async syncNow(
-    categories: Array<{ id: string; name: string; direction: string | null }>
+    categories: Array<{ id: string; name: string; direction: string | null }>,
+    /** Revisão já buscada (ex.: syncAll do Salvar em Bancos): se ela cobre
+     *  a janela do syncNow, reaproveita filtrando pela data — sem buscar
+     *  tudo de novo na rede (era sync 2× no mesmo toque). Janela maior que
+     *  a buscada (última sincronização antiga) busca como antes. */
+    prefetched?: { items: PluggyReviewItem[]; dateFrom: string }
   ): Promise<{ created: number; already: number; matched: number; ambiguous: number; errors: string[] }> {
     const lastSync = await this.getLastSyncAt();
     const dateTo = todaySP();
     const dateFrom = lastSync ? addDays(lastSync.slice(0, 10), -3) : addDays(dateTo, -30);
-    const { items } = await this.fetchReview(dateFrom, dateTo, categories, { force: true });
+    let items: PluggyReviewItem[];
+    if (prefetched && prefetched.dateFrom <= dateFrom) {
+      // Mesmo erro do fetchReview quando não há vínculo nenhum.
+      if (Object.keys(await this.getAccountLinks()).length === 0) {
+        throw new Error('Nenhuma conta vinculada — ligue as contas em Ajustes → Bancos');
+      }
+      items = prefetched.items.filter((i) => i.date >= dateFrom && i.date <= dateTo);
+    } else {
+      items = (await this.fetchReview(dateFrom, dateTo, categories, { force: true })).items;
+    }
     const novos = items.filter((i) => i.status === 'NEW_TX');
     const res = await this.importReviewed(
       novos.map((item) => ({ item, categoryId: item.suggestedCategoryId }))

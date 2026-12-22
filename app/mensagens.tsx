@@ -70,22 +70,23 @@ export default function MensagensScreen() {
     // sozinha, sem precisar tocar em "Lançar" no grid; sem valor (promo)
     // não entra (ingest devolve motivo e não insere). O dedupe do ingest
     // evita duplicar o que já está na lista ou já virou lançamento.
-    for (const c of caps) {
-      if (!c?.body) continue;
-      try {
-        await services.bankMessages.ingest(
-          c.appName ?? c.appPackage,
-          c.body,
-          c.postTime ? new Date(c.postTime).toISOString() : undefined,
-          c.title
-        );
-      } catch {
-        // sem valor ou erro: fica só no grid, sem entrar na lista.
-      }
-    }
+    // Só as capturas novas entram no ingest, em paralelo (as conhecidas
+    // e as sem valor são puladas sem parse/consulta repetidos).
+    await services.bankMessages.ingestNew(
+      caps.filter((c) => c?.body).map((c) => ({
+        sender: c.appName ?? c.appPackage,
+        body: c.body,
+        receivedAt: c.postTime ? new Date(c.postTime).toISOString() : undefined,
+        title: c.title,
+      }))
+    ).catch(() => {});
     // lista do banco (notificações já importadas, esperando o lançamento)
-    setMsgs(await services.bankMessages.listPending());
-    setBodiesAtivos(await services.bankMessages.listActiveBodies());
+    const [pending, activeBodies] = await Promise.all([
+      services.bankMessages.listPending(),
+      services.bankMessages.listActiveBodies(),
+    ]);
+    setMsgs(pending);
+    setBodiesAtivos(activeBodies);
   }, [services]);
 
   useDataEffect(load, [focusTick]);

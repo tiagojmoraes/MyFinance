@@ -58,16 +58,14 @@ export default function AjustarParcelasScreen() {
   const [componentes, setComponentes] = React.useState<Componente[]>([]);
   const services = useServices();
   const bump = useAppStore((s) => s.bump);
-  const dataVersion = useAppStore((s) => s.dataVersion);
-  const dataVersionRef = React.useRef(dataVersion);
-  dataVersionRef.current = dataVersion;
   /** Maior dataVersion gerada por ação DESTA tela (mesmo mecanismo da
    *  Revisão, pluggy-revisao.tsx): a baixa/ajuste já recarrega na mão
    *  (loadData decide toast/volta), então o bump próprio não pode
    *  recarregar esta tela de novo — as outras recarregam ao focar. */
   const selfVersionRef = React.useRef(-1); // -1: carga inicial (versão 0) não é bump próprio
   const bumpSelf = React.useCallback(() => {
-    selfVersionRef.current = Math.max(selfVersionRef.current, dataVersionRef.current) + 1;
+    // Sem assinar dataVersion: lê o valor corrente só na hora do bump.
+    selfVersionRef.current = Math.max(selfVersionRef.current, useAppStore.getState().dataVersion) + 1;
     bump();
   }, [bump]);
 
@@ -106,12 +104,21 @@ export default function AjustarParcelasScreen() {
   /** Carrega (ou recarrega) os dados do plano; retorna null se o plano sumiu. */
   const loadData = React.useCallback(async (svc: typeof services) => {
     if (isGroup) {
-      const plans = (await svc.installments.listPlansByGroup(id)).filter((p) => p.type !== 'INCOME');
+      const [plansAll, antAccs] = await Promise.all([
+        svc.installments.listPlansByGroup(id),
+        loadAccounts(svc.db, { checkingOnly: true }),
+      ]);
+      const plans = plansAll.filter((p) => p.type !== 'INCOME');
       if (plans.length === 0) return null;
+      // Em série: getPlanEditData pode materializar parcelas (transação
+      // na conexão única). O ganho aqui é não buscar o 1º plano de novo
+      // no fim só pela conta, como era antes.
       const comps: Componente[] = [];
+      let firstAccountId: string | null = null;
       for (const p of plans) {
         const d = await svc.installments.getPlanEditData(p.plan_id);
         if (!d) continue;
+        if (comps.length === 0) firstAccountId = d.plan.account_id ?? null;
         const restante = d.installments.filter((i) => i.status === 'PENDING').reduce((a, b) => a + b.amountCents, 0);
         const firstSeq = d.installments.reduce((m, i) => Math.min(m, i.sequence), Infinity);
         comps.push({
@@ -146,14 +153,14 @@ export default function AjustarParcelasScreen() {
       setTotalInst(String(totalMax));
       setTotalInstOriginal(totalMax);
       setPendings(comps[0].pendings);
-      const first = await svc.installments.getPlanEditData(comps[0].planId);
-      setAntAccountId(first?.plan.account_id ?? null);
-      setAntAccounts(await loadAccounts(svc.db, { checkingOnly: true }));
+      setAntAccountId(firstAccountId);
+      setAntAccounts(antAccs);
       setLoading(false);
       return { pendingCount: Math.min(...comps.map((c) => c.pendingCount)) };
     }
     const data = await svc.installments.getPlanEditData(id);
     if (!data) return null;
+    const antAccs = await loadAccounts(svc.db, { checkingOnly: true });
     setType(data.anchor?.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
     setDescription(data.anchor?.description ?? '');
     setMode(data.plan.mode);
@@ -181,7 +188,6 @@ export default function AjustarParcelasScreen() {
         .sort((a, b) => a.sequence - b.sequence)
     );
     setAntAccountId(data.plan.account_id ?? null);
-    const antAccs = await loadAccounts(svc.db, { checkingOnly: true });
     setAntAccounts(antAccs);
     setLoading(false);
     return data;
@@ -198,26 +204,26 @@ export default function AjustarParcelasScreen() {
   }, [id], 'ajustar-parcelas', 0);
 
   /** Quantas parcelas EM ABERTO existirão após o novo total (prévia ao vivo). */
-  const pendCountPreview = (() => {
+  const pendCountPreview = React.useMemo(() => {
     const n = parseInt(totalInst, 10);
     if (!Number.isInteger(n) || n < 1) return pendingCount;
     if (n >= totalInstOriginal) return pendingCount + (n - totalInstOriginal);
     return Math.max(n - paidCount, 0);
-  })();
+  }, [totalInst, pendingCount, totalInstOriginal, paidCount]);
 
   /** Prévia do modo Parcela fixa (o Dividir total usa InstallmentPreview). */
-  const previewParcelas = (() => {
+  const previewParcelas = React.useMemo(() => {
     const cnt = Math.max(pendCountPreview, 0);
-    if (cnt === 0) return null;
-    if (mode === 'FIXED_PER_MONTH') {
-      return `Serão ${cnt} parcela(s) em aberto de ${formatBRL(fixedCents)} — total ${formatBRL(fixedCents * cnt)}. As ${paidCount} paga(s) ficam intactas.`;
-    }
-    return null;
-  })();
+    if (cnt === 0 || mode !== 'FIXED_PER_MONTH') return null;
+    return `Serão ${cnt} parcela(s) em aberto de ${formatBRL(fixedCents)} — total ${formatBRL(fixedCents * cnt)}. As ${paidCount} paga(s) ficam intactas.`;
+  }, [pendCountPreview, mode, fixedCents, paidCount]);
 
   // ---------- Baixa de parcelas em aberto ----------
   /** Quantidade digitada (só dígitos). Na quitação é sempre TODAS. */
-  const antQtdNum = Math.trunc(Number(antQtd.replace(/\D/g, '')) || 0);
+  const antQtdNum = React.useMemo(
+    () => Math.trunc(Number(antQtd.replace(/\D/g, '')) || 0),
+    [antQtd]
+  );
 
   /** Alvo: as ÚLTIMAS (antecipar), as PRÓXIMAS (vincendas) ou TODAS (quitação). */
   const antTarget = React.useMemo(() => {
@@ -351,13 +357,13 @@ export default function AjustarParcelasScreen() {
   };
 
   /** Resumo do que vai mudar (mensagem da confirmação). */
-  const adjSummary = (() => {
+  const adjSummary = React.useMemo(() => {
     const bits: string[] = [];
     if (adjCountChanged) bits.push(`parcelas ${totalInstOriginal} → ${adjCount}`);
     if (mode === 'FIXED_PER_MONTH') bits.push(`valor da parcela ${formatBRL(fixedCents)}`);
     else bits.push(`total restante ${formatBRL(divideTotalCents)}`);
     return bits.join(' · ');
-  })();
+  }, [adjCountChanged, totalInstOriginal, adjCount, mode, fixedCents, divideTotalCents]);
 
   /** Confirma o ajuste: aplica exatamente o que o usuário digitou. */
   const doAjustar = async () => {

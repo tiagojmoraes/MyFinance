@@ -265,7 +265,9 @@ export function TextField({ label, value, onChangeText, placeholder, keyboardTyp
   );
 }
 
-export function Select<T extends { id: string; label: string }>({ label, items, selectedId, onSelect, allowEmpty, emptyLabel, error }: {
+const normSelectText = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+function SelectInner<T extends { id: string; label: string }>({ label, items, selectedId, onSelect, allowEmpty, emptyLabel, error }: {
   label: string;
   items: T[];
   selectedId: string | null;
@@ -289,11 +291,18 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
   // não tinha busca e só fechava tocando fora).
   const [query, setQuery] = React.useState('');
   const selected = items.find((i) => i.id === selectedId);
-  const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const filtered = query.trim()
-    ? items.filter((i) => norm(i.label).includes(norm(query.trim())))
-    : items;
-  const openList = () => { setQuery(''); setOpen(true); };
+  // Rótulos normalizados uma vez por lista (não por tecla): a busca só
+  // normaliza o que foi digitado e compara com a chave pronta.
+  const keyedItems = React.useMemo(
+    () => items.map((item) => ({ item, key: normSelectText(item.label) })),
+    [items]
+  );
+  const filtered = React.useMemo(() => {
+    const q = normSelectText(query.trim());
+    return q ? keyedItems.filter((k) => k.key.includes(q)).map((k) => k.item) : items;
+  }, [items, keyedItems, query]);
+  const openList = React.useCallback(() => { setQuery(''); setOpen(true); }, []);
+  const pick = React.useCallback((id: string | null) => { onSelect(id); setOpen(false); }, [onSelect]);
   return (
     <View className="gap-1">
       <Text className={`text-sm font-medium ${theme.textMuted}`}>{label}</Text>
@@ -328,17 +337,19 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
             <ScrollView className="px-2">
               {allowEmpty && !query.trim() ? (
                 <OptionRow
+                  id={null}
                   label={emptyLabel ?? '— nenhum —'}
                   active={selectedId == null}
-                  onPress={() => { onSelect(null); setOpen(false); }}
+                  onPick={pick}
                 />
               ) : null}
               {filtered.map((item) => (
                 <OptionRow
                   key={item.id}
+                  id={item.id}
                   label={item.label}
                   active={item.id === selectedId}
-                  onPress={() => { onSelect(item.id); setOpen(false); }}
+                  onPick={pick}
                 />
               ))}
               {filtered.length === 0 ? (
@@ -364,17 +375,21 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
   );
 }
 
-function OptionRow({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+export const Select = React.memo(SelectInner) as typeof SelectInner;
+
+const OptionRow = React.memo(function OptionRow({ id, label, active, onPick }: {
+  id: string | null; label: string; active: boolean; onPick: (id: string | null) => void;
+}) {
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => onPick(id)}
       className={`px-4 py-3 rounded-xl flex-row justify-between items-center ${active ? theme.primarySoft : ''}`}
     >
       <Text className={`text-base ${active ? theme.primaryText : theme.text} font-medium`}>{label}</Text>
       {active ? <Text className={theme.primaryText}>✓</Text> : null}
     </Pressable>
   );
-}
+});
 
 const badgeClassCache = new Map<string, { textClasses: string; viewClasses: string }>();
 export const Badge = React.memo(function Badge({ status, className = '' }: { status: string; className?: string }) {
@@ -703,7 +718,7 @@ export function ToggleRow({ label, description, value, onChange, hidden, icon }:
   );
 }
 
-export function Segmented<T extends string>({ options, value, onChange, activeBg }: {
+function SegmentedInner<T extends string>({ options, value, onChange, activeBg }: {
   options: Array<{ value: T; label: string }>;
   value: T;
   onChange: (v: T) => void;
@@ -730,6 +745,8 @@ export function Segmented<T extends string>({ options, value, onChange, activeBg
     </View>
   );
 }
+
+export const Segmented = React.memo(SegmentedInner) as typeof SegmentedInner;
 
 /* ------------------------------------------------------------------ */
 /* v195 — fundação do redesign: listas, avatar, valor e esqueleto.    */

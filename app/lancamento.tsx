@@ -69,6 +69,32 @@ const KIND_ICONS: Record<TxKind, string> = {
 };
 
 
+// Opções fixas içadas: arrays novos a cada render faziam Segmented/Select
+// repintarem a cada tecla do formulário.
+const MODALITY_OPTIONS: Array<{ value: Modality; label: string }> = [
+  { value: 'AVISTA', label: `${ICONS.avista} À vista` },
+  { value: 'FIXO', label: `${ICONS.fixo} Fixo` },
+  { value: 'PARCELADO', label: `${ICONS.parcelado} Parcelado` },
+];
+const REPEAT_YEARLY_OPTIONS: Array<{ value: 'NAO' | 'SIM'; label: string }> = [
+  { value: 'NAO', label: 'Não repete' },
+  { value: 'SIM', label: 'Repetir o ciclo todo ano' },
+];
+const PLAN_MODE_OPTIONS: Array<{ value: 'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'; label: string }> = [
+  { value: 'DIVIDE_TOTAL', label: 'Dividir total' },
+  { value: 'FIXED_PER_MONTH', label: 'Parcela fixa' },
+];
+const LINE_DIR_OPTIONS: Array<{ value: 'DEBIT' | 'CREDIT'; label: string }> = [
+  { value: 'DEBIT', label: `${ICONS.despesa} Débito` },
+  { value: 'CREDIT', label: `${ICONS.receita} Crédito` },
+];
+const LINE_TARGET_OPTIONS: Array<{ value: 'ACCOUNT' | 'CARD'; label: string }> = [
+  { value: 'ACCOUNT', label: `${ICONS.contaDoGrupo} Conta do grupo` },
+  { value: 'CARD', label: `${ICONS.cartoes} Cartão de crédito` },
+];
+const KIND_KEYS = Object.keys(KIND_ICONS) as TxKind[];
+const KIND_KEYS_BASIC = KIND_KEYS.filter((k) => k !== 'CONSOLIDATED');
+
 let lineKeySeq = 1;
 
 /** v69 — BOTÕES de "Repetir" (Semanal → Anual) no esquema de cores do tipo
@@ -145,6 +171,19 @@ function suggestInvoiceMonth(closingDay: number, dateYmd: string): string {
   const closing = Math.min(closingDay, lastDayOfMonth(ys, ms));
   const day = parseInt(dateYmd.slice(8, 10), 10);
   return day <= closing ? ym : monthAdd(ym, 1);
+}
+
+function buildInvoiceOptions(suggested: string): Array<{ id: string; label: string }> {
+  const anterior = monthAdd(suggested, -1);
+  const out: Array<{ id: string; label: string }> = [
+    { id: anterior, label: `${monthLabel(anterior)} (anterior)` },
+    { id: suggested, label: `${monthLabel(suggested)} (sugerida)` },
+  ];
+  for (let i = 1; i <= 6; i++) {
+    const ym = monthAdd(suggested, i);
+    out.push({ id: ym, label: monthLabel(ym) });
+  }
+  return out;
 }
 
 export default function LancamentoScreen() {
@@ -752,8 +791,9 @@ export default function LancamentoScreen() {
   // v72 — totais CALCULADOS do grupo (como os outros tipos calculam o valor):
   // TODAS as linhas entram — à vista inteira, fixa mensal, parcela do mês
   // (Dividir total = 1ª parcela; Parcela fixa = valor digitado).
-  const avistaLines = lines.filter((l) => l.modality === 'AVISTA');
-  const grupoTotais = consolidatedGroupTotals(lines);
+  const avistaLines = React.useMemo(() => lines.filter((l) => l.modality === 'AVISTA'), [lines]);
+  const avistaComValor = React.useMemo(() => avistaLines.filter((l) => l.cents > 0).length, [avistaLines]);
+  const grupoTotais = React.useMemo(() => consolidatedGroupTotals(lines), [lines]);
   // v161: na EDIÇÃO do grupo valem os totais REAIS do mês visto (os mesmos
   // do Fluxo) — o esquema das linhas divide o total do plano por TODAS as
   // parcelas, mas as parcelas reais dividem pelas RESTANTES (parcela atual)
@@ -765,13 +805,16 @@ export default function LancamentoScreen() {
   const parceladoCount = grupoTotais.parceladoCount;
 
   /** v62 — o consolidado tem linha Fixa ou Parcela fixa já salva → a confirmação pergunta o escopo. */
-  const grupoComEscopo =
-    editKind === 'CONSOLIDATED' &&
-    lines.some(
-      (l) =>
-        l.persistedKind === 'FIXO' ||
-        (l.persistedKind === 'PARCELADO' && l.planMode === 'FIXED_PER_MONTH' && (l.pendingInstallments ?? 0) > 0)
-    );
+  const grupoComEscopo = React.useMemo(
+    () =>
+      editKind === 'CONSOLIDATED' &&
+      lines.some(
+        (l) =>
+          l.persistedKind === 'FIXO' ||
+          (l.persistedKind === 'PARCELADO' && l.planMode === 'FIXED_PER_MONTH' && (l.pendingInstallments ?? 0) > 0)
+      ),
+    [editKind, lines]
+  );
 
   /** v90 — o corpo do save mora em src/lib/saveLancamento.ts; aqui só fica
    *  a chamada com os estados do formulário (e o toast de erro). */
@@ -848,13 +891,22 @@ export default function LancamentoScreen() {
   const emAndamento = modality === 'PARCELADO' && atualOk && atualParc > 1;
   // v29 — Subcategoria (lançamento manual): a categoria gravada é a sub quando escolhida,
   // senão a principal. Fica escondida quando o lançamento vem de QR code (NF).
-  const catSel = categories.find((c) => c.id === categoryId) ?? null;
+  const categoryById = React.useMemo(
+    () => new Map(categories.map((c) => [c.id, c])),
+    [categories]
+  );
+  const cardById = React.useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
+  const catSel = categoryId ? categoryById.get(categoryId) ?? null : null;
   const catPaiId = catSel ? (catSel.parent_id ?? catSel.id) : null;
-  const subcats = catPaiId
-    ? categories
-        .filter((c) => c.parent_id === catPaiId && categoryMatchesFilter(c, kind === 'INCOME' ? 'CREDIT' : kind === 'EXPENSE' ? 'DEBIT' : 'ANY'))
-        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
-    : [];
+  const subcatOptions = React.useMemo(() => {
+    if (!catPaiId) return [] as Array<{ id: string; label: string }>;
+    const filter = kind === 'INCOME' ? 'CREDIT' : kind === 'EXPENSE' ? 'DEBIT' : 'ANY';
+    return categories
+      .filter((c) => c.parent_id === catPaiId && categoryMatchesFilter(c, filter))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+      .map((c) => ({ id: c.id, label: c.name }));
+  }, [categories, catPaiId, kind]);
+  const hasSubcats = subcatOptions.length > 0;
   const isEdit = editId != null;
   /** Edição de grupo: o formulário inclui cabeçalho e linhas. */
   const isEditGroup = isEdit && editKind === 'CONSOLIDATED';
@@ -871,14 +923,14 @@ export default function LancamentoScreen() {
     const dirFilter: 'DEBIT' | 'CREDIT' = kind === 'INCOME' ? 'CREDIT' : 'DEBIT';
     setCategoryId((cur) => {
       if (!cur) return cur;
-      const cat = categories.find((c) => c.id === cur);
+      const cat = categoryById.get(cur);
       if (!cat) return cur; // ainda não carregou — não mexe
       return categoryMatchesFilter(cat, dirFilter) ? cur : null;
     });
-  }, [kind, categories]);
+  }, [kind, categoryById]);
 
   // v9: sugere o mês da fatura ao escolher cartão/data (não sobrescreve escolha manual)
-  const selectedCard = cards.find((c) => c.id === cardId) ?? null;
+  const selectedCard = cardId ? cardById.get(cardId) ?? null : null;
   React.useEffect(() => {
     if (isEdit || invoiceMonthTouched) return;
     // v26: mês da fatura também para Fixo e Parcelado (despesa e crédito) no cartão
@@ -901,17 +953,41 @@ export default function LancamentoScreen() {
   );
 
   // Opções de fatura: mês anterior (retroativo), sugestão e até 6 meses à frente
-  const invoiceOptions = React.useMemo(() => {
-    if (!invoiceMonth) return [] as Array<{ id: string; label: string }>;
-    const out: Array<{ id: string; label: string }> = [];
-    out.push({ id: monthAdd(invoiceMonth, -1), label: `${monthLabel(monthAdd(invoiceMonth, -1))} (anterior)` });
-    out.push({ id: invoiceMonth, label: `${monthLabel(invoiceMonth)} (sugerida)` });
-    for (let i = 1; i <= 6; i++) {
-      const ym = monthAdd(invoiceMonth, i);
-      out.push({ id: ym, label: monthLabel(ym) });
+  const invoiceOptions = React.useMemo(
+    () => (invoiceMonth ? buildInvoiceOptions(invoiceMonth) : []),
+    [invoiceMonth]
+  );
+  // Opções de fatura por cartão (linhas do consolidado), prontas por
+  // cartão+data — não remontadas a cada tecla dentro do map das linhas.
+  const lineInvoiceByCard = React.useMemo(() => {
+    const out = new Map<string, { suggested: string; options: Array<{ id: string; label: string }> }>();
+    for (const c of cards) {
+      const suggested = suggestInvoiceMonth(c.closingDay, date);
+      out.set(c.id, { suggested, options: buildInvoiceOptions(suggested) });
     }
     return out;
-  }, [invoiceMonth]);
+  }, [cards, date]);
+
+  const onSelectDestination = React.useCallback((id: string | null) => {
+    if (id == null) return;
+    if (id.startsWith('card:')) {
+      setTarget('CARD');
+      setCardId(id.slice('card:'.length));
+      setInvoiceMonthTouched(false);
+    } else {
+      setTarget('ACCOUNT');
+      setAccountId(id.slice('account:'.length));
+    }
+  }, []);
+  const onSelectInvoiceMonth = React.useCallback((id: string | null) => {
+    setInvoiceMonth(id);
+    setInvoiceMonthTouched(true);
+  }, []);
+  const onSelectSubcat = React.useCallback(
+    (id: string | null) => setCategoryId(id ?? catPaiId),
+    [catPaiId]
+  );
+  const onRepeatYearly = React.useCallback((v: 'NAO' | 'SIM') => setRepeatYearly(v === 'SIM'), []);
 
   const saveLabel = isEdit
     ? 'Salvar alterações'
@@ -987,7 +1063,7 @@ export default function LancamentoScreen() {
           <Text className={`text-sm font-medium ${theme.textMuted}`}>Tipo de operação</Text>
           {isEdit ? null : (
             <View className="flex-row gap-1.5">
-              {(Object.keys(KIND_ICONS) as TxKind[]).filter((k) => advanced || k !== 'CONSOLIDATED').map((k) => {
+              {(advanced ? KIND_KEYS : KIND_KEYS_BASIC).map((k) => {
                 const active = kind === k;
                 return (
                   <Pressable
@@ -1025,11 +1101,7 @@ export default function LancamentoScreen() {
               <Segmented<Modality>
                 value={modality}
                 onChange={setModality}
-                options={[
-                  { value: 'AVISTA', label: `${ICONS.avista} À vista` },
-                  { value: 'FIXO', label: `${ICONS.fixo} Fixo` },
-                  { value: 'PARCELADO', label: `${ICONS.parcelado} Parcelado` },
-                ]}
+                options={MODALITY_OPTIONS}
                 activeBg={ks.solid}
               />
               {/* v68→v69 "Repetir": SÓ quando for Crédito/Débito E Fixo/Parcelado —
@@ -1038,7 +1110,7 @@ export default function LancamentoScreen() {
               {modality !== 'AVISTA' ? (
                 <>
                   <Text className={`text-sm font-medium ${theme.textMuted}`}>Intervalo entre parcelas</Text>
-                  <RepeatButtons value={repeat} onChange={(v) => setRepeat(v)} tone={kind === 'INCOME' ? 'emerald' : 'rose'} />
+                  <RepeatButtons value={repeat} onChange={setRepeat} tone={kind === 'INCOME' ? 'emerald' : 'rose'} />
                 </>
               ) : null}
               {modality === 'PARCELADO' ? (
@@ -1046,20 +1118,14 @@ export default function LancamentoScreen() {
                   {/* v11 (Req 4): modos migrados da tela Parcelamentos ("Novo plano" extinto) */}
                   <Segmented<'NAO' | 'SIM'>
                     value={repeatYearly ? 'SIM' : 'NAO'}
-                    onChange={(v) => setRepeatYearly(v === 'SIM')}
-                    options={[
-                      { value: 'NAO', label: 'Não repete' },
-                      { value: 'SIM', label: 'Repetir o ciclo todo ano' },
-                    ]}
+                    onChange={onRepeatYearly}
+                    options={REPEAT_YEARLY_OPTIONS}
                     activeBg={ks.solid}
                   />
                   <Segmented<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>
                     value={planMode}
                     onChange={setPlanMode}
-                    options={[
-                      { value: 'DIVIDE_TOTAL', label: 'Dividir total' },
-                      { value: 'FIXED_PER_MONTH', label: 'Parcela fixa' },
-                    ]}
+                    options={PLAN_MODE_OPTIONS}
                     activeBg={ks.solid}
                   />
                 </>
@@ -1147,12 +1213,12 @@ export default function LancamentoScreen() {
               onlyParents
             />
           ) : null}
-          {!isTransfer && !isConsolidated && !nfceNote && subcats.length > 0 ? (
+          {!isTransfer && !isConsolidated && !nfceNote && hasSubcats ? (
             <Select
               label="Subcategoria (opcional)"
-              items={subcats.map((c) => ({ id: c.id, label: c.name }))}
+              items={subcatOptions}
               selectedId={catSel?.parent_id ? catSel.id : null}
-              onSelect={(id) => setCategoryId(id ?? catPaiId)}
+              onSelect={onSelectSubcat}
               allowEmpty
               emptyLabel="Sem subcategoria"
             />
@@ -1283,14 +1349,11 @@ export default function LancamentoScreen() {
                     <Segmented<'DEBIT' | 'CREDIT'>
                       value={l.dir}
                       onChange={(v) => {
-                        const cat = categories.find((c) => c.id === l.categoryId);
+                        const cat = l.categoryId ? categoryById.get(l.categoryId) : undefined;
                         const keep = !l.categoryId || (cat ? categoryMatchesFilter(cat, v) : true);
                         updateLine(l.key, { dir: v, categoryId: keep ? l.categoryId : null });
                       }}
-                      options={[
-                        { value: 'DEBIT', label: `${ICONS.despesa} Débito` },
-                        { value: 'CREDIT', label: `${ICONS.receita} Crédito` },
-                      ]}
+                      options={LINE_DIR_OPTIONS}
                       activeBg={l.dir === 'DEBIT' ? 'bg-rose-600' : 'bg-emerald-600'}
                     />
                   )}
@@ -1299,11 +1362,7 @@ export default function LancamentoScreen() {
                     <Segmented<'AVISTA' | 'FIXO' | 'PARCELADO'>
                       value={l.modality}
                       onChange={(v) => updateLine(l.key, { modality: v })}
-                      options={[
-                        { value: 'AVISTA', label: `${ICONS.avista} À vista` },
-                        { value: 'FIXO', label: `${ICONS.fixo} Fixo` },
-                        { value: 'PARCELADO', label: `${ICONS.parcelado} Parcelado` },
-                      ]}
+                      options={MODALITY_OPTIONS}
                       activeBg="bg-violet-600"
                     />
                   )}
@@ -1318,10 +1377,7 @@ export default function LancamentoScreen() {
                       <Segmented<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>
                         value={l.planMode}
                         onChange={(v) => updateLine(l.key, { planMode: v })}
-                        options={[
-                          { value: 'DIVIDE_TOTAL', label: 'Dividir total' },
-                          { value: 'FIXED_PER_MONTH', label: 'Parcela fixa' },
-                        ]}
+                        options={PLAN_MODE_OPTIONS}
                         activeBg="bg-violet-600"
                       />
                     )
@@ -1345,10 +1401,7 @@ export default function LancamentoScreen() {
                       <Segmented<'NAO' | 'SIM'>
                         value={l.repeatYearly ? 'SIM' : 'NAO'}
                         onChange={(v) => updateLine(l.key, { repeatYearly: v === 'SIM' })}
-                        options={[
-                          { value: 'NAO', label: 'Não repete' },
-                          { value: 'SIM', label: 'Repetir o ciclo todo ano' },
-                        ]}
+                        options={REPEAT_YEARLY_OPTIONS}
                         activeBg="bg-violet-600"
                       />
                       {l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0 && !l.repeatYearly ? (
@@ -1368,10 +1421,7 @@ export default function LancamentoScreen() {
                         <Segmented<'ACCOUNT' | 'CARD'>
                           value={l.target}
                           onChange={(v) => updateLine(l.key, { target: v, invoiceMonth: null })}
-                          options={[
-                            { value: 'ACCOUNT', label: `${ICONS.contaDoGrupo} Conta do grupo` },
-                            { value: 'CARD', label: `${ICONS.cartoes} Cartão de crédito` },
-                          ]}
+                          options={LINE_TARGET_OPTIONS}
                           activeBg="bg-violet-600"
                         />
                       )}
@@ -1389,18 +1439,11 @@ export default function LancamentoScreen() {
                           A fatura das ocorrências/parcelas existentes acompanha as respectivas datas de vencimento.
                         </Text>
                       ) : l.target === 'CARD' && l.cardId ? (() => {
-                        const lc = cards.find((c) => c.id === l.cardId);
-                        if (!lc) return null;
-                        const suggested = suggestInvoiceMonth(lc.closingDay, date);
-                        const chosen = l.invoiceMonth ?? suggested;
-                        const opts: Array<{ id: string; label: string }> = [
-                          { id: monthAdd(suggested, -1), label: `${monthLabel(monthAdd(suggested, -1))} (anterior)` },
-                          { id: suggested, label: `${monthLabel(suggested)} (sugerida)` },
-                        ];
-                        for (let i = 1; i <= 6; i++) {
-                          const ym = monthAdd(suggested, i);
-                          opts.push({ id: ym, label: monthLabel(ym) });
-                        }
+                        const lc = l.cardId ? cardById.get(l.cardId) : undefined;
+                        const invoice = l.cardId ? lineInvoiceByCard.get(l.cardId) : undefined;
+                        if (!lc || !invoice) return null;
+                        const chosen = l.invoiceMonth ?? invoice.suggested;
+                        const opts = invoice.options;
                         return (
                           <>
                             <Select
@@ -1538,7 +1581,7 @@ export default function LancamentoScreen() {
                   ) : null}
                   {l.modality !== 'AVISTA' && l.target === 'CARD' ? (
                     <Text className="text-xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded font-semibold">
-                      {ICONS.cartoes} {cards.find((c) => c.id === l.cardId)?.label ?? 'CARTÃO'}
+                      {ICONS.cartoes} {(l.cardId ? cardById.get(l.cardId)?.label : undefined) ?? 'CARTÃO'}
                     </Text>
                   ) : null}
                   <Text className={`text-sm font-bold ${l.dir === 'DEBIT' ? 'text-rose-600' : 'text-emerald-600'}`}>
@@ -1561,7 +1604,7 @@ export default function LancamentoScreen() {
             <Button label={`＋ Adicionar linha`} variant="outline" onPress={addLine} />
             {fixoCount > 0 || parceladoCount > 0 ? (
               <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-2">
-                Resumo: {avistaLines.filter((l) => l.cents > 0).length} linha(s) à vista no grupo
+                Resumo: {avistaComValor} linha(s) à vista no grupo
                 {fixoCount ? ` · ${fixoCount} conta(s) fixa(s)` : ''}
                 {parceladoCount ? ` · ${parceladoCount} parcelamento(s)` : ''}.
               </Text>
@@ -1586,7 +1629,7 @@ export default function LancamentoScreen() {
                 {target === 'CARD' ? (
                   <>
                     <Text className="text-sm font-semibold text-slate-900">
-                      {`Cartão · ${cards.find((c) => c.id === cardId)?.label ?? 'cartão'}`}
+                      {`Cartão · ${selectedCard?.label ?? 'cartão'}`}
                     </Text>
                     <Text className="text-xs text-slate-500 -mt-1">
                       No cartão, o destino não muda neste lançamento — a fatura não deixa.
@@ -1595,10 +1638,7 @@ export default function LancamentoScreen() {
                       label="Mês da fatura"
                       items={invoiceOptions}
                       selectedId={invoiceMonth}
-                      onSelect={(id) => {
-                        setInvoiceMonth(id);
-                        setInvoiceMonthTouched(true);
-                      }}
+                      onSelect={onSelectInvoiceMonth}
                     />
                   </>
                 ) : (
@@ -1619,17 +1659,7 @@ export default function LancamentoScreen() {
                         ? `account:${accountId}`
                         : null
                   }
-                  onSelect={(id) => {
-                    if (id == null) return;
-                    if (id.startsWith('card:')) {
-                      setTarget('CARD');
-                      setCardId(id.slice('card:'.length));
-                      setInvoiceMonthTouched(false);
-                    } else {
-                      setTarget('ACCOUNT');
-                      setAccountId(id.slice('account:'.length));
-                    }
-                  }}
+                  onSelect={onSelectDestination}
                 />
                 {target === 'CARD' ? (
                   <View className="gap-1">
@@ -1639,10 +1669,7 @@ export default function LancamentoScreen() {
                           label="Mês da fatura"
                           items={invoiceOptions}
                           selectedId={invoiceMonth}
-                          onSelect={(id) => {
-                            setInvoiceMonth(id);
-                            setInvoiceMonthTouched(true);
-                          }}
+                          onSelect={onSelectInvoiceMonth}
                         />
                       </>
                     ) : null}

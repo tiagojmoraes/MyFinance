@@ -101,6 +101,12 @@ export class ShoppingListService {
    * preço entre lojas × quantidade da lista). Itens SEM PREÇO em nenhuma NF
    * contam como 0 — a lista aparece normalmente.
    */
+  /** Só a contagem (aba da Despensa): sem montar resumos/preços. */
+  async countLists(): Promise<number> {
+    const row = await this.db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM shopping_lists');
+    return row?.n ?? 0;
+  }
+
   async listSummaries(): Promise<ShoppingListSummary[]> {
     const lists = await this.db.getAllAsync<ShoppingListRow>(
       'SELECT id, name, created_at, updated_at, status FROM shopping_lists ORDER BY updated_at DESC'
