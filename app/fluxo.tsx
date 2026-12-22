@@ -122,7 +122,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { Ionicons } from '../src/components/icons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { LancamentoRow } from '../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
 import { BudgetCategoryRows, BudgetSheet } from '../src/components/BudgetResumo';

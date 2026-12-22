@@ -13,8 +13,7 @@ import React from 'react';
 import { View, Text, Pressable, Keyboard } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
-import Feather from '@expo/vector-icons/Feather';
+import { Ionicons, Feather } from './icons';
 
 /** v196 — abas com ícones de linha (esboço): casa, fluxo, pasta, ajustes.
  *  `icon` é o traço fino (inativo) e `iconActive` o cheio (ativo). */

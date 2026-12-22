@@ -21,7 +21,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { MaterialCommunityIcons } from './icons';
 import { colors } from '../theme';
 import { formatBRL } from '../lib/money';
 import { ymdToBr } from '../lib/dates';

@@ -14,7 +14,7 @@
 import React from 'react';
 import { View, Text, Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { Ionicons } from '../src/components/icons';
 import { Screen, Card, EmptyState, Segmented } from '../src/components/ui';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';

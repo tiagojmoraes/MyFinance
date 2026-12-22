@@ -14,7 +14,7 @@
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { Ionicons } from '../../src/components/icons';
 import { showToast } from '../../src/lib/toast';
 import { Screen, Card, TextField, Select, Segmented, Button } from '../../src/components/ui';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';

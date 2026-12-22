@@ -133,7 +133,7 @@ export default function RootLayout() {
       style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 60, elevation: 60 }}
     >
       <Image
-        source={require('../assets/icon.png')}
+        source={require('../assets/capivara.webp')}
         style={{ width: 176, height: 176, borderRadius: 40 }}
         resizeMode="contain"
         accessibilityIgnoresInvertColors
