@@ -28,6 +28,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton, HeaderAction } from '../src/components/ui';
 import { CreditCardDeck, CreditCardFace } from '../src/components/CreditCardDeck';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
+import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { todaySP, addDays } from '../src/lib/dates';
 import { loadCategories } from '../src/lib/formOptions';
@@ -100,6 +101,9 @@ interface ReservaAccountInfo {
 
 export default function HomeScreen() {
   const services = useServices(); // sem useFocusEffect dobrado só para pegar services
+  // Atalho ligado/desligado em Ajustes recarrega SÓ a Início (deps abaixo),
+  // sem o bump global que recarregava todas as telas montadas.
+  const homePrefsVersion = useAppStore((s) => s.homePrefsVersion);
   const [general, setGeneral] = React.useState<number | null>(null);
   const [accounts, setAccounts] = React.useState<AccountBalance[]>([]);
   const [cardsSummary, setCardsSummary] = React.useState<CardInvoiceSummary[]>([]);
@@ -151,7 +155,9 @@ export default function HomeScreen() {
     try {
       const cats = await loadCategories(svc.db);
       const dateTo = todaySP();
-      const synced = await svc.pluggy.syncAll(addDays(dateTo, -30), dateTo, cats, { force: true });
+      // Sem force: dentro do TTL de 5 min (mesmo fechando/reabrindo) vale a
+      // revisão guardada — bolinha e saldo de investimento saem dela/vínculos.
+      const synced = await svc.pluggy.syncAll(addDays(dateTo, -30), dateTo, cats);
       const invBalances = await svc.pluggy.getInvestmentBalancesByAccount();
       setAccounts((prev) =>
         prev.map((account) => {
@@ -271,7 +277,7 @@ export default function HomeScreen() {
     } else if (pendingCount > 0) {
       void refreshPendingCount(svc);
     }
-  });
+  }, [homePrefsVersion]);
 
   // Bolinhas (sincronizar + Mensagens) atualizam toda vez que a Visão Geral
   // ganha foco. O useDataEffect pula a carga quando dataVersion não mudou,

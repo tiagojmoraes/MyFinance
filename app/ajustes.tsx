@@ -119,6 +119,7 @@ function AboutBlock({ children }: { children: React.ReactNode }) {
 export default function AjustesScreen() {
   const services = useServices();
   const bump = useAppStore((s) => s.bump);
+  const bumpHomePrefs = useAppStore((s) => s.bumpHomePrefs);
   const [backups, setBackups] = React.useState<string[]>([]);
   const [schemaVersion, setSchemaVersion] = React.useState<number | null>(null);
   const [resetting, setResetting] = React.useState(false);
@@ -333,23 +334,23 @@ export default function AjustesScreen() {
   const setOfxOnPref = async (value: boolean) => {
     setOfxOn(value);
     await services.settings.setBool(SETTING_KEYS.ofxNaHome, value);
-    bump();
+    bumpHomePrefs();
   };
   const setDespensaOnPref = async (value: boolean) => {
     setDespensaOn(value);
     await services.settings.setBool(SETTING_KEYS.despensaNaHome, value);
-    bump();
+    bumpHomePrefs();
   };
   const setRelatoriosOnPref = async (value: boolean) => {
     setRelatoriosOn(value);
     await services.settings.setBool(SETTING_KEYS.relatoriosNaHome, value);
-    bump();
+    bumpHomePrefs();
   };
   /** v69: grava os novos atalhos da tela inicial. */
   const setMensagensOnPref = async (value: boolean) => {
     setMensagensOn(value);
     await services.settings.setBool(SETTING_KEYS.mensagensNaHome, value);
-    bump();
+    bumpHomePrefs();
   };
   const setWishlistOnPref = async (value: boolean) => {
     setWishlistOn(value);
@@ -360,13 +361,12 @@ export default function AjustesScreen() {
   const setSincronizarBancoOnPref = async (value: boolean) => {
     setSincronizarBancoOn(value);
     await services.settings.setBool(SETTING_KEYS.sincronizarBancoNaHome, value);
-    bump();
+    bumpHomePrefs();
   };
   /** v201.1: grava o bloqueio por digital (persistido no banco). */
   const setBiometricOnPref = async (value: boolean) => {
     setBiometricOn(value);
     await services.settings.setBool(SETTING_KEYS.biometricLock, value);
-    bump();
   };
 
   /** v86: "Começar do zero AGORA" — apaga os dados do usuário (sem esperar o

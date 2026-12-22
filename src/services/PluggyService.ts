@@ -212,6 +212,11 @@ export function mapPluggyAccountType(type: string): 'CHECKING' | 'SAVINGS' | 'CR
   return null;
 }
 
+/** TTL da sincronização: reabrir o app dentro de 5 min não refaz rede. */
+const SYNC_TTL_MS = 5 * 60 * 1000;
+const KEY_LAST_REVIEW = 'pluggy_last_review';
+const KEY_LAST_SYNC_ALL = 'pluggy_last_sync_all';
+
 export class PluggyService {
   private apiKey: string | null = null;
   private apiKeyExpiresAt = 0;
@@ -230,6 +235,12 @@ export class PluggyService {
   private lastSyncAll: PluggySyncAllResult | null = null;
   private lastSyncAllAt = 0;
   private lastSyncAllKey = '';
+  /** Mutação sobe a geração: voo iniciado antes dela não volta a gravar
+   *  TTL fresco por cima da expiração (fotografia anterior à mutação). */
+  private syncGeneration = 0;
+  /** Expiração persistida em andamento (invalidateSyncFlights é síncrono
+   *  para quem chama; a próxima sincronização espera ela pousar). */
+  private syncInvalidation: Promise<void> | null = null;
 
   getLastReview(): PluggyReview | null {
     return this.lastReview;
@@ -240,7 +251,8 @@ export class PluggyService {
     if (this.lastReview) return this.lastReview;
     try {
       const row = await this.db.getFirstAsync<{ value: string }>(
-        "SELECT value FROM app_settings WHERE key = 'pluggy_last_review'"
+        'SELECT value FROM app_settings WHERE key = ?',
+        [KEY_LAST_REVIEW]
       );
       if (!row?.value) return null;
       const parsed = JSON.parse(row.value) as { at?: number; key?: string; review?: PluggyReview };
@@ -254,13 +266,61 @@ export class PluggyService {
     }
   }
 
-  private persistReview(): Promise<void> {
-    if (!this.lastReview) return Promise.resolve();
+  private async persistReview(): Promise<void> {
+    if (!this.lastReview) return;
+    // Expiração pendente pousa antes: gravar depois dela com o at já
+    // zerado pela mutação mantém a lista pintando sem reviver o TTL.
+    if (this.syncInvalidation) await this.syncInvalidation.catch(() => {});
+    if (!this.lastReview) return;
     const value = JSON.stringify({ at: this.lastReviewAt, key: this.lastReviewKey, review: this.lastReview });
-    return this.db
-      .runAsync("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pluggy_last_review', ?)", [value])
-      .then(() => undefined)
+    await this.db
+      .runAsync('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [KEY_LAST_REVIEW, value])
       .catch(() => {});
+  }
+
+  /** Carimbo pequeno do syncAll ({at,key}): é ele que faz o TTL de 5 min
+   *  atravessar o fechamento do app, junto da revisão persistida. */
+  private async persistSyncAllStamp(at: number, key: string, generation: number): Promise<void> {
+    if (this.syncInvalidation) await this.syncInvalidation.catch(() => {});
+    if (generation !== this.syncGeneration) return; // mutação no meio: não revive
+    await this.db
+      .runAsync('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [
+        KEY_LAST_SYNC_ALL,
+        JSON.stringify({ at, key }),
+      ])
+      .catch(() => {});
+  }
+
+  /** Abertura a frio dentro do TTL: carimbo + revisão persistida numa
+   *  consulta só. Contas/investimentos não são persistidos — o resultado
+   *  volta `cached` e quem chama usa revisão (bolinha) + saldo guardado
+   *  dos vínculos (investimento). Sem revisão persistida, sem cache. */
+  private async loadPersistedSyncAll(key: string, reviewKey: string): Promise<PluggySyncAllResult | null> {
+    try {
+      const rows = await this.db.getAllAsync<{ key: string; value: string }>(
+        'SELECT key, value FROM app_settings WHERE key IN (?, ?)',
+        [KEY_LAST_SYNC_ALL, KEY_LAST_REVIEW]
+      );
+      let stamp: { at?: number; key?: string } | null = null;
+      let saved: { at?: number; key?: string; review?: PluggyReview } | null = null;
+      for (const row of rows) {
+        if (row.key === KEY_LAST_SYNC_ALL) stamp = JSON.parse(row.value);
+        else if (row.key === KEY_LAST_REVIEW) saved = JSON.parse(row.value);
+      }
+      const review = saved?.review;
+      if (review && Array.isArray(review.items) && !this.lastReview) {
+        // Hidrata a lista de pintura mesmo se o TTL já venceu.
+        this.lastReview = review;
+        this.lastReviewAt = saved?.at ?? 0;
+        this.lastReviewKey = saved?.key ?? '';
+      }
+      const fresh = (at?: number) => at != null && at > 0 && at <= Date.now() && Date.now() - at < SYNC_TTL_MS;
+      if (!stamp || stamp.key !== key || !fresh(stamp.at)) return null;
+      if (!review || !Array.isArray(review.items) || saved?.key !== reviewKey || !fresh(saved?.at)) return null;
+      return { accounts: [], failedItemIds: [], investments: [], review, cached: true };
+    } catch {
+      return null;
+    }
   }
 
   private setLastReview(review: PluggyReview, key: string): void {
@@ -274,7 +334,8 @@ export class PluggyService {
   /** Revisão fresca o bastante para não refazer rede+classificação. */
   private freshReview(key: string): PluggyReview | null {
     if (!this.lastReview || this.lastReviewKey !== key) return null;
-    return Date.now() - this.lastReviewAt < 5 * 60 * 1000 ? this.lastReview : null;
+    const at = this.lastReviewAt;
+    return at > 0 && at <= Date.now() && Date.now() - at < SYNC_TTL_MS ? this.lastReview : null;
   }
 
   /** Ação otimista da Revisão reflete na lista guardada, para voltar à
@@ -290,7 +351,7 @@ export class PluggyService {
         return u ? { ...i, status: u.status, reason: u.reason } : i;
       }),
     };
-    this.persistReview();
+    void this.persistReview();
   }
   private transactionsRepo: TransactionRepo;
   private installmentsRepo: InstallmentRepo;
@@ -306,6 +367,59 @@ export class PluggyService {
     // mas a próxima abertura busca de novo em vez de reusar fotografia).
     this.lastReviewAt = 0;
     this.lastSyncAllAt = 0;
+    this.syncGeneration++;
+    // Mata também o persistido (at=0, sem apagar a lista de pintura):
+    // sem isso, fechar/reabrir revivia o TTL anterior à mutação.
+    const kill = this.expirePersistedSync();
+    this.syncInvalidation = kill;
+    void kill.finally(() => {
+      if (this.syncInvalidation === kill) this.syncInvalidation = null;
+    });
+  }
+
+  /** Zera o `at` da revisão e do carimbo persistidos numa escrita só,
+   *  preservando conteúdo/chave (pintura continua, TTL morre). */
+  private async expirePersistedSync(): Promise<void> {
+    try {
+      const rows = await this.db.getAllAsync<{ key: string; value: string }>(
+        'SELECT key, value FROM app_settings WHERE key IN (?, ?)',
+        [KEY_LAST_REVIEW, KEY_LAST_SYNC_ALL]
+      );
+      const entries: Array<[string, string]> = [];
+      let hasReview = false;
+      let hasStamp = false;
+      for (const row of rows) {
+        try {
+          const parsed = JSON.parse(row.value) as { key?: string; review?: PluggyReview };
+          if (row.key === KEY_LAST_REVIEW && parsed.review && Array.isArray(parsed.review.items)) {
+            hasReview = true;
+            entries.push([row.key, JSON.stringify({ at: 0, key: parsed.key ?? '', review: parsed.review })]);
+          } else if (row.key === KEY_LAST_SYNC_ALL) {
+            hasStamp = true;
+            entries.push([row.key, JSON.stringify({ at: 0, key: parsed.key ?? '' })]);
+          }
+        } catch {
+          // Linha ilegível: não é cache válido de qualquer forma.
+        }
+      }
+      if (!hasReview && this.lastReview) {
+        entries.push([
+          KEY_LAST_REVIEW,
+          JSON.stringify({ at: 0, key: this.lastReviewKey, review: this.lastReview }),
+        ]);
+      }
+      if (!hasStamp && this.lastSyncAllKey) {
+        entries.push([KEY_LAST_SYNC_ALL, JSON.stringify({ at: 0, key: this.lastSyncAllKey })]);
+      }
+      if (!entries.length) return;
+      await this.db.runAsync(
+        `INSERT INTO app_settings (key, value) VALUES ${entries.map(() => '(?, ?)').join(', ')}
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        entries.flat()
+      );
+    } catch {
+      // Sem matar o persistido, o pior caso é reusar cache por <5 min.
+    }
   }
 
   private singleFlight<T>(key: string, run: () => Promise<T>): Promise<T> {
@@ -808,13 +922,6 @@ export class PluggyService {
     return hit?.id ?? null;
   }
 
-  /** Já importado? Formato v110 (OFX_* + 'PLUGGY:<id>') ou legado ('PLUGGY'). */
-  private async findAlreadyImported(txId: string, kind: 'account' | 'card' | 'investment') {
-    const hit = await this.transactionsRepo.findByExternalRef(pluggySourceFor(kind), pluggyRef(txId));
-    if (hit) return hit;
-    return this.transactionsRepo.findByExternalRef('PLUGGY', txId);
-  }
-
   /** v170 — sincronização unificada: uma rotina só busca tudo de uma vez —
    *  contas e cartões, investimentos (atualizando o saldo guardado dos
    *  vinculados, v168) e lançamentos/faturas do período (o que o fetchReview
@@ -833,15 +940,34 @@ export class PluggyService {
   ): Promise<PluggySyncAllResult> {
     const catKey = categories.map((c) => `${c.id}:${c.direction ?? ''}:${c.name}`).join('|');
     const key = `syncAll|${dateFrom}|${dateTo}|${catKey}`;
-    // TTL: a Início sincroniza ao abrir; abrir a Revisão logo depois
-    // reusava NADA e refazia rede+classificação inteiras ("Buscando…"
-    // de segundos a cada abertura). Manual/abertura a frio usa force.
-    if (!opts.force && this.lastSyncAll && this.lastSyncAllKey === key &&
-        Date.now() - this.lastSyncAllAt < 5 * 60 * 1000) {
-      if (opts.requireLinks && Object.keys(await this.getAccountLinks()).length === 0) {
-        throw new Error('Nenhuma conta vinculada — ligue as contas em Ajustes → Bancos');
+    const generation = this.syncGeneration;
+    // Expiração de mutação anterior pousa antes de ler qualquer TTL.
+    if (this.syncInvalidation) await this.syncInvalidation.catch(() => {});
+    // TTL de 5 min: a Início sincroniza ao abrir SEM force; fechar e
+    // reabrir dentro do TTL reusa carimbo+revisão persistidos (sem rede).
+    // Manual (Bancos/Revisão) chama com force e sempre busca.
+    if (!opts.force) {
+      if (
+        this.lastSyncAll &&
+        this.lastSyncAllKey === key &&
+        this.lastSyncAllAt > 0 &&
+        this.lastSyncAllAt <= Date.now() &&
+        Date.now() - this.lastSyncAllAt < SYNC_TTL_MS
+      ) {
+        await this.assertRequireLinks(opts);
+        return { ...this.lastSyncAll, cached: true };
       }
-      return this.lastSyncAll;
+      const persisted = await this.loadPersistedSyncAll(key, `fetchReview|${dateFrom}|${dateTo}|${catKey}`);
+      if (persisted) {
+        await this.assertRequireLinks(opts);
+        this.lastSyncAll = persisted;
+        this.lastSyncAllKey = key;
+        // lastSyncAllAt fica o do carimbo via revisão hidratada; sem
+        // hidratação (memória já tinha lista), o próximo acerto é o
+        // persistido de novo — 1 consulta pequena, sem rede.
+        this.lastSyncAllAt = this.lastReviewKey === `fetchReview|${dateFrom}|${dateTo}|${catKey}` ? this.lastReviewAt : 0;
+        return persisted;
+      }
     }
     const result = await this.singleFlight(
       key,
@@ -857,13 +983,22 @@ export class PluggyService {
         return run;
       }
     );
-    this.lastSyncAll = result;
-    this.lastSyncAllAt = Date.now();
-    this.lastSyncAllKey = key;
+    if (generation === this.syncGeneration) {
+      this.lastSyncAll = result;
+      this.lastSyncAllAt = Date.now();
+      this.lastSyncAllKey = key;
+      // Carimbo gravado antes de devolver: fechar o app logo depois não
+      // perde o TTL (a revisão já foi gravada pelo fetchReview).
+      await this.persistSyncAllStamp(this.lastSyncAllAt, key, generation);
+    }
+    await this.assertRequireLinks(opts);
+    return result;
+  }
+
+  private async assertRequireLinks(opts: { requireLinks?: boolean }): Promise<void> {
     if (opts.requireLinks && Object.keys(await this.getAccountLinks()).length === 0) {
       throw new Error('Nenhuma conta vinculada — ligue as contas em Ajustes → Bancos');
     }
-    return result;
   }
 
   private async syncAllInner(
@@ -917,7 +1052,12 @@ export class PluggyService {
   ): Promise<PluggyReview> {
     const catKey = categories.map((c) => `${c.id}:${c.direction ?? ''}:${c.name}`).join('|');
     const key = `fetchReview|${dateFrom}|${dateTo}|${catKey}`;
+    const generation = this.syncGeneration;
+    if (this.syncInvalidation) await this.syncInvalidation.catch(() => {});
     if (!opts.force) {
+      // Abertura a frio: hidrata a revisão persistida antes do TTL —
+      // dentro dos 5 min ela vale sem rede, igual ao syncAll.
+      if (!this.lastReview) await this.getPersistedReview();
       const fresh = this.freshReview(key);
       if (fresh) return fresh;
     }
@@ -925,10 +1065,12 @@ export class PluggyService {
       key,
       () => this.fetchReviewInner(dateFrom, dateTo, categories)
     );
-    this.setLastReview(review, key);
-    // Grava antes de devolver: fechar o app logo depois da sincronização
-    // não pode perder a lista guardada (abertura seguinte pintaria dela).
-    await this.persistReview();
+    if (generation === this.syncGeneration) {
+      this.setLastReview(review, key);
+      // Grava antes de devolver: fechar o app logo depois da sincronização
+      // não pode perder a lista guardada (abertura seguinte pintaria dela).
+      await this.persistReview();
+    }
     return review;
   }
 
@@ -1373,50 +1515,81 @@ export class PluggyService {
     let skipped = 0;
     const errors: string[] = [];
 
-    for (const { item, categoryId } of selected) {
-      try {
-        const already = await this.findAlreadyImported(item.key, item.localKind);
-        if (already) {
+    // Uma transação externa só (antes: uma por item, cada uma com seu
+    // BEGIN/COMMIT): dentro dela, cada item roda no seu savepoint —
+    // item que falha desfaz só ele, os demais importam (falha parcial).
+    // O rebuild da fatura continua por item dentro do createCardExpense
+    // (adiar para o fim exige mexer no TransactionService — fora daqui).
+    await this.db.transactionAsync(async () => {
+      // Idempotência numa consulta só (blocos de 400 referências), em vez
+      // de 2 consultas por item: formato v110 (OFX_* + 'PLUGGY:<id>') e
+      // legado ('PLUGGY' + id). Dentro da transação: ninguém importa no
+      // meio entre a consulta e a criação.
+      const refs = [
+        ...new Set(selected.flatMap(({ item }) => [pluggyRef(item.key), item.key])),
+      ];
+      const imported = new Set<string>();
+      for (let i = 0; i < refs.length; i += 400) {
+        const block = refs.slice(i, i + 400);
+        const rows = await this.db.getAllAsync<{ source_system: string; external_ref_id: string }>(
+          `SELECT source_system, external_ref_id FROM transactions
+            WHERE source_system IN ('OFX_BANK', 'OFX_CARD', 'PLUGGY')
+              AND external_ref_id IN (${block.map(() => '?').join(', ')})`,
+          block
+        );
+        for (const row of rows) imported.add(`${row.source_system}|${row.external_ref_id}`);
+      }
+
+      for (const { item, categoryId } of selected) {
+        const refKey = `${pluggySourceFor(item.localKind)}|${pluggyRef(item.key)}`;
+        if (imported.has(refKey) || imported.has(`PLUGGY|${item.key}`)) {
           skipped++;
           continue;
         }
-        if (item.localKind === 'card') {
-          await this.transactions.createCardExpense({
-            description: item.description,
-            amountCents: item.amountCents,
-            date: item.date,
-            categoryId,
-            cardId: item.localId,
-            source: pluggySourceFor(item.localKind),
-            externalRefId: pluggyRef(item.key),
-            referenceMonth: item.referenceMonth,
+        try {
+          await this.db.transactionAsync(async () => {
+            if (item.localKind === 'card') {
+              await this.transactions.createCardExpense({
+                description: item.description,
+                amountCents: item.amountCents,
+                date: item.date,
+                categoryId,
+                cardId: item.localId,
+                source: pluggySourceFor(item.localKind),
+                externalRefId: pluggyRef(item.key),
+                referenceMonth: item.referenceMonth,
+              });
+            } else if (item.pluggyTx.type === 'DEBIT') {
+              await this.transactions.createAccountExpense({
+                description: item.description,
+                amountCents: item.amountCents,
+                date: item.date,
+                categoryId,
+                accountId: item.localId,
+                source: pluggySourceFor(item.localKind),
+                externalRefId: pluggyRef(item.key),
+              });
+            } else {
+              await this.transactions.createAccountIncome({
+                description: item.description,
+                amountCents: item.amountCents,
+                date: item.date,
+                categoryId,
+                accountId: item.localId,
+                source: pluggySourceFor(item.localKind),
+                externalRefId: pluggyRef(item.key),
+              });
+            }
           });
-        } else if (item.pluggyTx.type === 'DEBIT') {
-          await this.transactions.createAccountExpense({
-            description: item.description,
-            amountCents: item.amountCents,
-            date: item.date,
-            categoryId,
-            accountId: item.localId,
-            source: pluggySourceFor(item.localKind),
-            externalRefId: pluggyRef(item.key),
-          });
-        } else {
-          await this.transactions.createAccountIncome({
-            description: item.description,
-            amountCents: item.amountCents,
-            date: item.date,
-            categoryId,
-            accountId: item.localId,
-            source: pluggySourceFor(item.localKind),
-            externalRefId: pluggyRef(item.key),
-          });
+          created++;
+          // Duplicado dentro do mesmo lote: o segundo vira skipped.
+          imported.add(refKey);
+          imported.add(`PLUGGY|${item.key}`);
+        } catch (err) {
+          errors.push(`${item.description}: ${err instanceof Error ? err.message : String(err)}`);
         }
-        created++;
-      } catch (err) {
-        errors.push(`${item.description}: ${err instanceof Error ? err.message : String(err)}`);
       }
-    }
+    });
     this.invalidateSyncFlights();
     return { created, skipped, errors };
   }
@@ -1473,6 +1646,10 @@ export interface PluggyReview {
 
 /** v170 — tudo que a sincronização unificada (syncAll) busca de uma vez. */
 export interface PluggySyncAllResult {
+  /** true quando veio do TTL (memória ou persistido): accounts e
+   *  investments vêm vazios — revisão e saldo guardado dos vínculos
+   *  são a fonte (bolinha/investimento da Início). */
+  cached?: boolean;
   accounts: PluggyAccount[];
   /** itemIds que falharam na busca de contas (v135) — a tela traduz para o nome do banco. */
   failedItemIds: string[];
