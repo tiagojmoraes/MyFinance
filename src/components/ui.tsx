@@ -52,7 +52,7 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
   scrollRef?: React.RefObject<ScrollViewInstance | null>;
   /** Rolagem da ScrollView interna — a tela guarda a posição para devolver
    *  o usuário ao mesmo lugar depois de uma recarga (ex.: Fatura). */
-  onScroll?: (e: { nativeEvent: { contentOffset: { y: number } } }) => void;
+  onScroll?: (e: { nativeEvent: { contentOffset: { y: number }; layoutMeasurement: { height: number }; contentSize: { height: number } } }) => void;
   /** v195: hero no lugar do cabeçalho branco (ex.: "Saldo geral" da Início,
    *  sobre o verde-escuro da marca). A barra de status fica clara sobre ele. */
   hero?: React.ReactNode;

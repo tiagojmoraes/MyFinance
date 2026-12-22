@@ -76,6 +76,13 @@ interface IgnoredRule {
 
 type Tab = 'PENDENTES' | 'CLASSIFICADOS' | 'INATIVO';
 
+/** Janela crescente de renderização (busca direta, pendentes e ignorados):
+ *  monta 50 linhas e soma +50 ao rolar perto do fim. A lista cheia continua
+ *  na memória — contagens e ordem são sempre as da lista inteira, sem
+ *  LIMIT na consulta e sem virtualizar. O agrupado por categoria (sem
+ *  busca) não usa janela: subcategoria recolhida já limita o que monta. */
+const PAGE = 50;
+
 export default function ProdutosScreen() {
   const services = useServices();
   const bump = useAppStore((s) => s.bump);
@@ -86,6 +93,20 @@ export default function ProdutosScreen() {
   const [search, setSearch] = React.useState('');
   // v103: 3 abas — começa nos Pendentes se houver; senão em Classificados.
   const [tab, setTab] = React.useState<Tab>('PENDENTES');
+  const [visibleCount, setVisibleCount] = React.useState(PAGE);
+  // Guarda da janela: o onScroll dispara dezenas de vezes; o ref segura o
+  // tamanho atual para o setState só acontecer ao cruzar o limiar do fim
+  // (e nunca além do total da lista ativa).
+  const visibleRef = React.useRef(PAGE);
+  // Altura do conteúdo no último crescimento: eventos repetidos perto do
+  // fim (antes do re-render) têm a mesma altura e não somam outra página.
+  const lastGrowHeightRef = React.useRef(0);
+  const resetWindow = React.useCallback(() => {
+    lastGrowHeightRef.current = 0;
+    if (visibleRef.current === PAGE) return;
+    visibleRef.current = PAGE;
+    setVisibleCount(PAGE);
+  }, []);
   // v103: vira true quando a 1ª carga dos pendentes termina — usado para
   // saltarmos direto para "Classificados" se nada estiver pendente.
   const [pendingLoaded, setPendingLoaded] = React.useState(false);
@@ -140,6 +161,24 @@ export default function ProdutosScreen() {
     return ignoredRules.filter((r) => r.description_norm.includes(q) || r.storeKey.includes(q));
   }, [ignoredRules, search]);
 
+  // Perto do fim da rolagem, a janela cresce uma página. O total é o da
+  // lista ativa inteira (na aba Inativos, inativos buscados e ignorados
+  // dividem a mesma janela, então vale o maior dos dois).
+  const onScrollNearEnd = (e: { nativeEvent: { contentOffset: { y: number }; layoutMeasurement: { height: number }; contentSize: { height: number } } }) => {
+    const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+    if (contentOffset.y + layoutMeasurement.height < contentSize.height - 600) return;
+    const total = tab === 'PENDENTES'
+      ? pending.length
+      : tab === 'CLASSIFICADOS'
+        ? (search.trim() ? classifiedProdutos.length : 0)
+        : Math.max(search.trim() ? inativos.length : 0, ignoredFiltered.length);
+    if (visibleRef.current >= total) return;
+    if (contentSize.height === lastGrowHeightRef.current) return;
+    lastGrowHeightRef.current = contentSize.height;
+    visibleRef.current += PAGE;
+    setVisibleCount(visibleRef.current);
+  };
+
   const catById = React.useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
     [categories]
@@ -185,7 +224,7 @@ export default function ProdutosScreen() {
 
   const renderGrouped = (list: ProductRow[]) => {
     if (search.trim()) {
-      return list.map((prod) => {
+      return list.slice(0, visibleCount).map((prod) => {
         const row = prod.category_id ? catById.get(prod.category_id) : undefined;
         const parent = row?.parent_id ? catById.get(row.parent_id) : undefined;
         return (
@@ -280,9 +319,10 @@ export default function ProdutosScreen() {
   // (ao abrir com catálogo já todo classificado, sem precisar de 1 toque).
   React.useEffect(() => {
     if (tab === 'PENDENTES' && pendingLoaded && pending.length === 0) {
+      resetWindow();
       setTab('CLASSIFICADOS');
     }
-  }, [pendingLoaded, pending.length, tab]);
+  }, [pendingLoaded, pending.length, tab, resetWindow]);
   // Hero verde-escuro do esboço aprovado (mesmo do redesign da Início):
   // cabeçalho com voltar + título em branco, cantos arredondados embaixo.
   const hero = (
@@ -312,18 +352,19 @@ export default function ProdutosScreen() {
   return (
     <Screen
       hero={hero}
+      onScroll={onScrollNearEnd}
       headerArea={
         // Abas + busca FIXAS no topo (não rolam): a lista rola embaixo, a pedido de Tiago (vídeo 2026-12-09).
         <>
           {/* v103 — CARROSSEL: 3 abas Segmented. */}
-          <Segmented<Tab> options={tabOptions} value={tab} onChange={setTab} activeBg="bg-[#064E3B]" />
+          <Segmented<Tab> options={tabOptions} value={tab} onChange={(t) => { resetWindow(); setTab(t); }} activeBg="bg-[#064E3B]" />
 
           <View className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-2.5">
             <Ionicons name="search-outline" size={20} color="#64748B" />
             <TextInput
               className="flex-1 text-base text-slate-900"
               value={search}
-              onChangeText={setSearch}
+              onChangeText={(v) => { resetWindow(); setSearch(v); }}
               placeholder="Buscar produto — Ex.: Café • Gourmet • 500G"
               placeholderTextColor="#94a3b8"
             />
@@ -343,7 +384,7 @@ export default function ProdutosScreen() {
               Arraste para a direita para cadastrar, para a esquerda para dizer que não é produto.
             </Text>
             <View className="mt-2 gap-2">
-              {pending.map((g) => (
+              {pending.slice(0, visibleCount).map((g) => (
                 <PendingRow key={g.groupKey} group={g} onCreateNew={createFromPending} onIgnore={ignorePending} />
               ))}
             </View>
@@ -366,7 +407,7 @@ export default function ProdutosScreen() {
                   Toque em "Restaurar" para voltarem a perguntar na próxima nota desta loja.
                 </Text>
                 <View className="mt-2 gap-2">
-                  {ignoredFiltered.map((r) => (
+                  {ignoredFiltered.slice(0, visibleCount).map((r) => (
                     <IgnoredRuleRow key={r.id} rule={r} onRestore={restoreRule} />
                   ))}
                 </View>

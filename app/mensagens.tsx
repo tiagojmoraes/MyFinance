@@ -37,6 +37,12 @@ import {
 import { separarCapturadas, type GridBankNotification } from '../src/lib/bankNotificationGrid';
 import type { BankMessageRow } from '../src/services/BankMessageService';
 
+/** Janela crescente de renderização: grid e lista montam 25 cada e somam
+ *  +25 ao rolar perto do fim. As listas cheias continuam na memória —
+ *  contagens e ordem são sempre as das listas inteiras, sem LIMIT na
+ *  consulta e sem virtualizar. */
+const PAGE = 25;
+
 /** Estado da autorização de leitura das notificações do banco. */
 type Permissao = 'verificando' | 'concedida' | 'pendente' | 'sem-suporte';
 
@@ -53,6 +59,14 @@ export default function MensagensScreen() {
   const [busyGridId, setBusyGridId] = React.useState<string | null>(null);
   // recarga ao voltar para a tela (ex.: depois de autorizar no sistema)
   const [focusTick, setFocusTick] = React.useState(0);
+  const [visibleCount, setVisibleCount] = React.useState(PAGE);
+  // Guarda da janela: o onScroll dispara dezenas de vezes; o ref segura o
+  // tamanho atual para o setState só acontecer ao cruzar o limiar do fim
+  // (e nunca além do maior total entre grid e lista, que dividem a janela).
+  const visibleRef = React.useRef(PAGE);
+  // Altura do conteúdo no último crescimento: eventos repetidos perto do
+  // fim (antes do re-render) têm a mesma altura e não somam outra página.
+  const lastGrowHeightRef = React.useRef(0);
 
   const load = React.useCallback(async () => {
     // permissão + capturas da barra (nativo, sincrônico e barato)
@@ -113,6 +127,16 @@ export default function MensagensScreen() {
     () => separarCapturadas(capturadas, bodiesAtivos),
     [capturadas, bodiesAtivos]
   );
+
+  const onScrollNearEnd = (e: { nativeEvent: { contentOffset: { y: number }; layoutMeasurement: { height: number }; contentSize: { height: number } } }) => {
+    const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+    if (contentOffset.y + layoutMeasurement.height < contentSize.height - 600) return;
+    if (visibleRef.current >= Math.max(grid.grid.length, msgs.length)) return;
+    if (contentSize.height === lastGrowHeightRef.current) return;
+    lastGrowHeightRef.current = contentSize.height;
+    visibleRef.current += PAGE;
+    setVisibleCount(visibleRef.current);
+  };
 
   const permitirAcesso = () => {
     openBankListenerSettings();
@@ -203,7 +227,7 @@ export default function MensagensScreen() {
   );
 
   return (
-    <Screen hero={hero}>
+    <Screen hero={hero} onScroll={onScrollNearEnd}>
       {/* v71 — AUTORIZAÇÃO/PERMISSÃO (pedida ao usuário, como manda o sistema) */}
       {permissao === 'pendente' ? (
         <Card className="!py-3 gap-2 border border-amber-200 bg-amber-50">
@@ -246,7 +270,7 @@ export default function MensagensScreen() {
       {grid.grid.length === 0 ? (
         <EmptyState icon={ICONS.mensagens} title="Nenhuma notificação capturada" hint={hintGridVazio} />
       ) : (
-        grid.grid.map((item) => {
+        grid.grid.slice(0, visibleCount).map((item) => {
           const p = item.parsed;
           return (
             <Card key={item.id} className="!py-3 gap-1.5">
@@ -341,7 +365,7 @@ export default function MensagensScreen() {
           hint="Toque em Lançar no grid acima — a notificação entra aqui e abre o Novo Lançamento preenchido para você salvar."
         />
       ) : (
-        msgs.map((m) => (
+        msgs.slice(0, visibleCount).map((m) => (
           <Card key={m.id} className="!py-3 gap-1.5">
             <View className="flex-row justify-between items-start gap-2">
               <View className="flex-1">

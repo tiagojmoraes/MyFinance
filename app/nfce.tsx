@@ -35,6 +35,11 @@ import { SETTING_KEYS } from '../src/services/SettingsService';
 /** v40: versão lida do app.json via expo-constants — igual à do SOBRE. */
 const APP_VERSION = Constants.expoConfig?.version ?? undefined;
 
+/** Janela crescente de renderização do histórico: monta 40 notas e soma
+ *  +40 ao rolar perto do fim. A lista cheia continua na memória — ordem e
+ *  total são os da lista inteira, sem LIMIT na consulta e sem virtualizar. */
+const PAGE = 40;
+
 interface DocRow {
   access_key: string;
   store_name: string | null;
@@ -49,6 +54,23 @@ export default function NfceScreen() {
   const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [docs, setDocs] = React.useState<DocRow[]>([]);
+  const [visibleCount, setVisibleCount] = React.useState(PAGE);
+  // Guarda da janela: o onScroll dispara dezenas de vezes; o ref segura o
+  // tamanho atual para o setState só acontecer ao cruzar o limiar do fim
+  // (e nunca além do total de notas).
+  const visibleRef = React.useRef(PAGE);
+  // Altura do conteúdo no último crescimento: eventos repetidos perto do
+  // fim (antes do re-render) têm a mesma altura e não somam outra página.
+  const lastGrowHeightRef = React.useRef(0);
+  const onScrollNearEnd = (e: { nativeEvent: { contentOffset: { y: number }; layoutMeasurement: { height: number }; contentSize: { height: number } } }) => {
+    const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+    if (contentOffset.y + layoutMeasurement.height < contentSize.height - 600) return;
+    if (visibleRef.current >= docs.length) return;
+    if (contentSize.height === lastGrowHeightRef.current) return;
+    lastGrowHeightRef.current = contentSize.height;
+    visibleRef.current += PAGE;
+    setVisibleCount(visibleRef.current);
+  };
   const [scanning, setScanning] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   /** v87: trava síncrona da leitura (o estado do React chega tarde). */
@@ -195,7 +217,7 @@ export default function NfceScreen() {
   );
 
   return (
-    <Screen hero={hero}>
+    <Screen hero={hero} onScroll={onScrollNearEnd}>
       <Pressable
         onPress={() => {
           setErrorMessage(null);
@@ -237,7 +259,7 @@ export default function NfceScreen() {
       {docs.length === 0 ? (
         <EmptyState icon="🧾" title="Nenhuma nota" hint="Escanee o QR Code da NFC-e paulista." />
       ) : (
-        docs.map((doc) => (
+        docs.slice(0, visibleCount).map((doc) => (
           <Pressable key={doc.access_key} onPress={() => router.push(`/nfce/${doc.access_key}`)}>
             <Card className="!py-3 mb-1">
               <View className="flex-row justify-between items-center">
