@@ -56,6 +56,20 @@ function Donut({ slices, total, centerLabel, onSlice }: {
   );
 }
 
+// Memo: as 72 fatias só remontam quando fatias/total/rótulo mudam —
+// render da tela por outro motivo não redesenha a pizza.
+const DonutMemo = React.memo(Donut);
+
+type DadosPeriodo = {
+  entrou: number; saiu: number;
+  saldoCats: Map<string, number>; receitaCats: Map<string, number>;
+  saldoParts: Map<string, Map<string, number>>; receitaParts: Map<string, Map<string, number>>;
+};
+// Cache por período+mês+versão dos dados: ir e voltar (Mês→Ano→Mês,
+// sair e reentrar) não refaz a carga inteira; qualquer gravação
+// (bump → dataVersion nova) invalida pela chave. Poucas entradas.
+const dadosCache = new Map<string, DadosPeriodo>();
+
 export default function RelatoriosScreen() {
   const services = useServices();
   const [period, setPeriod] = React.useState<Period>('MES');
@@ -65,11 +79,7 @@ export default function RelatoriosScreen() {
   const [kpi, setKpi] = React.useState({ entrou: 0, saiu: 0 });
   // Dados do período guardados: clicar na pizza (kind/drill) deriva as
   // fatias em memória, sem refazer a carga inteira do período.
-  const [dados, setDados] = React.useState<{
-    entrou: number; saiu: number;
-    saldoCats: Map<string, number>; receitaCats: Map<string, number>;
-    saldoParts: Map<string, Map<string, number>>; receitaParts: Map<string, Map<string, number>>;
-  } | null>(null);
+  const [dados, setDados] = React.useState<DadosPeriodo | null>(null);
   const [compraSub, setCompraSub] = React.useState<Array<{ name: string; cents: number }> | null>(null);
 
   const today = todaySP();
@@ -80,7 +90,14 @@ export default function RelatoriosScreen() {
     : period === 'ANO' ? `${Number(selMonth.slice(0, 4)) + 1}-01-01`
     : `${monthAdd(selMonth, 1)}-01`;
 
-  useDataEffect(async (svc) => {
+  useDataEffect(async (svc, _isCurrent, dataVersion) => {
+    const cacheKey = `${period}|${selMonth}|${dataVersion}`;
+    const cached = dadosCache.get(cacheKey);
+    if (cached) {
+      setDados(cached);
+      setKpi({ entrou: cached.entrou, saiu: cached.saiu });
+      return;
+    }
     // Futuro: projeta fixas e ciclos anuais até o mês olhado, igual ao
     // Fluxo — sem isso a receita futura some e o sobrou fica negativo.
     await svc.recurrences.ensureForecastThrough(to.slice(0, 7)).catch(() => undefined);
@@ -88,14 +105,37 @@ export default function RelatoriosScreen() {
     // KPI na MESMA conta do Fluxo: cada card do mês entra pelo saldo
     // líquido do grupo (salário líquido, não bruto+descontos separados).
     let entrou = 0; let saiu = 0;
-    const catRowsDb = await svc.db.getAllAsync<{ name: string; parent: string | null }>(
-      `SELECT c.name AS name, cp.name AS parent FROM categories c
-         LEFT JOIN categories cp ON cp.id = c.parent_id`);
+    // Categorias, categoria dos planos e categorias das faturas da
+    // FAIXA inteira em paralelo — a fatura era 1 consulta por mês
+    // (12 no Ano/12M) e o total por categoria é o mesmo somando a
+    // faixa de uma vez (a pizza acumula o período todo).
+    const [catRowsDb, planCats, invCats] = await Promise.all([
+      svc.db.getAllAsync<{ name: string; parent: string | null }>(
+        `SELECT c.name AS name, cp.name AS parent FROM categories c
+           LEFT JOIN categories cp ON cp.id = c.parent_id`),
+      svc.db.getAllAsync<{ planId: string; name: string | null }>(
+        `SELECT p.id AS planId, c.name AS name FROM installment_plans p
+           LEFT JOIN transactions a ON a.id = p.original_transaction_id
+           LEFT JOIN categories c ON c.id = a.category_id`),
+      svc.db.getAllAsync<{ month: string; name: string | null; cents: number }>(
+        `SELECT substr(inv.due_date, 1, 7) AS month, c.name AS name, SUM(ii.amount_cents) AS cents
+           FROM invoice_items ii
+           JOIN invoices inv ON inv.id = ii.invoice_id
+           LEFT JOIN transactions t ON t.id = ii.transaction_id
+           LEFT JOIN installments i ON i.id = ii.installment_id
+           LEFT JOIN installment_plans p ON p.id = i.plan_id
+           LEFT JOIN transactions a ON a.id = p.original_transaction_id
+           LEFT JOIN categories c ON c.id = COALESCE(t.category_id, a.category_id)
+          WHERE substr(inv.due_date, 1, 7) >= ? AND substr(inv.due_date, 1, 7) < ?
+          GROUP BY month, c.name`, [from.slice(0, 7), to.slice(0, 7)]),
+    ]);
+    const invCatsByMonth = new Map<string, typeof invCats>();
+    for (const r of invCats) {
+      const list = invCatsByMonth.get(r.month) ?? [];
+      list.push(r);
+      invCatsByMonth.set(r.month, list);
+    }
     const parentOf = new Map(catRowsDb.map((c) => [c.name, c.parent]));
-    const planCats = await svc.db.getAllAsync<{ planId: string; name: string | null }>(
-      `SELECT p.id AS planId, c.name AS name FROM installment_plans p
-         LEFT JOIN transactions a ON a.id = p.original_transaction_id
-         LEFT JOIN categories c ON c.id = a.category_id`);
     const planCat = new Map(planCats.map((r) => [r.planId, r.name]));
     const saldoCats = new Map<string, number>();
     const receitaCats = new Map<string, number>();
@@ -163,18 +203,7 @@ export default function RelatoriosScreen() {
       }
       for (const inv of invRows) saiu += inv.dueCents;
       if (invRows.length > 0) {
-        const invCats = await svc.db.getAllAsync<{ name: string | null; cents: number }>(
-          `SELECT c.name AS name, SUM(ii.amount_cents) AS cents
-             FROM invoice_items ii
-             JOIN invoices inv ON inv.id = ii.invoice_id
-             LEFT JOIN transactions t ON t.id = ii.transaction_id
-             LEFT JOIN installments i ON i.id = ii.installment_id
-             LEFT JOIN installment_plans p ON p.id = i.plan_id
-             LEFT JOIN transactions a ON a.id = p.original_transaction_id
-             LEFT JOIN categories c ON c.id = COALESCE(t.category_id, a.category_id)
-            WHERE substr(inv.due_date, 1, 7) = ?
-            GROUP BY c.name`, [month]);
-        for (const r of invCats) if (r.cents > 0) addSaldo(r.name ?? 'Sem categoria', r.cents);
+        for (const r of invCatsByMonth.get(month) ?? []) if (r.cents > 0) addSaldo(r.name ?? 'Sem categoria', r.cents);
       }
       for (const inst of instRows) {
         if (grouped.has(inst.installmentId)) continue;
@@ -182,7 +211,10 @@ export default function RelatoriosScreen() {
         else { saiu += inst.amountCents; addSaldo(planCat.get(inst.planId) ?? 'Sem categoria', inst.amountCents, inst.description); }
       }
     }
-    setDados({ entrou, saiu, saldoCats, receitaCats, saldoParts, receitaParts });
+    const resultado: DadosPeriodo = { entrou, saiu, saldoCats, receitaCats, saldoParts, receitaParts };
+    dadosCache.set(cacheKey, resultado);
+    if (dadosCache.size > 8) dadosCache.delete(dadosCache.keys().next().value as string);
+    setDados(resultado);
     setKpi({ entrou, saiu });
   }, [period, selMonth]);
 
@@ -234,6 +266,11 @@ export default function RelatoriosScreen() {
   }, [dados, kind, drill, compraSub]);
 
   const totalSlices = slices.reduce((s, x) => s + x.cents, 0);
+  // Estável entre renders: sem isso o memo do Donut nunca acertava.
+  const onSlice = React.useCallback((s: Slice) => {
+    if (!kind) setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA');
+    else if (!drill && s.name !== 'Outros') setDrill(s.name);
+  }, [kind, drill]);
 
   const hero = (
     <View>
@@ -289,14 +326,11 @@ export default function RelatoriosScreen() {
           <Text className="text-[11px] font-bold uppercase text-slate-500">Receita × Despesa</Text>
         )}
         <View className="mt-3">
-          <Donut
+          <DonutMemo
             slices={slices}
             total={totalSlices}
             centerLabel={drill ?? (kind === 'RECEITA' ? 'Receita' : kind === 'DESPESA' ? 'Despesa' : 'Total')}
-            onSlice={(s) => {
-              if (!kind) setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA');
-              else if (!drill && s.name !== 'Outros') setDrill(s.name);
-            }}
+            onSlice={onSlice}
           />
         </View>
       </Card>

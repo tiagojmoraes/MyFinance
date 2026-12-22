@@ -18,17 +18,22 @@ export default function OrcamentoDetalheScreen() {
   }, [services, params.categoryId, params.month]);
   useDataEffect(load);
 
-  const groups = new Map<string, Item[]>();
-  for (const it of items) groups.set(it.categoryName, [...(groups.get(it.categoryName) ?? []), it]);
-  const total = items.reduce((a, i) => a + i.cents, 0);
-  const sortedGroups = Array.from(groups.entries())
-    .map(([name, list]) => ({
-      name,
-      list: [...list].sort((a, b) =>
-        sort.by === 'date' ? sort.dir * a.date.localeCompare(b.date) : sort.dir * (a.cents - b.cents)),
-      sum: list.reduce((a, i) => a + i.cents, 0),
-    }))
-    .sort((a, b) => b.sum - a.sum);
+  // Memo: agrupar/ordenar só quando itens ou ordenação mudam.
+  const { total, sortedGroups } = React.useMemo(() => {
+    const groups = new Map<string, Item[]>();
+    for (const it of items) groups.set(it.categoryName, [...(groups.get(it.categoryName) ?? []), it]);
+    return {
+      total: items.reduce((a, i) => a + i.cents, 0),
+      sortedGroups: Array.from(groups.entries())
+        .map(([name, list]) => ({
+          name,
+          list: [...list].sort((a, b) =>
+            sort.by === 'date' ? sort.dir * a.date.localeCompare(b.date) : sort.dir * (a.cents - b.cents)),
+          sum: list.reduce((a, i) => a + i.cents, 0),
+        }))
+        .sort((a, b) => b.sum - a.sum),
+    };
+  }, [items, sort]);
 
   const arrow = (by: 'date' | 'value', label: string) => (
     <Pressable

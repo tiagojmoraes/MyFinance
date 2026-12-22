@@ -94,30 +94,24 @@ export default function ListaDesejosScreen() {
   const [deleting, setDeleting] = React.useState<WishlistItemView | null>(null);
   const [busy, setBusy] = React.useState(false);
 
-  const load = React.useCallback(async () => {
-    setClasses(await services.wishlist.listOpen());
-    try {
-      // v87 (BUG MÉDIA): a tela chamava getMethodology SEM os resumos de
-      // orçamento e poupança — a "sobra" ignorava o abatimento do orçamento e
-      // mostrava capacidade/meses diferentes do card do Fluxo (que passa os
-      // dois). Agora a tela usa a MESMA metodologia do Fluxo.
-      const [bSum, sSum] = await Promise.all([
-        services.budgets.getMonthSummary(month),
-        services.savings.getMonthOverview(month),
-      ]);
-      setMethod(
-        await services.wishlist.getMethodology(month, {
-          budgetSummary: bSum,
-          savingsOverview: sSum,
-        })
-      );
-    } catch {
-      setMethod(null);
-    }
-    // v99: as contas moram no AccountRepo.
-    const accs = await new AccountRepo(services.db).listWithInclude();
+  const load = React.useCallback(async (_svc?: unknown, _isCurrent?: unknown, dataVersion?: number) => {
+    // Auditoria 2026-12-22: a tela calculava o resumo do Orçamento e o
+    // panorama da Poupança para passar ao getMethodology — que IGNORA os
+    // dois (a fonte é o livro-razão; ver WishlistService). Eram duas
+    // cargas pesadas jogadas fora a cada abertura. Fora.
+    // dataVersion nas duas leituras da lista: a 2ª (dentro da
+    // metodologia) acerta o cache em vez de reler itens+reservas.
+    const repo = new AccountRepo(services.db);
+    const [classes, method, accs, box] = await Promise.all([
+      services.wishlist.listOpen(dataVersion),
+      services.wishlist.getMethodology(month, { dataVersion }).catch(() => null),
+      // v99: as contas moram no AccountRepo.
+      repo.listWithInclude(),
+      repo.getByName(RESERVA_ACCOUNT_NAME),
+    ]);
+    setClasses(classes);
+    setMethod(method);
     setAccounts(accs.map((a) => ({ id: a.id, label: a.name, include: a.include, type: a.type })));
-    const box = await new AccountRepo(services.db).getByName(RESERVA_ACCOUNT_NAME);
     setBoxId(box?.id ?? null);
     // v87 (BUG BAIXO): o `load` dependia de `origem` e DEFINIA `origem` dentro
     // dele → o useCallback mudava e a carga rodava DUAS vezes na primeira

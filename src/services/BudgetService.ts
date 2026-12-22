@@ -221,11 +221,14 @@ export class BudgetService {
 
   /** Itens que compõem o gasto de uma categoria orçada no mês. */
   async listBudgetItems(categoryId: string, month: string): Promise<Array<{ name: string; date: string; cents: number; categoryName: string; qty: number }>> {
-    const cats = await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
-      `SELECT id, parent_id, name FROM categories`, [] as never);
+    // Independentes: em paralelo (auditoria 2026-12-22).
+    const [cats, budgets] = await Promise.all([
+      this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
+        `SELECT id, parent_id, name FROM categories`, [] as never),
+      this.db.getAllAsync<{ category_id: string }>(
+        `SELECT category_id FROM budgets WHERE is_active=1`, [] as never),
+    ]);
     const cat = cats.find((c) => c.id === categoryId);
-    const budgets = await this.db.getAllAsync<{ category_id: string }>(
-      `SELECT category_id FROM budgets WHERE is_active=1`, [] as never);
     const budgetCats = new Set(budgets.map((b) => b.category_id));
     let target: string[];
     if (cat?.name === 'Restante' && cat.parent_id) {
@@ -239,28 +242,31 @@ export class BudgetService {
     }
     const ph = target.map(() => '?').join(',');
     const range = monthRange(month);
-    const tx = await this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number }>(
-      `SELECT t.description AS name, t.occurred_on AS date, t.amount_cents AS cents, c.name AS categoryName, 1 AS qty
-         FROM transactions t JOIN categories c ON c.id=t.category_id
-        WHERE t.type='EXPENSE' AND t.kind='SIMPLE' AND t.status!='VOIDED'
-          AND t.source_system!='INSTALLMENT' AND t.category_id IN (${ph})
-          AND t.occurred_on>=? AND t.occurred_on<?
-          AND t.id NOT IN (SELECT transaction_id FROM nfce_documents WHERE transaction_id IS NOT NULL)`,
-      [...target, range.start, range.end] as never);
-    const items = await this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number }>(
-      `SELECT COALESCE(p.name, i.description) AS name, t.occurred_on AS date,
-              i.total_cents - COALESCE(i.discount_cents,0) AS cents,
-              COALESCE(c.name, tc.name) AS categoryName, COALESCE(i.qty,1) AS qty
-         FROM nfce_items i
-         JOIN nfce_documents d ON d.access_key=i.access_key
-         JOIN transactions t ON t.id=d.transaction_id
-         LEFT JOIN products_catalog p ON p.id=i.product_id
-         LEFT JOIN categories c ON c.id=p.category_id
-         LEFT JOIN categories tc ON tc.id=t.category_id
-        WHERE t.status!='VOIDED' AND t.occurred_on>=? AND t.occurred_on<?
-          AND (p.category_id IN (${ph})
-               OR (p.category_id IS NULL AND t.category_id IN (${ph})))`,
-      [range.start, range.end, ...target, ...target] as never);
+    // Lançamentos e itens de nota independentes: em paralelo.
+    const [tx, items] = await Promise.all([
+      this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number }>(
+        `SELECT t.description AS name, t.occurred_on AS date, t.amount_cents AS cents, c.name AS categoryName, 1 AS qty
+           FROM transactions t JOIN categories c ON c.id=t.category_id
+          WHERE t.type='EXPENSE' AND t.kind='SIMPLE' AND t.status!='VOIDED'
+            AND t.source_system!='INSTALLMENT' AND t.category_id IN (${ph})
+            AND t.occurred_on>=? AND t.occurred_on<?
+            AND t.id NOT IN (SELECT transaction_id FROM nfce_documents WHERE transaction_id IS NOT NULL)`,
+        [...target, range.start, range.end] as never),
+      this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number }>(
+        `SELECT COALESCE(p.name, i.description) AS name, t.occurred_on AS date,
+                i.total_cents - COALESCE(i.discount_cents,0) AS cents,
+                COALESCE(c.name, tc.name) AS categoryName, COALESCE(i.qty,1) AS qty
+           FROM nfce_items i
+           JOIN nfce_documents d ON d.access_key=i.access_key
+           JOIN transactions t ON t.id=d.transaction_id
+           LEFT JOIN products_catalog p ON p.id=i.product_id
+           LEFT JOIN categories c ON c.id=p.category_id
+           LEFT JOIN categories tc ON tc.id=t.category_id
+          WHERE t.status!='VOIDED' AND t.occurred_on>=? AND t.occurred_on<?
+            AND (p.category_id IN (${ph})
+                 OR (p.category_id IS NULL AND t.category_id IN (${ph})))`,
+        [range.start, range.end, ...target, ...target] as never),
+    ]);
     const merged = new Map<string, { name: string; date: string; cents: number; categoryName: string; qty: number }>();
     for (const it of [...tx, ...items]) {
       const key = `${it.date}|${it.categoryName}|${it.name}`;

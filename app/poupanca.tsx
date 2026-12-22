@@ -24,7 +24,7 @@ import { showToast } from '../lib/toast';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
-import { loadAccounts } from '../src/lib/formOptions';
+import { loadCheckingAndSavingsAccounts } from '../src/lib/formOptions';
 import { ICONS } from '../src/theme/icons';
 import type { SavingsPlanRow, SavingsMode } from '../src/services/SavingsService';
 
@@ -51,12 +51,16 @@ export default function PoupancaScreen() {
   // esvaziando uma caderneta).
   const load = React.useCallback(async () => {
     // v100: as listas moram no carregador central (formOptions).
-    setAccounts(await loadAccounts(services.db, { checkingOnly: true }));
-    // v87 (BUG BAIXO): o destino era QUALQUER conta — o usuário podia escolher
-    // a própria conta corrente como "conta poupança". Agora o destino lista
-    // só contas de POUPANÇA (type = 'SAVINGS').
-    setSavingsAccounts(await loadAccounts(services.db, { type: 'SAVINGS' }));
-    setPlans(await services.savings.listPlans());
+    // Auditoria 2026-12-22: origem (só CORRENTE) e destino (só POUPANÇA,
+    // v87) saem de UMA consulta, em paralelo com os planos — antes eram
+    // 3 esperas em fila.
+    const [{ checking, savings }, plans] = await Promise.all([
+      loadCheckingAndSavingsAccounts(services.db),
+      services.savings.listPlans(),
+    ]);
+    setAccounts(checking);
+    setSavingsAccounts(savings);
+    setPlans(plans);
   }, [services]);
 
   useDataEffect(load);

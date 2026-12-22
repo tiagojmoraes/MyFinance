@@ -53,6 +53,21 @@ export async function loadCheckingAndTransferAccounts(
   };
 }
 
+/** Corrente e poupança separadas em UMA consulta: a tela da Poupança
+ *  pedia as duas listas e o SELECT rodava 2×. Mesma ordem (ORDER BY
+ *  name) nas duas listas. */
+export async function loadCheckingAndSavingsAccounts(
+  db: DbDriver
+): Promise<{ checking: FormOption[]; savings: FormOption[] }> {
+  const rows = await db.getAllAsync<{ id: string; name: string; type: string }>(
+    "SELECT id, name, type FROM accounts WHERE archived_at IS NULL AND type IN ('CHECKING', 'SAVINGS') ORDER BY name"
+  );
+  return {
+    checking: rows.filter((a) => a.type === 'CHECKING').map((a) => ({ id: a.id, label: a.name })),
+    savings: rows.filter((a) => a.type === 'SAVINGS').map((a) => ({ id: a.id, label: a.name })),
+  };
+}
+
 /** Cartões ativos, já mapeados para { id, label, closingDay }. */
 export async function loadCards(db: DbDriver): Promise<CardOption[]> {
   const rows = await db.getAllAsync<{ id: string; name: string; last_four_digits: string | null; closing_day: number }>(
