@@ -349,18 +349,24 @@ function foldSearch(s: string): string {
 
 /** Todos os termos precisam casar em algum texto OU em algum valor.
  *  Assim "91,11", "91" e "mercado 91" funcionam. */
-function matchesQuery(q: string, texts: Array<string | null | undefined>, amounts: number[]): boolean {
-  const tokens = foldSearch(q).trim().split(/\s+/).filter(Boolean);
+type SearchTokens = Array<{ text: string; digits: string; isText: boolean }>;
+function searchTokens(q: string): SearchTokens {
+  return foldSearch(q).trim().split(/\s+/).filter(Boolean).map((tok) => ({
+    text: tok,
+    digits: tok.replace(/\D/g, ''),
+    isText: /[a-z]/.test(tok),
+  }));
+}
+function matchesQuery(tokens: SearchTokens, texts: Array<string | null | undefined>, amounts: number[]): boolean {
   if (tokens.length === 0) return true;
   const hay = texts.filter((t): t is string => !!t).map(foldSearch).join(' ');
-  const digits = amounts.map((a) => formatBRL(Math.abs(a)).replace(/\D/g, '')).join(' ');
-  return tokens.every((tok) => {
-    if (/[a-z]/.test(tok)) return hay.includes(tok);
-    return digits.includes(tok.replace(/\D/g, ''));
-  });
+  // Dígitos do valor sem Intl: centavos com 2 casas = mesmos dígitos
+  // de formatBRL (ex.: 9111 -> "9111", 5 -> "005" de "R$ 0,05").
+  const digits = amounts.map((a) => String(Math.abs(a)).padStart(3, '0')).join(' ');
+  return tokens.every((tok) => (tok.isText ? hay.includes(tok.text) : digits.includes(tok.digits)));
 }
 
-function matchTxQuery(tx: FlowTx, q: string): boolean {
+function matchTxQuery(tx: FlowTx, q: SearchTokens): boolean {
   return matchesQuery(
     q,
     [tx.description, tx.category_name, tx.account_name, tx.card_name, tx.transfer_account_name],
@@ -368,7 +374,7 @@ function matchTxQuery(tx: FlowTx, q: string): boolean {
   );
 }
 
-function matchInstQuery(inst: InstAgg, q: string): boolean {
+function matchInstQuery(inst: InstAgg, q: SearchTokens): boolean {
   return matchesQuery(q, [inst.description, inst.accountName], [inst.amountCents]);
 }
 
@@ -881,7 +887,6 @@ export default function FluxoScreen() {
   // Sem translate/opacidade no conteúdo: recorte puro pela altura
   // do container (fundo sólido) — nada de fantasma desvanecendo
   // sobre a lista, igual ao recorte da Fatura.
-  const resumoModulosInnerStyle = useAnimatedStyle(() => ({}));
   // v86 (DESEMPENHO): o foco só força recarga quando o DIA virou (o app pode
   // ficar aberto de um dia para o outro: promoção de vencidas e previsão das
   // fixas dependem de "hoje"). Voltar ao Fluxo sem mudanças não refaz a carga:
@@ -1552,27 +1557,28 @@ export default function FluxoScreen() {
   const searchQuery = query.trim();
   const searchIndex = React.useMemo(() => {
     if (!searchQuery) return null;
+    const tokens = searchTokens(searchQuery);
     const groups: Record<string, GroupSearch> = {};
     for (const grp of Object.values(groupMonths)) {
       const totals = totalsByGroupV48.get(grp.header.id) ?? groupMonthTotals(grp);
       const header = matchesQuery(
-        searchQuery,
+        tokens,
         [grp.header.description, grp.header.category_name, grp.header.account_name, grp.header.card_name, 'saldo do grupo'],
         [totals.credits - totals.debits]
       );
       const txIds = new Set<string>();
       const instIds = new Set<string>();
       const kids = grp.isHeaderMonth ? (childrenMap[grp.header.id] ?? []) : [];
-      for (const t of [...kids, ...grp.occurrences]) if (matchTxQuery(t, searchQuery)) txIds.add(t.id);
-      for (const i of grp.installments) if (matchInstQuery(i, searchQuery)) instIds.add(i.installmentId);
+      for (const t of [...kids, ...grp.occurrences]) if (matchTxQuery(t, tokens)) txIds.add(t.id);
+      for (const i of grp.installments) if (matchInstQuery(i, tokens)) instIds.add(i.installmentId);
       groups[grp.header.id] = { header, txIds, instIds, any: header || txIds.size > 0 || instIds.size > 0 };
     }
     const invoices: Record<string, InvoiceSearch> = {};
     for (const inv of invoicesDue) {
-      const header = matchesQuery(searchQuery, [`Fatura ${inv.cardName}`, inv.cardName, 'fatura'], [inv.dueCents]);
+      const header = matchesQuery(tokens, [`Fatura ${inv.cardName}`, inv.cardName, 'fatura'], [inv.dueCents]);
       const itemIdx = new Set<number>();
       inv.items.forEach((it, idx) => {
-        if (matchesQuery(searchQuery, [it.description], [it.amountCents])) itemIdx.add(idx);
+        if (matchesQuery(tokens, [it.description], [it.amountCents])) itemIdx.add(idx);
       });
       invoices[inv.invoiceId] = { header, itemIdx, any: header || itemIdx.size > 0 };
     }
@@ -1580,12 +1586,13 @@ export default function FluxoScreen() {
   }, [searchQuery, groupMonths, childrenMap, invoicesDue, totalsByGroupV48]);
 
   const days = React.useMemo(() => {
+    const tokens = searchQuery ? searchTokens(searchQuery) : [];
     const byDay = new Map<string, Entry[]>();
     for (const e of entries) {
       if (!passesFilter(e)) continue;
       if (searchIndex) {
-        if (e.kind === 'tx' && !matchTxQuery(e.tx, searchQuery)) continue;
-        if (e.kind === 'installment' && !matchInstQuery(e.inst, searchQuery)) continue;
+        if (e.kind === 'tx' && !matchTxQuery(e.tx, tokens)) continue;
+        if (e.kind === 'installment' && !matchInstQuery(e.inst, tokens)) continue;
         if (e.kind === 'group' && !searchIndex.groups[e.grp.header.id]?.any) continue;
         if (e.kind === 'invoice' && !searchIndex.invoices[e.inv.invoiceId]?.any) continue;
       }
@@ -1662,13 +1669,13 @@ export default function FluxoScreen() {
           shown.forEach((item, j) => {
             rows.push({
               kind: 'invoiceItem',
-              key: `invitem:${inv.invoiceId}:${j}:${visualKey}`,
+              key: `invitem:${inv.invoiceId}:${j}`,
               item, paid, first: j === 0,
             });
           });
           rows.push({
             kind: 'invoiceFooter',
-            key: `invfooter:${inv.invoiceId}:${visualKey}`,
+            key: `invfooter:${inv.invoiceId}`,
             invoiceId: inv.invoiceId,
             hiddenItems: Math.max(0, items.length - shown.length),
             empty: shown.length === 0,
@@ -1695,7 +1702,7 @@ export default function FluxoScreen() {
               );
             }
             if (items.length > 0) {
-              const { debits, credits } = groupMonthTotals(grp);
+              const { debits, credits } = totalsByGroupV48.get(grp.header.id) ?? groupMonthTotals(grp);
               const saldo = credits - debits;
               rows.push({
                 kind: 'groupChildren',
@@ -1719,7 +1726,7 @@ export default function FluxoScreen() {
       if (first && first.kind === 'entry') first.demo = true;
     }
     return rows;
-  }, [days, dailyShown, paintedMonth, today, searchQuery, expanded, expandedInv, childrenMap, searchIndex, budAdj, savAdj, showDaily, swipeHintSeen, searchOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [days, dailyShown, paintedMonth, today, searchQuery, expanded, expandedInv, childrenMap, searchIndex, budAdj, savAdj, showDaily, swipeHintSeen, searchOpen, totalsByGroupV48]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const markSwipeHintSeen = React.useCallback(() => {
     setPage((cur) => ({ ...cur, snap: { ...cur.snap, swipeHintSeen: true } }));
@@ -1742,7 +1749,7 @@ export default function FluxoScreen() {
   // Segunda passada após as alturas assentarem (cards mais largos mudam
   // a quebra de título e a estimativa inicial descalibra), só se o dedo
   // ainda não tiver assumido a rolagem.
-  const todayRowIndex = flowRows.findIndex((r) => r.kind === 'today');
+  const todayRowIndex = React.useMemo(() => flowRows.findIndex((r) => r.kind === 'today'), [flowRows]);
   React.useEffect(() => {
     if (loading || searchOpen) return;
     if (month !== monthOf(todaySP())) return;
@@ -3296,7 +3303,6 @@ const budgetSheetSelected = React.useMemo(
             style={[{ overflow: 'hidden' }, resumoModulosStyle]}
             pointerEvents={resumoRecolhido ? 'none' : 'auto'}
           >
-            <Animated.View style={resumoModulosInnerStyle}>
               <ScrollView
                 ref={resumoPagerRef}
                 horizontal
@@ -3381,7 +3387,6 @@ const budgetSheetSelected = React.useMemo(
                   </View>
                 ))}
               </ScrollView>
-            </Animated.View>
           </Animated.View>
         ) : null}
       </View>
