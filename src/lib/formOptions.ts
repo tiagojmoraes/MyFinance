@@ -38,6 +38,21 @@ export async function loadAccounts(
   return rows.map((a) => ({ id: a.id, label: a.name }));
 }
 
+/** Corrente e corrente+poupança em UMA consulta (a segunda lista
+ *  contém a primeira): a tela de lançamento pedia as duas e o SELECT
+ *  rodava 2×. Mesma ordem (ORDER BY name) nas duas listas. */
+export async function loadCheckingAndTransferAccounts(
+  db: DbDriver
+): Promise<{ checking: FormOption[]; transfer: FormOption[] }> {
+  const rows = await db.getAllAsync<{ id: string; name: string; type: string }>(
+    "SELECT id, name, type FROM accounts WHERE archived_at IS NULL AND type IN ('CHECKING', 'SAVINGS') ORDER BY name"
+  );
+  return {
+    checking: rows.filter((a) => a.type === 'CHECKING').map((a) => ({ id: a.id, label: a.name })),
+    transfer: rows.map((a) => ({ id: a.id, label: a.name })),
+  };
+}
+
 /** Cartões ativos, já mapeados para { id, label, closingDay }. */
 export async function loadCards(db: DbDriver): Promise<CardOption[]> {
   const rows = await db.getAllAsync<{ id: string; name: string; last_four_digits: string | null; closing_day: number }>(

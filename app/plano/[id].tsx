@@ -163,7 +163,7 @@ export default function PlanoEditScreen() {
     setCards(cds);
     setCategories(cats);
     setLoading(false);
-  }, [id]);
+  }, [id], 'plano', 0);
 
   /** Quantas parcelas EM ABERTO existirão após o novo total (prévia ao vivo). */
   const pendCountPreview = (() => {

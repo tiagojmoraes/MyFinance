@@ -49,7 +49,7 @@ export default function CategoriaNovaScreen() {
       }
     }
     setLoaded(true);
-  });
+  }, [], 'categoria-nova', 0);
 
   const parents = cats.filter((c) => !c.parent_id && c.direction === direction && !c.archived_at);
 

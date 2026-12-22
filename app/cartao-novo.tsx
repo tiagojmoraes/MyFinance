@@ -55,7 +55,7 @@ export default function CartaoNovoScreen() {
       }
     }
     setLoaded(true);
-  });
+  }, [], 'cartao-novo', 0);
 
   const save = async () => {
     try {

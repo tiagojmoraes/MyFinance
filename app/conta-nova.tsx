@@ -52,7 +52,9 @@ export default function ContaNovaScreen() {
   const [saving, setSaving] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
 
-  useDataEffect(async (svc) => {
+  // Sem edição não há nada para carregar: fn undefined = nada entra
+  // na fila de cargas (useDataEffect pula fn ausente).
+  useDataEffect(editId ? async (svc) => {
     if (loaded) return;
     if (editId) {
       // v96: o carregar e o salvar moram no AccountRepo.
@@ -71,7 +73,7 @@ export default function ContaNovaScreen() {
       }
     }
     setLoaded(true);
-  });
+  } : undefined, [], 'conta-nova', 0);
 
   const save = async () => {
     if (!name.trim()) {

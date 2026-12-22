@@ -397,6 +397,12 @@ export async function getGroupMonthTotals(
   month: string
 ): Promise<{ debits: number; credits: number }> {
   const content = await loadGroupMonthContent(db, groupId, month);
+  return groupMonthTotalsFromContent(content);
+}
+
+function groupMonthTotalsFromContent(
+  content: Awaited<ReturnType<typeof loadGroupMonthContent>>
+): { debits: number; credits: number } {
   if (!content.header) return { debits: 0, credits: 0 };
   return groupMonthTotals({
     header: content.header,
@@ -404,6 +410,26 @@ export async function getGroupMonthTotals(
     installments: content.installments,
     isHeaderMonth: content.isHeaderMonth,
   });
+}
+
+/** Totais + valores por linha do grupo no mês com UMA carga só do
+ *  conteúdo (a edição do grupo pedia os dois e loadGroupMonthContent
+ *  rodava 2×). lineValues null = a parte por linha falhou (a tela abre
+ *  com o esquema, como antes); os totais vêm mesmo assim. */
+export async function getGroupMonthTotalsAndLineValues(
+  db: DbDriver,
+  groupId: string,
+  month: string
+): Promise<{ totals: { debits: number; credits: number }; lineValues: GroupMonthLineValues | null }> {
+  const content = await loadGroupMonthContent(db, groupId, month);
+  const totals = groupMonthTotalsFromContent(content);
+  let lineValues: GroupMonthLineValues | null = null;
+  try {
+    lineValues = await groupMonthLineValuesFromContent(db, groupId, content);
+  } catch {
+    lineValues = null;
+  }
+  return { totals, lineValues };
 }
 
 /** v174 — total do mês de um grupo consolidado QUITADO, para o casamento
@@ -505,6 +531,14 @@ export async function getGroupMonthLineValues(
   month: string
 ): Promise<GroupMonthLineValues> {
   const content = await loadGroupMonthContent(db, groupId, month);
+  return groupMonthLineValuesFromContent(db, groupId, content);
+}
+
+async function groupMonthLineValuesFromContent(
+  db: DbDriver,
+  groupId: string,
+  content: Awaited<ReturnType<typeof loadGroupMonthContent>>
+): Promise<GroupMonthLineValues> {
   const byRuleId: Record<string, number> = {};
   for (const o of content.occurrences) {
     if (!o.recurrence_rule_id) continue;

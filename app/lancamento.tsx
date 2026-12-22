@@ -52,9 +52,9 @@ import { kindTheme, theme, type TxKind } from '../src/theme';
 import { ICONS } from '../src/theme/icons';
 import { todaySP, spDateOfIso, monthOf, monthAdd, monthLabel, lastDayOfMonth } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';
-import { loadAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
+import { loadCheckingAndTransferAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
 import { consolidatedGroupTotals } from '../src/lib/consolidado';
-import { getGroupMonthTotals, getGroupMonthLineValues } from '../src/lib/flowModel';
+import { getGroupMonthTotalsAndLineValues, type GroupMonthLineValues } from '../src/lib/flowModel';
 import { repeatFromStep, type Repeat } from '../src/lib/repeat';
 import { saveLancamento, lineStartSeq, type ConsolidatedLine, type Modality } from '../src/lib/saveLancamento';
 import { TransactionRepo } from '../src/repos/finance';
@@ -302,17 +302,19 @@ export default function LancamentoScreen() {
   );
 
   useDataEffect(async (svc) => {
-    const [cats, accs, transferAccs, cds] = await Promise.all([
+    const [cats, accountLists, cds] = await Promise.all([
       // v17 (melhoria 5): categorias ARQUIVADAS saem das escolhas de lançamento
       loadCategories(svc.db),
       // v94: no cadastro de RECEITA e DESPESA só conta CORRENTE entra — poupança/
       // dinheiro ficam fora (não são destino/débito do lançamento à vista). A edição
       // mantém a conta original SOMANDO o id dela à lista (legacy).
-      loadAccounts(svc.db, { checkingOnly: true }),
       // Transferência é entre contas: corrente E poupança nos dois lados.
-      loadAccounts(svc.db, { types: ['CHECKING', 'SAVINGS'] }),
+      // Uma consulta só: corrente é subconjunto de corrente+poupança.
+      loadCheckingAndTransferAccounts(svc.db),
       loadCards(svc.db),
     ]);
+    const accs = accountLists.checking;
+    const transferAccs = accountLists.transfer;
     setTransferAccounts(transferAccs);
     setCategories(cats);
     // v94: lista é só CORRENTE; mas, em modo EDIÇÃO, devolvemos também a conta
@@ -321,10 +323,13 @@ export default function LancamentoScreen() {
     // conseguiria nem mostrar o nome.
     let accList = accs;
     let transferAccList = transferAccs;
+    // Linha da edição lida UMA vez (contas originais + preenchimento).
+    let editRow: Awaited<ReturnType<TransactionRepo['getById']>> = null;
     if (params.edit) {
       // v40 — transferência: origem E DESTINO originais entram na lista (a
       // caixinha de reserva é CASH e ficava de fora — o "Para" aparecia vazio).
       const originalAcc = await new TransactionRepo(svc.db).getById(String(params.edit));
+      editRow = originalAcc;
       for (const oid of [originalAcc?.account_id, originalAcc?.transfer_account_id]) {
         if (oid && (!accList.some((a) => a.id === oid) || !transferAccList.some((a) => a.id === oid))) {
           const orig = await new AccountRepo(svc.db).getById(oid);
@@ -355,7 +360,7 @@ export default function LancamentoScreen() {
 
     // ---------- ALTERAR (v9/v10): preenche o formulário com o lançamento real ----------
     if (params.edit) {
-      const row = await new TransactionRepo(svc.db).getById(String(params.edit));
+      const row = editRow;
       // Mês de onde veio: o mês que o Fluxo mostrava (params.month) ou o
       // mês do lançamento — é ele que a volta do salvar compara com o mês
       // novo para decidir entre voltar (sem recarregar) ou trocar de mês.
@@ -373,19 +378,16 @@ export default function LancamentoScreen() {
         const viewMonth = params.month ? String(params.month) : row.occurred_on.slice(0, 7);
         await svc.recurrences.ensureForecastThrough(viewMonth).catch(() => undefined);
         await svc.installments.ensureYearlyCycles(viewMonth).then(() => svc.installments.ensureThrough(viewMonth)).catch(() => undefined);
-        try {
-          const saldo = await getGroupMonthTotals(svc.db, String(params.edit), viewMonth);
-          setGroupMonthSaldo({ month: viewMonth, debits: saldo.debits, credits: saldo.credits });
-        } catch {
-          // sem saldo do mês — a tela abre com os totais das linhas
-        }
         // v167: valor DO MÊS por linha (ocorrência da fixa / parcela do mês) —
         // o mesmo que soma no Fluxo. Sem ele, as linhas abrem com o esquema.
-        let monthLineValues: Awaited<ReturnType<typeof getGroupMonthLineValues>> | null = null;
+        // Saldo + linhas numa carga só do conteúdo do grupo (antes 2×).
+        let monthLineValues: GroupMonthLineValues | null = null;
         try {
-          monthLineValues = await getGroupMonthLineValues(svc.db, String(params.edit), viewMonth);
+          const { totals: saldo, lineValues } = await getGroupMonthTotalsAndLineValues(svc.db, String(params.edit), viewMonth);
+          setGroupMonthSaldo({ month: viewMonth, debits: saldo.debits, credits: saldo.credits });
+          monthLineValues = lineValues;
         } catch {
-          // sem valores do mês — as linhas abrem com o esquema
+          // sem saldo do mês — a tela abre com os totais das linhas
         }
         const existingLines: ConsolidatedLine[] = [
           // Filho à vista só no mês do cabeçalho (mesma regra do Fluxo):

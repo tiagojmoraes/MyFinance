@@ -58,6 +58,18 @@ export default function AjustarParcelasScreen() {
   const [componentes, setComponentes] = React.useState<Componente[]>([]);
   const services = useServices();
   const bump = useAppStore((s) => s.bump);
+  const dataVersion = useAppStore((s) => s.dataVersion);
+  const dataVersionRef = React.useRef(dataVersion);
+  dataVersionRef.current = dataVersion;
+  /** Maior dataVersion gerada por ação DESTA tela (mesmo mecanismo da
+   *  Revisão, pluggy-revisao.tsx): a baixa/ajuste já recarrega na mão
+   *  (loadData decide toast/volta), então o bump próprio não pode
+   *  recarregar esta tela de novo — as outras recarregam ao focar. */
+  const selfVersionRef = React.useRef(-1); // -1: carga inicial (versão 0) não é bump próprio
+  const bumpSelf = React.useCallback(() => {
+    selfVersionRef.current = Math.max(selfVersionRef.current, dataVersionRef.current) + 1;
+    bump();
+  }, [bump]);
 
   const [loading, setLoading] = React.useState(true);
   const [type, setType] = React.useState<'EXPENSE' | 'INCOME'>('EXPENSE');
@@ -175,13 +187,15 @@ export default function AjustarParcelasScreen() {
     return data;
   }, [id, isGroup, nome]);
 
-  useDataEffect(async (svc) => {
+  useDataEffect(async (svc, _isCurrent, version) => {
+    // Bump gerado por ação desta tela: loadData manual já recarregou.
+    if (version <= selfVersionRef.current) return;
     const data = await loadData(svc);
     if (!data) {
       showToast('Parcelamento não encontrado', 'err');
       router.back();
     }
-  }, [id]);
+  }, [id], 'ajustar-parcelas', 0);
 
   /** Quantas parcelas EM ABERTO existirão após o novo total (prévia ao vivo). */
   const pendCountPreview = (() => {
@@ -292,7 +306,7 @@ export default function AjustarParcelasScreen() {
       setAntQtd('1');
       setAntCents(0);
       setAntDate(todaySP());
-      bump();
+      bumpSelf();
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), 'err');
     } finally {
@@ -373,7 +387,7 @@ export default function AjustarParcelasScreen() {
           router.back();
           return;
         }
-        bump();
+        bumpSelf();
         showToast('Ajuste salvo');
         return;
       }
@@ -393,7 +407,7 @@ export default function AjustarParcelasScreen() {
         router.back();
         return;
       }
-      bump();
+      bumpSelf();
       showToast('Ajuste salvo');
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), 'err');

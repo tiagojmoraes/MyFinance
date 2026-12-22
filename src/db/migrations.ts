@@ -2467,6 +2467,170 @@ UPDATE categories SET icon = '🧼'
    AND parent_id IN (SELECT id FROM categories WHERE name = 'Compra Mensal');
 `,
     },
+    // Corte de desperdício nos gatilhos do livro (2026-12-21): a marca
+    // ledger_dirty_from em '0000-00' recalcula ~25 meses, e vários
+    // gatilhos sujavam sem necessidade. Sem mudar número nenhum:
+    //  1) UPDATE dobrado: transactions/installments/financial_moves/
+    //     invoices tinham *_upd (só o mês NEW) E *_update (menor entre
+    //     OLD e NEW, superconjunto) — os *_upd saem.
+    //  2) bank_messages: o livro não lê essa tabela — os 3 gatilhos
+    //     saem (descartar mensagem do banco não recalcula nada).
+    //  3) invoice_items zerava a marca; agora baixa só até o mês da
+    //     fatura (due_date, senão period_end). UPDATE olha a fatura
+    //     antiga e a nova (a menor); fatura que não existe mais cai
+    //     para '0000-00' (seguro).
+    //  4) UPDATE com guarda de coluna (modelo v92): trocar ícone/cor/
+    //     nome comum de categoria, renomear conta/cartão, editar
+    //     descrição/link da programação etc. não suja o livro — só
+    //     coluna que muda número. INSERT/DELETE seguem zerando.
+    //  5) Índices que faltavam em chaves de ligação muito consultadas
+    //     (invoice_items(invoice_id) já tem idx_inv_item_invoice).
+    {
+      version: 96,
+      name: 'v96_gatilhos_livro_sem_desperdicio',
+      sql: `
+DROP TRIGGER IF EXISTS trg_ledger_dirty_transactions_upd;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_installments_upd;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_financial_moves_upd;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_invoices_upd;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_bank_messages_ins;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_bank_messages_upd;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_bank_messages_del;
+
+DROP TRIGGER IF EXISTS trg_ledger_dirty_invoice_items_insert;
+CREATE TRIGGER trg_ledger_dirty_invoice_items_insert
+AFTER INSERT ON invoice_items
+FOR EACH ROW
+BEGIN
+  UPDATE app_settings
+  SET value = CASE
+    WHEN value = '0000-00' THEN value
+    WHEN COALESCE((SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = NEW.invoice_id), '0000-00') < value
+      THEN COALESCE((SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = NEW.invoice_id), '0000-00')
+    ELSE value
+  END
+  WHERE key = 'ledger_dirty_from';
+END;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_invoice_items_update;
+CREATE TRIGGER trg_ledger_dirty_invoice_items_update
+AFTER UPDATE ON invoice_items
+FOR EACH ROW
+BEGIN
+  UPDATE app_settings
+  SET value = CASE
+    WHEN value = '0000-00' THEN value
+    WHEN (CASE
+            WHEN (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = NEW.invoice_id) IS NULL
+              OR (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = OLD.invoice_id) IS NULL
+              THEN '0000-00'
+            WHEN (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = NEW.invoice_id)
+               <= (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = OLD.invoice_id)
+              THEN (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = NEW.invoice_id)
+            ELSE (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = OLD.invoice_id)
+          END) < value
+      THEN (CASE
+            WHEN (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = NEW.invoice_id) IS NULL
+              OR (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = OLD.invoice_id) IS NULL
+              THEN '0000-00'
+            WHEN (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = NEW.invoice_id)
+               <= (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = OLD.invoice_id)
+              THEN (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = NEW.invoice_id)
+            ELSE (SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = OLD.invoice_id)
+          END)
+    ELSE value
+  END
+  WHERE key = 'ledger_dirty_from';
+END;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_invoice_items_delete;
+CREATE TRIGGER trg_ledger_dirty_invoice_items_delete
+AFTER DELETE ON invoice_items
+FOR EACH ROW
+BEGIN
+  UPDATE app_settings
+  SET value = CASE
+    WHEN value = '0000-00' THEN value
+    WHEN COALESCE((SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = OLD.invoice_id), '0000-00') < value
+      THEN COALESCE((SELECT substr(COALESCE(due_date, period_end),1,7) FROM invoices WHERE id = OLD.invoice_id), '0000-00')
+    ELSE value
+  END
+  WHERE key = 'ledger_dirty_from';
+END;
+
+DROP TRIGGER IF EXISTS trg_ledger_dirty_categories_update;
+CREATE TRIGGER trg_ledger_dirty_categories_update
+AFTER UPDATE ON categories
+FOR EACH ROW
+WHEN OLD.parent_id IS NOT NEW.parent_id
+  OR OLD.direction IS NOT NEW.direction
+  OR (OLD.name IS NOT NEW.name AND (OLD.name = 'Restante' OR NEW.name = 'Restante'))
+BEGIN
+  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
+END;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_accounts_update;
+CREATE TRIGGER trg_ledger_dirty_accounts_update
+AFTER UPDATE ON accounts
+FOR EACH ROW
+WHEN OLD.initial_balance_cents IS NOT NEW.initial_balance_cents
+  OR OLD.initial_balance_date IS NOT NEW.initial_balance_date
+  OR OLD.include_in_general_balance IS NOT NEW.include_in_general_balance
+  OR OLD.archived_at IS NOT NEW.archived_at
+  OR OLD.type IS NOT NEW.type
+BEGIN
+  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
+END;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_cards_update;
+CREATE TRIGGER trg_ledger_dirty_cards_update
+AFTER UPDATE ON cards
+FOR EACH ROW
+WHEN OLD.closing_day IS NOT NEW.closing_day
+  OR OLD.due_day IS NOT NEW.due_day
+BEGIN
+  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
+END;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_wishlist_items_update;
+CREATE TRIGGER trg_ledger_dirty_wishlist_items_update
+AFTER UPDATE ON wishlist_items
+FOR EACH ROW
+WHEN OLD.classificacao IS NOT NEW.classificacao
+  OR OLD.target_cents IS NOT NEW.target_cents
+  OR OLD.reserved_cents IS NOT NEW.reserved_cents
+  OR OLD.status IS NOT NEW.status
+  OR OLD.bought_transaction_id IS NOT NEW.bought_transaction_id
+  OR OLD.start_month IS NOT NEW.start_month
+BEGIN
+  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
+END;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_budgets_update;
+CREATE TRIGGER trg_ledger_dirty_budgets_update
+AFTER UPDATE ON budgets
+FOR EACH ROW
+WHEN OLD.category_id IS NOT NEW.category_id
+  OR OLD.amount_cents IS NOT NEW.amount_cents
+  OR OLD.is_active IS NOT NEW.is_active
+BEGIN
+  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
+END;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_savings_plans_update;
+CREATE TRIGGER trg_ledger_dirty_savings_plans_update
+AFTER UPDATE ON savings_plans
+FOR EACH ROW
+WHEN OLD.mode IS NOT NEW.mode
+  OR OLD.amount_cents IS NOT NEW.amount_cents
+  OR OLD.day_of_month IS NOT NEW.day_of_month
+  OR OLD.source_account_id IS NOT NEW.source_account_id
+  OR OLD.target_account_id IS NOT NEW.target_account_id
+  OR OLD.is_active IS NOT NEW.is_active
+BEGIN
+  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
+END;
+
+CREATE INDEX IF NOT EXISTS idx_inst_invoice ON installments(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_inv_pay_invoice ON invoice_payments(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_fm_invoice_payment ON financial_moves(invoice_payment_id);
+CREATE INDEX IF NOT EXISTS idx_cat_parent ON categories(parent_id);
+CREATE INDEX IF NOT EXISTS idx_wishlist_reserves_tx ON wishlist_reserves(transaction_id);
+`,
+    },
 ];
 
 /**

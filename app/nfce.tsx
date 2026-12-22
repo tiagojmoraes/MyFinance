@@ -85,7 +85,7 @@ export default function NfceScreen() {
     }
   }, [services]);
 
-  useDataEffect(load);
+  useDataEffect(load, [], 'nfce', 0);
 
   /** v99 — Depois do HTML em mãos, só PREPARE + abrir a revisão.
    *  A rotina NFC-e não cria mais lançamento sozinha: o usuário FINALIZA no

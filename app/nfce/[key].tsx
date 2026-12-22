@@ -130,28 +130,42 @@ export default function NfceReviewScreen() {
       transaction_id: detail.document.transaction_id ?? null,
     });
     setItems(detail.items as unknown as ItemRow[]);
-    const prods = await services.products.listProducts();
-    setProducts(prods.map((p) => ({ id: p.id, label: p.name })));
-    try {
-      const rows = await services.categories.listActive();
+  }, [services, key]);
+
+  useDataEffect(load, [key], 'nfce-revisao', 0);
+
+  /** Produtos (até 500) e categorias só servem ao vinculador e ao
+   *  assistente: carregam UMA vez, quando um deles abre — não a cada
+   *  bump/decisão da revisão. Criar produto nesta tela invalida. */
+  const pickerRef = React.useRef<Promise<void> | null>(null);
+  const ensurePickerData = React.useCallback(() => {
+    if (pickerRef.current) return pickerRef.current;
+    pickerRef.current = (async () => {
+      const [prods, rows] = await Promise.all([
+        services.products.listProducts(),
+        services.categories.listActive().catch(() => []),
+      ]);
+      setProducts(prods.map((p) => ({ id: p.id, label: p.name })));
       const parents = new Map(rows.filter((c) => !c.parent_id).map((c) => [c.id, c.name]));
+      const withChildren = new Set(rows.map((c) => c.parent_id).filter(Boolean));
       // v67 (MELHORIA 1): classificação de produto usa CATEGORIAS DE DÉBITO
       // (despesa) — produto de nota é compra; BOTH entra também.
       setCats(
         rows
           .filter((c: { direction?: string | null }) => c.direction !== 'CREDIT')
-          .filter((c) => !!c.parent_id || !rows.some((x) => x.parent_id === c.id))
+          .filter((c) => !!c.parent_id || !withChildren.has(c.id))
           .map((c) => ({
             id: c.id,
             label: c.parent_id ? `${parents.get(c.parent_id) ?? '?'} ▸ ${c.name}` : c.name,
           }))
       );
-    } catch {
+    })().catch(() => {
+      // Falhou: libera para tentar de novo na próxima abertura.
+      pickerRef.current = null;
       setCats([]);
-    }
-  }, [services, key]);
-
-  useDataEffect(load, [key]);
+    });
+    return pickerRef.current;
+  }, [services]);
 
   /** v99 — se ainda não há itens, tenta extrair da página capturada ou
    *  reler do motor do aparelho uma única vez por tela (sem botões). */
@@ -184,6 +198,7 @@ export default function NfceReviewScreen() {
   /** v8 — seletor "Vincular produto": busca manual no catálogo (sem sugestões
    *  por semelhança; o fuzzy de nome existe só na tela "＋ Criar produto"). */
   const openLinker = (item: ItemRow) => {
+    void ensurePickerData();
     setLinkingId(item.id);
     setSearch('');
   };
@@ -205,6 +220,7 @@ export default function NfceReviewScreen() {
       // v67 (MELHORIA 1): cria CLASSIFICADO (categoria de débito) e grava a
       // decisão — o estoque é perguntado na sequência, item a item.
       await services.nfce.createProductFromItem(item.id, newCatId);
+      pickerRef.current = null; // produto novo entra na próxima abertura
       showToast('Produto criado e classificado — decisão gravada');
       setCreatingId(null);
       setNewCatId(null);
@@ -256,6 +272,7 @@ export default function NfceReviewScreen() {
 
   /** v98 — abre o assistente (Q1: catálogo?) para um item ainda sem destino. */
   const startWizard = (item: ItemRow) => {
+    void ensurePickerData();
     setWizard({ itemId: item.id, step: 'CATALOG' });
   };
   /** v98 — executa a decisão do assistente e fecha. */
@@ -272,6 +289,7 @@ export default function NfceReviewScreen() {
         neverAgain: !!decision.neverAgain,
         categoryId: newCatId,
       });
+      if (decision.catalog) pickerRef.current = null; // produto novo entra na próxima abertura
       setDecidedCount((c) => c + 1);
       setWizard(null);
       setCreatingId(null);
