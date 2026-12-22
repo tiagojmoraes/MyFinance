@@ -96,6 +96,86 @@ function groupItemsByDate(items: Detail['items']): Array<{ key: string; label: s
 /** Data curta "13 nov" para o Período (mais limpa que 13/11/2026). */
 const shortDate = (ymd: string) => `${parseInt(ymd.slice(8, 10), 10)} ${shortMonthName(ymd.slice(0, 7))}`;
 
+type NameRect = { x: number; y: number; width: number; height: number };
+
+/**
+ * Linha do item da fatura — v3 aprovada (2026-12-22): card de 32,
+ * pílula mini encostada na borda, título numa linha só sem colidir
+ * com o valor e, cortado com " (...)", toque mostra o nome inteiro
+ * no balão da tela (some em 1,2 s, mesmo padrão do Fluxo).
+ * O corte é medido no texto desenhado; só linha cortada repinta.
+ */
+const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked, isFixed, sequence, total, isRefunded, amount, amountClassName, onShowFullName }: {
+  description: string;
+  locked: boolean;
+  isFixed: boolean;
+  sequence: number | null;
+  total: number | null;
+  isRefunded: boolean;
+  amount: string;
+  amountClassName: string;
+  onShowFullName: (title: string, rect: NameRect) => void;
+}) {
+  const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
+  const truncValid = !!trunc && trunc.title === description;
+  const displayTitle = truncValid
+    ? `${description.slice(0, Math.max(6, trunc.shown - 5)).trimEnd()} (...)`
+    : description;
+  const rootRef = React.useRef<React.ElementRef<typeof Pressable>>(null);
+  const onTitleLayout = React.useCallback(
+    (e: { nativeEvent: { lines: Array<{ text: string }> } }) => {
+      const line = e.nativeEvent.lines[0];
+      if (!line || line.text === description || displayTitle !== description) return;
+      const shown = line.text.replace(/…$/, '').length;
+      setTrunc((cur) =>
+        cur && cur.title === description && cur.shown === shown
+          ? cur
+          : { title: description, shown }
+      );
+    },
+    [description, displayTitle]
+  );
+  const handlePress = React.useCallback(() => {
+    if (!truncValid) return;
+    rootRef.current?.measureInWindow((x, y, width, height) => {
+      onShowFullName(description, { x, y, width, height });
+    });
+  }, [truncValid, description, onShowFullName]);
+  return (
+    <Pressable
+      ref={rootRef}
+      collapsable={false}
+      onPress={truncValid ? handlePress : undefined}
+      accessibilityLabel={description}
+      className="flex-row items-center"
+      style={{ minHeight: 32, paddingVertical: 2, paddingLeft: 8, paddingRight: 12, gap: 7 }}
+    >
+      {isFixed ? <FixedDot settled={locked} /> : null}
+      {sequence != null && total ? (
+        <InstallmentPill mini settled={locked} current={sequence} total={total} />
+      ) : null}
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        onTextLayout={onTitleLayout}
+        className={`flex-1 font-semibold ${locked ? 'text-slate-400' : 'text-slate-900'}`}
+        style={{ fontSize: 13, lineHeight: 16, minWidth: 0 }}
+      >
+        {displayTitle}
+      </Text>
+      {isRefunded ? (
+        <Text className="text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5 shrink-0">Estornado</Text>
+      ) : null}
+      <Text
+        className={`font-bold shrink-0 ${amountClassName}`}
+        style={{ fontSize: 13.5, lineHeight: 16 }}
+      >
+        {amount}
+      </Text>
+    </Pressable>
+  );
+});
+
 export default function FaturaScreen() {
   const { id, mes } = useLocalSearchParams<{ id: string; mes: string }>();
   const services = useServices();
@@ -118,6 +198,44 @@ export default function FaturaScreen() {
   /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
   const [paymentsOpen, setPaymentsOpen] = React.useState(false);
+  // Balão do nome completo do item: desenhado pela tela, por cima da
+  // lista inteira (dentro do card o vizinho desenhava por cima).
+  const [nameBalloon, setNameBalloon] = React.useState<{ title: string; left: number; top?: number; bottom?: number; maxWidth: number; below: boolean } | null>(null);
+  const nameBalloonTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bodyWrapRef = React.useRef<React.ElementRef<typeof View>>(null);
+  const hideNameBalloon = React.useCallback(() => {
+    if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
+    nameBalloonTimer.current = null;
+    setNameBalloon((cur) => (cur ? null : cur));
+  }, []);
+  const showNameBalloon = React.useCallback((title: string, rect: NameRect) => {
+    const place = (wrapX: number, wrapY: number, wrapW: number, wrapH: number) => {
+      if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
+      const relY = rect.y - wrapY;
+      const left = Math.max(8, rect.x - wrapX + 8);
+      // Item perto do topo: balão acima ficaria sob o conjunto
+      // resumo/ITENS — abre abaixo do card.
+      const below = relY < 76 && wrapH - (relY + rect.height) > 76;
+      setNameBalloon({
+        title,
+        left,
+        ...(below
+          ? { top: relY + rect.height + 7 }
+          : { bottom: wrapH - relY + 7 }),
+        maxWidth: Math.max(120, Math.min(rect.width * 0.88, wrapW - left - 8)),
+        below,
+      });
+      nameBalloonTimer.current = setTimeout(() => setNameBalloon(null), 1200);
+    };
+    if (bodyWrapRef.current) {
+      bodyWrapRef.current.measureInWindow((x, y, w, h) => place(x, y, w, h));
+    } else {
+      place(0, 0, rect.x + rect.width + 16, rect.y + rect.height + 400);
+    }
+  }, []);
+  React.useEffect(() => () => {
+    if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
+  }, []);
   /** Recolhimento do conjunto resumo+pagamento — collapsing header
    *  clássico, refeito após o vídeo frame a frame (2026-12-15): o card
    *  ficava inteiro enquanto os itens rolavam por baixo e sumia de
@@ -243,7 +361,8 @@ export default function FaturaScreen() {
     scrollY.value = 0;
     scrollRef.current?.scrollTo({ y: 0, animated: false });
     setPaymentsOpen(false);
-  }, [mes]);
+    hideNameBalloon();
+  }, [mes, hideNameBalloon]);
 
   // v190: ao trocar de mês, NÃO apaga mais a fatura anterior — ela fica
   // visível até a nova chegar (sem a piscada do "Carregando..."); quando
@@ -509,13 +628,18 @@ export default function FaturaScreen() {
   /** Itens: conteúdo da lista que rola por baixo do
    *  conjunto sobreposto e do ITENS travado. */
   const itemsContent = (
-    <View className="gap-3">
+    <View>
       {filteredItems.length === 0 ? (
         <Card><Text className="text-slate-500 text-sm">{query.trim() ? `Nada encontrado para "${query.trim()}".` : 'Nenhum item nesta fatura.'}</Text></Card>
       ) : (
         groupItemsByDate(filteredItems).map((g) => (
           <View key={g.key}>
-            <Text className="text-xs font-bold uppercase tracking-wide text-slate-500 mt-1 mb-1">{g.label}</Text>
+            <Text
+              className="font-bold uppercase text-slate-500"
+              style={{ fontSize: 11.5, lineHeight: 14, letterSpacing: 0.4, paddingTop: 6, paddingBottom: 3, paddingHorizontal: 2 }}
+            >
+              {g.label}
+            </Text>
             {g.items.map((item) => {
           // v149: item já estornado (crédito registrado) — sem botão, com marca.
           const refundKey = item.transaction_id
@@ -535,32 +659,24 @@ export default function FaturaScreen() {
           const isFixed = item.source_system === 'RECURRENCE';
           const canRefund = !locked && item.amount_cents > 0 && !isRefunded && refundKey != null && !refundBlocked && !isLaterInstallment && !isFixed;
           return (
-          <Card key={item.id} className="!py-2.5">
-            <View className="flex-row justify-between items-center gap-2">
-              <View className="flex-1">
-                {/* v22 (bug 5): pill X/N na MESMA linha do título, ANTES da descrição —
-                    exatamente onde fica a bolinha ✓ do Fixo (mesmo alinhamento) */}
-                <View className={`flex-row items-center gap-1.5 ${locked ? 'opacity-60' : ''}`}>
-                  {item.source_system === 'RECURRENCE' ? <FixedDot /> : null}
-                  {item.sequence_number != null && item.total_installments ? (
-                    <InstallmentPill current={item.sequence_number} total={item.total_installments} />
-                  ) : null}
-                  <Text className={`font-medium ${locked ? 'text-slate-400' : 'text-slate-900'}`} numberOfLines={2}>{item.description}</Text>
-                  {isRefunded ? (
-                    <Text className="text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5">Estornado</Text>
-                  ) : null}
-                </View>
-              </View>
-              <View className="items-end gap-1">
-                {/* v12: receita fixa no cartão entra como item NEGATIVO (crédito) */}
-                <Text className={`font-semibold ${locked ? 'text-slate-400' : item.amount_cents < 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                  {item.amount_cents < 0 ? '+' : ''}{formatBRL(item.amount_cents)}
-                </Text>
-              </View>
-            </View>
+          <Card key={item.id} className="!p-0 !rounded-[10px] overflow-hidden mb-px">
+            {/* v3 aprovada: card de 32, pílula mini na borda, título
+                numa linha sem colidir com o valor, balão ao tocar.
+                Fatura paga = padrão cinza (pílula settled), sem vermelho. */}
+            <InvoiceItemRow
+              description={item.description}
+              locked={locked}
+              isFixed={isFixed}
+              sequence={item.sequence_number}
+              total={item.total_installments}
+              isRefunded={isRefunded}
+              amount={`${item.amount_cents < 0 ? '+' : ''}${formatBRL(item.amount_cents)}`}
+              amountClassName={locked ? 'text-slate-400' : item.amount_cents < 0 ? 'text-emerald-600' : 'text-rose-600'}
+              onShowFullName={showNameBalloon}
+            />
             {/* v10 (Req 6): Ações Alterar/Excluir — fatura paga trava tudo */}
             {!locked ? (
-            <View className="flex-row gap-1 mt-2 justify-end">
+            <View className="flex-row gap-1 px-2 pb-1.5 justify-end">
               {/* v149: Estornar — crédito do item na fatura escolhida */}
               {canRefund ? (
                 <Pressable
@@ -649,7 +765,7 @@ export default function FaturaScreen() {
         />
       )}
       body={(
-        <View style={{ flex: 1, overflow: 'hidden' }}>
+        <View ref={bodyWrapRef} collapsable={false} style={{ flex: 1, overflow: 'hidden' }}>
           {/* Lista por baixo do container: respiro inicial FIXO
               (expandido + ITENS) — não muda durante a rolagem, então a
               lista não pula; ao fim do recolhimento o primeiro item
@@ -657,6 +773,7 @@ export default function FaturaScreen() {
           <Animated.ScrollView
             ref={scrollRef as never}
             onScroll={scrollHandler as never}
+            onScrollBeginDrag={hideNameBalloon}
             scrollEventThrottle={16}
             style={{ flex: 1, opacity: headMeasured ? 1 : 0 }}
             onLayout={(e) => setListViewportH(e.nativeEvent.layout.height)}
@@ -880,6 +997,19 @@ export default function FaturaScreen() {
             </Animated.View>
           </View>
           </Animated.View>
+          {nameBalloon ? (
+            <View
+              pointerEvents="none"
+              className="absolute rounded-xl bg-slate-900 px-3.5 py-2"
+              style={{ left: nameBalloon.left, top: nameBalloon.top, bottom: nameBalloon.bottom, maxWidth: nameBalloon.maxWidth, zIndex: 50, elevation: 50 }}
+            >
+              <Text className="font-bold text-white" style={{ fontSize: 13, lineHeight: 16 }}>{nameBalloon.title}</Text>
+              <View
+                className="absolute bg-slate-900"
+                style={{ left: 44, ...(nameBalloon.below ? { top: -5 } : { bottom: -5 }), width: 10, height: 10, transform: [{ rotate: '45deg' }] }}
+              />
+            </View>
+          ) : null}
         </View>
       )}
     >

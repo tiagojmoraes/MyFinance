@@ -415,7 +415,7 @@ export function FixedDot({ size = 18, settled = false }: { size?: number; settle
  * v138 (item 71): era preta, igual a transferência e conta fixa — agora
  * cinza-escuro, cor só dela (ver installmentStyle no tema).
  */
-export function InstallmentPill({ current, total, className = '', settled = false, compact = false }: {
+export function InstallmentPill({ current, total, className = '', settled = false, compact = false, mini = false }: {
   current: number;
   total: number;
   className?: string;
@@ -423,22 +423,29 @@ export function InstallmentPill({ current, total, className = '', settled = fals
   settled?: boolean;
   /** Fluxo (opção D aprovada): pílula mini encostada na borda, card baixo. */
   compact?: boolean;
+  /** Fatura v3 aprovada: ainda menor (18), para o card de 32. */
+  mini?: boolean;
 }) {
   const seq = Math.min(Math.max(1, current), Math.max(1, total));
   const rest = Math.max(0, total - seq);
   const tone = settled ? '#475569' : '#E11D48';
-  const font = compact ? { fontSize: 10.5, lineHeight: 13 } : { fontSize: 13.5, lineHeight: 16 };
+  const small = compact || mini;
+  const font = mini
+    ? { fontSize: 10, lineHeight: 12 }
+    : compact ? { fontSize: 10.5, lineHeight: 13 } : { fontSize: 13.5, lineHeight: 16 };
   return (
     <View
-      className={`flex-row self-start overflow-hidden ${className}`}
-      style={compact
-        ? { height: 20, borderWidth: 1.5, borderColor: tone, borderRadius: 8 }
-        : { height: 31, borderWidth: 2, borderColor: tone, borderRadius: 11 }}
+      className={`flex-row self-start overflow-hidden shrink-0 ${className}`}
+      style={mini
+        ? { height: 18, borderWidth: 1.5, borderColor: tone, borderRadius: 7 }
+        : compact
+          ? { height: 20, borderWidth: 1.5, borderColor: tone, borderRadius: 8 }
+          : { height: 31, borderWidth: 2, borderColor: tone, borderRadius: 11 }}
     >
-      <View className={`items-center justify-center ${compact ? 'px-[3px]' : 'px-2'}`} style={{ backgroundColor: settled ? '#E2E8F0' : '#fff' }}>
+      <View className={`items-center justify-center ${small ? 'px-[3px]' : 'px-2'}`} style={{ backgroundColor: settled ? '#E2E8F0' : '#fff' }}>
         <Text className="font-extrabold" style={[font, { color: settled ? '#334155' : '#0F172A' }]}>{seq}/{total}</Text>
       </View>
-      <View className={`items-center justify-center ${compact ? 'px-1' : 'px-1.5'}`} style={{ minWidth: compact ? 20 : 32, backgroundColor: tone }}>
+      <View className={`items-center justify-center ${mini ? 'px-[3px]' : compact ? 'px-1' : 'px-1.5'}`} style={{ minWidth: mini ? 18 : compact ? 20 : 32, backgroundColor: tone }}>
         <Text className="text-white font-extrabold" style={font}>{rest}</Text>
       </View>
     </View>
