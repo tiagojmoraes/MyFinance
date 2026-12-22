@@ -90,6 +90,8 @@ export const CLEAR_SAVINGS_SQL = /* sql */ `
 DELETE FROM savings_entries;
 `;
 
+type CatalogClassifyEntry = [string, string, string, string, 'G' | 'UN'];
+
 /**
  * v94 — classificação dos pendentes do Catálogo aprovada por Tiago em
  * 2026-12-21 (lista conferida no backup dele daquele dia: 71 grupos,
@@ -99,7 +101,7 @@ DELETE FROM savings_entries;
  * (UN/PC/FR/GF/LA/AM) vira UN. Produto existente só recebe o vínculo
  * se a unidade dele for a mesma; senão o item continua pendente.
  */
-const CATALOG_CLASSIFY_V94: Array<[string, string, string, string, 'G' | 'UN']> = [
+const CATALOG_CLASSIFY_V94: CatalogClassifyEntry[] = [
   ["06057223050861", "8189", "ABACATE", "FVL", "G"],
   ["06057223050861", "1080922", "ABOBRINHA • ITALIANA • BDJ • 400G", "FVL", "UN"],
   ["06057223050861", "46528", "ÁGUA SANITÁRIA • 2L", "Produto de Limpeza", "UN"],
@@ -172,6 +174,176 @@ const CATALOG_CLASSIFY_V94: Array<[string, string, string, string, 'G' | 'UN']> 
   ["71322150002022", "127912", "TEMPERO • TOMILHO • 10G", "Molhos e temperos", "UN"],
   ["06057223050861", "1111035", "UVA • PRETA • SEM SEMENTE • BDJ • 500G", "FVL", "UN"],
 ];
+
+/**
+ * v97 — segunda leva aprovada por Tiago em 2026-12-22 (backup daquele
+ * dia: 4 itens, 3 grupos, nota do Tiba de 21/12). Mesmo formato da
+ * v94; o bacon pesado (kg) não junta no BACON • FATIADO • 250G (UN)
+ * pela regra da unidade da nota.
+ */
+const CATALOG_CLASSIFY_V97: CatalogClassifyEntry[] = [
+  ["09634249000204", "22299", "BOLINHO • ANA MARIA • BAUNILHA • 70G • 2UN", "Doces e biscoitos", "UN"],
+  ["09634249000204", "02599", "BACON • FRIMESA", "Proteína", "G"],
+  ["09634249000204", "150894", "PAÇOCA • BIRO BIRO • 20G", "Doces e biscoitos", "UN"],
+];
+
+/**
+ * Classificação aprovada dos pendentes do Catálogo (v94/v97): vincula
+ * cada grupo (cnpj + código da loja) ao produto do nome aprovado —
+ * existente de mesma unidade é reaproveitado, novo nasce sem controle
+ * de estoque — grava o alias (próxima nota da loja resolve sozinha),
+ * aplica estoque só em produto que já era Com controle e recalcula o
+ * split de orçamento das notas. Grupo sem item pendente (já
+ * classificado na mão) é pulado: a decisão dele no aparelho manda.
+ */
+async function classifyCatalogPending(
+  driver: DbDriver,
+  entries: CatalogClassifyEntry[],
+  prefix: string,
+  now: string,
+): Promise<void> {
+  const affectedDocs = new Set<string>();
+  for (const [cnpj, code, name, subName, baseUnit] of entries) {
+    const items = await driver.getAllAsync<{
+      id: string; access_key: string; qty: number | null;
+      unit_original: string | null; ean_extracted: string | null;
+      stock_applied: number;
+    }>(
+      `SELECT ni.id, ni.access_key, ni.qty, ni.unit_original,
+              ni.ean_extracted, ni.stock_applied
+         FROM nfce_items ni
+         JOIN nfce_documents d ON d.access_key = ni.access_key
+        WHERE ni.status = 'PARSED' AND ni.product_id IS NULL
+          AND ni.store_product_code = ?
+          AND replace(replace(replace(COALESCE(d.cnpj,''),'.',''),'/',''),'-','') = ?`,
+      [code, cnpj] as never);
+    if (items.length === 0) continue;
+    const sub = await driver.getFirstAsync<{ id: string }>(
+      `SELECT c.id FROM categories c
+         JOIN categories p ON p.id = c.parent_id
+        WHERE c.name = ? AND p.name = 'Compra Mensal'`,
+      [subName] as never);
+    if (!sub) continue;
+    const ean = items.map((i) => i.ean_extracted).find(
+      (e) => e && isValidEan(e)) ?? null;
+    type ProductRow = { id: string; name: string; ean: string | null;
+      base_unit: string | null; stock_control: number };
+    let product: ProductRow | null = null;
+    if (ean) {
+      product = await driver.getFirstAsync<ProductRow>(
+        'SELECT id, name, ean, base_unit, stock_control FROM products_catalog WHERE ean = ?',
+        [ean] as never) ?? null;
+    }
+    if (!product) {
+      const catalog = await driver.getAllAsync<ProductRow>(
+        `SELECT id, name, ean, base_unit, stock_control FROM products_catalog
+          WHERE status = 'ATIVO'`);
+      product = catalog.find(
+        (p) => productKey(p.name) === productKey(name)
+          && (p.base_unit ?? null) === baseUnit) ?? null;
+    }
+    // Unidade da nota manda: existente de outra unidade não recebe.
+    if (product && (product.base_unit ?? null) !== baseUnit) continue;
+    if (!product) {
+      const id = `${prefix}-${cnpj}-${code}`;
+      await driver.runAsync(
+        `INSERT OR IGNORE INTO products_catalog
+           (id, ean, name, category_id, base_unit, origin,
+            pantry_policy, stock_control, status)
+         VALUES (?, ?, ?, ?, ?, 'USER', 'NEVER', 0, 'ATIVO')`,
+        [id, ean, name, sub.id, baseUnit] as never);
+      product = await driver.getFirstAsync<ProductRow>(
+        'SELECT id, name, ean, base_unit, stock_control FROM products_catalog WHERE id = ?',
+        [id] as never) ?? null;
+      if (!product) continue;
+    }
+    // EAN da nota entra se o produto ainda não tem um (sem roubar
+    // EAN preso em outro produto).
+    if (ean && !product.ean) {
+      const taken = await driver.getFirstAsync<{ id: string }>(
+        'SELECT id FROM products_catalog WHERE ean = ? AND id <> ?',
+        [ean, product.id] as never);
+      if (!taken) {
+        await driver.runAsync(
+          'UPDATE products_catalog SET ean = ? WHERE id = ?',
+          [ean, product.id] as never);
+      }
+    }
+    // Alias (cnpj + código): decisão gravada para a próxima nota.
+    const alias = await driver.getFirstAsync<{ id: string }>(
+      'SELECT id FROM product_aliases WHERE cnpj = ? AND store_product_code = ?',
+      [cnpj, code] as never);
+    if (alias) {
+      await driver.runAsync(
+        'UPDATE product_aliases SET product_id = ? WHERE id = ?',
+        [product.id, alias.id] as never);
+    } else {
+      await driver.runAsync(
+        `INSERT OR IGNORE INTO product_aliases
+           (id, product_id, store_product_code, cnpj)
+         VALUES (?, ?, ?, ?)`,
+        [`${prefix}-alias-${cnpj}-${code}`, product.id, code, cnpj] as never);
+    }
+    for (const item of items) {
+      await driver.runAsync(
+        `UPDATE nfce_items
+            SET product_id = ?, match_type = 'MANUAL', match_score = 1
+          WHERE id = ?`,
+        [product.id, item.id] as never);
+      affectedDocs.add(item.access_key);
+      // Estoque só onde já era Com controle (mesmo caminho do
+      // classifyPendingBatch), com a unidade da nota convertida.
+      if ((product.stock_control ?? 0) === 1 && !item.stock_applied
+          && item.qty != null) {
+        const unit = (item.unit_original ?? 'UN').toUpperCase();
+        const delta = unit === 'KG' && baseUnit === 'G'
+          ? Math.round(item.qty * 1000)
+          : (unit === 'UN' || unit === 'PC') && baseUnit === 'UN'
+            ? Math.round(item.qty)
+            : null;
+        if (delta != null && delta > 0) {
+          const already = await driver.getFirstAsync<{ id: string }>(
+            'SELECT id FROM pantry_ledger WHERE nfce_item_id = ?',
+            [item.id] as never);
+          if (!already) {
+            await driver.runAsync(
+              `INSERT INTO pantry_ledger
+                 (id, product_id, delta_base, reason_code, nfce_item_id, created_at)
+               VALUES (?, ?, ?, 'PURCHASE_NFCE', ?, ?)`,
+              [`${prefix}-ledger-${item.id}`, product.id, delta, item.id, now] as never);
+            const stock = await driver.getFirstAsync<{
+              quantity_base: number; low_threshold_base: number | null }>(
+              'SELECT quantity_base, low_threshold_base FROM pantry_stock WHERE product_id = ?',
+              [product.id] as never);
+            await driver.runAsync(
+              `INSERT INTO pantry_stock
+                 (product_id, quantity_base, low_threshold_base, last_movement_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(product_id) DO UPDATE SET
+                 quantity_base = excluded.quantity_base,
+                 last_movement_at = excluded.last_movement_at`,
+              [product.id, (stock?.quantity_base ?? 0) + delta,
+               stock?.low_threshold_base ?? null, now] as never);
+            await driver.runAsync(
+              'UPDATE nfce_items SET stock_applied = 1 WHERE id = ?',
+              [item.id] as never);
+          }
+        }
+      }
+    }
+  }
+  for (const accessKey of affectedDocs) {
+    const pending = await driver.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM nfce_items
+        WHERE access_key = ? AND status = 'PARSED'
+          AND (product_id IS NULL OR match_type IN ('NEW','FUZZY'))`,
+      [accessKey] as never);
+    await driver.runAsync(
+      'UPDATE nfce_documents SET needs_review = ? WHERE access_key = ?',
+      [(pending?.n ?? 0) > 0 ? 1 : 0, accessKey] as never);
+    await recomputeBudgetSplitDb(driver, accessKey);
+  }
+}
 
 export const MIGRATIONS: Migration[] = [
   {
@@ -2308,150 +2480,8 @@ END;
       version: 94,
       name: 'v94_classifica_pendentes_catalogo',
       sql: '',
-      fn: async (driver) => {
-        const now = '2026-12-21T12:00:00.000Z';
-        const affectedDocs = new Set<string>();
-        for (const [cnpj, code, name, subName, baseUnit] of CATALOG_CLASSIFY_V94) {
-          const items = await driver.getAllAsync<{
-            id: string; access_key: string; qty: number | null;
-            unit_original: string | null; ean_extracted: string | null;
-            stock_applied: number;
-          }>(
-            `SELECT ni.id, ni.access_key, ni.qty, ni.unit_original,
-                    ni.ean_extracted, ni.stock_applied
-               FROM nfce_items ni
-               JOIN nfce_documents d ON d.access_key = ni.access_key
-              WHERE ni.status = 'PARSED' AND ni.product_id IS NULL
-                AND ni.store_product_code = ?
-                AND replace(replace(replace(COALESCE(d.cnpj,''),'.',''),'/',''),'-','') = ?`,
-            [code, cnpj] as never);
-          if (items.length === 0) continue;
-          const sub = await driver.getFirstAsync<{ id: string }>(
-            `SELECT c.id FROM categories c
-               JOIN categories p ON p.id = c.parent_id
-              WHERE c.name = ? AND p.name = 'Compra Mensal'`,
-            [subName] as never);
-          if (!sub) continue;
-          const ean = items.map((i) => i.ean_extracted).find(
-            (e) => e && isValidEan(e)) ?? null;
-          type ProductRow = { id: string; name: string; ean: string | null;
-            base_unit: string | null; stock_control: number };
-          let product: ProductRow | null = null;
-          if (ean) {
-            product = await driver.getFirstAsync<ProductRow>(
-              'SELECT id, name, ean, base_unit, stock_control FROM products_catalog WHERE ean = ?',
-              [ean] as never) ?? null;
-          }
-          if (!product) {
-            const catalog = await driver.getAllAsync<ProductRow>(
-              `SELECT id, name, ean, base_unit, stock_control FROM products_catalog
-                WHERE status = 'ATIVO'`);
-            product = catalog.find(
-              (p) => productKey(p.name) === productKey(name)
-                && (p.base_unit ?? null) === baseUnit) ?? null;
-          }
-          // Unidade da nota manda: existente de outra unidade não recebe.
-          if (product && (product.base_unit ?? null) !== baseUnit) continue;
-          if (!product) {
-            const id = `cat94-${cnpj}-${code}`;
-            await driver.runAsync(
-              `INSERT OR IGNORE INTO products_catalog
-                 (id, ean, name, category_id, base_unit, origin,
-                  pantry_policy, stock_control, status)
-               VALUES (?, ?, ?, ?, ?, 'USER', 'NEVER', 0, 'ATIVO')`,
-              [id, ean, name, sub.id, baseUnit] as never);
-            product = await driver.getFirstAsync<ProductRow>(
-              'SELECT id, name, ean, base_unit, stock_control FROM products_catalog WHERE id = ?',
-              [id] as never) ?? null;
-            if (!product) continue;
-          }
-          // EAN da nota entra se o produto ainda não tem um (sem roubar
-          // EAN preso em outro produto).
-          if (ean && !product.ean) {
-            const taken = await driver.getFirstAsync<{ id: string }>(
-              'SELECT id FROM products_catalog WHERE ean = ? AND id <> ?',
-              [ean, product.id] as never);
-            if (!taken) {
-              await driver.runAsync(
-                'UPDATE products_catalog SET ean = ? WHERE id = ?',
-                [ean, product.id] as never);
-            }
-          }
-          // Alias (cnpj + código): decisão gravada para a próxima nota.
-          const alias = await driver.getFirstAsync<{ id: string }>(
-            'SELECT id FROM product_aliases WHERE cnpj = ? AND store_product_code = ?',
-            [cnpj, code] as never);
-          if (alias) {
-            await driver.runAsync(
-              'UPDATE product_aliases SET product_id = ? WHERE id = ?',
-              [product.id, alias.id] as never);
-          } else {
-            await driver.runAsync(
-              `INSERT OR IGNORE INTO product_aliases
-                 (id, product_id, store_product_code, cnpj)
-               VALUES (?, ?, ?, ?)`,
-              [`cat94-alias-${cnpj}-${code}`, product.id, code, cnpj] as never);
-          }
-          for (const item of items) {
-            await driver.runAsync(
-              `UPDATE nfce_items
-                  SET product_id = ?, match_type = 'MANUAL', match_score = 1
-                WHERE id = ?`,
-              [product.id, item.id] as never);
-            affectedDocs.add(item.access_key);
-            // Estoque só onde já era Com controle (mesmo caminho do
-            // classifyPendingBatch), com a unidade da nota convertida.
-            if ((product.stock_control ?? 0) === 1 && !item.stock_applied
-                && item.qty != null) {
-              const unit = (item.unit_original ?? 'UN').toUpperCase();
-              const delta = unit === 'KG' && baseUnit === 'G'
-                ? Math.round(item.qty * 1000)
-                : (unit === 'UN' || unit === 'PC') && baseUnit === 'UN'
-                  ? Math.round(item.qty)
-                  : null;
-              if (delta != null && delta > 0) {
-                const already = await driver.getFirstAsync<{ id: string }>(
-                  'SELECT id FROM pantry_ledger WHERE nfce_item_id = ?',
-                  [item.id] as never);
-                if (!already) {
-                  await driver.runAsync(
-                    `INSERT INTO pantry_ledger
-                       (id, product_id, delta_base, reason_code, nfce_item_id, created_at)
-                     VALUES (?, ?, ?, 'PURCHASE_NFCE', ?, ?)`,
-                    [`cat94-ledger-${item.id}`, product.id, delta, item.id, now] as never);
-                  const stock = await driver.getFirstAsync<{
-                    quantity_base: number; low_threshold_base: number | null }>(
-                    'SELECT quantity_base, low_threshold_base FROM pantry_stock WHERE product_id = ?',
-                    [product.id] as never);
-                  await driver.runAsync(
-                    `INSERT INTO pantry_stock
-                       (product_id, quantity_base, low_threshold_base, last_movement_at)
-                     VALUES (?, ?, ?, ?)
-                     ON CONFLICT(product_id) DO UPDATE SET
-                       quantity_base = excluded.quantity_base,
-                       last_movement_at = excluded.last_movement_at`,
-                    [product.id, (stock?.quantity_base ?? 0) + delta,
-                     stock?.low_threshold_base ?? null, now] as never);
-                  await driver.runAsync(
-                    'UPDATE nfce_items SET stock_applied = 1 WHERE id = ?',
-                    [item.id] as never);
-                }
-              }
-            }
-          }
-        }
-        for (const accessKey of affectedDocs) {
-          const pending = await driver.getFirstAsync<{ n: number }>(
-            `SELECT COUNT(*) AS n FROM nfce_items
-              WHERE access_key = ? AND status = 'PARSED'
-                AND (product_id IS NULL OR match_type IN ('NEW','FUZZY'))`,
-            [accessKey] as never);
-          await driver.runAsync(
-            'UPDATE nfce_documents SET needs_review = ? WHERE access_key = ?',
-            [(pending?.n ?? 0) > 0 ? 1 : 0, accessKey] as never);
-          await recomputeBudgetSplitDb(driver, accessKey);
-        }
-      },
+      fn: (driver) => classifyCatalogPending(
+        driver, CATALOG_CLASSIFY_V94, 'cat94', '2026-12-21T12:00:00.000Z'),
     },
     // Pictogramas próprios das subcategorias da Compra Mensal
     // (2026-12-21): Produto de Limpeza e Higiene Pessoal herdaram o
@@ -2634,6 +2664,16 @@ CREATE INDEX IF NOT EXISTS idx_fm_invoice_payment ON financial_moves(invoice_pay
 CREATE INDEX IF NOT EXISTS idx_cat_parent ON categories(parent_id);
 CREATE INDEX IF NOT EXISTS idx_wishlist_reserves_tx ON wishlist_reserves(transaction_id);
 `,
+    },
+    // Classificação dos pendentes do Catálogo, 2ª leva (aprovada
+    // 2026-12-22): bolinho Ana Maria, bacon Frimesa pesado e paçoca
+    // Biro Biro da nota do Tiba de 21/12. Mesma rotina da v94.
+    {
+      version: 97,
+      name: 'v97_classifica_pendentes_catalogo_2',
+      sql: '',
+      fn: (driver) => classifyCatalogPending(
+        driver, CATALOG_CLASSIFY_V97, 'cat97', '2026-12-22T14:00:00.000Z'),
     },
 ];
 
