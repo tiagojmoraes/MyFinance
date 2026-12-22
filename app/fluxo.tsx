@@ -394,7 +394,7 @@ function weekdayOf(ymd: string): string {
   return WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—';
 }
 
-const FlowSymbol = React.memo(function FlowSymbol({ kind, settled, overdue }: { kind: 'fixed' | 'cash' | 'group' | 'invoice'; settled?: boolean; overdue?: boolean }) {
+const FlowSymbol = React.memo(function FlowSymbol({ kind, settled, overdue, fused }: { kind: 'fixed' | 'cash' | 'group' | 'invoice'; settled?: boolean; overdue?: boolean; fused?: boolean }) {
   // Lote aprovado 2026-12-21: símbolos harmônicos na borda — fixo 24,
   // consolidado/fatura 32; efetivado cinza, vencido vermelho.
   if (kind === 'cash') return (
@@ -405,6 +405,13 @@ const FlowSymbol = React.memo(function FlowSymbol({ kind, settled, overdue }: { 
   if (kind === 'fixed') return (
     <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: settled ? '#64748B' : overdue ? '#BE123C' : '#0F172A', alignItems: 'center', justifyContent: 'center' }}>
       <Text style={{ color: '#fff', fontSize: 13.5, lineHeight: 15, fontWeight: '800' }}>↻</Text>
+    </View>
+  );
+  // Cartão fusão aberto (desenho aprovado): caixa 34 âmbar claro,
+  // ícone sem o apagado do efetivado fechado.
+  if (fused) return (
+    <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: '#FEF3C7', alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ fontSize: 19, lineHeight: 21 }}>{ICONS.consolidado}</Text>
     </View>
   );
   return (
@@ -475,7 +482,7 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
   settled: boolean;
   paginate: boolean;
   pageWidth: number;
-  renderChild: (item: GroupSortedItem) => React.ReactNode;
+  renderChild: (item: GroupSortedItem, last: boolean) => React.ReactNode;
 }) {
   const pages = paginate ? Math.max(1, Math.ceil(items.length / GROUP_PAGE_SIZE)) : 1;
   const [page, setPage] = React.useState(0);
@@ -547,11 +554,11 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
       <View
         className="overflow-hidden"
         style={{
-          backgroundColor: settled ? '#F8FAFC' : '#FFFFFF',
+          backgroundColor: '#FFFFFF',
           borderLeftWidth: 1.5, borderRightWidth: 1.5, borderBottomWidth: 1.5,
           borderColor: '#CBD5E1',
-          borderBottomLeftRadius: 15,
-          borderBottomRightRadius: 15,
+          borderBottomLeftRadius: 18,
+          borderBottomRightRadius: 18,
         }}
       >
         {pages > 1 ? (
@@ -560,8 +567,8 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
               {Array.from({ length: pages }, (_, pg) => (
                 <View key={pg} style={{ width: pageWidth }}>
                   {Math.abs(pg - page) <= 1
-                    ? items.slice(pg * GROUP_PAGE_SIZE, (pg + 1) * GROUP_PAGE_SIZE).map((item) => (
-                        <React.Fragment key={childKey(item)}>{renderChild(item)}</React.Fragment>
+                    ? items.slice(pg * GROUP_PAGE_SIZE, (pg + 1) * GROUP_PAGE_SIZE).map((item, i, pageItems) => (
+                        <React.Fragment key={childKey(item)}>{renderChild(item, i === pageItems.length - 1)}</React.Fragment>
                       ))
                     : null}
                 </View>
@@ -569,8 +576,8 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
             </Animated.View>
           </View>
         ) : (
-          items.map((item) => (
-            <React.Fragment key={childKey(item)}>{renderChild(item)}</React.Fragment>
+          items.map((item, i) => (
+            <React.Fragment key={childKey(item)}>{renderChild(item, i === items.length - 1)}</React.Fragment>
           ))
         )}
         {pages > 1 ? (
@@ -2091,7 +2098,7 @@ export default function FluxoScreen() {
   };
 
   const renderEntryRef = React.useRef<(e: Entry, demo: boolean) => React.ReactNode>(() => null);
-  const renderGroupChildRef = React.useRef<(item: GroupSortedItem) => React.ReactNode>(() => null);
+  const renderGroupChildRef = React.useRef<(item: GroupSortedItem, last: boolean) => React.ReactNode>(() => null);
   const renderGroupChildrenRef = React.useRef<
     (row: Extract<FlowRow, { kind: 'groupChildren' }>) => React.ReactNode
   >(() => null);
@@ -2103,7 +2110,7 @@ export default function FluxoScreen() {
     []
   );
   const stableRenderGroupChild = React.useCallback(
-    (item: GroupSortedItem) => renderGroupChildRef.current(item),
+    (item: GroupSortedItem, last: boolean) => renderGroupChildRef.current(item, last),
     []
   );
   const renderRow = React.useCallback(({ item }: { item: FlowRow }) => {
@@ -2630,6 +2637,7 @@ export default function FluxoScreen() {
     attachedBelow?: boolean;
     fusedBelow?: boolean;
     flat?: boolean;
+    flatLast?: boolean;
     leading?: React.ReactNode | null;
     expandTone?: string;
   }) => (
@@ -2663,12 +2671,13 @@ export default function FluxoScreen() {
         amount={a.amount}
         amountClass={a.amountClass}
         accentClass={a.accentClass}
-        swipeHint
+        swipeHint={!a.flat && !a.fusedBelow}
         footer={a.footer}
         footerOpen={a.footerOpen}
         attachedBelow={a.attachedBelow}
         fusedBelow={a.fusedBelow}
         flat={a.flat}
+        flatLast={a.flatLast}
         compact
         leading={a.leading}
         expandTone={a.expandTone}
@@ -2679,7 +2688,7 @@ export default function FluxoScreen() {
 
   /** v14: MESMO card para todo lançamento comum (à vista, fixa, transferência,
    *  OFX, NFC-e e as LINHAS do grupo — com recuo tracejado). */
-  const renderTxCard = (tx: FlowTx, opts: { child?: boolean; demo?: boolean } = {}) => {
+  const renderTxCard = (tx: FlowTx, opts: { child?: boolean; childLast?: boolean; demo?: boolean } = {}) => {
     const hasPill = tx.plan_total_installments != null && tx.plan_total_installments > 1;
     // Marcadores do item interno (bolinha ✓ de conta fixa / selo X/N de parcela)
     // à esquerda do subtítulo — nunca mais viram chips.
@@ -2696,6 +2705,7 @@ export default function FluxoScreen() {
     return renderFlowRow({
       key: tx.id,
       flat: opts.child,
+      flatLast: opts.childLast,
       dashed: opts.child,
       longPress: opts.child ? null : () => txMenuPress(tx.id),
       settled,
@@ -2820,7 +2830,7 @@ export default function FluxoScreen() {
           leading: headInst ? (
             <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} settled={settled} compact />
           ) : (
-            <FlowSymbol kind="group" settled={settled} />
+            <FlowSymbol kind="group" settled={settled} fused={isOpen && itemCount > 0} />
           ),
           expandTone: settled ? '#94A3B8' : groupSaldo > 0 ? '#059669' : '#E11D48',
           // Tocar no corpo do consolidado também expande/recolhe (não só
@@ -2974,7 +2984,7 @@ export default function FluxoScreen() {
 
   /** v14 (bug 4) → v68: parcela de PARCELADO em CONTA — mesma linha padrão,
    *  com selo X/N e cor da receita/despesa. */
-  const renderInstallmentRow = (inst: InstAgg, opts: { child?: boolean; demo?: boolean } = {}) => {
+  const renderInstallmentRow = (inst: InstAgg, opts: { child?: boolean; childLast?: boolean; demo?: boolean } = {}) => {
     const paid = inst.status === 'PAID';
     const isIncome = inst.type === 'INCOME';
     const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} settled={paid} compact />;
@@ -3019,6 +3029,7 @@ export default function FluxoScreen() {
     return renderFlowRow({
       key: `inst-${inst.installmentId}`,
       flat: opts.child,
+      flatLast: opts.childLast,
       dashed: opts.child,
       settled: paid,
       overdue: late,
@@ -3045,10 +3056,10 @@ export default function FluxoScreen() {
     return renderTxCard(e.tx, { child: false, demo });
   };
   renderEntryRef.current = renderEntry;
-  renderGroupChildRef.current = (item) =>
+  renderGroupChildRef.current = (item, last) =>
     item.kind === 'tx'
-      ? renderTxCard(item.node as FlowTx, { child: true })
-      : renderInstallmentRow(item.node as InstAgg, { child: true });
+      ? renderTxCard(item.node as FlowTx, { child: true, childLast: last })
+      : renderInstallmentRow(item.node as InstAgg, { child: true, childLast: last });
   renderGroupChildrenRef.current = (row) => (
     <GroupChildrenCard
       groupId={row.groupId}

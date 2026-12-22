@@ -69,6 +69,8 @@ export interface LancamentoRowProps {
   /** Filho do consolidado-carta: linha plana dentro do card único
    *  (sem borda/arredondado próprios, só divisória) — desenho D v3. */
   flat?: boolean;
+  /** Último filho visível do cartão fusão: sem divisória antes da faixa. */
+  flatLast?: boolean;
   /** Lançamento liquidado (pago/recebido): valor apagado (v70) — sem deixar a linha toda cinza. */
   settled?: boolean;
   /** Vencido e não efetivado: padrão vermelho (faixa/valor/selo). */
@@ -91,13 +93,11 @@ const EXPAND_DOTS = [0, 1, 2].map((i) => <View key={i} style={EXPAND_DOT_STYLE} 
  *  fundo próprios, só a divisória fina; cabeçalho aberto perde o raio
  *  e a borda de baixo para colar nos filhos. */
 const FLAT_STYLE = {
-  paddingTop: 5, paddingBottom: 5, paddingLeft: 8, paddingRight: 12,
+  paddingTop: 7, paddingBottom: 7, paddingLeft: 8, paddingRight: 10,
   borderRadius: 0, borderLeftWidth: 0, borderRightWidth: 0, borderTopWidth: 0,
-  borderBottomWidth: 1, borderColor: '#F1F5F9', backgroundColor: '#FFFFFF',
+  borderBottomWidth: 1, borderColor: '#EDF1F5', backgroundColor: '#FFFFFF',
 } as const;
-/** Filho efetivado: mesmo fundo do card único (opaco — o swipe revela
- *  as ações atrás da linha, fundo transparente vazaria a cor). */
-const FLAT_SETTLED_STYLE = { ...FLAT_STYLE, backgroundColor: '#F8FAFC' } as const;
+const FLAT_LAST_STYLE = { ...FLAT_STYLE, borderBottomWidth: 0 } as const;
 const ATTACHED_STYLE = {
   borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
   borderBottomWidth: 1, borderBottomColor: '#EEF2F6',
@@ -106,15 +106,23 @@ const ATTACHED_STYLE = {
  *  própria — a externa (topo/laterais) é a mesma dos filhos, 1,5
  *  slate-300, e quem separa é a pontilhada desenhada na base. */
 const FUSED_STYLE = {
+  paddingTop: 9, paddingBottom: 9, paddingLeft: 8, paddingRight: 10,
+  borderTopLeftRadius: 18, borderTopRightRadius: 18,
   borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
   borderTopWidth: 1.5, borderLeftWidth: 1.5, borderRightWidth: 1.5,
-  borderBottomWidth: 0, borderColor: '#CBD5E1',
+  borderBottomWidth: 0, borderColor: '#CBD5E1', backgroundColor: '#FBFDFF',
 } as const;
-const FUSED_DASHED_STYLE = {
-  position: 'absolute' as const, left: 0, right: 0, bottom: 0,
-  borderTopWidth: 2, borderStyle: 'dotted' as const, borderColor: '#94A3B8',
-  zIndex: 20,
-};
+/** Pontilhada do desenho aprovado desenhada com pontos de verdade:
+ *  borderStyle dotted numa View de altura zero não pintava no Android
+ *  (print 2026-12-22: cabeçalho sem linha nenhuma). Elemento único
+ *  reaproveitado, recortado na largura do card. */
+const FUSED_DOTS = (
+  <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2, flexDirection: 'row', gap: 4, overflow: 'hidden', zIndex: 20 }}>
+    {Array.from({ length: 120 }, (_, i) => (
+      <View key={i} style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: '#94A3B8' }} />
+    ))}
+  </View>
+);
 
 export function LancamentoRowBase(a: LancamentoRowProps) {
   const { footerOpen = true } = a;
@@ -235,16 +243,16 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
       disabled={a.disabled}
     >
       <Card
-        muted={a.settled || a.muted}
         // Overflow hidden em todos os tipos: recorta a faixa lateral
         // (vermelha/verde/cinza) no arredondado do card, como antes —
         // sem ele a faixa vazava reta para fora dos cantos. Os pontinhos
         // de expandir já moram dentro dos limites do card e o toque é
         // do Pressable raiz, então o recorte não come gesto nenhum.
-        className={`${a.flat ? '' : a.compact ? `!pt-[5px] !pb-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat ? (a.compact ? '!pl-2' : '!pl-5') : ''}`}
-        style={a.flat ? (a.settled ? FLAT_SETTLED_STYLE : FLAT_STYLE) : a.fusedBelow ? FUSED_STYLE : a.attachedBelow ? ATTACHED_STYLE : undefined}
+        className={`${a.flat || a.fusedBelow ? '' : a.compact ? `!pt-[5px] !pb-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat && !a.fusedBelow ? (a.compact ? '!pl-2' : '!pl-5') : ''}`}
+        muted={a.flat || a.fusedBelow ? false : a.settled || a.muted}
+        style={a.flat ? (a.flatLast ? FLAT_LAST_STYLE : FLAT_STYLE) : a.fusedBelow ? FUSED_STYLE : a.attachedBelow ? ATTACHED_STYLE : undefined}
       >
-        {a.fusedBelow ? <View pointerEvents="none" style={FUSED_DASHED_STYLE} /> : null}
+        {a.fusedBelow ? FUSED_DOTS : null}
         {a.accentClass && !a.flat && !a.fusedBelow ? (
           <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.attachedBelow ? 'rounded-tl-[15px]' : 'rounded-l-[15px]'} ${a.accentClass}`} />
         ) : null}

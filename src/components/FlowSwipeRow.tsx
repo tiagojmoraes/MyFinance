@@ -64,7 +64,7 @@ const GAP = 8;
 const SPRING = { damping: 28, stiffness: 380, mass: 0.5 };
 const INTEGRATED_SHELL = { borderRadius: 0, overflow: 'hidden' as const };
 const ATTACHED_SHELL = {
-  borderTopLeftRadius: 15, borderTopRightRadius: 15,
+  borderTopLeftRadius: 18, borderTopRightRadius: 18,
   borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
   overflow: 'hidden' as const,
 };
@@ -288,7 +288,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
     <View className="rounded-2xl" style={shellStyle} onLayout={(e) => { rowWidth.value = e.nativeEvent.layout.width; }}>
       {/* Ações ficam ATRÁS da linha: esquerda = principal, direita = Alterar/Excluir. */}
       {actionsMounted || openSide !== 0 ? (
-      <View style={[StyleSheet.absoluteFill, shellStyle]} className="flex-row justify-between rounded-2xl overflow-hidden">
+      <View style={[StyleSheet.absoluteFill, shellStyle]} className={`flex-row justify-between overflow-hidden ${shellStyle ? '' : 'rounded-2xl'}`}>
         <View className="flex-row">
           {primary ? (
             <Pressable
