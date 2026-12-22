@@ -81,6 +81,9 @@ export interface LancamentoRowProps {
   onShowFullName?: (title: string, rect: { x: number; y: number; width: number; height: number }) => void;
 }
 
+const EXPAND_DOT_STYLE = { width: 3, height: 3, borderRadius: 2, backgroundColor: '#fff' } as const;
+const EXPAND_DOTS = [0, 1, 2].map((i) => <View key={i} style={EXPAND_DOT_STYLE} />);
+
 export function LancamentoRowBase(a: LancamentoRowProps) {
   const { footerOpen = true } = a;
   const bodyPress = a.onBodyPress ?? undefined;
@@ -127,8 +130,12 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     }
   }, []);
   // Linha reciclada pela lista com outro lançamento: balão não vaza.
+  // Só seta se estava aberto — setar falso sobre falso repintava cada
+  // linha reciclada à toa (auditoria 2026-12-22).
+  const showFullNameRef = React.useRef(false);
+  showFullNameRef.current = showFullName;
   React.useEffect(() => {
-    setShowFullName(false);
+    if (showFullNameRef.current) setShowFullName(false);
     clearHide();
   }, [a.title, clearHide]);
   React.useEffect(() => clearHide, [clearHide]);
@@ -233,7 +240,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                   className="absolute items-center justify-center flex-row"
                   style={{ bottom: 0, left: '50%', marginLeft: -12, width: 24, height: 13, borderRadius: 999, backgroundColor: a.expandTone ?? '#64748B', borderWidth: 2, borderColor: '#fff', gap: 3, zIndex: 30, elevation: 6 }}
                 >
-                  {[0,1,2].map((i) => <View key={i} style={{ width: 3, height: 3, borderRadius: 2, backgroundColor: '#fff' }} />)}
+                  {EXPAND_DOTS}
                 </View>
               ) : null}
             </View>
@@ -257,35 +264,29 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
               {/* Sem Pressable aninhado no título/subtítulo: quem recebe o
                   toque é o card inteiro (raiz) — aninhado competia com a
                   raiz e com os pontinhos. */}
-              <View className="flex-1">
-                <Text
+              <Text
                   numberOfLines={a.compact ? 1 : undefined}
                   ellipsizeMode="tail"
                   onTextLayout={a.compact ? onTitleLayout : undefined}
-                  className={`${a.compact ? 'font-bold' : 'font-semibold'} ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}
+                  className={`flex-1 ${a.compact ? 'font-bold' : 'font-semibold'} ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}
                   style={a.compact ? { fontSize: 14.5, lineHeight: 16 } : undefined}
                 >
                   {displayTitle}
-                </Text>
-              </View>
-              <View className="items-end">
-                <Text className={`font-bold ${a.settled ? 'text-slate-500' : a.overdue ? 'text-rose-700' : (a.amountClass ?? 'text-slate-900')}`} style={a.compact ? { fontSize: 15, lineHeight: 16 } : undefined}>{a.amount}</Text>
-              </View>
+              </Text>
+              <Text className={`font-bold shrink-0 ${a.settled ? 'text-slate-500' : a.overdue ? 'text-rose-700' : (a.amountClass ?? 'text-slate-900')}`} style={a.compact ? { fontSize: 15, lineHeight: 16 } : undefined}>{a.amount}</Text>
             </View>
             {a.subtitle || a.subLeading || a.statusText ? (
               <View className={`flex-row items-center justify-between gap-2 ${a.compact ? 'mt-px' : 'mt-0.5'}`}>
                 <View className="flex-row items-center gap-1.5 flex-1">
                   {a.subLeading}
-                  <View className="flex-1">
-                    {/* v131: subtítulo em até 2 linhas — a conta não é cortada no meio. */}
-                    <Text
-                      numberOfLines={a.compact ? 1 : 2}
-                      className={a.compact ? (a.settled ? 'text-slate-400' : 'text-slate-500') : 'text-xs leading-4 text-slate-500'}
-                      style={a.compact ? { fontSize: 12.5, lineHeight: 14 } : undefined}
-                    >
-                      {a.subtitle}
-                    </Text>
-                  </View>
+                  {/* v131: subtítulo em até 2 linhas — a conta não é cortada no meio. */}
+                  <Text
+                    numberOfLines={a.compact ? 1 : 2}
+                    className={`flex-1 ${a.compact ? (a.settled ? 'text-slate-400' : 'text-slate-500') : 'text-xs leading-4 text-slate-500'}`}
+                    style={a.compact ? { fontSize: 12.5, lineHeight: 14 } : undefined}
+                  >
+                    {a.subtitle}
+                  </Text>
                 </View>
                 {a.statusText ? (
                   <View className={`rounded-full px-2 ${a.compact ? 'py-px' : 'py-0.5'} shrink-0 ${chipCls}`}>

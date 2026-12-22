@@ -10,7 +10,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated from 'react-native-reanimated';
-import { theme, colors, STATUS_LABELS } from '../theme';
+import { theme, colors, STATUS_LABELS, statusStyles } from '../theme';
 import { formatBRL } from '../lib/money';
 import {
   ymdToBr, todaySP, monthOf, monthAdd, monthLabel, partsOf, makeYmd,
@@ -20,6 +20,9 @@ import { ICONS } from '../theme/icons';
 
 /** Telas "raiz" (rodapé + início): não mostram o botão Voltar. */
 const MAIN_SCREENS = ['/', '/lancamento', '/fluxo', '/cadastro', '/ajustes'];
+const HERO_COLORS = [colors.hero, colors.heroDeep] as const;
+const HERO_START = { x: 0, y: 0 } as const;
+const HERO_END = { x: 1, y: 1 } as const;
 
 export function Screen({ title, titleNode, subtitle, children, action, accent, accentTextClass, footerArea, headerArea, body, overlay, scrollRef, onScroll, hero }: {
   /** v195: opcional quando `hero` está presente (o hero substitui o cabeçalho). */
@@ -67,9 +70,9 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
             // v197: gradiente de verdade (#064E3B → #04382B, esboço); o
             // círculo escuro da v196 virou uma mancha no aparelho e saiu.
             // paddingBottom 28 dá respiro ao valor grande do hero (v197).
-            colors={[colors.hero, colors.heroDeep]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
+            colors={HERO_COLORS}
+            start={HERO_START}
+            end={HERO_END}
             style={{
               paddingTop: Math.max(insets.top, 12) + 8,
               paddingHorizontal: 16,
@@ -373,21 +376,28 @@ function OptionRow({ label, active, onPress }: { label: string; active: boolean;
   );
 }
 
-export function Badge({ status, className = '' }: { status: string; className?: string }) {
-  const style = (require('../theme') as typeof import('../theme')).statusStyles[status] ?? theme.surfaceAlt;
+const badgeClassCache = new Map<string, { textClasses: string; viewClasses: string }>();
+export const Badge = React.memo(function Badge({ status, className = '' }: { status: string; className?: string }) {
   const label = STATUS_LABELS[status] ?? status;
-  // v138 (item 70): a cor de texto vinha no View e não chegava ao Text
-  // ("Vencida" e "Paga" ficavam da mesma cor) — separa fundo (View)
-  // de texto (Text), incluindo o riscado do "Cancelada".
-  const classes = style.split(' ');
-  const textClasses = classes.filter((c) => c.startsWith('text-') || c === 'line-through').join(' ');
-  const viewClasses = classes.filter((c) => !c.startsWith('text-') && c !== 'line-through').join(' ');
+  // v138 (item 70): separa fundo (View) de texto (Text). Classes por
+  // status são fixas: separa uma vez e guarda, sem require/split/filter
+  // a cada render (auditoria de desperdício 2026-12-22).
+  let cached = badgeClassCache.get(status);
+  if (!cached) {
+    const classes = (statusStyles[status] ?? theme.surfaceAlt).split(' ');
+    cached = {
+      textClasses: classes.filter((c) => c.startsWith('text-') || c === 'line-through').join(' '),
+      viewClasses: classes.filter((c) => !c.startsWith('text-') && c !== 'line-through').join(' '),
+    };
+    badgeClassCache.set(status, cached);
+  }
+  const { textClasses, viewClasses } = cached;
   return (
     <View className={`px-2 py-0.5 rounded-full self-start ${viewClasses} ${className}`}>
       <Text className={`text-xs font-semibold ${textClasses}`}>{label}</Text>
     </View>
   );
-}
+});
 
 /**
  * Bolinha laranja com "✓" branco no centro — marca visual de CONTA FIXA.
@@ -396,7 +406,7 @@ export function Badge({ status, className = '' }: { status: string; className?: 
  * v143: volta a ser preta, como era antes da v138 — o símbolo da despesa
  * fixa é a bolinha preta com ✓ branco.
  */
-export function FixedDot({ size = 18, settled = false }: { size?: number; settled?: boolean }) {
+export const FixedDot = React.memo(function FixedDot({ size = 18, settled = false }: { size?: number; settled?: boolean }) {
   return (
     <View
       className="rounded-full items-center justify-center"
@@ -407,7 +417,7 @@ export function FixedDot({ size = 18, settled = false }: { size?: number; settle
       </Text>
     </View>
   );
-}
+});
 
 /**
  * Etiqueta cinza-escura com letras brancas — "parcela atual / total" (ex.: 3/12).
@@ -415,7 +425,7 @@ export function FixedDot({ size = 18, settled = false }: { size?: number; settle
  * v138 (item 71): era preta, igual a transferência e conta fixa — agora
  * cinza-escuro, cor só dela (ver installmentStyle no tema).
  */
-export function InstallmentPill({ current, total, className = '', settled = false, compact = false, mini = false }: {
+export const InstallmentPill = React.memo(function InstallmentPill({ current, total, className = '', settled = false, compact = false, mini = false }: {
   current: number;
   total: number;
   className?: string;
@@ -450,7 +460,7 @@ export function InstallmentPill({ current, total, className = '', settled = fals
       </View>
     </View>
   );
-}
+});
 
 /**
  * v42 — BARRA DE PROGRESSO (conclusão do orçamento, progresso da poupança).
@@ -462,7 +472,7 @@ export function InstallmentProgress({ current, total, settled = false }: { curre
   return <InstallmentPill current={current} total={total} settled={settled} />;
 }
 
-export function ProgressBar({ pct, className = '', barClass }: { pct: number; className?: string; barClass?: string }) {
+export const ProgressBar = React.memo(function ProgressBar({ pct, className = '', barClass }: { pct: number; className?: string; barClass?: string }) {
   const w = Math.max(0, Math.min(100, pct));
   const tone = barClass ?? (pct > 100 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500');
   return (
@@ -470,7 +480,7 @@ export function ProgressBar({ pct, className = '', barClass }: { pct: number; cl
       <View className={`h-full rounded-full ${tone}`} style={{ width: `${w}%` }} />
     </View>
   );
-}
+});
 
 /**
  * Ícone de QR Code desenhado com Views (sem dependência extra de ícones).

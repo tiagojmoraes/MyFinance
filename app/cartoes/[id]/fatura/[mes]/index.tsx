@@ -176,6 +176,171 @@ const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked,
   );
 });
 
+
+type InvoiceItem = Detail['items'][number];
+
+/** Lista de itens memoizada: balão do nome, pagamentos e medidas do
+ *  cabeçalho repintam a tela, mas NÃO reconstróem os N itens (antes:
+ *  agrupar + formatBRL + closures por item a cada estado da tela —
+ *  auditoria de desperdício 2026-12-22). Só detail/query/locked mudam. */
+const InvoiceItemsList = React.memo(function InvoiceItemsList({
+  detail, query, locked, showNameBalloon, onRefund, onConfirmTx, onConfirmParcela,
+}: {
+  detail: Detail;
+  query: string;
+  locked: boolean;
+  showNameBalloon: (title: string, rect: NameRect) => void;
+  onRefund: (item: InvoiceItem) => void;
+  onConfirmTx: (txId: string, label: string) => void;
+  onConfirmParcela: (planId: string, sequence: number, label: string) => void;
+}) {
+// Descrição normalizada uma vez por carga: cada tecla da busca
+// comparava normalizeText em TODAS as descrições de novo.
+const normalizedDescriptions = React.useMemo(
+  () => detail.items.map((i) => normalizeText(i.description)),
+  [detail.items]
+);
+const normalizedQuery = normalizeText(query.trim());
+const filteredItems = normalizedQuery
+  ? detail.items.filter((_, idx) => normalizedDescriptions[idx].includes(normalizedQuery))
+  : detail.items;
+const refundedSet = React.useMemo(() => new Set(detail.refundedKeys), [detail.refundedKeys]);
+const refundBlockedSet = React.useMemo(
+  () => new Set(detail.refundBlockedInstallmentIds),
+  [detail.refundBlockedInstallmentIds]
+);
+const groups = React.useMemo(() => groupItemsByDate(filteredItems), [filteredItems]);
+
+/** Itens: conteúdo da lista que rola por baixo do
+ *  conjunto sobreposto e do ITENS travado. */
+return (
+  <View>
+    {filteredItems.length === 0 ? (
+      <Card><Text className="text-slate-500 text-sm">{query.trim() ? `Nada encontrado para "${query.trim()}".` : 'Nenhum item nesta fatura.'}</Text></Card>
+    ) : (
+      groups.map((g) => (
+        <View key={g.key}>
+          <Text
+            className="font-bold uppercase text-slate-500"
+            style={{ fontSize: 11.5, lineHeight: 14, letterSpacing: 0.4, paddingTop: 6, paddingBottom: 3, paddingHorizontal: 2 }}
+          >
+            {g.label}
+          </Text>
+          {g.items.map((item) => {
+        // v149: item já estornado (crédito registrado) — sem botão, com marca.
+        const refundKey = item.transaction_id
+          ? `TX:${item.transaction_id}`
+          : item.installment_id
+            ? `INST:${item.installment_id}`
+            : null;
+        const isRefunded = refundKey != null && refundedSet.has(refundKey);
+        // v166: parcela de plano com alguma parcela já PAGA — sem botão
+        // Estornar em nenhuma parcela do plano. À vista não muda.
+        const refundBlocked = item.installment_id != null
+          && refundBlockedSet.has(item.installment_id);
+        // Parcela que não é a 1ª (ex.: 2/2, a última) não tem Estornar —
+        // não faz sentido estornar uma coisa que já está terminando de pagar.
+        // Item fixo também não tem Estornar na fatura.
+        const isLaterInstallment = item.sequence_number != null && item.sequence_number > 1;
+        const isFixed = item.source_system === 'RECURRENCE';
+        const canRefund = !locked && item.amount_cents > 0 && !isRefunded && refundKey != null && !refundBlocked && !isLaterInstallment && !isFixed;
+        return (
+        <Card key={item.id} className="!p-0 !rounded-[10px] overflow-hidden mb-px">
+          {/* v3 aprovada: card de 32, pílula mini na borda, título
+              numa linha sem colidir com o valor, balão ao tocar.
+              Fatura paga = padrão cinza (pílula settled), sem vermelho. */}
+          <InvoiceItemRow
+            description={item.description}
+            locked={locked}
+            isFixed={isFixed}
+            sequence={item.sequence_number}
+            total={item.total_installments}
+            isRefunded={isRefunded}
+            amount={`${item.amount_cents < 0 ? '+' : ''}${formatBRL(item.amount_cents)}`}
+            amountClassName={locked ? 'text-slate-400' : item.amount_cents < 0 ? 'text-emerald-600' : 'text-rose-600'}
+            onShowFullName={showNameBalloon}
+          />
+          {/* v10 (Req 6): Ações Alterar/Excluir — fatura paga trava tudo */}
+          {!locked ? (
+          <View className="flex-row gap-1 px-2 pb-1.5 justify-end">
+            {/* v149: Estornar — crédito do item na fatura escolhida */}
+            {canRefund ? (
+              <Pressable
+                onPress={() => onRefund(item)}
+                accessibilityLabel={`Estornar ${item.description}`}
+                className="px-2 py-1 rounded-lg bg-emerald-50"
+              >
+                <Text className="text-xs font-semibold text-emerald-700">Estornar</Text>
+              </Pressable>
+            ) : null}
+            {item.transaction_id ? (
+              <>
+                <Pressable
+                  onPress={() => router.push({ pathname: '/lancamento', params: { edit: item.transaction_id! } })}
+                  accessibilityLabel={`Alterar ${item.description}`}
+                  className="px-2 py-1 rounded-lg bg-slate-100"
+                >
+                  <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => onConfirmTx(item.transaction_id!, item.description)}
+                  accessibilityLabel={`Excluir ${item.description}`}
+                  className="px-2 py-1 rounded-lg bg-rose-50"
+                >
+                  <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
+                </Pressable>
+              </>
+            ) : item.installment_id ? (
+              <>
+                <Pressable
+                  onPress={() => {
+                    if (!item.plan_id) { showToast('Parcelamento não encontrado', 'err'); return; }
+                    router.push({ pathname: '/plano/[id]', params: { id: item.plan_id } });
+                  }}
+                  accessibilityLabel={`Alterar parcelamento ${item.description}`}
+                  className="px-2 py-1 rounded-lg bg-slate-100"
+                >
+                  <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
+                </Pressable>
+                {item.amount_cents >= 0 ? (
+                  <Pressable
+                    onPress={() => {
+                      if (!item.plan_id) { showToast('Parcelamento não encontrado', 'err'); return; }
+                      router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: item.plan_id } });
+                    }}
+                    accessibilityLabel={`Ajustar parcelas ${item.description}`}
+                    className="px-2 py-1 rounded-lg bg-violet-50"
+                  >
+                    <Text className="text-xs font-semibold text-violet-700">{ICONS.ajuste} Ajuste</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={() => {
+                    if (item.plan_id && item.sequence_number != null) {
+                      onConfirmParcela(item.plan_id, item.sequence_number, item.description);
+                    }
+                  }}
+                  accessibilityLabel={`Excluir ${item.description} da parcela em diante`}
+                  className="px-2 py-1 rounded-lg bg-rose-50"
+                >
+                  <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
+                </Pressable>
+              </>
+            ) : null}
+          </View>
+          ) : null}
+        </Card>
+        );
+          })}
+        </View>
+      ))
+    )}
+
+  </View>
+);
+
+});
+
 export default function FaturaScreen() {
   const { id, mes } = useLocalSearchParams<{ id: string; mes: string }>();
   const services = useServices();
@@ -450,6 +615,19 @@ export default function FaturaScreen() {
     else router.replace('/');
   }, []);
   const changeMonth = React.useCallback((m: string) => router.setParams({ mes: m }), []);
+  // Callbacks estáveis para a lista memoizada de itens (a lógica de
+  // estorno mora no ref, sempre com detail/mes/services atuais).
+  const openRefundRef = React.useRef<(item: InvoiceItem) => void>(() => undefined);
+  const openRefundStable = React.useCallback(
+    (item: InvoiceItem) => openRefundRef.current(item), []
+  );
+  const confirmTxStable = React.useCallback(
+    (txId: string, label: string) => setConfirm({ kind: 'tx', txId, label }), []
+  );
+  const confirmParcelaStable = React.useCallback(
+    (planId: string, sequence: number, label: string) =>
+      setConfirm({ kind: 'parcela', planId, sequence, label }), []
+  );
 
   if (!loaded) {
     return <Screen title="Fatura"><Card><Text className="text-slate-500">Carregando...</Text></Card></Screen>;
@@ -542,6 +720,8 @@ export default function FaturaScreen() {
     });
   };
 
+  openRefundRef.current = openRefund;
+
   /** v149 — confirma o estorno na fatura escolhida (crédito no cartão). */
   const doRefund = async (referenceMonth: string) => {
     if (!refund) return;
@@ -618,139 +798,16 @@ export default function FaturaScreen() {
    *  Só reabre estornando o pagamento. Parcial editável normal. */
   const locked = detail.liveStatus === 'PAID';
 
-  const normalizedQuery = normalizeText(query.trim());
-  const filteredItems = normalizedQuery
-    ? detail.items.filter((i) => normalizeText(i.description).includes(normalizedQuery))
-    : detail.items;
-  const refundedSet = new Set(detail.refundedKeys);
-  const refundBlockedSet = new Set(detail.refundBlockedInstallmentIds);
-
-  /** Itens: conteúdo da lista que rola por baixo do
-   *  conjunto sobreposto e do ITENS travado. */
   const itemsContent = (
-    <View>
-      {filteredItems.length === 0 ? (
-        <Card><Text className="text-slate-500 text-sm">{query.trim() ? `Nada encontrado para "${query.trim()}".` : 'Nenhum item nesta fatura.'}</Text></Card>
-      ) : (
-        groupItemsByDate(filteredItems).map((g) => (
-          <View key={g.key}>
-            <Text
-              className="font-bold uppercase text-slate-500"
-              style={{ fontSize: 11.5, lineHeight: 14, letterSpacing: 0.4, paddingTop: 6, paddingBottom: 3, paddingHorizontal: 2 }}
-            >
-              {g.label}
-            </Text>
-            {g.items.map((item) => {
-          // v149: item já estornado (crédito registrado) — sem botão, com marca.
-          const refundKey = item.transaction_id
-            ? `TX:${item.transaction_id}`
-            : item.installment_id
-              ? `INST:${item.installment_id}`
-              : null;
-          const isRefunded = refundKey != null && refundedSet.has(refundKey);
-          // v166: parcela de plano com alguma parcela já PAGA — sem botão
-          // Estornar em nenhuma parcela do plano. À vista não muda.
-          const refundBlocked = item.installment_id != null
-            && refundBlockedSet.has(item.installment_id);
-          // Parcela que não é a 1ª (ex.: 2/2, a última) não tem Estornar —
-          // não faz sentido estornar uma coisa que já está terminando de pagar.
-          // Item fixo também não tem Estornar na fatura.
-          const isLaterInstallment = item.sequence_number != null && item.sequence_number > 1;
-          const isFixed = item.source_system === 'RECURRENCE';
-          const canRefund = !locked && item.amount_cents > 0 && !isRefunded && refundKey != null && !refundBlocked && !isLaterInstallment && !isFixed;
-          return (
-          <Card key={item.id} className="!p-0 !rounded-[10px] overflow-hidden mb-px">
-            {/* v3 aprovada: card de 32, pílula mini na borda, título
-                numa linha sem colidir com o valor, balão ao tocar.
-                Fatura paga = padrão cinza (pílula settled), sem vermelho. */}
-            <InvoiceItemRow
-              description={item.description}
-              locked={locked}
-              isFixed={isFixed}
-              sequence={item.sequence_number}
-              total={item.total_installments}
-              isRefunded={isRefunded}
-              amount={`${item.amount_cents < 0 ? '+' : ''}${formatBRL(item.amount_cents)}`}
-              amountClassName={locked ? 'text-slate-400' : item.amount_cents < 0 ? 'text-emerald-600' : 'text-rose-600'}
-              onShowFullName={showNameBalloon}
-            />
-            {/* v10 (Req 6): Ações Alterar/Excluir — fatura paga trava tudo */}
-            {!locked ? (
-            <View className="flex-row gap-1 px-2 pb-1.5 justify-end">
-              {/* v149: Estornar — crédito do item na fatura escolhida */}
-              {canRefund ? (
-                <Pressable
-                  onPress={() => openRefund(item)}
-                  accessibilityLabel={`Estornar ${item.description}`}
-                  className="px-2 py-1 rounded-lg bg-emerald-50"
-                >
-                  <Text className="text-xs font-semibold text-emerald-700">Estornar</Text>
-                </Pressable>
-              ) : null}
-              {item.transaction_id ? (
-                <>
-                  <Pressable
-                    onPress={() => router.push({ pathname: '/lancamento', params: { edit: item.transaction_id! } })}
-                    accessibilityLabel={`Alterar ${item.description}`}
-                    className="px-2 py-1 rounded-lg bg-slate-100"
-                  >
-                    <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setConfirm({ kind: 'tx', txId: item.transaction_id!, label: item.description })}
-                    accessibilityLabel={`Excluir ${item.description}`}
-                    className="px-2 py-1 rounded-lg bg-rose-50"
-                  >
-                    <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
-                  </Pressable>
-                </>
-              ) : item.installment_id ? (
-                <>
-                  <Pressable
-                    onPress={() => {
-                      if (!item.plan_id) { showToast('Parcelamento não encontrado', 'err'); return; }
-                      router.push({ pathname: '/plano/[id]', params: { id: item.plan_id } });
-                    }}
-                    accessibilityLabel={`Alterar parcelamento ${item.description}`}
-                    className="px-2 py-1 rounded-lg bg-slate-100"
-                  >
-                    <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
-                  </Pressable>
-                  {item.amount_cents >= 0 ? (
-                    <Pressable
-                      onPress={() => {
-                        if (!item.plan_id) { showToast('Parcelamento não encontrado', 'err'); return; }
-                        router.push({ pathname: '/ajustar-parcelas/[id]', params: { id: item.plan_id } });
-                      }}
-                      accessibilityLabel={`Ajustar parcelas ${item.description}`}
-                      className="px-2 py-1 rounded-lg bg-violet-50"
-                    >
-                      <Text className="text-xs font-semibold text-violet-700">{ICONS.ajuste} Ajuste</Text>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    onPress={() => {
-                      if (item.plan_id && item.sequence_number != null) {
-                        setConfirm({ kind: 'parcela', planId: item.plan_id, sequence: item.sequence_number, label: item.description });
-                      }
-                    }}
-                    accessibilityLabel={`Excluir ${item.description} da parcela em diante`}
-                    className="px-2 py-1 rounded-lg bg-rose-50"
-                  >
-                    <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
-                  </Pressable>
-                </>
-              ) : null}
-            </View>
-            ) : null}
-          </Card>
-          );
-            })}
-          </View>
-        ))
-      )}
-
-    </View>
+    <InvoiceItemsList
+      detail={detail}
+      query={query}
+      locked={locked}
+      showNameBalloon={showNameBalloon}
+      onRefund={openRefundStable}
+      onConfirmTx={confirmTxStable}
+      onConfirmParcela={confirmParcelaStable}
+    />
   );
 
   return (

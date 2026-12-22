@@ -23,6 +23,31 @@ import type { BudgetCategoryGroup } from '../lib/budgetSummaryView';
 
 /** Categorias principais no card pequeno — sem subitem, sem
  *  setinha; tocar numa abre a folha só dela. */
+// Linha memoizada por grupo estável: closure/footer novos por render
+// quebravam o memo do LancamentoRow e repintavam todas as categorias.
+const BudgetCategoryRow = React.memo(function BudgetCategoryRow({
+  g,
+  onPress,
+}: {
+  g: BudgetCategoryGroup;
+  onPress: (name: string) => void;
+}) {
+  const handlePress = React.useCallback(() => onPress(g.name), [g.name, onPress]);
+  const footer = React.useMemo(() => <ProgressBar pct={g.pct} />, [g.pct]);
+  return (
+    <LancamentoRow
+      dashed
+      muted
+      onBodyPress={handlePress}
+      title={g.icon ? `${g.icon} ${g.name}` : g.name}
+      subtitle={orcadoGastoLinha(g.amountCents, g.spentCents)}
+      amount={`falta ${formatBRL(g.remainingCents)}`}
+      amountClass={g.remainingCents < 0 ? 'text-rose-600' : 'text-slate-700'}
+      footer={footer}
+    />
+  );
+});
+
 export const BudgetCategoryRows = React.memo(function BudgetCategoryRows({
   groups,
   onPress,
@@ -33,26 +58,15 @@ export const BudgetCategoryRows = React.memo(function BudgetCategoryRows({
   return (
     <View className="gap-1.5">
       {groups.map((g) => (
-        <LancamentoRow
-          key={g.name}
-          dashed
-          muted
-          onBodyPress={() => onPress(g.name)}
-          title={g.icon ? `${g.icon} ${g.name}` : g.name}
-          subtitle={orcadoGastoLinha(g.amountCents, g.spentCents)}
-          amount={`falta ${formatBRL(g.remainingCents)}`}
-          amountClass={g.remainingCents < 0 ? 'text-rose-600' : 'text-slate-700'}
-          footer={<ProgressBar pct={g.pct} />}
-        />
+        <BudgetCategoryRow key={g.name} g={g} onPress={onPress} />
       ))}
     </View>
   );
 });
 
+const MONTHS_LONG = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 function monthNameLong(month: string): string {
-  const [y, m] = month.split('-').map((x) => parseInt(x, 10));
-  return new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' })
-    .format(new Date(Date.UTC(y, m - 1, 1)));
+  return MONTHS_LONG[parseInt(month.slice(5, 7), 10) - 1] ?? '';
 }
 
 export const BudgetSheet = React.memo(function BudgetSheet({

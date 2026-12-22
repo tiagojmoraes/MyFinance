@@ -388,7 +388,7 @@ function weekdayOf(ymd: string): string {
   return WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—';
 }
 
-function FlowSymbol({ kind, settled, overdue }: { kind: 'fixed' | 'cash' | 'group' | 'invoice'; settled?: boolean; overdue?: boolean }) {
+const FlowSymbol = React.memo(function FlowSymbol({ kind, settled, overdue }: { kind: 'fixed' | 'cash' | 'group' | 'invoice'; settled?: boolean; overdue?: boolean }) {
   // Lote aprovado 2026-12-21: símbolos harmônicos na borda — fixo 24,
   // consolidado/fatura 32; efetivado cinza, vencido vermelho.
   if (kind === 'cash') return (
@@ -406,11 +406,11 @@ function FlowSymbol({ kind, settled, overdue }: { kind: 'fixed' | 'cash' | 'grou
       <Text style={{ fontSize: 17, lineHeight: 19 }}>{kind === 'invoice' ? ICONS.cartoes : ICONS.consolidado}</Text>
     </View>
   );
-}
+});
 
 /** Nome do item da faturinha inline: cortado na tela, tocar mostra o
  *  nome inteiro no mesmo balão dos cards (medição no texto desenhado). */
-function InvoiceItemName({ description, paid, onShowFullName }: {
+const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid, onShowFullName }: {
   description: string;
   paid: boolean;
   onShowFullName: (title: string, rect: { x: number; y: number; width: number; height: number }) => void;
@@ -449,7 +449,7 @@ function InvoiceItemName({ description, paid, onShowFullName }: {
       </Text>
     </Pressable>
   );
-}
+});
 
 /** Carta do consolidado aberto (desenho D v3 aprovado): cabeçalho fixo
  *  (linha própria acima) e filhos 5 por página deslizando embaixo.
@@ -761,6 +761,11 @@ export default function FluxoScreen() {
   // na altura da área; abrir nunca depende da medição).
   const [resumoPage, setResumoPage] = React.useState(0);
   const [resumoPageH, setResumoPageH] = React.useState<Record<string, number>>({});
+  // Páginas do Resumo já visitadas (atual ± vizinha): módulo longe
+  // nem constrói nem monta até ser vizinho — antes os 3 cards
+  // montavam de uma vez ao abrir (auditoria 2026-12-22). Visitada
+  // fica montada: salto por pictograma não pisca página em branco.
+  const resumoMountedRef = React.useRef<Set<string>>(new Set());
   // Troca de módulo sem piscar (vídeo 2026-12-22, opção A): a
   // altura da área dos módulos MORFA na thread de UI (shared
   // value) e a lista DESCE JUNTO pelo mesmo deslocamento
@@ -2770,6 +2775,18 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
 // aberto (ou módulo único, que aparece direto).
 const resumoModuleCount = (showBudgetCard ? 1 : 0) + (wishlistOn ? 1 : 0) + (showSavingsCard ? 1 : 0);
 const buildResumoCards = !searchOpen && !loading && (resumoOpen || resumoModuleCount <= 1);
+const resumoKeys: string[] = [];
+if (showBudgetCard) resumoKeys.push('orcamento');
+if (wishlistOn) resumoKeys.push('programacao');
+if (showSavingsCard) resumoKeys.push('poupanca');
+if (buildResumoCards) {
+  const idx = Math.min(resumoPage, Math.max(0, resumoKeys.length - 1));
+  for (let i = Math.max(0, idx - 1); i <= Math.min(resumoKeys.length - 1, idx + 1); i++) {
+    resumoMountedRef.current.add(resumoKeys[i]);
+  }
+}
+const buildModule = (key: string) =>
+  buildResumoCards && (resumoModuleCount <= 1 || resumoMountedRef.current.has(key));
 // Resumo menor aprovado (2026-12-21): categorias derivadas UMA vez
 // do resumo já calculado; folha só monta aberta. Sem consulta nova.
 const budgetGroups = React.useMemo(() => budgetCategoryGroups(budgetSum), [budgetSum]);
@@ -2805,7 +2822,7 @@ const budgetSheetSelected = React.useMemo(
   // tocar no Orçamento abre/recolhe as categorias principais;
   // tocar numa categoria abre a folha só dela. Subitem não
   // expande mais dentro do Fluxo.
-  const budgetCard = buildResumoCards && showBudgetCard ? (
+  const budgetCard = buildModule('orcamento') && showBudgetCard ? (
     <View key="card-orcamento" className="gap-1.5">
       <LancamentoRow
         onBodyPress={toggleBudget}
@@ -2850,7 +2867,7 @@ const budgetSheetSelected = React.useMemo(
   //    do grupo) e "cabe R$ …" (o plano daquela classificação no mês visto,
   //    na ordem P → N → D);
   //  · o botão dentro do card virou "Cadastrar / alterar programação ›".
-  const wishTotalItens = buildResumoCards ? wishClasses.reduce(
+  const wishTotalItens = buildModule('programacao') ? wishClasses.reduce(
     (a, c) => a + c.items.filter((it) => !(it.pronto && it.lastReserveMonth && it.lastReserveMonth < month)).length,
     0
   ) : 0;
@@ -2862,7 +2879,7 @@ const budgetSheetSelected = React.useMemo(
         : `${wishTotalItens} item(ns) na lista`;
   // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
   // cards separados embaixo do cabeçalho (antes era rodapé dentro do card).
-  const wishlistCard = buildResumoCards && wishlistOn ? (
+  const wishlistCard = buildModule('programacao') && wishlistOn ? (
     <View key="card-lista-desejos" className="gap-1.5">
       <LancamentoRow
         arrow={{ open: wishOpen, onPress: () => setWishOpen((v) => !v), label: wishOpen ? 'Recolher programação de compra' : 'Expandir programação de compra' }}
@@ -2908,7 +2925,7 @@ const budgetSheetSelected = React.useMemo(
                   amount={`cabe ${formatBRL(cabeCents)}`}
                   amountClass={cabeCents > 0 ? 'text-violet-700' : 'text-slate-400'}
                   footerOpen={clsOpen}
-                  footer={
+                  footer={clsOpen ? (
                     <View className="gap-1">
                       {c.items.map((it) => (
                         <View key={it.id} className="gap-0.5">
@@ -2925,7 +2942,7 @@ const budgetSheetSelected = React.useMemo(
                         </View>
                       ))}
                     </View>
-                  }
+                  ) : null}
                 />
               </View>
             );
@@ -2961,7 +2978,7 @@ const budgetSheetSelected = React.useMemo(
   };
   // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
   // um card separado embaixo do cabeçalho (antes era rodapé dentro do card).
-  const savingsCard = buildResumoCards && showSavingsCard ? (
+  const savingsCard = buildModule('poupanca') && showSavingsCard ? (
     <View key="card-poupanca" className="gap-1.5">
       <LancamentoRow
         arrow={{ open: savingsOpen, onPress: () => setSavingsOpen((v) => !v), label: savingsOpen ? 'Recolher poupança' : 'Expandir poupança' }}
