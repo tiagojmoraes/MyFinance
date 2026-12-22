@@ -21,6 +21,12 @@
 
 import React from 'react';
 import { View, Text, Pressable, Vibration } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { Card } from './ui';
 import { ICONS } from '../theme/icons';
 
@@ -206,6 +212,44 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     if (truncated && !expandableOpen) showName();
     bodyPress?.();
   }, [truncated, expandableOpen, showName, bodyPress]);
+  // Feedback de apertar (aprovado 2026-12-22): dedo pousa e o card
+  // responde NA HORA — afunda um pouquinho (escala 0,978), acende
+  // verde suave a partir do ponto do dedo; soltar volta com elástico
+  // curto. Tudo em shared value/worklet: nenhum render, nenhuma
+  // consulta. Se o dedo arrastar para o swipe, o Pressable cancela,
+  // onPressOut dispara e o efeito volta — vale o deslize.
+  // Filho/cabeçalho do cartão fusão não escala (quebraria a borda
+  // única); só acende o verde.
+  const pressSV = useSharedValue(0);
+  const rippleX = useSharedValue(0);
+  const rippleY = useSharedValue(0);
+  const pressableCard = !!a.compact && !a.disabled;
+  const onPressIn = React.useCallback(
+    (e: { nativeEvent: { locationX: number; locationY: number } }) => {
+      rippleX.value = e.nativeEvent.locationX;
+      rippleY.value = e.nativeEvent.locationY;
+      pressSV.value = withTiming(1, { duration: 90 });
+    },
+    [pressSV, rippleX, rippleY]
+  );
+  const onPressOut = React.useCallback(() => {
+    pressSV.value = withSpring(0, { damping: 14, stiffness: 320, mass: 0.6 });
+  }, [pressSV]);
+  const fusedPart = !!a.flat || !!a.fusedBelow;
+  const pressScaleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: fusedPart ? 1 : 1 - 0.022 * pressSV.value }],
+  }));
+  const pressTintStyle = useAnimatedStyle(() => ({
+    opacity: pressSV.value,
+  }));
+  const rippleStyle = useAnimatedStyle(() => ({
+    opacity: 0.85 * pressSV.value,
+    transform: [
+      { translateX: rippleX.value - 110 },
+      { translateY: rippleY.value - 110 },
+      { scale: 0.3 + 0.7 * pressSV.value },
+    ],
+  }));
   // v130 — status em chip redondo na cor da receita/despesa (como o chip
   // v10): pago/recebido = cor forte com texto branco; não pago = fundo
   // claro com borda. Sem ✓ — o texto já diz que foi pago.
@@ -239,9 +283,12 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           : undefined
       }
       delayLongPress={800}
+      onPressIn={pressableCard ? onPressIn : undefined}
+      onPressOut={pressableCard ? onPressOut : undefined}
       accessibilityLabel={a.longPress ? `Segurar para abrir ações de ${a.title}` : a.title}
       disabled={a.disabled}
     >
+      <Animated.View style={pressableCard ? pressScaleStyle : undefined}>
       <Card
         // Overflow hidden em todos os tipos: recorta a faixa lateral
         // (vermelha/verde/cinza) no arredondado do card, como antes —
@@ -253,6 +300,24 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
         style={a.flat ? (a.flatLast ? FLAT_LAST_STYLE : FLAT_STYLE) : a.fusedBelow ? FUSED_STYLE : a.attachedBelow ? ATTACHED_STYLE : undefined}
       >
         {a.fusedBelow ? FUSED_DOTS : null}
+        {pressableCard ? (
+          <>
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(5,150,105,0.08)', zIndex: 5 },
+                pressTintStyle,
+              ]}
+            />
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                { position: 'absolute', left: 0, top: 0, width: 220, height: 220, borderRadius: 110, backgroundColor: 'rgba(5,150,105,0.13)', zIndex: 6 },
+                rippleStyle,
+              ]}
+            />
+          </>
+        ) : null}
         {a.accentClass && !a.flat && !a.fusedBelow ? (
           <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.attachedBelow ? 'rounded-tl-[15px]' : 'rounded-l-[15px]'} ${a.accentClass}`} />
         ) : null}
@@ -302,7 +367,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             </View>
           ) : null}
           <View className="flex-1">
-            <View className="flex-row justify-between items-start gap-2">
+            <View className={`flex-row justify-between items-start ${a.compact ? 'gap-[10px]' : 'gap-2'}`}>
               {/* Sem Pressable aninhado no título/subtítulo: quem recebe o
                   toque é o card inteiro (raiz) — aninhado competia com a
                   raiz e com os pontinhos. */}
@@ -343,6 +408,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           </View>
         </View>
       </Card>
+      </Animated.View>
       {showFullName ? (
         <View
           pointerEvents="none"

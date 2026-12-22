@@ -410,7 +410,7 @@ const FlowSymbol = React.memo(function FlowSymbol({ kind, settled, overdue, fuse
   // Cartão fusão aberto (desenho aprovado): caixa 34 âmbar claro,
   // ícone sem o apagado do efetivado fechado.
   if (fused) return (
-    <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: '#FEF3C7', alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: '#FEF3C7', alignItems: 'center', justifyContent: 'center', marginLeft: 2 }}>
       <Text style={{ fontSize: 19, lineHeight: 21 }}>{ICONS.consolidado}</Text>
     </View>
   );
@@ -547,6 +547,16 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
   const pagesStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
   }));
+  // Altura da carta segue a página vista (filho plano = 52: conteúdo
+  // 38 + respiro 7/7): última página com 4 filhos não deixa vazio
+  // branco antes da faixa — modelo aprovado cola a faixa no último
+  // filho. Morfa junto com o deslize, na thread de UI.
+  const pageCount = Math.min(GROUP_PAGE_SIZE, Math.max(0, items.length - page * GROUP_PAGE_SIZE));
+  const pagesH = useSharedValue(pageCount * 52);
+  React.useEffect(() => {
+    pagesH.value = withTiming(pageCount * 52, { duration: 220 });
+  }, [pageCount, pagesH]);
+  const pagesHStyle = useAnimatedStyle(() => ({ height: pagesH.value }));
   const childKey = (item: GroupSortedItem) =>
     item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId;
   return (
@@ -562,7 +572,7 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
         }}
       >
         {pages > 1 ? (
-          <View className="overflow-hidden">
+          <Animated.View className="overflow-hidden" style={pagesHStyle}>
             <Animated.View className="flex-row" style={[{ width: pages * pageWidth }, pagesStyle]}>
               {Array.from({ length: pages }, (_, pg) => (
                 <View key={pg} style={{ width: pageWidth }}>
@@ -574,7 +584,7 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
                 </View>
               ))}
             </Animated.View>
-          </View>
+          </Animated.View>
         ) : (
           items.map((item, i) => (
             <React.Fragment key={childKey(item)}>{renderChild(item, i === items.length - 1)}</React.Fragment>
