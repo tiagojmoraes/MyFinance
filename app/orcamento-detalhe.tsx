@@ -6,7 +6,16 @@ import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr } from '../src/lib/dates';
 
-type Item = { name: string; date: string; cents: number; categoryName: string; qty: number };
+type Item = { name: string; date: string; cents: number; categoryName: string; qty: number; unit: string };
+
+/** Quantidade + unidade da nota: medida (kg/g/l/ml) aparece sempre — 0,470 kg
+ *  é informação; unidade/embalagem só quando difere de 1, como antes. */
+function qtyLabel(it: Item): string {
+  const measured = it.unit === 'kg' || it.unit === 'g' || it.unit === 'l' || it.unit === 'ml';
+  if (!(it.qty > 0) || (!measured && it.qty === 1)) return '';
+  const qty = Number.isInteger(it.qty) ? String(it.qty) : it.qty.toFixed(3).replace('.', ',');
+  return ` · ${qty} ${it.unit}`;
+}
 
 export default function OrcamentoDetalheScreen() {
   const services = useServices();
@@ -72,7 +81,7 @@ export default function OrcamentoDetalheScreen() {
               <View className="flex-row justify-between gap-2">
                 <View className="flex-1">
                   <Text className="font-semibold text-slate-900" numberOfLines={1}>{it.name}</Text>
-                  <Text className="text-xs text-slate-500">{ymdToBr(it.date)}{it.qty > 1 ? ` · ${Number.isInteger(it.qty) ? it.qty : it.qty.toFixed(3).replace('.', ',')} un` : ''}</Text>
+                  <Text className="text-xs text-slate-500">{ymdToBr(it.date)}{qtyLabel(it)}</Text>
                 </View>
                 <Text className="font-bold text-slate-900">{formatBRL(it.cents)}</Text>
               </View>

@@ -32,6 +32,23 @@ import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { nowIso, lastDayNumberOf, monthRange, todaySP, addMonths, addDays, monthAdd, dayInMonth } from '../lib/dates';
 import { VersionedCache } from '../lib/versionedCache';
+import { normalizeUnitToken } from '../parsers/nfceText';
+
+/** Unidade da nota para exibição no histórico: sinônimos viram o rótulo
+ *  curto (UND/UNID → un, KGS → kg); embalagem da nota fica como veio
+ *  (bdj, pct, pc…) — a quantidade é a da nota, então o par qty+unidade
+ *  tem que vir da mesma fonte, nunca "un" fixo. */
+const UNIT_LABEL: Record<string, string> = {
+  UN: 'un', UND: 'un', UNID: 'un', UNIDADE: 'un', UNIDADES: 'un',
+  KG: 'kg', KGS: 'kg', QUILO: 'kg', QUILOS: 'kg',
+  G: 'g', GR: 'g', GRAMAS: 'g',
+  L: 'l', LT: 'l', LITRO: 'l', LITROS: 'l',
+  ML: 'ml', MILILITRO: 'ml', MILILITROS: 'ml',
+};
+function unitLabel(raw: string | null | undefined): string {
+  const token = normalizeUnitToken(raw);
+  return token ? (UNIT_LABEL[token] ?? token.toLowerCase()) : 'un';
+}
 
 export interface BudgetRow {
   id: string;
@@ -220,7 +237,7 @@ export class BudgetService {
   // v98 — memo por mês + `dataVersion` opcional. Mesma versão = mesmo resumo.
 
   /** Itens que compõem o gasto de uma categoria orçada no mês. */
-  async listBudgetItems(categoryId: string, month: string): Promise<Array<{ name: string; date: string; cents: number; categoryName: string; qty: number }>> {
+  async listBudgetItems(categoryId: string, month: string): Promise<Array<{ name: string; date: string; cents: number; categoryName: string; qty: number; unit: string }>> {
     // Independentes: em paralelo (auditoria 2026-12-22).
     const [cats, budgets] = await Promise.all([
       this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
@@ -244,18 +261,19 @@ export class BudgetService {
     const range = monthRange(month);
     // Lançamentos e itens de nota independentes: em paralelo.
     const [tx, items] = await Promise.all([
-      this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number }>(
-        `SELECT t.description AS name, t.occurred_on AS date, t.amount_cents AS cents, c.name AS categoryName, 1 AS qty
+      this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number; unit: string | null }>(
+        `SELECT t.description AS name, t.occurred_on AS date, t.amount_cents AS cents, c.name AS categoryName, 1 AS qty, 'un' AS unit
            FROM transactions t JOIN categories c ON c.id=t.category_id
           WHERE t.type='EXPENSE' AND t.kind='SIMPLE' AND t.status!='VOIDED'
             AND t.source_system!='INSTALLMENT' AND t.category_id IN (${ph})
             AND t.occurred_on>=? AND t.occurred_on<?
             AND t.id NOT IN (SELECT transaction_id FROM nfce_documents WHERE transaction_id IS NOT NULL)`,
         [...target, range.start, range.end] as never),
-      this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number }>(
+      this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number; unit: string | null }>(
         `SELECT COALESCE(p.name, i.description) AS name, t.occurred_on AS date,
                 i.total_cents - COALESCE(i.discount_cents,0) AS cents,
-                COALESCE(c.name, tc.name) AS categoryName, COALESCE(i.qty,1) AS qty
+                COALESCE(c.name, tc.name) AS categoryName, COALESCE(i.qty,1) AS qty,
+                i.unit_original AS unit
            FROM nfce_items i
            JOIN nfce_documents d ON d.access_key=i.access_key
            JOIN transactions t ON t.id=d.transaction_id
@@ -267,12 +285,15 @@ export class BudgetService {
                  OR (p.category_id IS NULL AND t.category_id IN (${ph})))`,
         [range.start, range.end, ...target, ...target] as never),
     ]);
-    const merged = new Map<string, { name: string; date: string; cents: number; categoryName: string; qty: number }>();
+    const merged = new Map<string, { name: string; date: string; cents: number; categoryName: string; qty: number; unit: string }>();
     for (const it of [...tx, ...items]) {
-      const key = `${it.date}|${it.categoryName}|${it.name}`;
+      // Unidade normalizada 1× por linha (não no render) e na chave da
+      // junção: mesmo item/dia em kg e em un nunca soma quantidade junta.
+      const unit = unitLabel(it.unit);
+      const key = `${it.date}|${it.categoryName}|${it.name}|${unit}`;
       const cur = merged.get(key);
       if (cur) { cur.cents += it.cents; cur.qty += it.qty; }
-      else merged.set(key, { ...it });
+      else merged.set(key, { ...it, unit });
     }
     return Array.from(merged.values()).sort((a, b) => a.date.localeCompare(b.date));
   }
