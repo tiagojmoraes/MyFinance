@@ -34,20 +34,30 @@ import { nowIso, lastDayNumberOf, monthRange, todaySP, addMonths, addDays, month
 import { VersionedCache } from '../lib/versionedCache';
 import { normalizeUnitToken } from '../parsers/nfceText';
 
-/** Unidade da nota para exibição no histórico: sinônimos viram o rótulo
- *  curto (UND/UNID → un, KGS → kg); embalagem da nota fica como veio
- *  (bdj, pct, pc…) — a quantidade é a da nota, então o par qty+unidade
- *  tem que vir da mesma fonte, nunca "un" fixo. */
+/** Rótulo da unidade no histórico (só exibição — qty e valores nunca mudam):
+ *  o catálogo é o master e manda no significado; a nota manda na quantidade
+ *  daquela compra. Mesma dimensão → rótulo convergido em maiúsculas
+ *  (PC/BDJ/PCT + catálogo UN → UN; KG + catálogo G → KG, quantidade legível
+ *  como veio). Dimensão divergente (ex.: PERU 4,038 KG com catálogo UN) ou
+ *  sigla desconhecida → fica como veio da nota, só maiúscula. */
 const UNIT_LABEL: Record<string, string> = {
-  UN: 'un', UND: 'un', UNID: 'un', UNIDADE: 'un', UNIDADES: 'un',
-  KG: 'kg', KGS: 'kg', QUILO: 'kg', QUILOS: 'kg',
-  G: 'g', GR: 'g', GRAMAS: 'g',
-  L: 'l', LT: 'l', LITRO: 'l', LITROS: 'l',
-  ML: 'ml', MILILITRO: 'ml', MILILITROS: 'ml',
+  UN: 'UN', UND: 'UN', UNID: 'UN', UNIDADE: 'UN', UNIDADES: 'UN',
+  KG: 'KG', KGS: 'KG', QUILO: 'KG', QUILOS: 'KG',
+  G: 'G', GR: 'G', GRAMAS: 'G',
+  L: 'L', LT: 'L', LITRO: 'L', LITROS: 'L',
+  ML: 'ML', MILILITRO: 'ML', MILILITROS: 'ML',
 };
-function unitLabel(raw: string | null | undefined): string {
+/** Embalagens contáveis: 1 embalagem = 1 unidade no catálogo master. */
+const COUNTABLE_PACKAGING = new Set([
+  'PC', 'BDJ', 'PCT', 'CX', 'FD', 'SC', 'GF', 'LA', 'AM', 'FR',
+  'PACOTE', 'BANDEJA', 'FARDO',
+]);
+function unitLabel(raw: string | null | undefined, baseUnit?: string | null): string {
   const token = normalizeUnitToken(raw);
-  return token ? (UNIT_LABEL[token] ?? token.toLowerCase()) : 'un';
+  if (!token) return 'UN';
+  const canonical = UNIT_LABEL[token];
+  if (baseUnit === 'UN' && COUNTABLE_PACKAGING.has(token)) return 'UN';
+  return canonical ?? token;
 }
 
 export interface BudgetRow {
@@ -261,19 +271,19 @@ export class BudgetService {
     const range = monthRange(month);
     // Lançamentos e itens de nota independentes: em paralelo.
     const [tx, items] = await Promise.all([
-      this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number; unit: string | null }>(
-        `SELECT t.description AS name, t.occurred_on AS date, t.amount_cents AS cents, c.name AS categoryName, 1 AS qty, 'un' AS unit
+      this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number; unit: string | null; baseUnit: string | null }>(
+        `SELECT t.description AS name, t.occurred_on AS date, t.amount_cents AS cents, c.name AS categoryName, 1 AS qty, 'UN' AS unit, NULL AS baseUnit
            FROM transactions t JOIN categories c ON c.id=t.category_id
           WHERE t.type='EXPENSE' AND t.kind='SIMPLE' AND t.status!='VOIDED'
             AND t.source_system!='INSTALLMENT' AND t.category_id IN (${ph})
             AND t.occurred_on>=? AND t.occurred_on<?
             AND t.id NOT IN (SELECT transaction_id FROM nfce_documents WHERE transaction_id IS NOT NULL)`,
         [...target, range.start, range.end] as never),
-      this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number; unit: string | null }>(
+      this.db.getAllAsync<{ name: string; date: string; cents: number; categoryName: string; qty: number; unit: string | null; baseUnit: string | null }>(
         `SELECT COALESCE(p.name, i.description) AS name, t.occurred_on AS date,
                 i.total_cents - COALESCE(i.discount_cents,0) AS cents,
                 COALESCE(c.name, tc.name) AS categoryName, COALESCE(i.qty,1) AS qty,
-                i.unit_original AS unit
+                i.unit_original AS unit, p.base_unit AS baseUnit
            FROM nfce_items i
            JOIN nfce_documents d ON d.access_key=i.access_key
            JOIN transactions t ON t.id=d.transaction_id
@@ -287,13 +297,14 @@ export class BudgetService {
     ]);
     const merged = new Map<string, { name: string; date: string; cents: number; categoryName: string; qty: number; unit: string }>();
     for (const it of [...tx, ...items]) {
-      // Unidade normalizada 1× por linha (não no render) e na chave da
-      // junção: mesmo item/dia em kg e em un nunca soma quantidade junta.
-      const unit = unitLabel(it.unit);
+      // Rótulo convergido 1× por linha (não no render) e na chave da
+      // junção: mesmo item/dia em KG e em UN nunca soma quantidade junta;
+      // PC e UN do mesmo produto, sim — é a mesma unidade do master.
+      const unit = unitLabel(it.unit, it.baseUnit);
       const key = `${it.date}|${it.categoryName}|${it.name}|${unit}`;
       const cur = merged.get(key);
       if (cur) { cur.cents += it.cents; cur.qty += it.qty; }
-      else merged.set(key, { ...it, unit });
+      else merged.set(key, { name: it.name, date: it.date, cents: it.cents, categoryName: it.categoryName, qty: it.qty, unit });
     }
     return Array.from(merged.values()).sort((a, b) => a.date.localeCompare(b.date));
   }

@@ -26,6 +26,7 @@ import { theme } from '../../src/theme';
 import { displayProductName, productKey, normalizeForSave } from '../../src/lib/productName';
 import { DuplicateProductError } from '../../src/services/ProductService';
 import { isValidEan } from '../../src/parsers/nfce';
+import { normalizeUnitToken } from '../../src/parsers/nfceText';
 import { parseKgToGrams, gramsToKgText } from '../../src/lib/money';
 import type { LinkedItem } from '../../src/services/ProductService';
 
@@ -516,6 +517,11 @@ export default function ProdutoEditScreen() {
   const categoryName = categoryId ? (categories.find((c) => c.id === categoryId)?.name ?? 'Sem categoria') : 'Sem categoria';
   const subcategoryName = subcategoryId ? (categories.find((c) => c.id === subcategoryId)?.name ?? null) : null;
   const unitLabel = baseUnit === 'G' ? 'Kilos' : baseUnit === 'ML' ? 'Mililitros' : 'Unidade';
+  // Origem × master, texto simples: a unidade como veio na nota (PC, BDJ…)
+  // e a que está salva no catálogo — a convergência fica visível, nunca
+  // assumida escondida. Salvo = o que está no banco, não o seletor em edição.
+  const nfUnits = [...new Set(linked.map((l) => normalizeUnitToken(l.nfUnit)).filter(Boolean))];
+  const savedUnitLabel = originalBaseUnit === 'G' ? 'Kilos' : originalBaseUnit === 'ML' ? 'Mililitros' : 'Unidade';
 
   // Hero verde-escuro do esboço aprovado (mesmo do redesign da Início):
   // voltar + nome do produto em branco.
@@ -688,6 +694,12 @@ export default function ProdutoEditScreen() {
             }
             return opts;
           })()} value={baseUnit} onChange={setBaseUnit} />
+          {!isNew && nfUnits.length > 0 ? (
+            <View>
+              <Text className="text-xs text-slate-500">Veio da nota: {nfUnits.join(', ')}</Text>
+              <Text className="text-xs text-slate-500">Salvo no catálogo: {savedUnitLabel}</Text>
+            </View>
+          ) : null}
 
           <Text className={`text-sm font-medium ${theme.textMuted}`}>Controle de estoque</Text>
           <Segmented<'YES' | 'NO'> options={[

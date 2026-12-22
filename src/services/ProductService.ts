@@ -29,7 +29,7 @@ import { recomputeBudgetSplitForDocs, recomputeBudgetSplitForProduct } from './n
 /** Vínculo de um produto (tabela da verdade) com o EAN do item da NF que o criou.
  *  `nfDescription`/`nfStoreName` são a descrição e a loja do item da NF — caem
  *  quando o alias não guardou o nome na nota nem a loja. */
-export type LinkedItem = ProductAliasRow & { ean: string | null; nfDescription: string | null; nfStoreName: string | null };
+export type LinkedItem = ProductAliasRow & { ean: string | null; nfDescription: string | null; nfStoreName: string | null; nfUnit: string | null };
 
 export type MatchType = 'EAN' | 'ALIAS' | 'MANUAL' | 'NEW' | 'PENDING' | 'IGNORE';
 

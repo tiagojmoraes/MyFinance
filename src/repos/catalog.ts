@@ -214,13 +214,13 @@ export class ProductAliasRepo {
    *  alias_text e store_name como nulo (ex.: criar produto a partir do item,
    *  vincular em lote) — por isso a descrição e a loja vêm também do item
    *  da NF e do documento, que são a fonte da verdade. */
-  async listForProductWithEan(productId: string): Promise<(ProductAliasRow & { ean: string | null; nfDescription: string | null; nfStoreName: string | null })[]> {
+  async listForProductWithEan(productId: string): Promise<(ProductAliasRow & { ean: string | null; nfDescription: string | null; nfStoreName: string | null; nfUnit: string | null })[]> {
     const aliases = await this.listForProduct(productId);
     if (aliases.length === 0) return [];
     // Itens da NF ligados ao produto, numa só consulta (sem filtrar por EAN,
     // para trazer também a descrição e a loja dos itens sem EAN).
-    const rows = await this.db.getAllAsync<{ store_product_code: string | null; cnpj: string | null; store_name: string | null; ean_extracted: string | null; description: string | null }>(
-      `SELECT ni.store_product_code, nd.cnpj, nd.store_name, ni.ean_extracted, ni.description
+    const rows = await this.db.getAllAsync<{ store_product_code: string | null; cnpj: string | null; store_name: string | null; ean_extracted: string | null; description: string | null; unit_original: string | null }>(
+      `SELECT ni.store_product_code, nd.cnpj, nd.store_name, ni.ean_extracted, ni.description, ni.unit_original
          FROM nfce_items ni
          JOIN nfce_documents nd ON ni.access_key = nd.access_key
         WHERE ni.product_id = ?
@@ -243,6 +243,7 @@ export class ProductAliasRepo {
         ean: hit?.ean_extracted ?? null,
         nfDescription: hit?.description ?? null,
         nfStoreName: hit?.store_name ?? null,
+        nfUnit: hit?.unit_original ?? null,
       };
     });
   }
