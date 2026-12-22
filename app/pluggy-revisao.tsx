@@ -105,8 +105,10 @@ const TONES = {
 type Tone = keyof typeof TONES;
 
 /** v159 — cabeçalho de seção com cor: bolinha, título, pílula de contagem
- *  e a setinha ▸/▾ quando é recolhível. v163 — sem o total em R$. */
-function SectionHead({ tone, title, count, open, onPress }: {
+ *  e a setinha ▸/▾ quando é recolhível. v163 — sem o total em R$.
+ *  Memoizado com props primitivas + onPress estável: repintar a tela
+ *  (busy, categoria aberta, refreshing) não repinta os cabeçalhos. */
+const SectionHead = React.memo(function SectionHead({ tone, title, count, open, onPress }: {
   tone: Tone; title: string; count: number; open?: boolean; onPress?: () => void;
 }) {
   const t = TONES[tone];
@@ -122,23 +124,182 @@ function SectionHead({ tone, title, count, open, onPress }: {
   );
   if (!onPress) return inner;
   return <Pressable onPress={onPress}>{inner}</Pressable>;
-}
+});
 
 /** v159 — cabeçalho de mês dentro da lista contínua, no padrão da Fatura
  *  (v157, "24 de junho"): mês em maiúsculas e contagem. v163 — vira
- *  tocável, com sua própria setinha ▸/▾; sem o total do mês em R$. */
-function MonthHead({ label, count, open, onPress }: {
-  label: string; count: number; open: boolean; onPress: () => void;
+ *  tocável, com sua própria setinha ▸/▾; sem o total do mês em R$.
+ *  Memoizado: recebe a chave do mês (primitiva) e o handler estável da
+ *  tela, em vez de um onPress novo a cada render. */
+const MonthHead = React.memo(function MonthHead({ label, count, open, monthKey, onToggle }: {
+  label: string; count: number; open: boolean; monthKey: string; onToggle: (key: string) => void;
 }) {
   return (
-    <Pressable onPress={onPress}>
+    <Pressable onPress={() => onToggle(monthKey)}>
       <View className="flex-row items-center gap-2 py-1">
         <Text className="text-xs font-bold uppercase tracking-wide text-slate-500">{label} ({count})</Text>
         <Text className="text-slate-500 ml-auto">{open ? '▾' : '▸'}</Text>
       </View>
     </Pressable>
   );
-}
+});
+
+/**
+ * Linha da revisão memoizada (desempenho, 2026-12-22): SÓ props
+ * primitivas (o item é desmontado em campos) + handlers estáveis da
+ * tela, que acham o item atual pela chave num ref. Assim busy,
+ * categoria aberta/escolhida ou refreshing repintam só a linha afetada,
+ * não a lista inteira. `categories` (array) só vai para a linha em
+ * edição — nas outras vai null, senão a identidade do array quebraria
+ * o memo de todas. JSX, classes, ordem e gesto idênticos ao renderItem
+ * anterior; sem virtualizar (a lista continua montada inteira).
+ */
+const ReviewRow = React.memo(function ReviewRow({
+  itemKey, description, date, localLabel, installmentLabel, reason, status,
+  amountCents, txType, hasGroup, hasSimilar, similarDescription, similarDate,
+  similarAmountCents, withActions, isBusy, isEditing, categoryLabelText,
+  chosenCategoryId, categories, onPrimary, onSecondary, onEditCategory, onCategoryChange,
+}: {
+  itemKey: string;
+  description: string;
+  date: string;
+  localLabel: string;
+  installmentLabel: string | null;
+  reason: string;
+  status: PluggyReviewItem['status'];
+  amountCents: number;
+  txType: 'DEBIT' | 'CREDIT';
+  hasGroup: boolean;
+  hasSimilar: boolean;
+  similarDescription: string | null;
+  similarDate: string | null;
+  similarAmountCents: number | null;
+  withActions: boolean;
+  isBusy: boolean;
+  isEditing: boolean;
+  categoryLabelText: string | null;
+  chosenCategoryId: string | null;
+  categories: CategoryOption[] | null;
+  onPrimary: (key: string) => void;
+  onSecondary: (key: string) => void;
+  onEditCategory: (key: string) => void;
+  onCategoryChange: (key: string, id: string | null) => void;
+}) {
+  const card = (
+    <Card className="!py-3 mb-1">
+      <View className="flex-row justify-between items-center gap-2">
+        <View className="flex-1">
+          <Text className="font-semibold text-slate-900" numberOfLines={2}>{description}</Text>
+          <Text className="text-xs text-slate-500">
+            {ymdToBr(date)} · {localLabel}
+            {installmentLabel ? ` · ${installmentLabel}` : ''}
+            {reason ? ` · ${reason}` : ''}
+          </Text>
+          {status === 'AMBIGUOUS' && hasSimilar ? (
+            <Text className="text-xs text-amber-700">
+              Parece com: {similarDescription} · {ymdToBr(similarDate ?? '').slice(0, 5)} · {formatBRL(similarAmountCents ?? 0)}
+            </Text>
+          ) : null}
+          {status === 'TO_CONFIRM' ? (
+            <Text className="text-xs text-amber-700">
+              {hasGroup
+                ? 'Grupo em aberto — deseja efetivar o total do mês?'
+                : hasSimilar
+                  ? `Previsto: ${similarDescription} · ${ymdToBr(similarDate ?? '').slice(0, 5)} · ${formatBRL(similarAmountCents ?? 0)} — deseja efetivar?`
+                  : installmentLabel
+                    ? `Previsto: ${installmentLabel} — deseja efetivar?`
+                    : 'Lançamento previsto — deseja efetivar?'}
+            </Text>
+          ) : null}
+        </View>
+        <View className="flex-row items-center gap-2">
+          {isBusy ? <ActivityIndicator /> : null}
+          <Text className={`font-bold ${txType === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
+            {formatBRL(amountCents)}
+          </Text>
+        </View>
+      </View>
+      {withActions ? (
+        isEditing ? (
+          <View className="mt-2">
+            <CategorySelect
+              label="Categoria (opcional)"
+              categories={categories ?? []}
+              value={chosenCategoryId}
+              onChange={(id) => onCategoryChange(itemKey, id)}
+              filter={txType === 'CREDIT' ? 'CREDIT' : 'DEBIT'}
+              allowEmpty
+            />
+          </View>
+        ) : (
+          <Pressable onPress={() => onEditCategory(itemKey)} className="mt-1">
+            <Text className="text-xs text-slate-500">
+              Categoria: {categoryLabelText ?? 'sem categoria'} — tocar para trocar
+            </Text>
+          </Pressable>
+        )
+      ) : null}
+    </Card>
+  );
+  // v176 — "a efetivar": direita dá baixa no previsto/parcela, esquerda
+  // deixa como novo para importar por fora (não some sem decisão dele).
+  if (status === 'TO_CONFIRM') {
+    return (
+      <FlowSwipeRow
+        primary={{ label: 'Efetivar', bgClass: 'bg-emerald-600', onPress: () => onPrimary(itemKey) }}
+        actions={[{ label: 'Não efetivar', bgClass: 'bg-slate-500', onPress: () => onSecondary(itemKey) }]}
+      >
+        {card}
+      </FlowSwipeRow>
+    );
+  }
+  // v111 — swipe igual ao Fluxo: direita importa, esquerda ignora.
+  if (status !== 'NEW_TX' && status !== 'AMBIGUOUS') return card;
+  return (
+    <FlowSwipeRow
+      primary={{ label: 'Importar', bgClass: 'bg-emerald-600', onPress: () => onPrimary(itemKey) }}
+      actions={[{ label: 'Ignorar', bgClass: 'bg-slate-500', onPress: () => onSecondary(itemKey) }]}
+    >
+      {card}
+    </FlowSwipeRow>
+  );
+});
+
+/** v153 — cartão do item ignorado, com o botão Restaurar. Memoizado
+ *  igual à ReviewRow: props primitivas + handler estável por chave. */
+const IgnoredRow = React.memo(function IgnoredRow({
+  itemKey, description, date, localLabel, reason, amountCents, txType, isBusy, onRestore,
+}: {
+  itemKey: string;
+  description: string;
+  date: string;
+  localLabel: string;
+  reason: string;
+  amountCents: number;
+  txType: 'DEBIT' | 'CREDIT';
+  isBusy: boolean;
+  onRestore: (key: string) => void;
+}) {
+  return (
+    <Card className="!py-3 mb-1">
+      <View className="flex-row justify-between items-center gap-2">
+        <View className="flex-1">
+          <Text className="font-semibold text-slate-900" numberOfLines={2}>{description}</Text>
+          <Text className="text-xs text-slate-500">
+            {ymdToBr(date)} · {localLabel}
+            {reason ? ` · ${reason}` : ''}
+          </Text>
+        </View>
+        <Text className={`font-bold ${txType === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
+          {formatBRL(amountCents)}
+        </Text>
+      </View>
+      <View className="mt-2">
+        <Button label="Restaurar" variant="outline" onPress={() => onRestore(itemKey)} loading={isBusy} />
+      </View>
+    </Card>
+  );
+});
 
 export default function PluggyRevisaoScreen() {
   const services = useServices();
@@ -182,6 +343,17 @@ export default function PluggyRevisaoScreen() {
   /** v163 — meses de "Já existe" e "Ignorados" começam recolhidos, cada um
    *  com sua própria setinha (chave "seção:AAAAMM"). */
   const [openMonths, setOpenMonths] = React.useState<Record<string, boolean>>({});
+  /** Espelho do estado para os handlers estáveis das linhas memoizadas:
+   *  eles recebem só a chave e acham o item/categoria ATUAIS aqui, sem
+   *  fechar sobre a lista do render em que a linha foi criada (categoria
+   *  trocada na mão e rollback otimista dependem disso). Layout effect:
+   *  atualiza logo após o commit, antes de qualquer toque/gesto. */
+  const itemsRef = React.useRef<PluggyReviewItem[]>([]);
+  const chosenRef = React.useRef<Record<string, string | null>>({});
+  React.useLayoutEffect(() => {
+    itemsRef.current = items;
+    chosenRef.current = chosen;
+  }, [items, chosen]);
 
   const applyReview = React.useCallback((reviewItems: PluggyReviewItem[]) => {
     setItems(reviewItems);
@@ -293,13 +465,14 @@ export default function PluggyRevisaoScreen() {
     return () => clearTimeout(timer);
   }, [loading, items.length]);
 
-  const importable = (item: PluggyReviewItem) => item.status === 'NEW_TX' || item.status === 'AMBIGUOUS';
-
   /** Otimista: muda o status na hora (o item sai da seção no swipe) e
-   *  devolve o rollback para o caso de a gravação falhar. */
-  const optimisticStatus = (keys: Set<string>, status: PluggyReviewItem['status'], reason: string) => {
+   *  devolve o rollback para o caso de a gravação falhar. O retrato do
+   *  rollback sai do itemsRef (lista atual), não de um fechamento de
+   *  render antigo — handler estável de linha memoizada não pode
+   *  restaurar status velho. */
+  const optimisticStatus = React.useCallback((keys: Set<string>, status: PluggyReviewItem['status'], reason: string) => {
     const previous = new Map<string, { status: PluggyReviewItem['status']; reason: string }>();
-    for (const i of items) if (keys.has(i.key)) previous.set(i.key, { status: i.status, reason: i.reason });
+    for (const i of itemsRef.current) if (keys.has(i.key)) previous.set(i.key, { status: i.status, reason: i.reason });
     setItems((prev) => prev.map((i) => (keys.has(i.key) ? { ...i, status, reason } : i)));
     services.pluggy.updateLastReviewStatus(
       new Map([...keys].map((key) => [key, { status, reason }]))
@@ -311,9 +484,9 @@ export default function PluggyRevisaoScreen() {
       }));
       services.pluggy.updateLastReviewStatus(previous);
     };
-  };
+  }, [services]);
 
-  const importItems = async (selected: PluggyReviewItem[]) => {
+  const importItems = React.useCallback(async (selected: PluggyReviewItem[]) => {
     if (!selected.length) return;
     // v136 — loading só no item tocado (ou no botão, quando importa todos).
     setBusyKey(selected.length > 1 ? 'ALL' : selected[0].key);
@@ -321,7 +494,9 @@ export default function PluggyRevisaoScreen() {
     const rollback = optimisticStatus(new Set(selected.map((i) => i.key)), 'ALREADY_IMPORTED', 'Importado agora');
     try {
       const res = await services.pluggy.importReviewed(
-        selected.map((item) => ({ item, categoryId: chosen[item.key] ?? null }))
+        // Categoria do chosenRef: a escolhida na mão vale mesmo com o
+        // handler estável (sem fechar sobre o chosen de um render só).
+        selected.map((item) => ({ item, categoryId: chosenRef.current[item.key] ?? null }))
       );
       showToast(
         res.errors.length
@@ -338,11 +513,11 @@ export default function PluggyRevisaoScreen() {
     } finally {
       setBusyKey(null);
     }
-  };
+  }, [services, bumpSelf, load, optimisticStatus]);
 
   /** v176 — efetiva o previsto/parcela: dá baixa em vez de criar um
    *  lançamento novo. Na tela, o efetivado vira "já existe" na hora. */
-  const confirmItem = async (item: PluggyReviewItem) => {
+  const confirmItem = React.useCallback(async (item: PluggyReviewItem) => {
     setBusyKey(item.key);
     const rollback = optimisticStatus(
       new Set([item.key]),
@@ -359,14 +534,14 @@ export default function PluggyRevisaoScreen() {
     } finally {
       setBusyKey(null);
     }
-  };
+  }, [services, bumpSelf, optimisticStatus]);
 
   /** v176 — não efetiva nada: a linha volta a ser "Novo" para importar
    *  por fora (a linha do banco tem que ser integrada de um jeito ou de outro). */
-  const declineConfirm = (item: PluggyReviewItem) => {
+  const declineConfirm = React.useCallback((item: PluggyReviewItem) => {
     setItems((prev) => prev.map((i) => (i.key === item.key ? { ...i, status: 'NEW_TX', reason: 'Sem lançamento com esse valor e data' } : i)));
     showToast('Não efetivado — ficou como novo para importar');
-  };
+  }, []);
 
   /** v136 — nome da categoria para o textinho ("Categoria: Mercado"),
    *  pré-calculado por id (antes: 2 finds por item a cada render). */
@@ -382,92 +557,8 @@ export default function PluggyRevisaoScreen() {
   const categoryLabel = (id: string | null): string | null =>
     id ? categoryLabels.get(id) ?? null : null;
 
-  const renderItem = (item: PluggyReviewItem, withActions: boolean) => {
-    const isBusy = busyKey === item.key;
-    const card = (
-      <Card key={item.key} className="!py-3 mb-1">
-        <View className="flex-row justify-between items-center gap-2">
-          <View className="flex-1">
-            <Text className="font-semibold text-slate-900" numberOfLines={2}>{item.description}</Text>
-            <Text className="text-xs text-slate-500">
-              {ymdToBr(item.date)} · {item.localLabel}
-              {item.installmentLabel ? ` · ${item.installmentLabel}` : ''}
-              {item.reason ? ` · ${item.reason}` : ''}
-            </Text>
-            {item.status === 'AMBIGUOUS' && item.similarTx ? (
-              <Text className="text-xs text-amber-700">
-                Parece com: {item.similarTx.description} · {ymdToBr(item.similarTx.date).slice(0, 5)} · {formatBRL(item.similarTx.amountCents)}
-              </Text>
-            ) : null}
-            {item.status === 'TO_CONFIRM' ? (
-              <Text className="text-xs text-amber-700">
-                {item.groupId
-                  ? 'Grupo em aberto — deseja efetivar o total do mês?'
-                  : item.similarTx
-                    ? `Previsto: ${item.similarTx.description} · ${ymdToBr(item.similarTx.date).slice(0, 5)} · ${formatBRL(item.similarTx.amountCents)} — deseja efetivar?`
-                    : item.installmentLabel
-                      ? `Previsto: ${item.installmentLabel} — deseja efetivar?`
-                      : 'Lançamento previsto — deseja efetivar?'}
-              </Text>
-            ) : null}
-          </View>
-          <View className="flex-row items-center gap-2">
-            {isBusy ? <ActivityIndicator /> : null}
-            <Text className={`font-bold ${item.pluggyTx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
-              {formatBRL(item.amountCents)}
-            </Text>
-          </View>
-        </View>
-        {withActions ? (
-          editingCategoryKey === item.key ? (
-            <View className="mt-2">
-              <CategorySelect
-                label="Categoria (opcional)"
-                categories={categories}
-                value={chosen[item.key] ?? null}
-                onChange={(id) => { setChosen((prev) => ({ ...prev, [item.key]: id })); setEditingCategoryKey(null); }}
-                filter={item.pluggyTx.type === 'CREDIT' ? 'CREDIT' : 'DEBIT'}
-                allowEmpty
-              />
-            </View>
-          ) : (
-            <Pressable onPress={() => setEditingCategoryKey(item.key)} className="mt-1">
-              <Text className="text-xs text-slate-500">
-                Categoria: {categoryLabel(chosen[item.key] ?? null) ?? 'sem categoria'} — tocar para trocar
-              </Text>
-            </Pressable>
-          )
-        ) : null}
-      </Card>
-    );
-    // v176 — "a efetivar": direita dá baixa no previsto/parcela, esquerda
-    // deixa como novo para importar por fora (não some sem decisão dele).
-    if (item.status === 'TO_CONFIRM') {
-      return (
-        <FlowSwipeRow
-          key={item.key}
-          primary={{ label: 'Efetivar', bgClass: 'bg-emerald-600', onPress: () => void confirmItem(item) }}
-          actions={[{ label: 'Não efetivar', bgClass: 'bg-slate-500', onPress: () => void declineConfirm(item) }]}
-        >
-          {card}
-        </FlowSwipeRow>
-      );
-    }
-    // v111 — swipe igual ao Fluxo: direita importa, esquerda ignora.
-    if (!importable(item)) return card;
-    return (
-      <FlowSwipeRow
-        key={item.key}
-        primary={{ label: 'Importar', bgClass: 'bg-emerald-600', onPress: () => void importItems([item]) }}
-        actions={[{ label: 'Ignorar', bgClass: 'bg-slate-500', onPress: () => void dismissItem(item) }]}
-      >
-        {card}
-      </FlowSwipeRow>
-    );
-  };
-
   /** v111 — ignora o lançamento: não volta mais na revisão nem no sincronizar. */
-  const dismissItem = async (item: PluggyReviewItem) => {
+  const dismissItem = React.useCallback(async (item: PluggyReviewItem) => {
     setBusyKey(item.key);
     const rollback = optimisticStatus(new Set([item.key]), 'DISMISSED', 'Ignorado na revisão');
     try {
@@ -480,9 +571,9 @@ export default function PluggyRevisaoScreen() {
     } finally {
       setBusyKey(null);
     }
-  };
+  }, [services, bumpSelf, optimisticStatus]);
 
-  const restoreItem = async (item: PluggyReviewItem) => {
+  const restoreItem = React.useCallback(async (item: PluggyReviewItem) => {
     setBusyKey(item.key);
     const rollback = optimisticStatus(new Set([item.key]), 'NEW_TX', '');
     try {
@@ -495,7 +586,38 @@ export default function PluggyRevisaoScreen() {
     } finally {
       setBusyKey(null);
     }
-  };
+  }, [services, bumpSelf, optimisticStatus]);
+
+  // Handlers estáveis das linhas/cabeçalhos memoizados: recebem só a
+  // chave e resolvem o item ATUAL no itemsRef (status pode ter mudado
+  // desde que a linha pintou — ex.: swipe repetido depois do otimista
+  // não importa/efetiva de novo, cai no status novo e não faz nada).
+  const onRowPrimary = React.useCallback((key: string) => {
+    const item = itemsRef.current.find((i) => i.key === key);
+    if (!item) return;
+    if (item.status === 'TO_CONFIRM') void confirmItem(item);
+    else if (item.status === 'NEW_TX' || item.status === 'AMBIGUOUS') void importItems([item]);
+  }, [confirmItem, importItems]);
+  const onRowSecondary = React.useCallback((key: string) => {
+    const item = itemsRef.current.find((i) => i.key === key);
+    if (!item) return;
+    if (item.status === 'TO_CONFIRM') declineConfirm(item);
+    else if (item.status === 'NEW_TX' || item.status === 'AMBIGUOUS') void dismissItem(item);
+  }, [declineConfirm, dismissItem]);
+  const onRestoreRow = React.useCallback((key: string) => {
+    const item = itemsRef.current.find((i) => i.key === key);
+    if (item) void restoreItem(item);
+  }, [restoreItem]);
+  const onEditCategory = React.useCallback((key: string) => setEditingCategoryKey(key), []);
+  const onCategoryChange = React.useCallback((key: string, id: string | null) => {
+    setChosen((prev) => ({ ...prev, [key]: id }));
+    setEditingCategoryKey(null);
+  }, []);
+  const toggleExistentes = React.useCallback(() => setExistentesOpen((v) => !v), []);
+  const toggleIgnorados = React.useCallback(() => setIgnoradosOpen((v) => !v), []);
+  const toggleMonth = React.useCallback((key: string) => {
+    setOpenMonths((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
 
   // Seções e agrupamentos memoizados: repintar (busy, categoria aberta)
   // não refaz filter/group da lista inteira.
@@ -526,13 +648,66 @@ export default function PluggyRevisaoScreen() {
     [ignoradosOpen, ignorados]
   );
 
+  // Monta o elemento da linha memoizada desmontando o item em props
+  // primitivas. busy/editing são booleanos por linha (só a afetada
+  // muda), o rótulo da categoria só vai onde ele aparece (com ações e
+  // fora de edição) e o array de categorias + id escolhido só vão para
+  // a linha em edição — o resto recebe null constante e o memo segura.
+  const renderReviewRow = (item: PluggyReviewItem, withActions: boolean) => {
+    const isEditing = editingCategoryKey === item.key;
+    return (
+      <ReviewRow
+        key={item.key}
+        itemKey={item.key}
+        description={item.description}
+        date={item.date}
+        localLabel={item.localLabel}
+        installmentLabel={item.installmentLabel}
+        reason={item.reason}
+        status={item.status}
+        amountCents={item.amountCents}
+        txType={item.pluggyTx.type}
+        hasGroup={!!item.groupId}
+        hasSimilar={!!item.similarTx}
+        similarDescription={item.similarTx?.description ?? null}
+        similarDate={item.similarTx?.date ?? null}
+        similarAmountCents={item.similarTx?.amountCents ?? null}
+        withActions={withActions}
+        isBusy={busyKey === item.key}
+        isEditing={isEditing}
+        categoryLabelText={withActions && !isEditing ? categoryLabel(chosen[item.key] ?? null) : null}
+        chosenCategoryId={isEditing ? chosen[item.key] ?? null : null}
+        categories={isEditing ? categories : null}
+        onPrimary={onRowPrimary}
+        onSecondary={onRowSecondary}
+        onEditCategory={onEditCategory}
+        onCategoryChange={onCategoryChange}
+      />
+    );
+  };
+
+  const renderIgnoredRow = (item: PluggyReviewItem) => (
+    <IgnoredRow
+      key={item.key}
+      itemKey={item.key}
+      description={item.description}
+      date={item.date}
+      localLabel={item.localLabel}
+      reason={item.reason}
+      amountCents={item.amountCents}
+      txType={item.pluggyTx.type}
+      isBusy={busyKey === item.key}
+      onRestore={onRestoreRow}
+    />
+  );
+
   /** v126 — cada seção sai agrupada por conta/cartão vinculado. */
   const renderGrouped = (grouped: Array<{ label: string; items: PluggyReviewItem[] }>, withActions: boolean) => (
     <>
       {grouped.map((g) => (
         <View key={g.label} className="mb-2">
           <Text className="text-sm font-semibold text-slate-900 mb-1">{g.label} ({g.items.length})</Text>
-          {g.items.map((item) => renderItem(item, withActions))}
+          {g.items.map((item) => renderReviewRow(item, withActions))}
         </View>
       ))}
     </>
@@ -549,33 +724,12 @@ export default function PluggyRevisaoScreen() {
         const open = openMonths[key] ?? false;
         return (
           <View key={m.ym}>
-            <MonthHead label={m.label} count={m.items.length} open={open} onPress={() => setOpenMonths((prev) => ({ ...prev, [key]: !prev[key] }))} />
+            <MonthHead label={m.label} count={m.items.length} open={open} monthKey={key} onToggle={toggleMonth} />
             {open ? m.items.map((item) => renderFn(item)) : null}
           </View>
         );
       })}
     </>
-  );
-
-  /** v153 — cartão do item ignorado, com o botão Restaurar. */
-  const renderIgnoredItem = (item: PluggyReviewItem) => (
-    <Card key={item.key} className="!py-3 mb-1">
-      <View className="flex-row justify-between items-center gap-2">
-        <View className="flex-1">
-          <Text className="font-semibold text-slate-900" numberOfLines={2}>{item.description}</Text>
-          <Text className="text-xs text-slate-500">
-            {ymdToBr(item.date)} · {item.localLabel}
-            {item.reason ? ` · ${item.reason}` : ''}
-          </Text>
-        </View>
-        <Text className={`font-bold ${item.pluggyTx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
-          {formatBRL(item.amountCents)}
-        </Text>
-      </View>
-      <View className="mt-2">
-        <Button label="Restaurar" variant="outline" onPress={() => restoreItem(item)} loading={busyKey === item.key} />
-      </View>
-    </Card>
   );
 
   // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
@@ -687,15 +841,15 @@ export default function PluggyRevisaoScreen() {
 
           {existentes.length > 0 ? (
             <View className="gap-1">
-              <SectionHead tone="emerald" title="Já existe" count={existentes.length} open={existentesOpen} onPress={() => setExistentesOpen((v) => !v)} />
-              {existentesOpen ? renderByMonth('existentes', existentesByMonth, (item) => renderItem(item, false)) : null}
+              <SectionHead tone="emerald" title="Já existe" count={existentes.length} open={existentesOpen} onPress={toggleExistentes} />
+              {existentesOpen ? renderByMonth('existentes', existentesByMonth, (item) => renderReviewRow(item, false)) : null}
             </View>
           ) : null}
 
           {ignorados.length > 0 ? (
             <View className="gap-1">
-              <SectionHead tone="slate" title="Ignorados" count={ignorados.length} open={ignoradosOpen} onPress={() => setIgnoradosOpen((v) => !v)} />
-              {ignoradosOpen ? renderByMonth('ignorados', ignoradosByMonth, renderIgnoredItem) : null}
+              <SectionHead tone="slate" title="Ignorados" count={ignorados.length} open={ignoradosOpen} onPress={toggleIgnorados} />
+              {ignoradosOpen ? renderByMonth('ignorados', ignoradosByMonth, renderIgnoredRow) : null}
             </View>
           ) : null}
         </>
