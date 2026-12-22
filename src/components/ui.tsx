@@ -423,7 +423,7 @@ export function InstallmentPill({ current, total, className = '', settled = fals
   settled?: boolean;
   /** Fluxo (opção D aprovada): pílula mini encostada na borda, card baixo. */
   compact?: boolean;
-  /** Fatura v3 aprovada: ainda menor (18), para o card de 32. */
+  /** Fatura v4 aprovada: ainda menor (18) e centrada na vertical do card de 32. */
   mini?: boolean;
 }) {
   const seq = Math.min(Math.max(1, current), Math.max(1, total));
@@ -437,7 +437,7 @@ export function InstallmentPill({ current, total, className = '', settled = fals
     <View
       className={`flex-row self-start overflow-hidden shrink-0 ${className}`}
       style={mini
-        ? { height: 18, borderWidth: 1.5, borderColor: tone, borderRadius: 7 }
+        ? { height: 18, alignSelf: 'center', borderWidth: 1.5, borderColor: tone, borderRadius: 7 }
         : compact
           ? { height: 20, borderWidth: 1.5, borderColor: tone, borderRadius: 8 }
           : { height: 31, borderWidth: 2, borderColor: tone, borderRadius: 11 }}
