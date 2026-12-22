@@ -736,22 +736,16 @@ export default function FaturaScreen() {
               </Text>
             </View>
           </View>
-          {/* Crédito anterior e Pago só aparecem quando têm valor. */}
-          {detail.invoice.credit_from_prev_cents !== 0 || detail.invoice.paid_cents !== 0 ? (
+          {/* Crédito anterior só aparece quando tem valor. O total pago
+              fica só no card verde de pagamento logo abaixo — sem repetir
+              a mesma informação no resumo. */}
+          {detail.invoice.credit_from_prev_cents !== 0 ? (
             <>
               <View className="h-px my-3" style={{ backgroundColor: 'rgba(255,255,255,0.12)' }} />
-              {detail.invoice.credit_from_prev_cents !== 0 ? (
-                <View className="flex-row justify-between py-1">
-                  <Text className="text-sm text-slate-400">Crédito anterior</Text>
-                  <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.credit_from_prev_cents)}</Text>
-                </View>
-              ) : null}
-              {detail.invoice.paid_cents !== 0 ? (
-                <View className="flex-row justify-between py-1">
-                  <Text className="text-sm text-slate-400">Pago</Text>
-                  <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.paid_cents)}</Text>
-                </View>
-              ) : null}
+              <View className="flex-row justify-between py-1">
+                <Text className="text-sm text-slate-400">Crédito anterior</Text>
+                <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.credit_from_prev_cents)}</Text>
+              </View>
             </>
           ) : null}
         </View>
