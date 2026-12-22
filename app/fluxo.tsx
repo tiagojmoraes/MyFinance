@@ -325,7 +325,7 @@ const FlowDayRow = React.memo(function FlowDayRow(props: {
 const flowKeyExtractor = (row: FlowRow) => row.key;
 const flowItemType = (row: FlowRow) => row.kind === 'entry' ? `entry:${row.entry.kind}` : row.kind;
 const flowListStyle = { flex: 1, overflow: 'hidden' as const };
-const flowDayTextStyle = { fontSize: 15, lineHeight: 17 };
+const flowDayTextStyle = { fontSize: 14, lineHeight: 16 };
 const flowPillTextStyle = { fontSize: 11, lineHeight: 13 };
 const flowPrevNegStyle = { backgroundColor: '#E11D48' };
 const flowPrevPosStyle = { backgroundColor: '#F5C518' };
@@ -441,7 +441,7 @@ function InvoiceItemName({ description, paid, onShowFullName }: {
           setTrunc({ title: description, shown: line.text.replace(/…$/, '').length });
         }}
         className={paid ? 'text-slate-400' : 'text-slate-600'}
-        style={{ fontSize: 14.5, lineHeight: 17 }}
+        style={{ fontSize: 13.5, lineHeight: 16 }}
       >
         {display}
       </Text>
@@ -2545,7 +2545,7 @@ export default function FluxoScreen() {
               ) : null}
               <InvoiceItemName description={it.description} paid={paid} onShowFullName={showNameBalloon} />
             </View>
-            <Text className={`font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`} style={{ fontSize: 14.5 }}>−{formatBRL(it.amountCents)}</Text>
+            <Text className={`font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`} style={{ fontSize: 13.5 }}>−{formatBRL(it.amountCents)}</Text>
           </View>
         </View>
       );

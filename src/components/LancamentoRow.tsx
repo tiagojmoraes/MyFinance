@@ -198,7 +198,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           <View className="absolute right-0.5 top-3 bottom-3 w-[3px] rounded-full bg-slate-300" />
         ) : null}
         {/* v124 — setinha fixa em cima, do lado do título (como antes da v119). */}
-        <View className={`flex-row ${a.compact ? 'gap-2 items-center' : 'gap-2'}`} style={a.compact ? { minHeight: 42 } : undefined}>
+        <View className={`flex-row ${a.compact ? 'gap-2 items-center' : 'gap-2'}`} style={a.compact ? { minHeight: 40 } : undefined}>
           {a.compact && a.leading ? (
             // Com pontinhos, a caixa do símbolo reserva os 6px de baixo
             // (altura 48, margem -6: o card não cresce) para os pontinhos
@@ -251,13 +251,13 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                   ellipsizeMode="tail"
                   onTextLayout={a.compact ? onTitleLayout : undefined}
                   className={`${a.compact ? 'font-bold' : 'font-semibold'} ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}
-                  style={a.compact ? { fontSize: 15.5, lineHeight: 18 } : undefined}
+                  style={a.compact ? { fontSize: 14.5, lineHeight: 17 } : undefined}
                 >
                   {displayTitle}
                 </Text>
               </View>
               <View className="items-end">
-                <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`} style={a.compact ? { fontSize: 16, lineHeight: 18 } : undefined}>{a.amount}</Text>
+                <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`} style={a.compact ? { fontSize: 15, lineHeight: 17 } : undefined}>{a.amount}</Text>
               </View>
             </View>
             {a.subtitle || a.subLeading || a.statusText ? (
@@ -269,7 +269,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                     <Text
                       numberOfLines={a.compact ? 1 : 2}
                       className={a.compact ? 'text-slate-500' : 'text-xs leading-4 text-slate-500'}
-                      style={a.compact ? { fontSize: 13.5, lineHeight: 16 } : undefined}
+                      style={a.compact ? { fontSize: 12.5, lineHeight: 15 } : undefined}
                     >
                       {a.subtitle}
                     </Text>
@@ -277,7 +277,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 </View>
                 {a.statusText ? (
                   <View className={`rounded-full px-2 ${a.compact ? 'py-px' : 'py-0.5'} shrink-0 ${chipCls}`}>
-                    <Text className={`${a.compact ? '' : 'text-xs leading-4'} font-bold ${chipTxt}`} style={a.compact ? { fontSize: 12, lineHeight: 15 } : undefined}>{a.statusText}{a.statusMark ? (<Text style={{ color: a.settled ? '#ffffff' : '#dc2626' }}> →</Text>) : null}</Text>
+                    <Text className={`${a.compact ? '' : 'text-xs leading-4'} font-bold ${chipTxt}`} style={a.compact ? { fontSize: 11.5, lineHeight: 14 } : undefined}>{a.statusText}{a.statusMark ? (<Text style={{ color: a.settled ? '#ffffff' : '#dc2626' }}> →</Text>) : null}</Text>
                   </View>
                 ) : null}
               </View>
