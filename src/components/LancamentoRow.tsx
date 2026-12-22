@@ -63,6 +63,9 @@ export interface LancamentoRowProps {
   /** Conteúdo colado abaixo em linhas próprias da lista (faturinha
    *  inline): card sem arredondado embaixo, faixa continua. */
   attachedBelow?: boolean;
+  /** Cabeçalho do consolidado aberto em cartão fusão: borda externa
+   *  única com os filhos e linha pontilhada separando o cabeçalho. */
+  fusedBelow?: boolean;
   /** Filho do consolidado-carta: linha plana dentro do card único
    *  (sem borda/arredondado próprios, só divisória) — desenho D v3. */
   flat?: boolean;
@@ -99,6 +102,19 @@ const ATTACHED_STYLE = {
   borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
   borderBottomWidth: 1, borderBottomColor: '#EEF2F6',
 } as const;
+/** Cartão fusão (aprovado 2026-12-22): cabeçalho sem borda de baixo
+ *  própria — a externa (topo/laterais) é a mesma dos filhos, 1,5
+ *  slate-300, e quem separa é a pontilhada desenhada na base. */
+const FUSED_STYLE = {
+  borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
+  borderTopWidth: 1.5, borderLeftWidth: 1.5, borderRightWidth: 1.5,
+  borderBottomWidth: 0, borderColor: '#CBD5E1',
+} as const;
+const FUSED_DASHED_STYLE = {
+  position: 'absolute' as const, left: 0, right: 0, bottom: 0,
+  borderTopWidth: 2, borderStyle: 'dotted' as const, borderColor: '#94A3B8',
+  zIndex: 20,
+};
 
 export function LancamentoRowBase(a: LancamentoRowProps) {
   const { footerOpen = true } = a;
@@ -226,9 +242,10 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
         // de expandir já moram dentro dos limites do card e o toque é
         // do Pressable raiz, então o recorte não come gesto nenhum.
         className={`${a.flat ? '' : a.compact ? `!pt-[5px] !pb-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat ? (a.compact ? '!pl-2' : '!pl-5') : ''}`}
-        style={a.flat ? (a.settled ? FLAT_SETTLED_STYLE : FLAT_STYLE) : a.attachedBelow ? ATTACHED_STYLE : undefined}
+        style={a.flat ? (a.settled ? FLAT_SETTLED_STYLE : FLAT_STYLE) : a.fusedBelow ? FUSED_STYLE : a.attachedBelow ? ATTACHED_STYLE : undefined}
       >
-        {a.accentClass && !a.flat ? (
+        {a.fusedBelow ? <View pointerEvents="none" style={FUSED_DASHED_STYLE} /> : null}
+        {a.accentClass && !a.flat && !a.fusedBelow ? (
           <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.attachedBelow ? 'rounded-tl-[15px]' : 'rounded-l-[15px]'} ${a.accentClass}`} />
         ) : null}
         {a.swipeHint ? (

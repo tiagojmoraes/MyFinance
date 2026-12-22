@@ -207,7 +207,7 @@ type FlowRow =
   // não 9 linhas com trilho cinza. Linha nova nos dados (como antes),
   // então a lista pinta ao abrir; nada cresce dentro da célula do
   // cabeçalho. Só página atual ± vizinha montam filhos.
-  | { kind: 'groupChildren'; key: string; groupId: string; items: GroupSortedItem[]; settled: boolean; accentClass: string; paginate: boolean }
+  | { kind: 'groupChildren'; key: string; groupId: string; items: GroupSortedItem[]; settled: boolean; paginate: boolean }
   // Item da faturinha inline também é LINHA PRÓPRIA da lista, pelo
   // mesmo motivo do filho do consolidado: o rodapé dentro da célula
   // virtualizada da fatura não expandia no aparelho (corpo/pontinhos
@@ -469,11 +469,10 @@ const GROUP_PAGE_SIZE = 5;
 /** Memoizado por conteúdo: flowRows remonta o array de itens a cada
  *  tecla/expansão alheia, mas filho é o mesmo objeto — carta aberta
  *  não repinta os 5-10 filhos por redesenho da tela. */
-const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items, settled, accentClass, paginate, pageWidth, renderChild }: {
+const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items, settled, paginate, pageWidth, renderChild }: {
   groupId: string;
   items: GroupSortedItem[];
   settled: boolean;
-  accentClass: string;
   paginate: boolean;
   pageWidth: number;
   renderChild: (item: GroupSortedItem) => React.ReactNode;
@@ -546,15 +545,15 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
   return (
     <View className="pb-1.5">
       <View
-        className="overflow-hidden border-x border-b border-slate-200"
+        className="overflow-hidden"
         style={{
           backgroundColor: settled ? '#F8FAFC' : '#FFFFFF',
+          borderLeftWidth: 1.5, borderRightWidth: 1.5, borderBottomWidth: 1.5,
+          borderColor: '#CBD5E1',
           borderBottomLeftRadius: 15,
           borderBottomRightRadius: 15,
         }}
       >
-        <View pointerEvents="none" className={`absolute left-0 top-0 bottom-0 w-1 z-10 ${accentClass}`}
-          style={{ borderBottomLeftRadius: 15 }} />
         {pages > 1 ? (
           <View className="overflow-hidden">
             <Animated.View className="flex-row" style={[{ width: pages * pageWidth }, pagesStyle]}>
@@ -606,7 +605,7 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
   );
 }, (a, b) =>
   a.groupId === b.groupId && a.settled === b.settled &&
-  a.accentClass === b.accentClass && a.paginate === b.paginate &&
+  a.paginate === b.paginate &&
   a.pageWidth === b.pageWidth &&
   a.items.length === b.items.length &&
   a.items.every((it, i) => it.kind === b.items[i].kind && it.node === b.items[i].node)
@@ -2005,15 +2004,12 @@ export default function FluxoScreen() {
               );
             }
             if (items.length > 0) {
-              const { debits, credits } = totalsByGroupV48.get(grp.header.id) ?? groupMonthTotals(grp);
-              const saldo = credits - debits;
               rows.push({
                 kind: 'groupChildren',
                 key: `grpchildren:${grp.header.id}`,
                 groupId: grp.header.id,
                 items,
                 settled,
-                accentClass: settled ? 'bg-slate-300' : saldo > 0 ? 'bg-emerald-500' : saldo < 0 ? 'bg-rose-500' : 'bg-slate-400',
                 // Na busca todos os resultados aparecem: paginar
                 // esconderia o item procurado na página seguinte.
                 paginate: !search,
@@ -2632,6 +2628,7 @@ export default function FluxoScreen() {
     footer?: React.ReactNode | null;
     footerOpen?: boolean;
     attachedBelow?: boolean;
+    fusedBelow?: boolean;
     flat?: boolean;
     leading?: React.ReactNode | null;
     expandTone?: string;
@@ -2670,6 +2667,7 @@ export default function FluxoScreen() {
         footer={a.footer}
         footerOpen={a.footerOpen}
         attachedBelow={a.attachedBelow}
+        fusedBelow={a.fusedBelow}
         flat={a.flat}
         compact
         leading={a.leading}
@@ -2843,6 +2841,7 @@ export default function FluxoScreen() {
           demo: opts.demo,
           longPress: () => txMenuPress(tx.id),
           attachedBelow: isOpen && itemCount > 0,
+          fusedBelow: isOpen && itemCount > 0,
         });
   };
 
@@ -3055,7 +3054,6 @@ export default function FluxoScreen() {
       groupId={row.groupId}
       items={row.items}
       settled={row.settled}
-      accentClass={row.accentClass}
       paginate={row.paginate}
       pageWidth={Math.max(200, windowWidth - 14)}
       renderChild={stableRenderGroupChild}
