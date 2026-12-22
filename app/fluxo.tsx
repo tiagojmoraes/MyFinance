@@ -118,7 +118,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, {
   runOnJS, useAnimatedScrollHandler,
-  useAnimatedStyle, useSharedValue, withSpring,
+  useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
@@ -761,6 +761,14 @@ export default function FluxoScreen() {
   // na altura da área; abrir nunca depende da medição).
   const [resumoPage, setResumoPage] = React.useState(0);
   const [resumoPageH, setResumoPageH] = React.useState<Record<string, number>>({});
+  // Troca de módulo sem piscar (vídeo 2026-12-22): a altura da área
+  // dos módulos MORFA na thread de UI (shared value) em vez de pular
+  // de uma vez no meio do deslize, e a reserva da lista só muda
+  // quando a morfose termina — aí a compensação de posição mantém
+  // os lançamentos parados. Antes altura+reserva mudavam no toque:
+  // o card que saía era cortado e a lista inteira saltava.
+  const resumoPagerHAnim = useSharedValue(76);
+  const [resumoReservaH, setResumoReservaH] = React.useState(76);
   const resumoPagerRef = React.useRef<ScrollViewInstance | null>(null);
   const resumoWasOpenRef = React.useRef(false);
   // Estado do Resumo num ref (fonte única, síncrono — toque rápido
@@ -3062,11 +3070,24 @@ const budgetSheetSelected = React.useMemo(
   // Se a altura medida muda com o Resumo aberto (medição inicial,
   // módulo expandindo por dentro), a reserva muda junto e a
   // posição compensa na mesma medida — lançamento não pula.
-  const resumoPrevPagerHRef = React.useRef(resumoPagerH);
+  // Morfose da altura ao trocar de módulo/expandir: fechado, sincroniza
+  // na hora (abrir já nasce na altura certa); aberto, anima 220ms e a
+  // reserva acompanha só no fim.
   React.useEffect(() => {
-    resumoCollapsePx.value = resumoPagerH + 12;
-    const delta = resumoPagerH - resumoPrevPagerHRef.current;
-    resumoPrevPagerHRef.current = resumoPagerH;
+    if (!resumoOpen) {
+      resumoPagerHAnim.value = resumoPagerH;
+      setResumoReservaH(resumoPagerH);
+      return;
+    }
+    resumoPagerHAnim.value = withTiming(resumoPagerH, { duration: 220 });
+    const t = setTimeout(() => setResumoReservaH(resumoPagerH), 230);
+    return () => clearTimeout(t);
+  }, [resumoPagerH, resumoOpen, resumoPagerHAnim]);
+  const resumoPrevPagerHRef = React.useRef(resumoReservaH);
+  React.useEffect(() => {
+    resumoCollapsePx.value = resumoReservaH + 12;
+    const delta = resumoReservaH - resumoPrevPagerHRef.current;
+    resumoPrevPagerHRef.current = resumoReservaH;
     if (delta !== 0 && resumoStateRef.current.open) {
       resumoAnchorY.value += delta;
       resumoIgnoreSV.value = 1;
@@ -3075,7 +3096,7 @@ const budgetSheetSelected = React.useMemo(
         try { listRef.current?.scrollToOffset({ offset: alvo, animated: false }); } catch {}
       }, 0);
     }
-  }, [resumoPagerH, resumoCollapsePx, resumoAnchorY, resumoIgnoreSV, resumoScrollY]);
+  }, [resumoReservaH, resumoCollapsePx, resumoAnchorY, resumoIgnoreSV, resumoScrollY]);
   const onPressResumo = () => {
     const antes = resumoStateRef.current;
     const y = resumoScrollY.value;
@@ -3101,10 +3122,15 @@ const budgetSheetSelected = React.useMemo(
     // +12 = respiro embaixo das páginas, dentro do card.
     height: resumoMesHeight(
       resumoProgress.value,
-      (resumoMeasuredH > 0 ? resumoMeasuredH : resumoFallbackH) + 12,
+      resumoPagerHAnim.value + 12,
       resumoCapH + 12
     ),
-  }), [resumoMeasuredH, resumoFallbackH, resumoCapH]);
+  }), [resumoPagerHAnim, resumoCapH]);
+  // Rolagem interna de cada página na MESMA altura animada: o card
+  // que sai não é cortado de uma vez enquanto desliza.
+  const resumoInnerHStyle = useAnimatedStyle(() => ({
+    height: resumoPagerHAnim.value,
+  }), [resumoPagerHAnim]);
   // Página fora do alcance (módulo desligou): volta para a última.
   React.useEffect(() => {
     if (resumoPage > modulosMes.length - 1) {
@@ -3171,19 +3197,6 @@ const budgetSheetSelected = React.useMemo(
               );
             })}
           </View>
-          <Pressable
-            onPress={onPressResumo}
-            hitSlop={8}
-            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-            className="min-h-[44px] items-end justify-center"
-            accessibilityRole="button"
-            accessibilityState={{ expanded: resumoExpandido }}
-            accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
-          >
-            <Text className="text-slate-400 font-extrabold" style={{ marginLeft: 2 }}>
-              {resumoExpandido ? ICONS.recolher : ICONS.expandir}
-            </Text>
-          </Pressable>
         </View>
         {resumoOpen ? (
           <Animated.View
@@ -3223,8 +3236,8 @@ const budgetSheetSelected = React.useMemo(
                   <View key={m.key} style={{ width: resumoPageW, overflow: 'hidden' }}>
                     {/* Página mais alta que o teto rola por dentro;
                         as outras ficam na mesma altura do carrossel. */}
-                    <ScrollView
-                      style={{ height: resumoPagerH }}
+                    <Animated.ScrollView
+                      style={resumoInnerHStyle}
                       nestedScrollEnabled
                       showsVerticalScrollIndicator={false}
                       keyboardShouldPersistTaps="handled"
@@ -3244,7 +3257,7 @@ const budgetSheetSelected = React.useMemo(
                       >
                         {m.node}
                       </View>
-                    </ScrollView>
+                    </Animated.ScrollView>
                   </View>
                 ))}
               </ScrollView>
@@ -3292,7 +3305,7 @@ const budgetSheetSelected = React.useMemo(
   // fundo sólido, e os itens sobem por baixo sem vazio nem salto.
   const resumoOverlayVisivel = !searchOpen && !loading && modulosMes.length >= 2;
   const resumoReserva = resumoOverlayVisivel
-    ? 8 + 44 + (resumoOpen ? resumoPagerH + 12 : 0) + 16
+    ? 8 + 44 + (resumoOpen ? resumoReservaH + 12 : 0) + 16
     : 16;
   resumoReservaRef.current = resumoReserva;
 
