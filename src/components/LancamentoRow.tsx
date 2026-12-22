@@ -63,6 +63,9 @@ export interface LancamentoRowProps {
   /** Conteúdo colado abaixo em linhas próprias da lista (faturinha
    *  inline): card sem arredondado embaixo, faixa continua. */
   attachedBelow?: boolean;
+  /** Filho do consolidado-carta: linha plana dentro do card único
+   *  (sem borda/arredondado próprios, só divisória) — desenho D v3. */
+  flat?: boolean;
   /** Lançamento liquidado (pago/recebido): valor apagado (v70) — sem deixar a linha toda cinza. */
   settled?: boolean;
   /** Fundo levemente cinza sem apagar texto/valor (subitens do Resumo do mês). */
@@ -186,9 +189,9 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
         // sem ele a faixa vazava reta para fora dos cantos. Os pontinhos
         // de expandir já moram dentro dos limites do card e o toque é
         // do Pressable raiz, então o recorte não come gesto nenhum.
-        className={`${a.compact ? `!py-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed ? 'border-dashed' : ''} ${a.accentClass ? (a.compact ? '!pl-[10px]' : '!pl-5') : ''}`}
+        className={`${a.flat ? '!py-[7px] !px-3 !rounded-none !border-x-0 !border-t-0 border-b !border-slate-100' : a.compact ? `!py-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat ? (a.compact ? '!pl-[10px]' : '!pl-5') : ''}`}
       >
-        {a.accentClass ? (
+        {a.accentClass && !a.flat ? (
           <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.attachedBelow ? 'rounded-tl-[15px]' : 'rounded-l-[15px]'} ${a.accentClass}`} />
         ) : null}
         {a.swipeHint ? (

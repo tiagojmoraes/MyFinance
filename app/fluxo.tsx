@@ -118,8 +118,9 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, {
   runOnJS, useAnimatedScrollHandler,
-  useAnimatedStyle, useSharedValue,
+  useAnimatedStyle, useSharedValue, withSpring,
 } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
@@ -199,7 +200,12 @@ type FlowRow =
   // dentro da célula do cabeçalho: célula virtualizada que cresce por
   // dentro não redesenhava no aparelho (3 correções sem expandir,
   // 2026-12-21). Linha nova nos dados a lista sempre pinta.
-  | { kind: 'groupChild'; key: string; item: GroupSortedItem; settled: boolean; first: boolean; last: boolean }
+  // Carta do consolidado (D v3 aprovado 2026-12-21): UMA linha com os
+  // filhos paginados 5/página deslizando embaixo do cabeçalho fixo —
+  // não 9 linhas com trilho cinza. Linha nova nos dados (como antes),
+  // então a lista pinta ao abrir; nada cresce dentro da célula do
+  // cabeçalho. Só página atual ± vizinha montam filhos.
+  | { kind: 'groupChildren'; key: string; groupId: string; items: GroupSortedItem[]; settled: boolean; accentClass: string; paginate: boolean }
   // Item da faturinha inline também é LINHA PRÓPRIA da lista, pelo
   // mesmo motivo do filho do consolidado: o rodapé dentro da célula
   // virtualizada da fatura não expandia no aparelho (corpo/pontinhos
@@ -270,7 +276,7 @@ const FlowEntryRow = React.memo(
   }) {
     // Fatura aberta: sem respiro embaixo do cabeçalho — os itens são
     // linhas próprias coladas nele (mesmo card visual).
-    const attached = props.entry.kind === 'invoice' && props.open;
+    const attached = (props.entry.kind === 'invoice' || props.entry.kind === 'group') && props.open;
     return <View className={attached ? 'pt-px' : 'pb-1.5 pt-px'}>{props.renderEntry(props.entry, props.demo)}</View>;
   },
   // Wrapper Entry é recriado a cada snapshot; quem manda é a identidade
@@ -438,6 +444,139 @@ function InvoiceItemName({ description, paid, onShowFullName }: {
         {display}
       </Text>
     </Pressable>
+  );
+}
+
+/** Carta do consolidado aberto (desenho D v3 aprovado): cabeçalho fixo
+ *  (linha própria acima) e filhos 5 por página deslizando embaixo.
+ *  Eficiente: uma linha da lista (não uma por filho), só a página atual
+ *  e a vizinha montam filhos (a vizinha é o "espiando" do desenho),
+ *  arrasto só na faixa de baixo — o swipe de cada filho (efetivar/
+ *  Ajuste) não briga com a carta — e a animação roda na thread nativa
+ *  (shared value), sem render por pixel. Grupo ≤5 ou busca: sem faixa,
+ *  filhos empilhados no mesmo card (busca nunca esconde resultado). */
+const GROUP_PAGE_SIZE = 5;
+function GroupChildrenCard({ groupId, items, settled, accentClass, paginate, pageWidth, renderChild }: {
+  groupId: string;
+  items: GroupSortedItem[];
+  settled: boolean;
+  accentClass: string;
+  paginate: boolean;
+  pageWidth: number;
+  renderChild: (item: GroupSortedItem) => React.ReactNode;
+}) {
+  const pages = paginate ? Math.max(1, Math.ceil(items.length / GROUP_PAGE_SIZE)) : 1;
+  const [page, setPage] = React.useState(0);
+  const translateX = useSharedValue(0);
+  const pageSV = useSharedValue(0);
+  const widthSV = useSharedValue(pageWidth);
+  widthSV.value = pageWidth;
+  // Célula reciclada para outro grupo / itens encolheram: volta à 1ª
+  // página em vez de vazar o estado do grupo anterior.
+  const shownGroupRef = React.useRef(groupId);
+  React.useEffect(() => {
+    if (shownGroupRef.current !== groupId || page >= pages) {
+      shownGroupRef.current = groupId;
+      setPage(0);
+      pageSV.value = 0;
+      translateX.value = 0;
+    }
+  }, [groupId, page, pages, pageSV, translateX]);
+  // Rotação/redimensionamento: realinha a página atual na largura nova.
+  React.useEffect(() => {
+    translateX.value = -pageSV.value * pageWidth;
+  }, [pageWidth, pageSV, translateX]);
+  const goPage = React.useCallback((target: number) => {
+    const t = Math.max(0, Math.min(pages - 1, target));
+    pageSV.value = t;
+    setPage(t);
+    translateX.value = withSpring(-t * widthSV.value, { damping: 28, stiffness: 380, mass: 0.5 });
+  }, [pages, pageSV, translateX, widthSV]);
+  const dragGesture = React.useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-8, 8])
+        .failOffsetY([-12, 12])
+        .onUpdate((e) => {
+          const base = -pageSV.value * widthSV.value;
+          const min = -(pages - 1) * widthSV.value;
+          translateX.value = Math.max(min, Math.min(0, base + e.translationX));
+        })
+        .onEnd((e) => {
+          let target = Math.round(-translateX.value / Math.max(1, widthSV.value));
+          if (e.velocityX < -500) target = pageSV.value + 1;
+          else if (e.velocityX > 500) target = pageSV.value - 1;
+          runOnJS(goPage)(target);
+        }),
+    [pages, goPage, pageSV, translateX, widthSV]
+  );
+  const pagesStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }],
+  }));
+  const childKey = (item: GroupSortedItem) =>
+    item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId;
+  return (
+    <View className="pb-1.5">
+      <View
+        className="overflow-hidden border-x border-b border-slate-200"
+        style={{
+          backgroundColor: settled ? '#F8FAFC' : '#FFFFFF',
+          borderBottomLeftRadius: 15,
+          borderBottomRightRadius: 15,
+        }}
+      >
+        <View pointerEvents="none" className={`absolute left-0 top-0 bottom-0 w-1 z-10 ${accentClass}`}
+          style={{ borderBottomLeftRadius: 15 }} />
+        {pages > 1 ? (
+          <View className="overflow-hidden">
+            <Animated.View className="flex-row" style={[{ width: pages * pageWidth }, pagesStyle]}>
+              {Array.from({ length: pages }, (_, pg) => (
+                <View key={pg} style={{ width: pageWidth }}>
+                  {Math.abs(pg - page) <= 1
+                    ? items.slice(pg * GROUP_PAGE_SIZE, (pg + 1) * GROUP_PAGE_SIZE).map((item) => (
+                        <React.Fragment key={childKey(item)}>{renderChild(item)}</React.Fragment>
+                      ))
+                    : null}
+                </View>
+              ))}
+            </Animated.View>
+          </View>
+        ) : (
+          items.map((item) => (
+            <React.Fragment key={childKey(item)}>{renderChild(item)}</React.Fragment>
+          ))
+        )}
+        {pages > 1 ? (
+          <GestureDetector gesture={dragGesture}>
+            <View
+              className="items-center pt-1.5 pb-2"
+              style={{ backgroundColor: '#DCFCE7' }}
+              accessibilityLabel={`Arraste para ver os outros itens do grupo. Página ${page + 1} de ${pages}`}
+              accessibilityRole="adjustable"
+              accessibilityActions={[{ name: 'increment', label: 'Próxima página' }, { name: 'decrement', label: 'Página anterior' }]}
+              onAccessibilityAction={(e) => goPage(page + (e.nativeEvent.actionName === 'increment' ? 1 : -1))}
+            >
+              <View className="rounded-full" style={{ width: 44, height: 5, backgroundColor: '#059669' }} />
+              <View className="flex-row items-center gap-2 mt-1">
+                <Text className="font-bold" style={{ fontSize: 13.5, color: '#065F46' }}>‹ arraste aqui embaixo ›</Text>
+                <View className="flex-row items-center gap-1">
+                  {pages <= 7 ? Array.from({ length: pages }, (_, pg) => (
+                    <View
+                      key={pg}
+                      className="rounded-full"
+                      style={pg === page
+                        ? { width: 18, height: 7, backgroundColor: '#059669' }
+                        : { width: 7, height: 7, backgroundColor: '#A7F3D0' }}
+                    />
+                  )) : null}
+                </View>
+                <Text className="font-bold" style={{ fontSize: 13.5, color: '#065F46' }}>{page + 1} de {pages}</Text>
+              </View>
+            </View>
+          </GestureDetector>
+        ) : null}
+      </View>
+    </View>
   );
 }
 
@@ -1477,10 +1616,10 @@ export default function FluxoScreen() {
             paid,
           });
         }
-        // Consolidado aberto: cada filho vira linha própria logo abaixo
-        // do cabeçalho (ver FlowRow). Abrir/fechar muda o `data` de
-        // verdade — linhas entram/saem — sem depender de a célula do
-        // cabeçalho crescer por dentro.
+        // Consolidado aberto: UMA linha-carta logo abaixo do cabeçalho
+        // fixo, filhos paginados 5/página (ver FlowRow/groupChildrenren).
+        // Abrir/fechar muda o `data` de verdade — a linha entra/sai —
+        // sem depender de a célula do cabeçalho crescer por dentro.
         if (entry.kind === 'group') {
           const grp = entry.grp;
           const search = searchIndex?.groups[grp.header.id];
@@ -1496,14 +1635,21 @@ export default function FluxoScreen() {
                   : search.instIds.has((it.node as InstAgg).installmentId)
               );
             }
-            items.forEach((item, j) => {
-              const itemId = item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId;
+            if (items.length > 0) {
+              const { debits, credits } = groupMonthTotals(grp);
+              const saldo = credits - debits;
               rows.push({
-                kind: 'groupChild',
-                key: `grpchild:${grp.header.id}:${itemId}`,
-                item, settled, first: j === 0, last: j === items.length - 1,
+                kind: 'groupChildren',
+                key: `grpchildren:${grp.header.id}`,
+                groupId: grp.header.id,
+                items,
+                settled,
+                accentClass: settled ? 'bg-slate-300' : saldo > 0 ? 'bg-emerald-500' : saldo < 0 ? 'bg-rose-500' : 'bg-slate-400',
+                // Na busca todos os resultados aparecem: paginar
+                // esconderia o item procurado na página seguinte.
+                paginate: !search,
               });
-            });
+            }
           }
         }
       });
@@ -1581,6 +1727,9 @@ export default function FluxoScreen() {
 
   const renderEntryRef = React.useRef<(e: Entry, demo: boolean) => React.ReactNode>(() => null);
   const renderGroupChildRef = React.useRef<(item: GroupSortedItem) => React.ReactNode>(() => null);
+  const renderGroupChildrenRef = React.useRef<
+    (row: Extract<FlowRow, { kind: 'groupChildren' }>) => React.ReactNode
+  >(() => null);
   const renderInvoiceChildRef = React.useRef<
     (row: Extract<FlowRow, { kind: 'invoiceItem' | 'invoiceFooter' }>) => React.ReactNode
   >(() => null);
@@ -1609,19 +1758,8 @@ export default function FluxoScreen() {
         />
       );
     }
-    if (item.kind === 'groupChild') {
-      // Trilho abraçando os filhos (escolha de Tiago): segmento por
-      // linha, ponta no primeiro e no último filho.
-      const rail = item.settled ? '#94a3b8' : '#475569';
-      return (
-        <View className="relative ml-1 pl-7 pb-1.5 pt-px">
-          <View pointerEvents="none" className="absolute left-[9px] w-[5px] rounded-full"
-            style={{ backgroundColor: rail, top: item.first ? 6 : 0, bottom: item.last ? 6 : 0 }} />
-          {item.first ? <View pointerEvents="none" className="absolute left-[9px] top-[6px] h-[5px] w-[14px] rounded-full" style={{ backgroundColor: rail }} /> : null}
-          {item.last ? <View pointerEvents="none" className="absolute left-[9px] h-[5px] w-[14px] rounded-full" style={{ backgroundColor: rail, bottom: 6 }} /> : null}
-          {renderGroupChildRef.current(item.item)}
-        </View>
-      );
+    if (item.kind === 'groupChildren') {
+      return <>{renderGroupChildrenRef.current(item)}</>;
     }
     if (item.kind === 'invoiceItem' || item.kind === 'invoiceFooter') {
       return <>{renderInvoiceChildRef.current(item)}</>;
@@ -2110,6 +2248,7 @@ export default function FluxoScreen() {
     footer?: React.ReactNode | null;
     footerOpen?: boolean;
     attachedBelow?: boolean;
+    flat?: boolean;
     leading?: React.ReactNode | null;
     expandTone?: string;
   }) => (
@@ -2142,6 +2281,7 @@ export default function FluxoScreen() {
         footer={a.footer}
         footerOpen={a.footerOpen}
         attachedBelow={a.attachedBelow}
+        flat={a.flat}
         compact
         leading={a.leading}
         expandTone={a.expandTone}
@@ -2167,6 +2307,7 @@ export default function FluxoScreen() {
     const status = txStatus(tx);
     return renderFlowRow({
       key: tx.id,
+      flat: opts.child,
       dashed: opts.child,
       longPress: opts.child ? null : () => txMenuPress(tx.id),
       settled,
@@ -2271,7 +2412,7 @@ export default function FluxoScreen() {
       ? expenseInsts.reduce((a, b) => (b.totalInstallments > a.totalInstallments ? b : a))
       : null;
     // Filhos abertos são linhas próprias da lista (flowRows), não
-    // conteúdo desta célula — ver FlowRow/groupChild.
+    // conteúdo desta célula — ver FlowRow/groupChildren.
     return renderFlowRow({
           key: tx.id,
           arrow: {
@@ -2304,6 +2445,7 @@ export default function FluxoScreen() {
           actions,
           demo: opts.demo,
           longPress: () => txMenuPress(tx.id),
+          attachedBelow: isOpen && itemCount > 0,
         });
   };
 
@@ -2478,6 +2620,7 @@ export default function FluxoScreen() {
     }
     return renderFlowRow({
       key: `inst-${inst.installmentId}`,
+      flat: opts.child,
       dashed: opts.child,
       settled: paid,
       title: inst.description,
@@ -2507,6 +2650,17 @@ export default function FluxoScreen() {
     item.kind === 'tx'
       ? renderTxCard(item.node as FlowTx, { child: true })
       : renderInstallmentRow(item.node as InstAgg, { child: true });
+  renderGroupChildrenRef.current = (row) => (
+    <GroupChildrenCard
+      groupId={row.groupId}
+      items={row.items}
+      settled={row.settled}
+      accentClass={row.accentClass}
+      paginate={row.paginate}
+      pageWidth={Math.max(200, windowWidth - 14)}
+      renderChild={(item) => renderGroupChildRef.current(item)}
+    />
+  );
 
   // ---------- v90 — cards de ORÇAMENTO/POUPANÇA: ESCONDIDOS em meses anteriores
 //  à criação do plano/orçamento. O usuário vinha vendo o card com "N plano(s)
