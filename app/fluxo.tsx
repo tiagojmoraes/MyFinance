@@ -305,7 +305,7 @@ const FlowDayRow = React.memo(function FlowDayRow(props: {
             </View>
             {efet != null ? (
               <View className="rounded-full px-2 py-px" style={flowEfetStyle}>
-                <Text className="font-extrabold" style={[flowPillTextStyle, { color: '#40534A' }]} numberOfLines={1}>Efet. {formatBRL(efet)}</Text>
+                <Text className="font-extrabold" style={[flowPillTextStyle, { color: '#fff' }]} numberOfLines={1}>Efet. {formatBRL(efet)}</Text>
               </View>
             ) : null}
           </View>
@@ -329,7 +329,7 @@ const flowDayTextStyle = { fontSize: 14, lineHeight: 16 };
 const flowPillTextStyle = { fontSize: 11, lineHeight: 13 };
 const flowPrevNegStyle = { backgroundColor: '#E11D48' };
 const flowPrevPosStyle = { backgroundColor: '#F5C518' };
-const flowEfetStyle = { backgroundColor: '#E7EFEA' };
+const flowEfetStyle = { backgroundColor: '#64748B' };
 const FLUXO_CACHE_MAX = 24;
 // Sem espera na troca de mês (2026-12-20): o toque muda o carrossel e a
 // carga do mês novo começa na hora; carga substituída abandona nos
@@ -388,20 +388,22 @@ function weekdayOf(ymd: string): string {
   return WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—';
 }
 
-function FlowSymbol({ kind, settled }: { kind: 'fixed' | 'cash' | 'group' | 'invoice'; settled?: boolean }) {
+function FlowSymbol({ kind, settled, overdue }: { kind: 'fixed' | 'cash' | 'group' | 'invoice'; settled?: boolean; overdue?: boolean }) {
+  // Lote aprovado 2026-12-21: símbolos harmônicos na borda — fixo 24,
+  // consolidado/fatura 32; efetivado cinza, vencido vermelho.
   if (kind === 'cash') return (
     <View style={{ width: 17, alignItems: 'center' }}>
-      <View style={{ width: 13, height: 13, borderRadius: 7, borderWidth: 2, borderColor: '#8A9A91', backgroundColor: settled ? '#0F172A' : '#fff' }} />
+      <View style={{ width: 13, height: 13, borderRadius: 7, borderWidth: 2, borderColor: settled ? '#94A3B8' : overdue ? '#BE123C' : '#8A9A91', backgroundColor: settled ? '#64748B' : overdue ? '#BE123C' : '#fff' }} />
     </View>
   );
   if (kind === 'fixed') return (
-    <View style={{ width: 34, height: 34, borderRadius: 17, borderWidth: 2, borderColor: settled ? '#0F172A' : '#8A9A91', backgroundColor: settled ? '#0F172A' : '#fff', alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ color: settled ? '#fff' : '#475569', fontSize: 17, lineHeight: 19, fontWeight: '800' }}>↻</Text>
+    <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: settled ? '#64748B' : overdue ? '#BE123C' : '#0F172A', alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color: '#fff', fontSize: 13.5, lineHeight: 15, fontWeight: '800' }}>↻</Text>
     </View>
   );
   return (
-    <View style={{ width: 42, height: 42, borderRadius: 15, backgroundColor: kind === 'invoice' ? '#E6EEF8' : '#EAF7EF', alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ fontSize: 21 }}>{kind === 'invoice' ? ICONS.cartoes : ICONS.consolidado}</Text>
+    <View style={{ width: 32, height: 32, borderRadius: 11, backgroundColor: settled ? '#EEF2F7' : kind === 'invoice' ? '#E6EEF8' : '#EAF7EF', alignItems: 'center', justifyContent: 'center', opacity: settled ? 0.68 : 1 }}>
+      <Text style={{ fontSize: 17, lineHeight: 19 }}>{kind === 'invoice' ? ICONS.cartoes : ICONS.consolidado}</Text>
     </View>
   );
 }
@@ -2225,7 +2227,7 @@ export default function FluxoScreen() {
   };
 
   const txAccent = (tx: FlowTx, settled: boolean): string => {
-    if (settled) return 'bg-emerald-300';
+    if (settled) return 'bg-slate-300';
     if (tx.type === 'INCOME') return 'bg-emerald-500';
     if (tx.type === 'TRANSFER') return 'bg-slate-600';
     return 'bg-rose-500';
@@ -2286,6 +2288,7 @@ export default function FluxoScreen() {
     amountClass?: string;
     accentClass?: string;
     settled?: boolean;
+    overdue?: boolean;
     primary?: SwipeAction | null;
     actions?: SwipeAction[];
     demo?: boolean;
@@ -2305,6 +2308,7 @@ export default function FluxoScreen() {
     >
       <LancamentoRow
         settled={a.settled}
+        overdue={a.overdue}
         dashed={a.dashed}
         longPress={a.longPress}
         disabled={a.disabled}
@@ -2344,17 +2348,19 @@ export default function FluxoScreen() {
     const leading = hasPill ? (
       <InstallmentPill current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} settled={settled} compact />
     ) : tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id ? (
-      <FlowSymbol kind="fixed" settled={settled} />
+      <FlowSymbol kind="fixed" settled={settled} overdue={!settled && tx.type === 'EXPENSE' && tx.occurred_on < today} />
     ) : (
-      <FlowSymbol kind="cash" settled={settled} />
+      <FlowSymbol kind="cash" settled={settled} overdue={!settled && tx.type === 'EXPENSE' && tx.occurred_on < today} />
     );
     const status = txStatus(tx);
+    const overdue = !settled && tx.type === 'EXPENSE' && tx.occurred_on < today;
     return renderFlowRow({
       key: tx.id,
       flat: opts.child,
       dashed: opts.child,
       longPress: opts.child ? null : () => txMenuPress(tx.id),
       settled,
+      overdue,
       title: tx.description,
       voided: tx.status === 'VOIDED',
       subtitle: txSubtitle(tx),
@@ -2365,7 +2371,7 @@ export default function FluxoScreen() {
       leading,
       amount: `${tx.type === 'INCOME' ? '+' : tx.type === 'TRANSFER' ? '⇄ ' : '−'}${formatBRL(tx.amount_cents)}`,
       amountClass: `${amountColor(tx)} ${tx.status === 'VOIDED' ? 'line-through opacity-50' : ''}`,
-      accentClass: txAccent(tx, settled),
+      accentClass: overdue ? 'bg-rose-600' : txAccent(tx, settled),
       // v201.1 — linha filha simples efetiva sozinha no swipe para a
       // direita (Receber/Pagar/Desfazer); esquerda continua sem nada e
       // Alterar/Excluir seguem só no cabeçalho do grupo.
@@ -2396,12 +2402,15 @@ export default function FluxoScreen() {
         : groupSaldo < 0
           ? 'text-rose-600'
           : 'text-slate-500';
+    const overdue = !settled && groupSaldo < 0 && normalizeYmd(groupMonthDate(grp)) < today;
     const accentClass = settled
       ? 'bg-slate-300'
-      : groupSaldo > 0
-        ? 'bg-emerald-500'
-        : groupSaldo < 0
-          ? 'bg-rose-500'
+      : overdue
+        ? 'bg-rose-600'
+        : groupSaldo > 0
+          ? 'bg-emerald-500'
+          : groupSaldo < 0
+            ? 'bg-rose-500'
           : 'bg-slate-400';
     // Itens EXATOS do mês — e, na busca, só os que combinam (ou todos quando o
     // próprio cabeçalho combinou). O grupo aparece sempre expandido na busca.
@@ -2466,6 +2475,7 @@ export default function FluxoScreen() {
           },
           voided: tx.status === 'VOIDED',
           settled,
+          overdue,
           title: tx.description,
           subtitle: `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
           leading: headInst ? (
@@ -2473,14 +2483,16 @@ export default function FluxoScreen() {
           ) : (
             <FlowSymbol kind="group" settled={settled} />
           ),
-          expandTone: settled ? '#64748B' : groupSaldo > 0 ? '#059669' : '#E11D48',
+          expandTone: settled ? '#94A3B8' : groupSaldo > 0 ? '#059669' : '#E11D48',
           // Tocar no corpo do consolidado também expande/recolhe (não só
           // os pontinhos); nome cortado continua mostrando o balão.
           onBodyPress: () => groupTogglePress(tx.id),
           // v116 — grupo também mostra status: pelo sinal do saldo.
           statusText: settled
             ? (groupSaldo > 0 ? 'Recebido' : groupSaldo < 0 ? 'Pago' : 'Efetivado')
-            : (groupSaldo > 0 ? 'Não recebido' : 'Não pago'),
+            : overdue
+              ? 'Venceu'
+              : (groupSaldo > 0 ? 'Não recebido' : 'Não pago'),
           statusTone: groupSaldo > 0 ? 'income' : groupSaldo < 0 ? 'expense' : 'neutral',
           amount: formatBRL(groupSaldo),
           amountClass,
@@ -2500,6 +2512,7 @@ export default function FluxoScreen() {
     const isOpen = !!search || !!expandedInv[inv.invoiceId];
     const paid = inv.liveStatus === 'PAID' && inv.dueCents === 0 && inv.paidCents > 0;
     const partial = !paid && inv.paidCents > 0 && inv.dueCents > 0;
+    const overdue = !paid && (inv.liveStatus === 'OVERDUE' || normalizeYmd(inv.dueDate) < today);
     const primary: SwipeAction = paid
       ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => invoicePrimaryPress(inv.invoiceId) }
       : {
@@ -2522,12 +2535,13 @@ export default function FluxoScreen() {
         label: isOpen ? `Recolher fatura ${inv.cardName}` : `Ver lançamentos da fatura ${inv.cardName}`,
       },
       leading: <FlowSymbol kind="invoice" settled={paid} />,
-      expandTone: paid ? '#64748B' : '#E11D48',
+      expandTone: paid ? '#94A3B8' : '#E11D48',
       // Toque no corpo expande a faturinha inline (pontinhos são só
       // desenho, dono único é o card); fatura completa pelo rodapé.
       onBodyPress: () => invoiceTogglePress(inv.invoiceId),
       title: `Fatura ${inv.cardName}`,
       settled: paid,
+      overdue,
       subtitle: paid
         ? `Paga em ${ymdToBr(inv.paidOn ?? inv.displayDate).slice(0, 5)} · Vence ${ymdToBr(inv.dueDate).slice(0, 5)}`
         : partial
@@ -2545,7 +2559,7 @@ export default function FluxoScreen() {
       statusTone: 'expense',
       amount: `−${formatBRL(paid ? inv.totalCents : inv.dueCents)}`,
       amountClass: paid ? undefined : 'text-rose-600',
-      accentClass: paid ? 'bg-slate-300' : 'bg-rose-500',
+      accentClass: paid ? 'bg-slate-300' : overdue ? 'bg-rose-600' : 'bg-rose-500',
       primary,
       actions,
       demo: opts.demo,
@@ -2581,7 +2595,7 @@ export default function FluxoScreen() {
           {stripe}
           <View className="flex-row justify-between items-center gap-2 py-1 border-b border-slate-100">
             <View className="flex-1 flex-row items-center gap-1.5">
-              {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} /> : null}
+              {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} settled={paid} /> : null}
               {it.sequenceNumber != null && it.totalInstallments != null ? (
                 <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} settled={paid} compact />
               ) : null}
@@ -2667,6 +2681,7 @@ export default function FluxoScreen() {
       flat: opts.child,
       dashed: opts.child,
       settled: paid,
+      overdue: late,
       title: inst.description,
       subtitle: inst.accountName ?? '',
       statusText,
@@ -2676,7 +2691,7 @@ export default function FluxoScreen() {
       leading: pill,
       amount: `${isIncome ? '+' : '−'}${formatBRL(inst.amountCents)}`,
       amountClass: paid ? 'text-slate-400' : isIncome ? 'text-emerald-600' : 'text-rose-600',
-      accentClass: paid ? 'bg-slate-300' : isIncome ? 'bg-emerald-500' : 'bg-rose-500',
+      accentClass: paid ? 'bg-slate-300' : late ? 'bg-rose-600' : isIncome ? 'bg-emerald-500' : 'bg-rose-500',
       primary,
       actions: opts.child ? (isIncome ? [] : [ajusteAction]) : actions,
       demo: opts.demo,
@@ -3108,10 +3123,13 @@ const budgetSheetSelected = React.useMemo(
   }, [resumoOpen, resumoPageIdx, resumoPageStep]);
   const resumoMes =
     modulosMes.length >= 2 ? (
-      <View className="bg-[#e7f4ec] border border-emerald-200 rounded-2xl overflow-hidden">
-        {/* Título DENTRO do card, na mesma linha dos pontinhos e da
-            setinha — nenhuma linha fora do card. */}
-        <View className="flex-row items-center px-4 min-h-[44px]">
+      <View className="rounded-2xl overflow-hidden" style={{ backgroundColor: '#F3EFE6', borderWidth: 1, borderColor: '#DDD3BF' }}>
+        {/* Lote aprovado 2026-12-21: bege neutro, pictograma próprio
+            do Resumo (barrinhas em círculo âmbar cheio) e pictogramas
+            dos módulos no lugar do texto — alvo, calendário, cofrinho
+            (cash). Os pictogramas também trocam de página: um host
+            por módulo, sem pontinhos separados. */}
+        <View className="flex-row items-center min-h-[44px]" style={{ paddingLeft: 14, paddingRight: 12 }}>
           <Pressable
             onPress={onPressResumo}
             hitSlop={8}
@@ -3121,47 +3139,48 @@ const budgetSheetSelected = React.useMemo(
             accessibilityState={{ expanded: resumoExpandido }}
             accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
           >
-            <Text className="font-bold text-emerald-950">Resumo do mês</Text>
-            {!resumoOpen ? (
-              <Text className="text-xs text-emerald-900/60 ml-2" numberOfLines={1}>
-                {modulosMes.map((m) => m.label).join(' · ')}
-              </Text>
-            ) : null}
+            <View className="items-center justify-center rounded-full" style={{ width: 34, height: 34, backgroundColor: '#B45309' }}>
+              <Ionicons name="bar-chart" size={19} color="#fff" />
+            </View>
+            <Text className="font-bold text-slate-700" style={{ marginLeft: 9, fontSize: 14.5 }}>Resumo do mês</Text>
           </Pressable>
-          {resumoOpen ? (
-            <View className="flex-row items-center gap-1.5 px-2">
-              {modulosMes.map((m, i) => (
+          <View className="flex-row items-center" style={{ gap: 8 }}>
+            {modulosMes.map((m, i) => {
+              const selected = resumoOpen && i === resumoPageIdx;
+              return (
                 <Pressable
                   key={m.key}
-                  hitSlop={8}
+                  hitSlop={4}
                   onPress={() => {
                     setResumoPage(i);
-                    resumoPagerRef.current?.scrollTo({
-                      x: i * resumoPageStep, animated: true,
-                    });
+                    if (!resumoExpandido) onPressResumo();
+                    else resumoPagerRef.current?.scrollTo({ x: i * resumoPageStep, animated: true });
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={`Ver ${m.label}`}
-                  accessibilityState={{ selected: i === resumoPageIdx }}
+                  accessibilityState={{ selected }}
+                  className="items-center justify-center rounded-full"
+                  style={{ width: 34, height: 34, backgroundColor: selected ? '#B45309' : '#fff', borderWidth: 1, borderColor: selected ? '#B45309' : '#E7DDC8' }}
                 >
-                  <View
-                    className={`rounded-full ${i === resumoPageIdx ? 'bg-emerald-800' : 'bg-slate-300'}`}
-                    style={{ width: i === resumoPageIdx ? 18 : 7, height: 7 }}
+                  <Ionicons
+                    name={m.key === 'orcamento' ? 'locate-outline' : m.key === 'programacao' ? 'calendar-outline' : 'cash-outline'}
+                    size={19}
+                    color={selected ? '#fff' : '#B45309'}
                   />
                 </Pressable>
-              ))}
-            </View>
-          ) : null}
+              );
+            })}
+          </View>
           <Pressable
             onPress={onPressResumo}
             hitSlop={8}
             style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-            className="min-w-[32px] min-h-[44px] items-end justify-center"
+            className="min-h-[44px] items-end justify-center"
             accessibilityRole="button"
             accessibilityState={{ expanded: resumoExpandido }}
             accessibilityLabel={resumoExpandido ? 'Recolher resumo do mês' : 'Expandir resumo do mês'}
           >
-            <Text className="text-emerald-900/70">
+            <Text className="text-slate-400 font-extrabold" style={{ marginLeft: 2 }}>
               {resumoExpandido ? ICONS.recolher : ICONS.expandir}
             </Text>
           </Pressable>

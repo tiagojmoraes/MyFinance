@@ -396,11 +396,11 @@ export function Badge({ status, className = '' }: { status: string; className?: 
  * v143: volta a ser preta, como era antes da v138 — o símbolo da despesa
  * fixa é a bolinha preta com ✓ branco.
  */
-export function FixedDot({ size = 18 }: { size?: number }) {
+export function FixedDot({ size = 18, settled = false }: { size?: number; settled?: boolean }) {
   return (
     <View
-      className="rounded-full bg-slate-900 items-center justify-center"
-      style={{ width: size, height: size }}
+      className="rounded-full items-center justify-center"
+      style={{ width: size, height: size, backgroundColor: settled ? '#64748B' : '#0F172A' }}
     >
       <Text className="text-white font-bold leading-none" style={{ fontSize: Math.round(size * 0.58) }}>
         ✓
@@ -426,17 +426,17 @@ export function InstallmentPill({ current, total, className = '', settled = fals
 }) {
   const seq = Math.min(Math.max(1, current), Math.max(1, total));
   const rest = Math.max(0, total - seq);
-  const tone = settled ? '#64748B' : '#E11D48';
+  const tone = settled ? '#475569' : '#E11D48';
   const font = compact ? { fontSize: 10.5, lineHeight: 13 } : { fontSize: 13.5, lineHeight: 16 };
   return (
     <View
-      className={`flex-row self-start overflow-hidden bg-white ${className}`}
+      className={`flex-row self-start overflow-hidden ${className}`}
       style={compact
         ? { height: 20, borderWidth: 1.5, borderColor: tone, borderRadius: 8 }
         : { height: 31, borderWidth: 2, borderColor: tone, borderRadius: 11 }}
     >
-      <View className={`items-center justify-center ${compact ? 'px-[3px]' : 'px-2'}`}>
-        <Text className="text-slate-900 font-extrabold" style={font}>{seq}/{total}</Text>
+      <View className={`items-center justify-center ${compact ? 'px-[3px]' : 'px-2'}`} style={{ backgroundColor: settled ? '#E2E8F0' : '#fff' }}>
+        <Text className="font-extrabold" style={[font, { color: settled ? '#334155' : '#0F172A' }]}>{seq}/{total}</Text>
       </View>
       <View className={`items-center justify-center ${compact ? 'px-1' : 'px-1.5'}`} style={{ minWidth: compact ? 20 : 32, backgroundColor: tone }}>
         <Text className="text-white font-extrabold" style={font}>{rest}</Text>

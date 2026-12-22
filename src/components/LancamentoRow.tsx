@@ -68,6 +68,8 @@ export interface LancamentoRowProps {
   flat?: boolean;
   /** Lançamento liquidado (pago/recebido): valor apagado (v70) — sem deixar a linha toda cinza. */
   settled?: boolean;
+  /** Vencido e não efetivado: padrão vermelho (faixa/valor/selo). */
+  overdue?: boolean;
   /** Fundo levemente cinza sem apagar texto/valor (subitens do Resumo do mês). */
   muted?: boolean;
   /** Fluxo compacto aprovado: símbolo no seu espaço + nome numa linha. */
@@ -161,12 +163,18 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   // v10): pago/recebido = cor forte com texto branco; não pago = fundo
   // claro com borda. Sem ✓ — o texto já diz que foi pago.
   const tone = a.statusTone ?? 'neutral';
-  const chipCls = tone === 'income'
-    ? (a.settled ? 'bg-emerald-600' : 'bg-emerald-50 border border-emerald-300')
-    : tone === 'expense'
-      ? (a.settled ? 'bg-rose-600' : 'bg-rose-50 border border-rose-300')
-      : (a.settled ? 'bg-slate-500' : 'bg-slate-100 border border-slate-300');
-  const chipTxt = a.settled
+  // Lote aprovado 2026-12-21: efetivado é UM padrão cinza (Pago,
+  // Recebido, Paga, Transferido); vencido não efetivado é vermelho.
+  const chipCls = a.settled
+    ? 'bg-slate-500'
+    : a.overdue
+      ? 'bg-rose-700'
+      : tone === 'income'
+        ? 'bg-emerald-50 border border-emerald-300'
+        : tone === 'expense'
+          ? 'bg-rose-50 border border-rose-300'
+          : 'bg-slate-100 border border-slate-300';
+  const chipTxt = a.settled || a.overdue
     ? 'text-white'
     : tone === 'income' ? 'text-emerald-700' : tone === 'expense' ? 'text-rose-700' : 'text-slate-600';
   return (
@@ -261,7 +269,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 </Text>
               </View>
               <View className="items-end">
-                <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`} style={a.compact ? { fontSize: 15, lineHeight: 16 } : undefined}>{a.amount}</Text>
+                <Text className={`font-bold ${a.settled ? 'text-slate-500' : a.overdue ? 'text-rose-700' : (a.amountClass ?? 'text-slate-900')}`} style={a.compact ? { fontSize: 15, lineHeight: 16 } : undefined}>{a.amount}</Text>
               </View>
             </View>
             {a.subtitle || a.subLeading || a.statusText ? (
@@ -272,7 +280,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                     {/* v131: subtítulo em até 2 linhas — a conta não é cortada no meio. */}
                     <Text
                       numberOfLines={a.compact ? 1 : 2}
-                      className={a.compact ? 'text-slate-500' : 'text-xs leading-4 text-slate-500'}
+                      className={a.compact ? (a.settled ? 'text-slate-400' : 'text-slate-500') : 'text-xs leading-4 text-slate-500'}
                       style={a.compact ? { fontSize: 12.5, lineHeight: 14 } : undefined}
                     >
                       {a.subtitle}
