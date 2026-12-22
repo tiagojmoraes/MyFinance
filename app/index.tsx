@@ -990,8 +990,8 @@ function TileShortcut({ icon, label, onPress, badge, selected, onLongPress, onPr
       className="flex-1 items-center gap-1.5 py-1"
     >
       <View
-        className={`relative w-[52px] h-[52px] rounded-2xl items-center justify-center border-2 ${selected ? 'bg-[#A7F3D0] border-[#047857]' : 'bg-brand-50 border-transparent'}`}
-        style={selected ? { elevation: 6, shadowColor: '#064E3B', shadowOpacity: 0.35, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } } : undefined}
+        className={`relative w-[52px] h-[52px] rounded-2xl items-center justify-center border-2 ${selected ? 'bg-brand-100 border-brand-200' : 'bg-brand-50 border-transparent'}`}
+        style={selected ? { elevation: 3, shadowColor: '#064E3B', shadowOpacity: 0.18, shadowRadius: 6, shadowOffset: { width: 0, height: 3 } } : undefined}
       >
         {icon}
         {badge != null && badge > 0 ? (
@@ -1000,7 +1000,7 @@ function TileShortcut({ icon, label, onPress, badge, selected, onLongPress, onPr
           </View>
         ) : null}
       </View>
-      <Text className={`text-xs text-center leading-tight ${selected ? 'font-bold text-[#064E3B]' : 'font-medium text-ink'}`} numberOfLines={2}>{label}</Text>
+      <Text className={`text-xs text-center leading-tight ${selected ? 'font-bold text-brand-800' : 'font-medium text-ink'}`} numberOfLines={2}>{label}</Text>
     </Pressable>
   );
 }
