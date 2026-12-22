@@ -519,7 +519,9 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
   // Faixa de baixo (pedido do Tiago, 2026-12-22): só o joguinho de
   // pontinhos, sem ⇄ nem "1 de 2", faixa baixa; TOCAR na faixa já vai
   // para a próxima página (na última, volta à primeira) e arrastar
-  // continua funcionando.
+  // continua funcionando. Cor âmbar/bege do Resumo do mês: destaque
+  // para ação "por fora" (paginar a carta), fora das funções normais
+  // de pagar/receber/ajustar — verde aqui era cor emprestada.
   // Exclusive: o Pan só vence com movimento; toque parado é do Tap.
   const nextPage = React.useCallback(() => {
     goPage(pageSV.value >= pages - 1 ? 0 : pageSV.value + 1);
@@ -592,7 +594,7 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
           <GestureDetector gesture={dragGesture}>
             <View
               className="items-center justify-center"
-              style={{ height: 34, backgroundColor: '#DCFCE7' }}
+              style={{ height: 34, backgroundColor: '#F3EFE6' }}
               accessibilityLabel={`Toque para a próxima página ou arraste para ver os outros itens do grupo. Página ${page + 1} de ${pages}`}
               accessibilityRole="adjustable"
               accessibilityActions={[{ name: 'increment', label: 'Próxima página' }, { name: 'decrement', label: 'Página anterior' }]}
@@ -606,8 +608,8 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
                       key={pg}
                       className="rounded-full"
                       style={pg === page
-                        ? { width: 24, height: 8, backgroundColor: '#059669' }
-                        : { width: 8, height: 8, backgroundColor: '#A7D8BC' }}
+                        ? { width: 24, height: 8, backgroundColor: '#B45309' }
+                        : { width: 8, height: 8, backgroundColor: '#D8C9A8' }}
                     />
                   );
                 })}
