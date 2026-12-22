@@ -62,6 +62,12 @@ const ACTION_W = 64;
 /** Vão entre o card e os botões quando aberto (v70: card separado). */
 const GAP = 8;
 const SPRING = { damping: 28, stiffness: 380, mass: 0.5 };
+const INTEGRATED_SHELL = { borderRadius: 0, overflow: 'hidden' as const };
+const ATTACHED_SHELL = {
+  borderTopLeftRadius: 15, borderTopRightRadius: 15,
+  borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
+  overflow: 'hidden' as const,
+};
 /** Fechar sozinho após este tempo sem toque (v70). */
 const AUTO_CLOSE_MS = 3000;
 
@@ -73,6 +79,8 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   enabled = true,
   demo = false,
   onDemoDone,
+  integrated = false,
+  attachedBelow = false,
 }: {
   children: React.ReactNode;
   /** Ação revelada ao deslizar para a DIREITA. */
@@ -85,7 +93,14 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   /** Primeira abertura do Fluxo no mês: desliza sozinha e volta (1× por mês, v131). */
   demo?: boolean;
   onDemoDone?: () => void;
+  /** Filho do consolidado em um card só: ações grudadas na linha, sem
+   *  vão e recortadas no card (desenho aprovado 2026-12-22). Gesto e
+   *  limiares são os mesmos — muda só o acabamento. */
+  integrated?: boolean;
+  /** Cabeçalho aberto colado nos filhos: raio só em cima. */
+  attachedBelow?: boolean;
 }) {
+  const gap = integrated || attachedBelow ? 0 : GAP;
   const translateX = useSharedValue(0);
   const rowWidth = useSharedValue(0);
   const [openSide, setOpenSide] = React.useState<0 | 1 | -1>(0);
@@ -205,7 +220,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
             if (full) {
               runOnJS(firePrimary)();
             } else if (e.translationX > PRIMARY_W * 0.55) {
-              translateX.value = withSpring(PRIMARY_W + GAP, SPRING);
+              translateX.value = withSpring(PRIMARY_W + gap, SPRING);
               runOnJS(setOpenSide)(1);
             } else {
               translateX.value = withSpring(0, SPRING);
@@ -223,7 +238,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
               return;
             }
             if (-e.translationX > total * 0.6) {
-              translateX.value = withSpring(-(total + GAP), SPRING);
+              translateX.value = withSpring(-(total + gap), SPRING);
               runOnJS(setOpenSide)(-1);
             } else {
               translateX.value = withSpring(0, SPRING);
@@ -234,7 +249,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
           translateX.value = withSpring(0, SPRING);
           runOnJS(closeSide)();
         }),
-    [enabled, hasPrimary, actionCount, actionWidth, firePrimary, fireSingleAction, translateX, rowWidth, clearAutoClose, armActions, closeSide]
+    [enabled, hasPrimary, actionCount, actionWidth, gap, firePrimary, fireSingleAction, translateX, rowWidth, clearAutoClose, armActions, closeSide]
   );
 
   const rowStyle = useAnimatedStyle(() => ({
@@ -262,14 +277,18 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo]);
 
-  // Sem overflow-hidden no contêiner: o balão do nome completo
+  // Sem overflow-hidden no contêiner comum: o balão do nome completo
   // (LancamentoRow) precisa aparecer acima do card. O recorte
   // arredondado das ações mora na própria camada de ações.
+  // Integrado/colado (consolidado um card só): recorta no raio do
+  // card único — o balão do Fluxo é desenhado pela tela, por cima
+  // da lista, então o recorte não come o balão.
+  const shellStyle = integrated ? INTEGRATED_SHELL : attachedBelow ? ATTACHED_SHELL : undefined;
   return (
-    <View className="rounded-2xl" onLayout={(e) => { rowWidth.value = e.nativeEvent.layout.width; }}>
+    <View className="rounded-2xl" style={shellStyle} onLayout={(e) => { rowWidth.value = e.nativeEvent.layout.width; }}>
       {/* Ações ficam ATRÁS da linha: esquerda = principal, direita = Alterar/Excluir. */}
       {actionsMounted || openSide !== 0 ? (
-      <View style={StyleSheet.absoluteFill} className="flex-row justify-between rounded-2xl overflow-hidden">
+      <View style={[StyleSheet.absoluteFill, shellStyle]} className="flex-row justify-between rounded-2xl overflow-hidden">
         <View className="flex-row">
           {primary ? (
             <Pressable

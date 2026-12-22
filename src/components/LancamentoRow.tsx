@@ -83,6 +83,22 @@ export interface LancamentoRowProps {
 
 const EXPAND_DOT_STYLE = { width: 3, height: 3, borderRadius: 2, backgroundColor: '#fff' } as const;
 const EXPAND_DOTS = [0, 1, 2].map((i) => <View key={i} style={EXPAND_DOT_STYLE} />);
+/** Consolidado em UM card só (aprovado 2026-12-22): estilo explícito,
+ *  sem depender de override de classe — filho não tem borda, raio nem
+ *  fundo próprios, só a divisória fina; cabeçalho aberto perde o raio
+ *  e a borda de baixo para colar nos filhos. */
+const FLAT_STYLE = {
+  paddingTop: 5, paddingBottom: 5, paddingLeft: 8, paddingRight: 12,
+  borderRadius: 0, borderLeftWidth: 0, borderRightWidth: 0, borderTopWidth: 0,
+  borderBottomWidth: 1, borderColor: '#F1F5F9', backgroundColor: '#FFFFFF',
+} as const;
+/** Filho efetivado: mesmo fundo do card único (opaco — o swipe revela
+ *  as ações atrás da linha, fundo transparente vazaria a cor). */
+const FLAT_SETTLED_STYLE = { ...FLAT_STYLE, backgroundColor: '#F8FAFC' } as const;
+const ATTACHED_STYLE = {
+  borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
+  borderBottomWidth: 1, borderBottomColor: '#EEF2F6',
+} as const;
 
 export function LancamentoRowBase(a: LancamentoRowProps) {
   const { footerOpen = true } = a;
@@ -209,7 +225,8 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
         // sem ele a faixa vazava reta para fora dos cantos. Os pontinhos
         // de expandir já moram dentro dos limites do card e o toque é
         // do Pressable raiz, então o recorte não come gesto nenhum.
-        className={`${a.flat ? '!py-[5px] !pl-2 !pr-3 !rounded-none !border-x-0 !border-t-0 border-b !border-slate-100' : a.compact ? `!pt-[5px] !pb-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat ? (a.compact ? '!pl-2' : '!pl-5') : ''}`}
+        className={`${a.flat ? '' : a.compact ? `!pt-[5px] !pb-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat ? (a.compact ? '!pl-2' : '!pl-5') : ''}`}
+        style={a.flat ? (a.settled ? FLAT_SETTLED_STYLE : FLAT_STYLE) : a.attachedBelow ? ATTACHED_STYLE : undefined}
       >
         {a.accentClass && !a.flat ? (
           <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.attachedBelow ? 'rounded-tl-[15px]' : 'rounded-l-[15px]'} ${a.accentClass}`} />

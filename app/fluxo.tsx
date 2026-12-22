@@ -2642,6 +2642,10 @@ export default function FluxoScreen() {
       actions={a.actions ?? []}
       demo={a.demo}
       onDemoDone={markSwipeHintSeen}
+      // Consolidado em um card só: filho desliza dentro do card
+      // (ações grudadas, sem vão); cabeçalho aberto cola nos filhos.
+      integrated={!!a.flat}
+      attachedBelow={!!a.attachedBelow}
     >
       <LancamentoRow
         settled={a.settled}

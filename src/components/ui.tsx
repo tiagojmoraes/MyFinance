@@ -151,11 +151,11 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
   );
 }
 
-export function Card({ children, className = '', muted = false }: { children: React.ReactNode; className?: string; muted?: boolean }) {
+export function Card({ children, className = '', muted = false, style }: { children: React.ReactNode; className?: string; muted?: boolean; style?: ViewStyle }) {
   return (
     // v28: `muted` (liquidado) troca o fundo branco por cinza — NÃO somar bg-slate-50 à className,
     // porque ele conflita com o bg-white do tema.
-    <View className={`${muted ? 'bg-slate-50' : theme.surface} ${theme.border} border rounded-2xl p-4 ${className}`}>
+    <View className={`${muted ? 'bg-slate-50' : theme.surface} ${theme.border} border rounded-2xl p-4 ${className}`} style={style}>
       {children}
     </View>
   );
