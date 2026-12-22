@@ -102,6 +102,7 @@ const FLAT_STYLE = {
   paddingTop: 7, paddingBottom: 7, paddingLeft: 8, paddingRight: 10,
   borderRadius: 0, borderLeftWidth: 0, borderRightWidth: 0, borderTopWidth: 0,
   borderBottomWidth: 1, borderColor: '#EDF1F5', backgroundColor: '#FFFFFF',
+  overflow: 'hidden' as const,
 } as const;
 const FLAT_LAST_STYLE = { ...FLAT_STYLE, borderBottomWidth: 0 } as const;
 const ATTACHED_STYLE = {
@@ -113,10 +114,8 @@ const ATTACHED_STYLE = {
  *  slate-300, e quem separa é a pontilhada desenhada na base. */
 const FUSED_STYLE = {
   paddingTop: 9, paddingBottom: 9, paddingLeft: 8, paddingRight: 10,
-  borderTopLeftRadius: 18, borderTopRightRadius: 18,
-  borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
-  borderTopWidth: 1.5, borderLeftWidth: 1.5, borderRightWidth: 1.5,
-  borderBottomWidth: 0, borderColor: '#CBD5E1', backgroundColor: '#FBFDFF',
+  borderRadius: 0, borderWidth: 0, backgroundColor: '#FBFDFF',
+  overflow: 'hidden' as const,
 } as const;
 /** Pontilhada do desenho aprovado desenhada com pontos de verdade:
  *  borderStyle dotted numa View de altura zero não pintava no Android
@@ -296,6 +295,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
         // de expandir já moram dentro dos limites do card e o toque é
         // do Pressable raiz, então o recorte não come gesto nenhum.
         className={`${a.flat || a.fusedBelow ? '' : a.compact ? `!pt-[5px] !pb-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat && !a.fusedBelow ? (a.compact ? '!pl-2' : '!pl-5') : ''}`}
+        bare={!!a.flat || !!a.fusedBelow}
         muted={a.flat || a.fusedBelow ? false : a.settled || a.muted}
         style={a.flat ? (a.flatLast ? FLAT_LAST_STYLE : FLAT_STYLE) : a.fusedBelow ? FUSED_STYLE : a.attachedBelow ? ATTACHED_STYLE : undefined}
       >

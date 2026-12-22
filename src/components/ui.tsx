@@ -151,7 +151,12 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
   );
 }
 
-export function Card({ children, className = '', muted = false, style }: { children: React.ReactNode; className?: string; muted?: boolean; style?: ViewStyle }) {
+export function Card({ children, className = '', muted = false, style, bare = false }: { children: React.ReactNode; className?: string; muted?: boolean; style?: ViewStyle; bare?: boolean }) {
+  // bare: sem borda/raio/respiro do tema — só o style explícito.
+  // Filho/cabeçalho do cartão fusão moram dentro da casca única;
+  // a classe do tema (border rounded-2xl p-4) brigava com o style
+  // e cada parte voltava a parecer um card separado (2026-12-22).
+  if (bare) return <View style={style}>{children}</View>;
   return (
     // v28: `muted` (liquidado) troca o fundo branco por cinza — NÃO somar bg-slate-50 à className,
     // porque ele conflita com o bg-white do tema.

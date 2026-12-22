@@ -207,7 +207,12 @@ type FlowRow =
   // não 9 linhas com trilho cinza. Linha nova nos dados (como antes),
   // então a lista pinta ao abrir; nada cresce dentro da célula do
   // cabeçalho. Só página atual ± vizinha montam filhos.
-  | { kind: 'groupChildren'; key: string; groupId: string; items: GroupSortedItem[]; settled: boolean; paginate: boolean }
+  // Consolidado aberto = UM card só numa linha só da lista (print
+  // aprovado 2026-12-22): cabeçalho + filhos + pontinhos dentro da
+  // MESMA borda. Antes eram duas células (cabeçalho + filhos) e cada
+  // uma desenhava a própria borda — nunca fundia. Chave/tipo próprios:
+  // abrir troca a linha nos dados, a lista pinta o card novo inteiro.
+  | { kind: 'groupExpanded'; key: string; entry: Entry; groupId: string; items: GroupSortedItem[]; settled: boolean; paginate: boolean; demo: boolean }
   // Item da faturinha inline também é LINHA PRÓPRIA da lista, pelo
   // mesmo motivo do filho do consolidado: o rodapé dentro da célula
   // virtualizada da fatura não expandia no aparelho (corpo/pontinhos
@@ -559,18 +564,11 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
   const pagesHStyle = useAnimatedStyle(() => ({ height: pagesH.value }));
   const childKey = (item: GroupSortedItem) =>
     item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId;
+  // Sem borda/fundo próprios: quem desenha o cartão é a casca única
+  // do consolidado aberto (renderRow/groupExpanded). Aqui só os
+  // filhos paginados e a faixa de pontinhos.
   return (
-    <View className="pb-1.5">
-      <View
-        className="overflow-hidden"
-        style={{
-          backgroundColor: '#FFFFFF',
-          borderLeftWidth: 1.5, borderRightWidth: 1.5, borderBottomWidth: 1.5,
-          borderColor: '#CBD5E1',
-          borderBottomLeftRadius: 18,
-          borderBottomRightRadius: 18,
-        }}
-      >
+    <View style={{ backgroundColor: '#FFFFFF' }}>
         {pages > 1 ? (
           <Animated.View className="overflow-hidden" style={pagesHStyle}>
             <Animated.View className="flex-row" style={[{ width: pages * pageWidth }, pagesStyle]}>
@@ -617,7 +615,6 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
             </View>
           </GestureDetector>
         ) : null}
-      </View>
     </View>
   );
 }, (a, b) =>
@@ -1973,10 +1970,49 @@ export default function FluxoScreen() {
         // tecla sem mudar desenho nenhum; saiu.
         const demo = !demoAssigned && insertedToday;
         if (demo) demoAssigned = true;
-        rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo });
+        // Consolidado aberto com filhos: UMA linha = UM cartão fundido
+        // (cabeçalho + pontilhada + filhos + faixa, borda externa
+        // única). Fechado ou sem filho no mês: card normal.
+        let groupRow: Extract<FlowRow, { kind: 'groupExpanded' }> | null = null;
+        if (entry.kind === 'group') {
+          const grp = entry.grp;
+          const search = searchIndex?.groups[grp.header.id];
+          if (search || expanded[grp.header.id]) {
+            const children = childrenMap[grp.header.id] ?? [];
+            const info = groupStatusInfo(grp, children);
+            const settled = grp.header.status !== 'VOIDED' && !!info?.allDone;
+            let items = sortGroupItems(grp.isHeaderMonth ? children : [], grp.occurrences, grp.installments);
+            if (search && !search.header) {
+              items = items.filter((it) =>
+                it.kind === 'tx'
+                  ? search.txIds.has((it.node as FlowTx).id)
+                  : search.instIds.has((it.node as InstAgg).installmentId)
+              );
+            }
+            if (items.length > 0) {
+              groupRow = {
+                kind: 'groupExpanded',
+                key: `grpexpanded:${grp.header.id}`,
+                entry,
+                groupId: grp.header.id,
+                items,
+                settled,
+                // Na busca todos os resultados aparecem: paginar
+                // esconderia o item procurado na página seguinte.
+                paginate: !search,
+                demo,
+              };
+            }
+          }
+        }
+        if (groupRow) {
+          rows.push(groupRow);
+        } else {
+          rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo });
+        }
         // Fatura aberta: itens (3 primeiros) + rodapé viram linhas
-        // próprias logo abaixo do cabeçalho, como os filhos do
-        // consolidado. Nada cresce dentro da célula virtualizada.
+        // próprias logo abaixo do cabeçalho. Nada cresce dentro da
+        // célula virtualizada.
         if (entry.kind === 'invoice' && open) {
           const inv = entry.inv;
           const search = searchIndex?.invoices[inv.invoiceId];
@@ -2000,39 +2036,6 @@ export default function FluxoScreen() {
             empty: shown.length === 0,
             paid,
           });
-        }
-        // Consolidado aberto: UMA linha-carta logo abaixo do cabeçalho
-        // fixo, filhos paginados 5/página (ver FlowRow/groupChildrenren).
-        // Abrir/fechar muda o `data` de verdade — a linha entra/sai —
-        // sem depender de a célula do cabeçalho crescer por dentro.
-        if (entry.kind === 'group') {
-          const grp = entry.grp;
-          const search = searchIndex?.groups[grp.header.id];
-          if (search || expanded[grp.header.id]) {
-            const children = childrenMap[grp.header.id] ?? [];
-            const info = groupStatusInfo(grp, children);
-            const settled = grp.header.status !== 'VOIDED' && !!info?.allDone;
-            let items = sortGroupItems(grp.isHeaderMonth ? children : [], grp.occurrences, grp.installments);
-            if (search && !search.header) {
-              items = items.filter((it) =>
-                it.kind === 'tx'
-                  ? search.txIds.has((it.node as FlowTx).id)
-                  : search.instIds.has((it.node as InstAgg).installmentId)
-              );
-            }
-            if (items.length > 0) {
-              rows.push({
-                kind: 'groupChildren',
-                key: `grpchildren:${grp.header.id}`,
-                groupId: grp.header.id,
-                items,
-                settled,
-                // Na busca todos os resultados aparecem: paginar
-                // esconderia o item procurado na página seguinte.
-                paginate: !search,
-              });
-            }
-          }
         }
       });
     }
@@ -2110,7 +2113,7 @@ export default function FluxoScreen() {
   const renderEntryRef = React.useRef<(e: Entry, demo: boolean) => React.ReactNode>(() => null);
   const renderGroupChildRef = React.useRef<(item: GroupSortedItem, last: boolean) => React.ReactNode>(() => null);
   const renderGroupChildrenRef = React.useRef<
-    (row: Extract<FlowRow, { kind: 'groupChildren' }>) => React.ReactNode
+    (row: Extract<FlowRow, { kind: 'groupExpanded' }>) => React.ReactNode
   >(() => null);
   const renderInvoiceChildRef = React.useRef<
     (row: Extract<FlowRow, { kind: 'invoiceItem' | 'invoiceFooter' }>) => React.ReactNode
@@ -2144,8 +2147,22 @@ export default function FluxoScreen() {
         />
       );
     }
-    if (item.kind === 'groupChildren') {
-      return <>{renderGroupChildrenRef.current(item)}</>;
+    if (item.kind === 'groupExpanded') {
+      // UM cartão só: casca única com a borda externa contínua;
+      // cabeçalho, pontilhada, filhos e faixa moram dentro dela.
+      return (
+        <View style={{ paddingBottom: 6, paddingTop: 1 }}>
+          <View
+            style={{
+              borderWidth: 1.5, borderColor: '#CBD5E1', borderRadius: 18,
+              overflow: 'hidden', backgroundColor: '#FFFFFF',
+            }}
+          >
+            {stableRenderEntry(item.entry, item.demo)}
+            {renderGroupChildrenRef.current(item)}
+          </View>
+        </View>
+      );
     }
     if (item.kind === 'invoiceItem' || item.kind === 'invoiceFooter') {
       return <>{renderInvoiceChildRef.current(item)}</>;
@@ -2659,7 +2676,7 @@ export default function FluxoScreen() {
       onDemoDone={markSwipeHintSeen}
       // Consolidado em um card só: filho desliza dentro do card
       // (ações grudadas, sem vão); cabeçalho aberto cola nos filhos.
-      integrated={!!a.flat}
+      integrated={!!a.flat || !!a.fusedBelow}
       attachedBelow={!!a.attachedBelow}
     >
       <LancamentoRow
@@ -3076,7 +3093,7 @@ export default function FluxoScreen() {
       items={row.items}
       settled={row.settled}
       paginate={row.paginate}
-      pageWidth={Math.max(200, windowWidth - 14)}
+      pageWidth={Math.max(200, windowWidth - 15)}
       renderChild={stableRenderGroupChild}
     />
   );

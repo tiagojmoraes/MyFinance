@@ -285,7 +285,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   // da lista, então o recorte não come o balão.
   const shellStyle = integrated ? INTEGRATED_SHELL : attachedBelow ? ATTACHED_SHELL : undefined;
   return (
-    <View className="rounded-2xl" style={shellStyle} onLayout={(e) => { rowWidth.value = e.nativeEvent.layout.width; }}>
+    <View className={shellStyle ? undefined : "rounded-2xl"} style={shellStyle} onLayout={(e) => { rowWidth.value = e.nativeEvent.layout.width; }}>
       {/* Ações ficam ATRÁS da linha: esquerda = principal, direita = Alterar/Excluir. */}
       {actionsMounted || openSide !== 0 ? (
       <View style={[StyleSheet.absoluteFill, shellStyle]} className={`flex-row justify-between overflow-hidden ${shellStyle ? '' : 'rounded-2xl'}`}>
