@@ -125,6 +125,9 @@ export class LedgerRecalcAborted extends Error {
 
 interface BalanceScope {
   scopeIds: string[];
+  /** Mesmas contas com saldo inicial: o dual da faixa reaproveita a
+   *  leitura do escopo em vez de reler accounts. */
+  contas: Array<{ id: string; initial_balance_cents: number; initial_balance_date: string | null }>;
 }
 
 interface ComputeMonthCtx {
@@ -137,6 +140,9 @@ interface ComputeMonthCtx {
   /** Faixa pré-carregada (salto de ano): flags, dual e última
    *  atividade lidos UMA vez para a cadeia inteira, não por mês. */
   budgetsOn?: boolean;
+  /** Orçamentos ligados mas nenhum ativo: módulo vazio pula resumo/
+   *  ajuste/transitória/compromisso (sem cair no cálculo mês a mês). */
+  budgetsEmpty?: boolean;
   savingsOn?: boolean;
   wishOn?: boolean;
   dualByMonth?: Map<string, Awaited<ReturnType<BalanceService['getDailyBalancesDual']>>>;
@@ -346,10 +352,11 @@ export class MonthLedgerService {
     // (ex.: salvou a NFC-e no cartão enquanto outra carga recalculava), a
     // marca continua suja ao fim — recalcula de novo NA MESMA leitura, em
     // vez de devolver a linha velha e só acertar ao sair e voltar da tela.
+    let lastRow: MonthLedgerRow | null = null;
     for (let tentativa = 0; tentativa < 2; tentativa++) {
       // Sem reler a marca no topo: a 1ª volta usa o valor do syncDirty
       // (relido só depois da materialização, que pode baixar a marca);
-      // a 2ª usa o dirtyDepois lido ao fim do recálculo anterior.
+      // a 2ª usa o dirty devolvido pelo recálculo anterior.
       if (dirtyFrom > target) {
         const row = await this.readRow(target);
         if (row) {
@@ -357,34 +364,28 @@ export class MonthLedgerService {
           return row;
         }
       }
-      // Recalcular de max(dirtyFrom, m0) até target.
+      // Recalcular de max(dirtyFrom, m0) até target. A abertura do
+      // fromMonth sai do dual da faixa dentro do recalcRange (antes um
+      // getDailyBalancesDual inteiro só para a abertura quando
+      // fromMonth era o m0, e a faixa relia as mesmas linhas).
       const fromMonth = dirtyFrom === DIRTY_ALL
         ? m0
         : (dirtyFrom < m0 ? m0 : dirtyFrom);
-      // v17: usa o dual da ABERTURA do fromMonth quando possível (evita um
-      // getDailyBalancesDual extra só para descobrir openingPrev/openingEfet).
-      const initialDual =
-        fromMonth === m0 ? await this.balance.getDailyBalancesDual(fromMonth, undefined) : null;
       this.recalcEmAndamento = true;
       let liberarRecalc!: () => void;
       this.recalcPromise = new Promise<void>((resolve) => { liberarRecalc = resolve; });
+      let recalc: { row: MonthLedgerRow; dirtyFrom: string };
       try {
         // Uma segunda tentativa em falha transitória; erro NÃO é engolido —
         // sobe para quem chamou e a marca continua suja (só limpa dentro do
         // recalcRange, depois da transação gravada), então a próxima leitura
         // recalcula de novo em vez de valer o livro velho.
-        const opening = initialDual
-          ? {
-              openingPrev: initialDual.openingPrevisto ?? 0,
-              openingEfet: initialDual.openingEfetivado ?? 0,
-            }
-          : null;
         try {
-          await this.recalcRange(fromMonth, target, opts, dirtyFrom, opening);
+          recalc = await this.recalcRange(fromMonth, target, opts, dirtyFrom, fromMonth === m0);
         } catch (err) {
           if (err instanceof LedgerRecalcAborted) throw err;
           console.error('[livro] recálculo falhou, tentando de novo:', err);
-          await this.recalcRange(fromMonth, target, opts, dirtyFrom, opening);
+          recalc = await this.recalcRange(fromMonth, target, opts, dirtyFrom, fromMonth === m0);
         }
       } finally {
         // v19.1: a guarda NUNCA fica presa em true (recalcRange pode lançar —
@@ -394,12 +395,12 @@ export class MonthLedgerService {
         this.recalcPromise = null;
         liberarRecalc();
       }
-      const dirtyDepois = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
-      dirtyFrom = dirtyDepois;
-      if (dirtyDepois > target) {
-        const row = await this.readRow(target);
-        if (row) this.memCache.set(target, row);
-        return row;
+      // O recálculo devolve linha + marca: sem reler os dois do banco.
+      lastRow = recalc.row;
+      dirtyFrom = recalc.dirtyFrom as Ym | '0000-00';
+      if (recalc.dirtyFrom > target) {
+        this.memCache.set(target, recalc.row);
+        return recalc.row;
       }
       // Mudou durante o recálculo: a linha gravada já nasceu velha — não
       // cacheia, não devolve; a próxima volta do laço recalcula com o dado
@@ -409,7 +410,7 @@ export class MonthLedgerService {
     // Escritas sem parar durante 2 recálculos: devolve a melhor linha e a
     // marca segue suja — a próxima leitura (foco/bump) recalcula.
     console.error('[livro] escrita contínua durante o recálculo; marca segue suja');
-    return this.readRow(target);
+    return lastRow;
   }
 
   /**
@@ -421,8 +422,8 @@ export class MonthLedgerService {
    * dentro do computeMonth e já está refletido na linha), `month_ledger*`
    * e `app_settings` (escritas do próprio recálculo).
    */
-  private async ledgerFingerprint(): Promise<string> {
-    const row = await this.db.getFirstAsync<{ fp: string }>(
+  private async ledgerFingerprint(): Promise<{ fp: string; dirtyFrom: string }> {
+    const row = await this.db.getFirstAsync<{ fp: string; dirty: string | null }>(
       `SELECT
         (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM transactions) || '|' ||
         (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM installments) || '|' ||
@@ -441,9 +442,13 @@ export class MonthLedgerService {
         (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_paid_cents),0) || ':' || COALESCE(SUM(LENGTH(COALESCE(budget_split_json,''))),0) FROM nfce_documents) || '|' ||
         (SELECT COUNT(*) FROM categories) || '|' ||
         (SELECT COUNT(*) FROM accounts) || '|' ||
-        (SELECT COUNT(*) FROM cards) AS fp`
+        (SELECT COUNT(*) FROM cards) AS fp,
+        (SELECT value FROM app_settings WHERE key = ?) AS dirty`,
+      [LEDGER_KEYS.dirtyFrom]
     );
-    return row?.fp ?? '';
+    // A marca vem na mesma consulta: o fim do recálculo não relê
+    // app_settings só para saber onde a marca está.
+    return { fp: row?.fp ?? '', dirtyFrom: row?.dirty || DIRTY_ALL };
   }
 
   /**
@@ -535,10 +540,11 @@ export class MonthLedgerService {
 
   /** Lista de ids de contas do escopo (mesmo filtro do Fluxo legado). */
   private async getScope(): Promise<BalanceScope> {
-    const scopeRows = await this.db.getAllAsync<{ id: string }>(
-      `SELECT id FROM accounts WHERE include_in_general_balance = 1 AND archived_at IS NULL`
+    const contas = await this.db.getAllAsync<BalanceScope['contas'][number]>(
+      `SELECT id, initial_balance_cents, initial_balance_date FROM accounts
+        WHERE include_in_general_balance = 1 AND archived_at IS NULL`
     );
-    return { scopeIds: scopeRows.map((r) => r.id) };
+    return { scopeIds: contas.map((r) => r.id), contas };
   }
 
   /**
@@ -565,27 +571,22 @@ export class MonthLedgerService {
    * Fluxo usa o saldo bruto do BalanceService (legado) nesse caso.
    */
   private async computeM0(todayMonth: Ym): Promise<Ym | null> {
-    const minTx = safeMonthOf(
-      (await this.db.getFirstAsync<{ v: string | null }>(
-        `SELECT MIN(occurred_on) AS v FROM transactions WHERE status != 'VOIDED'`
-      ))?.v ?? null
+    // Os 4 MIN numa consulta só (antes 4 idas ao banco por recálculo).
+    const row = await this.db.getFirstAsync<{
+      tx: string | null; budget: string | null; plan: string | null; wish: string | null;
+    }>(
+      `SELECT
+         (SELECT MIN(occurred_on) FROM transactions WHERE status != 'VOIDED') AS tx,
+         (SELECT MIN(created_at) FROM budgets WHERE is_active = 1) AS budget,
+         (SELECT MIN(created_at) FROM savings_plans WHERE is_active = 1) AS plan,
+         (SELECT MIN(created_at) FROM wishlist_items WHERE status = 'OPEN') AS wish`
     );
-    const minBudget = safeMonthOf(
-      (await this.db.getFirstAsync<{ v: string | null }>(
-        `SELECT MIN(created_at) AS v FROM budgets WHERE is_active = 1`
-      ))?.v ?? null
-    );
-    const minPlan = safeMonthOf(
-      (await this.db.getFirstAsync<{ v: string | null }>(
-        `SELECT MIN(created_at) AS v FROM savings_plans WHERE is_active = 1`
-      ))?.v ?? null
-    );
-    const minWish = safeMonthOf(
-      (await this.db.getFirstAsync<{ v: string | null }>(
-        `SELECT MIN(created_at) AS v FROM wishlist_items WHERE status = 'OPEN'`
-      ))?.v ?? null
-    );
-    const cand: Array<Ym | null> = [minTx, minBudget, minPlan, minWish];
+    const cand: Array<Ym | null> = [
+      safeMonthOf(row?.tx ?? null),
+      safeMonthOf(row?.budget ?? null),
+      safeMonthOf(row?.plan ?? null),
+      safeMonthOf(row?.wish ?? null),
+    ];
     let m0: Ym | null = null;
     for (const c of cand) {
       if (!c) continue;
@@ -600,49 +601,32 @@ export class MonthLedgerService {
    * Recalcula em cadeia do mês `fromMonth` até `target`. Assume `fromMonth`
    * ≤ `target`. Persiste cada mês em SQLite. Tudo dentro de uma transação.
    *
-   * v17: quando `initialDual` é passado (caso do primeiro mês com m0),
-   * reaproveitamos o `dual` que já foi aberto por `getMonthLedgerSummary`
-   * para descobrir o opening. Sem isso, o `computeMonth` do fromMonth
-   * chamaria `getDailyBalancesDual` duas vezes (uma para opening, uma
-   * para balancePrev).
+   * Devolve a linha do mês-alvo e a marca final: quem chamou não relê
+   * nenhum dos dois do banco. `useDualOpening` (fromMonth é o m0): a
+   * abertura sai do dual da faixa, sem dual avulso só para ela.
    */
   private async recalcRange(
     fromMonth: Ym,
     target: Ym,
     opts: GetMonthOpts,
     dirtyAtStart: string,
-    initialOpening: { openingPrev: number; openingEfet: number } | null
-  ): Promise<void> {
+    useDualOpening: boolean
+  ): Promise<{ row: MonthLedgerRow; dirtyFrom: string }> {
     const todayMonth = monthOf(todaySP());
     // Foto das tabelas-fonte ANTES de calcular: gravação no meio do
     // recálculo (salvar lançamento/transitória em outra carga) muda a foto
     // e a marca não sobe — sem isso o salvar ficava enterrado e a tela
     // mostrava o fechamento velho até sair e voltar.
-    const fingerprintAntes = await this.ledgerFingerprint();
+    const fingerprintAntes = (await this.ledgerFingerprint()).fp;
     const scope = await this.getScope();
-    const closingPlans = await this.savings.listPlans().catch(() => []);
+    let plansReadOk = true;
+    const closingPlans = await this.savings.listPlans().catch(() => {
+      plansReadOk = false;
+      return [];
+    });
     const closingPlan = closingPlans.find((p) => p.mode === 'CLOSING' && p.is_active === 1);
     const closingSinceMonth = closingPlan?.created_at ? safeMonthOf(closingPlan.created_at) : null;
     const closingActive = !!closingPlan;
-
-    // Cache do `getDailyBalancesDual` por mês do loop: o primeiro mês usa
-    // o dual já aberto (parâmetro); os demais abrem uma vez por mês dentro
-    // de `computeMonth`. Aqui só guardamos o dual do fromMonth para passar
-    // adiante — o da ABERTURA, não o do balanceDaily do próprio mês.
-    let openingPrev = initialOpening?.openingPrev ?? 0;
-    let openingEfet = initialOpening?.openingEfet ?? 0;
-    if (!initialOpening) {
-      const prev = monthAdd(fromMonth, -1);
-      const prevRow = await this.readRow(prev);
-      if (prevRow) {
-        openingPrev = prevRow.closingPrevCents;
-        openingEfet = prevRow.closingEfetCents;
-      } else {
-        const dual = await this.balance.getDailyBalancesDual(fromMonth, undefined);
-        openingPrev = dual.openingPrevisto ?? 0;
-        openingEfet = dual.openingEfetivado ?? 0;
-      }
-    }
 
     // Faixa pré-carregada (2026-12-17, salto de ano travava): flags,
     // dual, última atividade e sync da transitória UMA vez para a
@@ -653,28 +637,64 @@ export class MonthLedgerService {
       this.settings.getBool('poupanca_ativado'),
       this.settings.getBool('wishlist_na_home'),
     ]);
-    if (budgetsOn && !opts.skipTransitorySync) await this.budgets.syncTransitoryEntries().catch(() => undefined);
+    // Contexto orçamentos/categorias compartilhado pela faixa inteira
+    // (sync, resumo, ajuste e compromisso leem o mesmo). Módulo vazio
+    // (ligado, nenhum orçamento ativo) pula os quatro derivados: o
+    // computeMonth trata budgetsEmpty como restante/ajuste zero, que é
+    // o que as faixas devolveriam. A transitória velha, se houver, o
+    // próximo sync do Fluxo limpa — no livro ela já não entra.
+    const budgetCtx = budgetsOn ? await this.budgets.loadRecalcContext() : undefined;
+    const budgetsEmpty = budgetsOn && (budgetCtx?.budgets.length ?? 0) === 0;
+    const budgetsActive = budgetsOn && !budgetsEmpty;
+    if (budgetsActive && !opts.skipTransitorySync) {
+      await this.budgets.syncTransitoryEntries(budgetCtx).catch(() => undefined);
+    }
     const [dualByMonth, lastActivityByMonth] = await Promise.all([
-      this.balance.getDailyBalancesDualRange(fromMonth, target),
+      this.balance.getDailyBalancesDualRange(fromMonth, target, scope.contas),
       this.balance.getLastActivityDateRange(fromMonth, target),
     ]);
+    // Abertura da cadeia: fechamento persistido do mês anterior, ou a
+    // abertura do dual da faixa (m0, ou mês anterior sem linha — mesmo
+    // fallback do dual avulso de antes, sem a leitura repetida).
+    let openingPrev = dualByMonth.get(fromMonth)?.openingPrevisto ?? 0;
+    let openingEfet = dualByMonth.get(fromMonth)?.openingEfetivado ?? 0;
+    if (!useDualOpening) {
+      const prevRow = await this.readRow(monthAdd(fromMonth, -1));
+      if (prevRow) {
+        openingPrev = prevRow.closingPrevCents;
+        openingEfet = prevRow.closingEfetCents;
+      }
+    }
     // Derivados da cadeia em lote: antes cada mês relia resumo/ajustes/
     // transitória/compromisso/cascata/poupança (salto a dez/2030 passava
     // de 1.000 consultas). Mesmas funções de conta, linhas lidas 1 vez.
-    const budgetSummaryByMonth = budgetsOn
-      ? await this.budgets.getMonthSummariesRange(fromMonth, target, opts.dataVersion) : undefined;
-    const budgetAdjustByMonth = budgetsOn
-      ? await this.budgets.getMonthFluxAdjustsRange(fromMonth, target, scope.scopeIds) : undefined;
+    const budgetSummaryByMonth = budgetsActive
+      ? await this.budgets.getMonthSummariesRange(fromMonth, target, opts.dataVersion, budgetCtx) : undefined;
+    const budgetAdjustByMonth = budgetsActive
+      ? await this.budgets.getMonthFluxAdjustsRange(fromMonth, target, scope.scopeIds, opts.dataVersion, budgetCtx) : undefined;
     const savingsAdjustByMonth = savingsOn
-      ? await this.savings.getMonthFluxAdjustsRange(fromMonth, target, scope.scopeIds) : undefined;
-    const transitoryAdjustByMonth = budgetsOn
+      ? await this.savings.getMonthFluxAdjustsRange(fromMonth, target, scope.scopeIds, opts.dataVersion) : undefined;
+    const transitoryAdjustByMonth = budgetsActive
       ? await this.budgets.getTransitoryClosingAdjustsRange(fromMonth, target) : undefined;
-    const futureCommitmentByMonth = budgetsOn
-      ? await this.budgets.getFutureDueCommitmentsRange(fromMonth, target) : undefined;
-    const monthlySavingsByMonth = await this.savings.monthlyTotalsRange(fromMonth, target);
+    const futureCommitmentByMonth = budgetsActive
+      ? await this.budgets.getFutureDueCommitmentsRange(fromMonth, target, budgetCtx) : undefined;
+    // Poupança desligada pula a faixa (computeMonth zera pelo savingsOn);
+    // ligada, flag e planos mensais vêm do que já foi lido aqui.
+    const monthlySavingsByMonth = savingsOn
+      ? await this.savings.monthlyTotalsRange(fromMonth, target, {
+          savingsOn: true,
+          // Leitura de planos falhou: monthlyTotals relê os dela.
+          plans: plansReadOk
+            ? closingPlans.filter(
+                (p) => p.mode === 'MONTHLY' && p.is_active === 1 && p.amount_cents != null
+              )
+            : undefined,
+        })
+      : undefined;
     const wishClasses = wishOn ? await this.wishlist.listOpen(opts.dataVersion) : undefined;
+    const wishHasItems = !!wishClasses?.some((c) => c.itemCount > 0);
     let futureReserves: Map<string, Map<string, number>> | undefined;
-    if (wishOn && wishClasses?.some((c) => c.itemCount > 0)) {
+    if (wishOn && wishHasItems) {
       futureReserves = new Map();
       const resRows = await this.db.getAllAsync<{
         item_id: string; amount_cents: number; occurred_on: string | null; created_at: string;
@@ -691,18 +711,18 @@ export class MonthLedgerService {
         futureReserves.set(r.item_id, byMonth);
       }
     }
-    const prevAllocRows = wishOn ? await this.readWishlistAlloc(monthAdd(fromMonth, -1)) : [];
-    const prevWishlistAlloc = new Map(prevAllocRows.map((r) => [r.itemId, r.shortageEndCents]));
-    // Alocações já persistidas da faixa: mês sem resultado novo mantém a
-    // linha antiga no banco (persist só roda com resultado) e o mês
-    // seguinte lê dela — o carry em memória precisa do mesmo valor.
+    // Alocações já persistidas numa consulta só, do mês anterior ao
+    // alvo: o mês anterior é o carry de entrada e os da faixa cobrem
+    // mês sem resultado novo (mantém a linha antiga no banco — persist
+    // só roda com resultado — e o mês seguinte lê dela). Sem item
+    // aberto a cascata é vazia e o carry não é lido: pula a consulta.
     const allocByMonth = new Map<string, Map<string, number>>();
-    if (wishOn) {
+    if (wishOn && wishHasItems) {
       const allocRows = await this.db.getAllAsync<{
         month: string; item_id: string; shortage_end_cents: number;
       }>(
         'SELECT month, item_id, shortage_end_cents FROM month_ledger_wishlist WHERE month >= ? AND month <= ?',
-        [fromMonth, target] as never
+        [monthAdd(fromMonth, -1), target] as never
       );
       for (const r of allocRows) {
         const byItem = allocByMonth.get(r.month) ?? new Map<string, number>();
@@ -710,6 +730,7 @@ export class MonthLedgerService {
         allocByMonth.set(r.month, byItem);
       }
     }
+    const prevWishlistAlloc = new Map(allocByMonth.get(monthAdd(fromMonth, -1)) ?? []);
 
     if (opts.shouldContinue && !opts.shouldContinue()) throw new LedgerRecalcAborted();
     // Abort por navegação GRAVA o parcial: antes o throw dentro da
@@ -720,6 +741,7 @@ export class MonthLedgerService {
     // a marca suja aponta o primeiro não calculado e a próxima carga
     // retoma dali. Número não muda: mesma conta, só não se joga fora.
     let abortedAt: Ym | null = null;
+    let targetRow: MonthLedgerRow | null = null;
     await this.db.transactionAsync(async () => {
       // Linhas do livro gravadas em LOTE (2026-12-21): a cadeia até
       // dez/36 são 121 meses — antes 121 INSERT um a um dentro da
@@ -748,6 +770,7 @@ export class MonthLedgerService {
           closingActive,
           closingSinceMonth,
           budgetsOn,
+          budgetsEmpty,
           savingsOn,
           wishOn,
           dualByMonth,
@@ -764,6 +787,7 @@ export class MonthLedgerService {
           dataVersion: opts.dataVersion,
         });
         pendingRows.push(rec.row);
+        if (m === target) targetRow = rec.row;
         if (rec.wishlist.length > 0) pendingWish.push({ month: m, rows: rec.wishlist });
         if (pendingRows.length >= 60) await flushPending();
         prevWishlistAlloc.clear();
@@ -784,15 +808,14 @@ export class MonthLedgerService {
 
     const abortedMonth = abortedAt as Ym | null;
     if (abortedMonth) {
-      const currentDirty = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
-      const fingerprintDepois = await this.ledgerFingerprint();
+      const depois = await this.ledgerFingerprint();
       // Gravação no meio: nem o parcial vale — suja desde o começo.
       // Sem gravação: parcial vale, retoma do mês abortado.
       await this.setSetting(
         'dirtyFrom',
-        fingerprintDepois !== fingerprintAntes
-          ? minDirty(currentDirty, fromMonth)
-          : minDirty(currentDirty, abortedMonth)
+        depois.fp !== fingerprintAntes
+          ? minDirty(depois.dirtyFrom, fromMonth)
+          : minDirty(depois.dirtyFrom, abortedMonth)
       );
       for (let m = fromMonth; m < abortedMonth; m = monthAdd(m, 1)) {
         this.memCache.delete(m);
@@ -806,29 +829,35 @@ export class MonthLedgerService {
     // leitura. Como o `recalcRange` sempre começa de `max(m0, dirtyFrom)`
     // e percorre até `target`, qualquer mês entre m0 e target AGORA está
     // válido — a marca pode subir livremente.
-    if (target >= fromMonth) {
-      // Marca só sobe com a linha do mês-alvo confirmada no banco; sem
-      // ela, lança e a marca fica suja para a próxima leitura recalcular.
-      const gravada = await this.readRow(target);
-      if (!gravada) throw new Error(`[livro] recálculo não gravou ${target}`);
+    // A linha do alvo é a calculada e gravada na transação acima —
+    // devolvida sem reler. Sem ela (não deveria acontecer), lança e a
+    // marca fica suja para a próxima leitura recalcular.
+    if (!targetRow) throw new Error(`[livro] recálculo não gravou ${target}`);
+    let dirtyFinal: string;
+    {
       const nextDirty = monthAdd(target, 1);
       // Escrita durante o recálculo: não sobrescrever a marca — a próxima
       // leitura (ou a próxima volta do laço em getMonthLedgerSummary)
       // recalcula o que mudou no meio do caminho. A marca sozinha não
       // basta: salvar no MESMO mês da marca não a move (min(mês, mês) =
       // mês), então a foto das tabelas-fonte é quem denuncia a gravação.
-      const currentDirty = (await this.getSetting('dirtyFrom')) || DIRTY_ALL;
-      const fingerprintDepois = await this.ledgerFingerprint();
-      if (fingerprintDepois !== fingerprintAntes) {
-        await this.setSetting('dirtyFrom', minDirty(currentDirty, fromMonth));
-      } else if (currentDirty === dirtyAtStart || currentDirty > target) {
-        await this.setSetting('dirtyFrom', nextDirty);
+      // Foto e marca vêm na mesma consulta.
+      const depois = await this.ledgerFingerprint();
+      if (depois.fp !== fingerprintAntes) {
+        dirtyFinal = minDirty(depois.dirtyFrom, fromMonth);
+        await this.setSetting('dirtyFrom', dirtyFinal);
+      } else if (depois.dirtyFrom === dirtyAtStart || depois.dirtyFrom > target) {
+        dirtyFinal = nextDirty;
+        await this.setSetting('dirtyFrom', dirtyFinal);
+      } else {
+        dirtyFinal = depois.dirtyFrom;
       }
     }
     // Limpa memCache das entradas regravadas.
     for (let m = fromMonth; m <= target; m = monthAdd(m, 1)) {
       this.memCache.delete(m);
     }
+    return { row: targetRow, dirtyFrom: dirtyFinal };
   }
 
   /** Persistir linhas do ledger em lote (REPLACE para idempotência).
@@ -919,7 +948,7 @@ export class MonthLedgerService {
     const budgetsOn = ctx.budgetsOn ?? await this.settings.getBool('orcamentos_ativado');
     let budgetSummary = null;
     let budgetAdjust: { previsto: Record<string, number>; efetivado: Record<string, number> } | null = null;
-    if (budgetsOn) {
+    if (budgetsOn && !ctx.budgetsEmpty) {
       budgetSummary = ctx.budgetSummaryByMonth?.get(month)
         ?? await this.budgets.getMonthSummary(month, undefined);
       budgetAdjust = ctx.budgetAdjustByMonth?.get(month)
@@ -949,7 +978,7 @@ export class MonthLedgerService {
     // Transitória do cartão orçado: só no fechamento (último dia), junto do
     // saldo do orçamento — dias intermediários não descontam. Mês fechado
     // não carrega reserva de orçamento (mesma regra do remaining abaixo).
-    const transitoryClosingAdjust = budgetsOn && isCurrentOrFuture
+    const transitoryClosingAdjust = budgetsOn && !ctx.budgetsEmpty && isCurrentOrFuture
       ? (ctx.transitoryAdjustByMonth?.get(month)
         ?? await this.budgets.getTransitoryClosingAdjustCents(month, { skipTransitorySync: !!ctx.dualByMonth }))
       : 0;
@@ -1010,8 +1039,11 @@ export class MonthLedgerService {
     }
 
     // 7) poupança mensal do mês: ENTRY MONTHLY > plano ativo (amount_cents).
-    const monthlySavings = ctx.monthlySavingsByMonth?.get(month)
-      ?? await this.resolveMonthlySavings(month);
+    // Módulo desligado é zero direto (a faixa foi pulada no recálculo).
+    const monthlySavings = ctx.savingsOn === false
+      ? 0
+      : ctx.monthlySavingsByMonth?.get(month)
+        ?? await this.resolveMonthlySavings(month);
 
     // 8) fechamento ativo.
     const regimeActive = ctx.closingActive && (

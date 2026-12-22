@@ -15,7 +15,7 @@ import { addMonths, addDays, monthAdd, nowIso, noonUtcIsoOf, todaySP, monthRange
 import { divideCents } from '../lib/money';
 import { InstallmentPlanRepo, InstallmentRepo, TransactionRepo, FinancialMoveRepo } from '../repos/finance';
 import { InvoiceItemRepo } from '../repos/invoices';
-import type { InstallmentRow, InstallmentPlanRow } from '../repos/finance';
+import type { InstallmentRow, InstallmentPlanRow, TransactionRow } from '../repos/finance';
 import { CardInvoiceService } from './CardInvoiceService';
 import { TransactionService } from './TransactionService';
 
@@ -133,42 +133,71 @@ export class InstallmentService {
   /** Materializa as parcelas da regra até o mês pedido (inclusive). Idempotente,
    * sem teto histórico: navegar para 2050 nasce lá; voltar poda na rotina. */
   async ensureThrough(throughMonth: string): Promise<number> {
-    // Em lote (2026-12-17): planos + parcelas existentes + tipo de TODOS
-    // os planos em 3 consultas. Antes eram 2 consultas e 1 transação por
-    // plano (21 planos = 64 idas ao banco) em toda troca de mês do Fluxo,
-    // mesmo sem criar parcela nenhuma — a lista esperava isso pintar.
-    const plans = await this.db.getAllAsync<InstallmentPlanRow>('SELECT * FROM installment_plans');
+    // Em lote: planos com o tipo da âncora no JOIN (1 consulta) +
+    // contagem/min/max das sequências por plano (1 consulta) — antes
+    // eram 3, com TODAS as parcelas físicas lidas linha a linha.
+    // Sequência contígua da âncora em diante dispensa a lista: existe
+    // quem está entre min e max. Buraco (contagem menor que o vão) ou
+    // duplicata cai no fallback: lê as sequências só desses planos.
+    const plans = await this.db.getAllAsync<InstallmentPlanRow & { anchor_type: string | null }>(
+      `SELECT p.*, t.type AS anchor_type
+         FROM installment_plans p
+         LEFT JOIN transactions t ON t.id = p.original_transaction_id`
+    );
     if (plans.length === 0) return 0;
-    const [existingRows, typeRows] = await Promise.all([
-      this.db.getAllAsync<{ plan_id: string; sequence_number: number }>(
-        'SELECT plan_id, sequence_number FROM installments'
-      ),
-      this.db.getAllAsync<{ id: string; type: string }>(
-        `SELECT p.id, t.type FROM installment_plans p
-           JOIN transactions t ON t.id = p.original_transaction_id`
-      ),
-    ]);
-    const existingByPlan = new Map<string, Set<number>>();
-    for (const r of existingRows) {
-      const set = existingByPlan.get(r.plan_id) ?? new Set<number>();
-      set.add(r.sequence_number);
-      existingByPlan.set(r.plan_id, set);
+    const anchored = plans.filter((p) => p.anchor_sequence != null && p.anchor_due_date);
+    const aggRows = anchored.length === 0 ? [] : await this.db.getAllAsync<{
+      plan_id: string; cnt: number; mn: number; mx: number;
+    }>(
+      `SELECT i.plan_id, COUNT(*) AS cnt, MIN(i.sequence_number) AS mn,
+              MAX(i.sequence_number) AS mx
+         FROM installments i
+         JOIN installment_plans p ON p.id = i.plan_id
+        WHERE p.anchor_sequence IS NOT NULL
+          AND i.sequence_number >= p.anchor_sequence
+        GROUP BY i.plan_id`
+    );
+    const aggByPlan = new Map(aggRows.map((r) => [r.plan_id, r]));
+    const holePlanIds = aggRows
+      .filter((r) => r.cnt !== r.mx - r.mn + 1)
+      .map((r) => r.plan_id);
+    const holeSeqs = new Map<string, Set<number>>();
+    if (holePlanIds.length > 0) {
+      for (let i = 0; i < holePlanIds.length; i += 400) {
+        const chunk = holePlanIds.slice(i, i + 400);
+        const rows = await this.db.getAllAsync<{ plan_id: string; sequence_number: number }>(
+          `SELECT plan_id, sequence_number FROM installments
+            WHERE plan_id IN (${chunk.map(() => '?').join(',')})`,
+          chunk as never
+        );
+        for (const r of rows) {
+          const set = holeSeqs.get(r.plan_id) ?? new Set<number>();
+          set.add(r.sequence_number);
+          holeSeqs.set(r.plan_id, set);
+        }
+      }
     }
-    const incomePlans = new Set(typeRows.filter((r) => r.type === 'INCOME').map((r) => r.id));
+    const existsOf = (plan: InstallmentPlanRow): ((seq: number) => boolean) => {
+      const hole = holeSeqs.get(plan.id);
+      if (hole) return (seq) => hole.has(seq);
+      const agg = aggByPlan.get(plan.id);
+      if (!agg) return () => false;
+      return (seq) => seq >= agg.mn && seq <= agg.mx;
+    };
     let created = 0;
     // Em lote ENTRE planos (2026-12-21): parcelas de conta de todos os
     // planos numa transação só (antes 1 BEGIN/COMMIT por plano no
     // salto de ano). Cartão segue por plano (item de fatura por parcela).
     const accountRows: Array<{ plan: InstallmentPlanRow; income: boolean; seq: number; dueDate: string; amount: number }> = [];
     for (const plan of plans) {
-      const existing = existingByPlan.get(plan.id) ?? new Set<number>();
-      const income = incomePlans.has(plan.id);
+      const exists = existsOf(plan);
+      const income = plan.anchor_type === 'INCOME';
       if (!plan.card_id && plan.account_id) {
-        for (const m of this.missingForPlan(plan, throughMonth, existing)) {
+        for (const m of this.missingForPlan(plan, throughMonth, exists)) {
           accountRows.push({ plan, income, ...m });
         }
       } else {
-        created += await this.materializePlanThrough(plan, throughMonth, { existing, income });
+        created += await this.materializePlanThrough(plan, throughMonth, { exists, income });
       }
     }
     if (accountRows.length > 0) {
@@ -202,14 +231,14 @@ export class InstallmentService {
   private missingForPlan(
     plan: InstallmentPlanRow,
     throughMonth: string,
-    existing: Set<number>
+    exists: (seq: number) => boolean
   ): Array<{ seq: number; dueDate: string; amount: number }> {
     if (plan.anchor_sequence == null || !plan.anchor_due_date) return [];
     const missing: Array<{ seq: number; dueDate: string; amount: number }> = [];
     for (let seq = plan.anchor_sequence; seq <= plan.total_installments; seq++) {
       const dueDate = this.dueForSequence(plan, seq);
       if (dueDate.slice(0, 7) > throughMonth) break;
-      if (existing.has(seq)) continue;
+      if (exists(seq)) continue;
       const amount = this.amountForSequence(plan, seq);
       if (amount <= 0) continue;
       missing.push({ seq, dueDate, amount });
@@ -245,11 +274,13 @@ export class InstallmentService {
   private async materializePlanThrough(
     plan: InstallmentPlanRow,
     throughMonth: string,
-    preloaded?: { existing: Set<number>; income: boolean }
+    preloaded?: { exists: (seq: number) => boolean; income: boolean }
   ): Promise<number> {
     if (plan.anchor_sequence == null || !plan.anchor_due_date) return 0;
-    const existing = preloaded?.existing
-      ?? new Set((await this.installments.getByPlan(plan.id)).map((i) => i.sequence_number));
+    const existing = preloaded?.exists
+      ?? ((seqs: Set<number>) => (seq: number) => seqs.has(seq))(
+        new Set((await this.installments.getByPlan(plan.id)).map((i) => i.sequence_number))
+      );
     const income = preloaded ? preloaded.income : (await this.planTypeOf(plan)) === 'INCOME';
     const missing = this.missingForPlan(plan, throughMonth, existing);
     if (missing.length === 0) return 0;
@@ -564,28 +595,42 @@ export class InstallmentService {
    * só gera se ainda não existe ciclo começando 12 meses depois.
    */
   async ensureYearlyCycles(throughMonth?: string): Promise<number> {
-    const roots = await this.db.getAllAsync<{ root: string }>(
-      `SELECT DISTINCT COALESCE(repeat_root_id, id) AS root FROM installment_plans WHERE repeat_yearly = 1`
+    // Todos os ciclos anuais numa consulta só, agrupados pela raiz em
+    // memória (antes: raízes + 1 consulta por raiz + 1 releitura por
+    // ciclo criado, em toda troca de mês do Fluxo). Ciclo criado entra
+    // na lista em memória com os mesmos campos que o createPlan grava
+    // para os fins da próxima volta; a âncora (descrição/categoria/
+    // tipo) é a mesma do ciclo que o gerou, lida uma vez por raiz.
+    const rows = await this.db.getAllAsync<InstallmentPlanRow & { root: string }>(
+      `SELECT p.*, COALESCE(p.repeat_root_id, p.id) AS root
+         FROM installment_plans p
+        WHERE p.repeat_yearly = 1
+        ORDER BY COALESCE(p.repeat_root_id, p.id), p.first_due_date`
     );
+    const byRoot = new Map<string, InstallmentPlanRow[]>();
+    for (const r of rows) {
+      const list = byRoot.get(r.root) ?? [];
+      list.push(r);
+      byRoot.set(r.root, list);
+    }
     let created = 0;
-    for (const { root } of roots) {
-      const cycles = await this.db.getAllAsync<InstallmentPlanRow>(
-        'SELECT * FROM installment_plans WHERE repeat_yearly = 1 AND (id = ? OR repeat_root_id = ?) ORDER BY first_due_date',
-        [root, root]
-      );
+    for (const [root, cycles] of byRoot) {
       // Projeção: ciclos futuros nascem adiantados até o mês navegado
       // (ou 3 anos à frente), para o Fluxo futuro mostrar a repetição —
       // não só depois que o ciclo atual termina (Tiago, 2026-12-13).
       const horizon = throughMonth ?? InstallmentService.horizonMonth();
       let last = cycles[cycles.length - 1];
+      let anchor: TransactionRow | null | undefined;
       for (let guard = 0; guard < 120 && last; guard++) {
       const nextFirst = addMonths(last.first_due_date, 12);
       if (nextFirst.slice(0, 7) > horizon) break;
       if (cycles.some((c) => c.first_due_date.slice(0, 7) === nextFirst.slice(0, 7))) continue;
-      const anchor = last.original_transaction_id
-        ? await this.transactions.getById(last.original_transaction_id)
-        : null;
-      await this.createPlan({
+      if (anchor === undefined) {
+        anchor = last.original_transaction_id
+          ? await this.transactions.getById(last.original_transaction_id)
+          : null;
+      }
+      const novo = await this.createPlan({
         description: anchor?.description ?? 'Parcelamento',
         mode: last.mode,
         totalCents: last.total_cents ?? undefined,
@@ -604,11 +649,14 @@ export class InstallmentService {
         repeatRootId: root,
       });
       created++;
-      const refreshed = await this.db.getAllAsync<InstallmentPlanRow>(
-        'SELECT * FROM installment_plans WHERE repeat_yearly = 1 AND (id = ? OR repeat_root_id = ?) ORDER BY first_due_date',
-        [root, root]
-      );
-      last = refreshed[refreshed.length - 1];
+      last = {
+        ...last,
+        id: novo.planId,
+        original_transaction_id: novo.transactionId,
+        first_due_date: nextFirst,
+        repeat_root_id: root,
+      };
+      cycles.push(last);
       }
     }
     return created;
@@ -1697,7 +1745,7 @@ export class InstallmentService {
       : null;
     const all = await this.installments.getByPlan(planId);
     const existentes = new Set(all.map((i) => i.sequence_number));
-    const virtuais: InstallmentRow[] = this.missingForPlan(plan, '9999-12', existentes).map((m) => ({
+    const virtuais: InstallmentRow[] = this.missingForPlan(plan, '9999-12', (seq) => existentes.has(seq)).map((m) => ({
       id: `virtual:${planId}:${m.seq}`,
       plan_id: planId,
       sequence_number: m.seq,

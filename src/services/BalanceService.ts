@@ -40,6 +40,14 @@ export interface AccountBalance {
   targetCents: number | null;
 }
 
+/** Conta do escopo do dual (quem já leu o escopo passa adiante e o
+ *  dual não relê accounts — livro e dual compartilham a leitura). */
+export interface DualScopeAccount {
+  id: string;
+  initial_balance_cents: number;
+  initial_balance_date: string | null;
+}
+
 /** v70 — resultado DUPLO com a ABERTURA do mês (saldo acumulado antes do dia 1).
  *  A abertura alimenta a regra da POUPANÇA "Fechamento do Mês": nos meses
  *  subsequentes ao fechamento o saldo carregado foi RETIDO para a poupança, então
@@ -269,10 +277,10 @@ export class BalanceService {
    *  consultas rodam UMA vez até o fim da faixa e cada mês acumula
    *  em memória — antes eram 6 consultas por mês da cadeia do livro
    *  (jan/2028 = 13 meses = 78 idas ao banco só do dual). */
-  async getDailyBalancesDualRange(fromMonth: string, toMonth: string): Promise<Map<string, DailyBalancesDual>> {
+  async getDailyBalancesDualRange(fromMonth: string, toMonth: string, contas?: DualScopeAccount[]): Promise<Map<string, DailyBalancesDual>> {
     const [ys, ms] = toMonth.split('-');
     const endDate = `${toMonth}-${String(lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10))).padStart(2, '0')}`;
-    const data = await this.fetchDualRows(endDate);
+    const data = await this.fetchDualRows(endDate, contas);
     const out = new Map<string, DailyBalancesDual>();
     let m = fromMonth;
     for (let guard = 0; guard < 1200 && m <= toMonth; guard++) {
@@ -316,9 +324,9 @@ export class BalanceService {
     return out;
   }
 
-  private async fetchDualRows(endDate: string) {
+  private async fetchDualRows(endDate: string, contasPre?: DualScopeAccount[]) {
     // ---------- ESCOPO: contas ativadas para o saldo do Fluxo ----------
-    const contas = await this.db.getAllAsync<{ id: string; initial_balance_cents: number; initial_balance_date: string | null }>(
+    const contas = contasPre ?? await this.db.getAllAsync<DualScopeAccount>(
       `SELECT id, initial_balance_cents, initial_balance_date FROM accounts
         WHERE include_in_general_balance = 1 AND archived_at IS NULL`
     );

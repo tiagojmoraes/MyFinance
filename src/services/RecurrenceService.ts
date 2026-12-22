@@ -301,33 +301,14 @@ export class RecurrenceService {
     const result: RunForecastResult = { processedRules: 0, createdForecast: 0 };
     const active = await this.rules.getActive();
     const horizon = monthAdd(monthOf(todayYmd), monthsAhead);
-    // Em lote (2026-12-17): o que já existe e as exclusões de TODAS as
-    // regras em 2 consultas. Antes eram 2 consultas por regra (25 regras
-    // = 47 idas ao banco) em toda troca de mês do Fluxo, mesmo sem criar
-    // previsão nenhuma — a lista esperava isso pintar.
-    const [allRefRows, allExcludedRows] = await Promise.all([
-      this.db.getAllAsync<{ external_ref_id: string }>(
-        `SELECT external_ref_id FROM transactions
-          WHERE source_system = 'RECURRENCE' AND external_ref_id IS NOT NULL`
-      ),
-      this.db.getAllAsync<{ rule_id: string; occurred_month: string }>(
-        'SELECT rule_id, occurred_month FROM recurrence_exclusions'
-      ),
-    ]);
-    const allExisting = new Set(allRefRows.map((r) => r.external_ref_id));
-    const excludedByRule = new Map<string, Set<string>>();
-    for (const r of allExcludedRows) {
-      const set = excludedByRule.get(r.rule_id) ?? new Set<string>();
-      set.add(r.occurred_month);
-      excludedByRule.set(r.rule_id, set);
-    }
-
-    // Salto de ano (2026-12-17): tocar num ano carrega janeiro dele e a
-    // manutenção materializa TODOS os meses intermediários de uma vez
-    // (jan/2028 = 13 meses x 25 regras = centenas de INSERT um a um,
-    // tela travada). Regra em conta grava em LOTE multi-linha numa
-    // transação só; regra em cartão segue o caminho da fatura.
-    const batchRows: Array<{ rule: RecurrenceRuleRow; ymd: string; ref: string }> = [];
+    // Candidatos de todas as regras primeiro (só memória): o que já
+    // existe e as exclusões são lidos depois, SÓ dos candidatos e da
+    // janela — antes lia TODOS os refs de recorrência e TODAS as
+    // exclusões do banco em toda troca de mês do Fluxo.
+    const candidatesByRule: Array<{
+      rule: RecurrenceRuleRow;
+      candidates: Array<{ month: string; ymd: string; ref: string }>;
+    }> = [];
     for (const rule of active) {
       if (!this.hasTarget(rule)) continue;
       result.processedRules++;
@@ -384,12 +365,50 @@ export class RecurrenceService {
           month = monthAdd(month, 1);
         }
       }
-      if (candidates.length === 0) continue;
+      if (candidates.length > 0) candidatesByRule.push({ rule, candidates });
+    }
 
-      // ---------- 2) O QUE JÁ EXISTE (lote lido antes do laço) ----------
-      const existing = allExisting;
+    // ---------- 2) O QUE JÁ EXISTE (só candidatos/janela) ----------
+    const allExisting = new Set<string>();
+    const excludedByRule = new Map<string, Set<string>>();
+    if (candidatesByRule.length > 0) {
+      const refs = candidatesByRule.flatMap(({ candidates }) => candidates.map((c) => c.ref));
+      for (let i = 0; i < refs.length; i += 400) {
+        const chunk = refs.slice(i, i + 400);
+        const rows = await this.db.getAllAsync<{ external_ref_id: string }>(
+          `SELECT external_ref_id FROM transactions
+            WHERE source_system = 'RECURRENCE'
+              AND external_ref_id IN (${chunk.map(() => '?').join(',')})`,
+          chunk as never
+        );
+        for (const r of rows) allExisting.add(r.external_ref_id);
+      }
+      const ruleIds = candidatesByRule.map(({ rule }) => rule.id);
+      for (let i = 0; i < ruleIds.length; i += 400) {
+        const chunk = ruleIds.slice(i, i + 400);
+        const rows = await this.db.getAllAsync<{ rule_id: string; occurred_month: string }>(
+          `SELECT rule_id, occurred_month FROM recurrence_exclusions
+            WHERE rule_id IN (${chunk.map(() => '?').join(',')})
+              AND occurred_month >= ? AND occurred_month <= ?`,
+          [...chunk, monthOf(todayYmd), horizon] as never
+        );
+        for (const r of rows) {
+          const set = excludedByRule.get(r.rule_id) ?? new Set<string>();
+          set.add(r.occurred_month);
+          excludedByRule.set(r.rule_id, set);
+        }
+      }
+    }
+
+    // Salto de ano (2026-12-17): tocar num ano carrega janeiro dele e a
+    // manutenção materializa TODOS os meses intermediários de uma vez
+    // (jan/2028 = 13 meses x 25 regras = centenas de INSERT um a um,
+    // tela travada). Regra em conta grava em LOTE multi-linha numa
+    // transação só; regra em cartão segue o caminho da fatura.
+    const batchRows: Array<{ rule: RecurrenceRuleRow; ymd: string; ref: string }> = [];
+    for (const { rule, candidates } of candidatesByRule) {
       const excluded = excludedByRule.get(rule.id) ?? new Set<string>();
-      const pendentes = candidates.filter((c) => !existing.has(c.ref) && !excluded.has(c.month));
+      const pendentes = candidates.filter((c) => !allExisting.has(c.ref) && !excluded.has(c.month));
       if (pendentes.length === 0) continue;
 
       // ---------- 3) GRAVAÇÃO ----------

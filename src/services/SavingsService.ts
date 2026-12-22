@@ -343,11 +343,20 @@ export class SavingsService {
 
   /** Poupança mensal de uma faixa em 2 consultas (livro em cadeia):
    *  mesma regra de monthlyTotalForMonth, entries agrupadas por mês. */
-  async monthlyTotalsRange(fromMonth: string, toMonth: string): Promise<Map<string, number>> {
+  async monthlyTotalsRange(
+    fromMonth: string,
+    toMonth: string,
+    opts?: {
+      /** quem chamou já leu a flag (livro): não reler a preferência. */
+      savingsOn?: boolean;
+      /** planos MONTHLY ativos já lidos (listPlans do livro): não reler. */
+      plans?: Array<{ amount_cents: number | null; day_of_month: number | null; created_at: string }>;
+    }
+  ): Promise<Map<string, number>> {
     const months: string[] = [];
     for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
     const out = new Map(months.map((m) => [m, 0]));
-    const savingsOn = await this.settings.getBool(SETTING_KEYS.poupancaAtivado, false);
+    const savingsOn = opts?.savingsOn ?? await this.settings.getBool(SETTING_KEYS.poupancaAtivado, false);
     if (!savingsOn) return out;
     const entryRows = await this.db.getAllAsync<{ month: string; total: number | null }>(
       `SELECT se.month AS month, COALESCE(SUM(se.amount_cents), 0) AS total
@@ -357,7 +366,7 @@ export class SavingsService {
           AND (se.plan_id IS NULL OR sp.is_active = 1)
         GROUP BY se.month`, [fromMonth, toMonth]);
     const entryByMonth = new Map(entryRows.map((r) => [r.month, r.total ?? 0]));
-    const plans = await this.db.getAllAsync<{ amount_cents: number | null; day_of_month: number | null; created_at: string }>(
+    const plans = opts?.plans ?? await this.db.getAllAsync<{ amount_cents: number | null; day_of_month: number | null; created_at: string }>(
       `SELECT amount_cents, day_of_month, created_at FROM savings_plans
         WHERE mode = 'MONTHLY' AND is_active = 1 AND amount_cents IS NOT NULL`);
     const todayYmd = todaySP();
@@ -933,12 +942,21 @@ export class SavingsService {
   async getMonthFluxAdjustsRange(
     fromMonth: string,
     toMonth: string,
-    scopeAccountIds: string[]
+    scopeAccountIds: string[],
+    dataVersion?: number
   ): Promise<Map<string, { previsto: Record<string, number>; efetivado: Record<string, number> }>> {
-    const rows = await this.loadFluxAdjustRows(scopeAccountIds, fromMonth, toMonth);
+    // Escopo vazio: nada foi tirado de conta do Fluxo, ajuste é zero —
+    // sem consulta. Semeia o adjustCache existente na dataVersion da
+    // carga: o Fluxo pede o mês visto logo depois do recálculo.
+    const rows = scopeAccountIds.length === 0
+      ? []
+      : await this.loadFluxAdjustRows(scopeAccountIds, fromMonth, toMonth);
+    const scopeKey = scopeAccountIds.slice().sort().join(',');
     const out = new Map<string, { previsto: Record<string, number>; efetivado: Record<string, number> }>();
     for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) {
-      out.set(m, this.computeFluxAdjustFromRows(m, rows.filter((r) => r.entry_month === m)));
+      const value = this.computeFluxAdjustFromRows(m, rows.filter((r) => r.entry_month === m));
+      out.set(m, value);
+      this.adjustCache.set(`adjust|${m}|${scopeKey}`, dataVersion, value);
     }
     return out;
   }

@@ -189,19 +189,24 @@ let singleton: Services | null = null;
 export async function runStartupRoutines(
   svc: Pick<Services, 'recurrences' | 'transactions' | 'savings' | 'installments'>
 ): Promise<void> {
+  // Ciclo anual roda UMA vez, dentro da poda (antes rodava de novo no
+  // fim — duplicata de abertura). A rotina final só repete se a poda
+  // falhou antes de chegar nele: mesma ordem e mesma falha isolada de
+  // antes, sem a segunda leitura quando a primeira deu certo.
+  let cicloAnualFeito = false;
   const rotinas: Array<[string, () => Promise<unknown>]> = [
     // efetiva pendências vencidas (idempotente; guard v47 evita 2x no mesmo dia)
     ['recorrências vencidas', () => svc.recurrences.runDueRecurrences()],
     // v9: propaga contas fixas (Fixo) para os MESES FUTUROS do Fluxo —
     // nascem como previsão (Não Pago/Não Recebido, status PENDING)
-    ['unificação: poda da janela física', async () => { await svc.installments.pruneMaterialized(); await svc.recurrences.pruneForecast(); await svc.installments.ensureYearlyCycles(); await svc.installments.ensureThrough(InstallmentService.horizonMonth()); }],
+    ['unificação: poda da janela física', async () => { await svc.installments.pruneMaterialized(); await svc.recurrences.pruneForecast(); await svc.installments.ensureYearlyCycles(); cicloAnualFeito = true; await svc.installments.ensureThrough(InstallmentService.horizonMonth()); }],
     ['previsão das contas fixas', () => svc.recurrences.runForecast()],
     // v21 (bug 2): previsões à vista (data futura) vencidas viram efetivadas
     ['promoção de pendências', () => svc.transactions.promoteDuePendings()],
     // v42: gera/atualiza as PREVISÕES da poupança mensal (idempotente por plano/mês)
     ['previsão da poupança', () => svc.savings.generateForecast()],
-    // parcelado anual: ciclo novo quando o anterior terminou (idempotente)
-    ['ciclo anual do parcelado', () => svc.installments.ensureYearlyCycles()],
+    // parcelado anual: só se a poda não chegou nele (falha anterior)
+    ['ciclo anual do parcelado', async () => { if (!cicloAnualFeito) await svc.installments.ensureYearlyCycles(); }],
   ];
   for (const [nome, rodar] of rotinas) {
     const t0 = Date.now();
