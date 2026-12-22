@@ -415,26 +415,31 @@ export function FixedDot({ size = 18 }: { size?: number }) {
  * v138 (item 71): era preta, igual a transferência e conta fixa — agora
  * cinza-escuro, cor só dela (ver installmentStyle no tema).
  */
-export function InstallmentPill({ current, total, className = '', settled = false }: {
+export function InstallmentPill({ current, total, className = '', settled = false, compact = false }: {
   current: number;
   total: number;
   className?: string;
   /** Pílula dividida X/X|restante: cinza efetivada, vermelha sem efetivar. */
   settled?: boolean;
+  /** Fluxo (opção D aprovada): pílula mini encostada na borda, card baixo. */
+  compact?: boolean;
 }) {
   const seq = Math.min(Math.max(1, current), Math.max(1, total));
   const rest = Math.max(0, total - seq);
   const tone = settled ? '#64748B' : '#E11D48';
+  const font = compact ? { fontSize: 10.5, lineHeight: 13 } : { fontSize: 13.5, lineHeight: 16 };
   return (
     <View
       className={`flex-row self-start overflow-hidden bg-white ${className}`}
-      style={{ height: 31, borderWidth: 2, borderColor: tone, borderRadius: 11 }}
+      style={compact
+        ? { height: 20, borderWidth: 1.5, borderColor: tone, borderRadius: 8 }
+        : { height: 31, borderWidth: 2, borderColor: tone, borderRadius: 11 }}
     >
-      <View className="items-center justify-center px-2">
-        <Text className="text-slate-900 font-extrabold" style={{ fontSize: 13.5, lineHeight: 16 }}>{seq}/{total}</Text>
+      <View className={`items-center justify-center ${compact ? 'px-[3px]' : 'px-2'}`}>
+        <Text className="text-slate-900 font-extrabold" style={font}>{seq}/{total}</Text>
       </View>
-      <View className="items-center justify-center px-1.5" style={{ minWidth: 32, backgroundColor: tone }}>
-        <Text className="text-white font-extrabold" style={{ fontSize: 13.5, lineHeight: 16 }}>{rest}</Text>
+      <View className={`items-center justify-center ${compact ? 'px-1' : 'px-1.5'}`} style={{ minWidth: compact ? 20 : 32, backgroundColor: tone }}>
+        <Text className="text-white font-extrabold" style={font}>{rest}</Text>
       </View>
     </View>
   );

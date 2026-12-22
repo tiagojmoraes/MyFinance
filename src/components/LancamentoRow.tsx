@@ -94,8 +94,10 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   const truncValid = !!a.compact && !!trunc && trunc.title === a.title;
   const truncated = truncValid || (!!a.compact && a.title.length > 30);
   const shownChars = truncValid ? trunc.shown : 31;
+  // Espaço antes do (...): "Tiago Julio (...)", nunca colado na última
+  // letra (pedido do Tiago). O corte recua 1 caractere para compensar.
   const displayTitle = truncated
-    ? `${a.title.slice(0, Math.max(6, shownChars - 4)).trimEnd()}(...)`
+    ? `${a.title.slice(0, Math.max(6, shownChars - 5)).trimEnd()} (...)`
     : a.title;
   const onTitleLayout = React.useCallback(
     (e: { nativeEvent: { lines: Array<{ text: string }> } }) => {
@@ -192,7 +194,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
         // sem ele a faixa vazava reta para fora dos cantos. Os pontinhos
         // de expandir já moram dentro dos limites do card e o toque é
         // do Pressable raiz, então o recorte não come gesto nenhum.
-        className={`${a.flat ? '!py-[7px] !px-3 !rounded-none !border-x-0 !border-t-0 border-b !border-slate-100' : a.compact ? `!py-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat ? (a.compact ? '!pl-[10px]' : '!pl-5') : ''}`}
+        className={`${a.flat ? '!py-[5px] !pl-2 !pr-3 !rounded-none !border-x-0 !border-t-0 border-b !border-slate-100' : a.compact ? `!pt-[5px] !pb-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat ? (a.compact ? '!pl-2' : '!pl-5') : ''}`}
       >
         {a.accentClass && !a.flat ? (
           <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.attachedBelow ? 'rounded-tl-[15px]' : 'rounded-l-[15px]'} ${a.accentClass}`} />
@@ -201,16 +203,15 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
           <View className="absolute right-0.5 top-3 bottom-3 w-[3px] rounded-full bg-slate-300" />
         ) : null}
         {/* v124 — setinha fixa em cima, do lado do título (como antes da v119). */}
-        <View className={`flex-row ${a.compact ? 'gap-2 items-center' : 'gap-2'}`} style={a.compact ? { minHeight: 40 } : undefined}>
+        <View className={`flex-row ${a.compact ? 'gap-[7px] items-center' : 'gap-2'}`} style={a.compact ? { minHeight: 38 } : undefined}>
           {a.compact && a.leading ? (
-            // Com pontinhos, a caixa do símbolo reserva os 6px de baixo
-            // (altura 48, margem -6: o card não cresce) para os pontinhos
-            // ficarem DENTRO dos limites dela e do card. Antes eles
-            // moravam metade fora (bottom -9) e o Android só entregava
-            // o toque na faixa de cima — expandir era loteria.
+            // Opção D: símbolo encostado na borda esquerda e card baixo
+            // (38 de conteúdo). Os pontinhos moram dentro da caixa do
+            // símbolo, sobrepostos à base dele; são só desenho — o toque
+            // é do card inteiro, então não precisam de área própria.
             <View
               className="relative items-center justify-center shrink-0"
-              style={a.arrow ? { height: 48, marginBottom: -6, paddingBottom: 6 } : undefined}
+              style={a.arrow ? { height: 38 } : undefined}
             >
               {a.leading}
               {a.arrow ? (
@@ -222,9 +223,9 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                   pointerEvents="none"
                   accessibilityLabel={a.arrow.label}
                   className="absolute items-center justify-center flex-row"
-                  style={{ bottom: 0, left: '50%', marginLeft: -16, width: 32, height: 18, borderRadius: 999, backgroundColor: a.expandTone ?? '#64748B', borderWidth: 2, borderColor: '#fff', gap: 3, zIndex: 30, elevation: 6 }}
+                  style={{ bottom: 0, left: '50%', marginLeft: -12, width: 24, height: 13, borderRadius: 999, backgroundColor: a.expandTone ?? '#64748B', borderWidth: 2, borderColor: '#fff', gap: 3, zIndex: 30, elevation: 6 }}
                 >
-                  {[0,1,2].map((i) => <View key={i} style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: '#fff' }} />)}
+                  {[0,1,2].map((i) => <View key={i} style={{ width: 3, height: 3, borderRadius: 2, backgroundColor: '#fff' }} />)}
                 </View>
               ) : null}
             </View>
@@ -254,13 +255,13 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                   ellipsizeMode="tail"
                   onTextLayout={a.compact ? onTitleLayout : undefined}
                   className={`${a.compact ? 'font-bold' : 'font-semibold'} ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}
-                  style={a.compact ? { fontSize: 14.5, lineHeight: 17 } : undefined}
+                  style={a.compact ? { fontSize: 14.5, lineHeight: 16 } : undefined}
                 >
                   {displayTitle}
                 </Text>
               </View>
               <View className="items-end">
-                <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`} style={a.compact ? { fontSize: 15, lineHeight: 17 } : undefined}>{a.amount}</Text>
+                <Text className={`font-bold ${a.settled ? 'text-slate-400' : (a.amountClass ?? 'text-slate-900')}`} style={a.compact ? { fontSize: 15, lineHeight: 16 } : undefined}>{a.amount}</Text>
               </View>
             </View>
             {a.subtitle || a.subLeading || a.statusText ? (
@@ -272,7 +273,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                     <Text
                       numberOfLines={a.compact ? 1 : 2}
                       className={a.compact ? 'text-slate-500' : 'text-xs leading-4 text-slate-500'}
-                      style={a.compact ? { fontSize: 12.5, lineHeight: 15 } : undefined}
+                      style={a.compact ? { fontSize: 12.5, lineHeight: 14 } : undefined}
                     >
                       {a.subtitle}
                     </Text>

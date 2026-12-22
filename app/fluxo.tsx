@@ -390,8 +390,8 @@ function weekdayOf(ymd: string): string {
 
 function FlowSymbol({ kind, settled }: { kind: 'fixed' | 'cash' | 'group' | 'invoice'; settled?: boolean }) {
   if (kind === 'cash') return (
-    <View style={{ width: 34, alignItems: 'center' }}>
-      <View style={{ width: 11, height: 11, borderRadius: 6, borderWidth: 2, borderColor: '#8A9A91', backgroundColor: settled ? '#0F172A' : '#fff' }} />
+    <View style={{ width: 17, alignItems: 'center' }}>
+      <View style={{ width: 13, height: 13, borderRadius: 7, borderWidth: 2, borderColor: '#8A9A91', backgroundColor: settled ? '#0F172A' : '#fff' }} />
     </View>
   );
   if (kind === 'fixed') return (
@@ -417,7 +417,7 @@ function InvoiceItemName({ description, paid, onShowFullName }: {
   const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
   const valid = (!!trunc && trunc.title === description) || description.length > 28;
   const display = valid
-    ? `${description.slice(0, Math.max(6, (trunc?.shown ?? 29) - 4)).trimEnd()}(...)`
+    ? `${description.slice(0, Math.max(6, (trunc?.shown ?? 29) - 5)).trimEnd()} (...)`
     : description;
   return (
     <Pressable
@@ -2342,7 +2342,7 @@ export default function FluxoScreen() {
     // à esquerda do subtítulo — nunca mais viram chips.
     const settled = isTxSettled(tx);
     const leading = hasPill ? (
-      <InstallmentPill current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} settled={settled} />
+      <InstallmentPill current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} settled={settled} compact />
     ) : tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id ? (
       <FlowSymbol kind="fixed" settled={settled} />
     ) : (
@@ -2469,7 +2469,7 @@ export default function FluxoScreen() {
           title: tx.description,
           subtitle: `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
           leading: headInst ? (
-            <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} settled={settled} />
+            <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} settled={settled} compact />
           ) : (
             <FlowSymbol kind="group" settled={settled} />
           ),
@@ -2583,7 +2583,7 @@ export default function FluxoScreen() {
             <View className="flex-1 flex-row items-center gap-1.5">
               {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} /> : null}
               {it.sequenceNumber != null && it.totalInstallments != null ? (
-                <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} settled={paid} />
+                <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} settled={paid} compact />
               ) : null}
               <InvoiceItemName description={it.description} paid={paid} onShowFullName={showNameBalloon} />
             </View>
@@ -2623,7 +2623,7 @@ export default function FluxoScreen() {
   const renderInstallmentRow = (inst: InstAgg, opts: { child?: boolean; demo?: boolean } = {}) => {
     const paid = inst.status === 'PAID';
     const isIncome = inst.type === 'INCOME';
-    const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} settled={paid} />;
+    const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} settled={paid} compact />;
     const late = !paid && !isIncome && inst.dueDate < today;
     const statusText = paid ? (isIncome ? 'Recebido' : 'Pago') : late ? 'Venceu' : (isIncome ? 'Não recebido' : 'Não pago');
     const primary: SwipeAction | null = opts.child
