@@ -238,11 +238,36 @@ export class CardInvoiceService {
    *  tela lia todas as faturas, todos os estornos e todas as parcelas dos
    *  planos pagos do cartão a cada troca de mês. */
   async getInvoiceScreenExtras(cardId: string, referenceMonth: string) {
-    const [minRow, refunded, blocked] = await Promise.all([
-      this.db.getFirstAsync<{ min_month: string | null }>(
-        'SELECT MIN(reference_month) AS min_month FROM invoices WHERE card_id = ?',
+    const [boundsRow, plans, recurrences, card, refunded, blocked] = await Promise.all([
+      // Só fatura com item ou pagamento conta como mês navegável: linha
+      // vazia que sobrou de exclusão não vira mês no carrossel.
+      this.db.getFirstAsync<{ min_month: string | null; max_month: string | null }>(
+        `SELECT MIN(reference_month) AS min_month, MAX(reference_month) AS max_month
+           FROM invoices inv
+          WHERE inv.card_id = ?
+            AND (EXISTS (SELECT 1 FROM invoice_items ii WHERE ii.invoice_id = inv.id)
+              OR EXISTS (SELECT 1 FROM invoice_payments ip WHERE ip.invoice_id = inv.id))`,
         [cardId]
       ),
+      // Parcela futura ainda não materializada já é fatura daquele mês:
+      // o teto alcança a última parcela do plano, sem criar linha só
+      // para o carrossel poder ir até lá (a materialização continua
+      // nascendo quando o mês é aberto).
+      this.db.getAllAsync<{
+        total_installments: number; anchor_sequence: number | null;
+        anchor_invoice_month: string | null; anchor_due_date: string | null;
+        step_months: number | null; step_days: number | null;
+      }>(
+        `SELECT total_installments, anchor_sequence, anchor_invoice_month,
+                anchor_due_date, step_months, step_days
+           FROM installment_plans WHERE card_id = ?`,
+        [cardId]
+      ),
+      this.db.getAllAsync<{ end_date: string | null; invoice_month_offset: number | null }>(
+        'SELECT end_date, invoice_month_offset FROM recurrence_rules WHERE card_id = ? AND is_active = 1',
+        [cardId]
+      ),
+      this.cards.getById(cardId),
       this.db.getAllAsync<{ external_ref_id: string }>(
         `SELECT t.external_ref_id
            FROM transactions t
@@ -268,8 +293,32 @@ export class CardInvoiceService {
         [cardId, referenceMonth]
       ),
     ]);
+    let maxMonth: string | null = boundsRow?.max_month ?? null;
+    const raiseMax = (ym: string | null | undefined) => {
+      if (ym && (!maxMonth || ym > maxMonth)) maxMonth = ym;
+    };
+    for (const plan of plans) {
+      if (plan.anchor_sequence == null) continue;
+      const remaining = plan.total_installments - plan.anchor_sequence;
+      if (remaining < 0) continue;
+      if (plan.step_days && plan.step_days > 0) {
+        if (plan.anchor_due_date && card) {
+          raiseMax(this.referenceMonthForDate(card, addDays(plan.anchor_due_date, remaining * plan.step_days)));
+        }
+      } else if (plan.anchor_invoice_month) {
+        raiseMax(monthAdd(plan.anchor_invoice_month, remaining * Math.max(1, plan.step_months ?? 1)));
+      }
+    }
+    // Fixa no cartão sem data de fim: todo mês futuro tem fatura,
+    // então não há teto. Com fim, o teto alcança o mês do fim.
+    let unlimited = false;
+    for (const rule of recurrences) {
+      if (!rule.end_date) unlimited = true;
+      else raiseMax(monthAdd(monthOf(rule.end_date), rule.invoice_month_offset ?? 0));
+    }
     return {
-      minMonth: minRow?.min_month ?? referenceMonth,
+      minMonth: boundsRow?.min_month ?? referenceMonth,
+      maxMonth: unlimited ? null : (maxMonth ?? referenceMonth),
       refundedKeys: refunded.map((r) => r.external_ref_id.replace('REFUND:', '')),
       refundBlockedInstallmentIds: blocked.map((r) => r.id),
     };

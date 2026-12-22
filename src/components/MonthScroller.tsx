@@ -333,7 +333,7 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
   );
 });
 
-function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, edgeToEdge = false }: {
+function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode = false, edgeToEdge = false }: {
   value: Ym;
   onChange: (ym: Ym) => void;
   /** Sem respiro lateral próprio e setas na borda externa: quem
@@ -344,6 +344,11 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
    *  Fluxo, incluindo histórico arquivado): a barra começa NELE, sem
    *  teto de meses no passado. Sem ele, volta 18 meses como antes. */
   minMonth?: Ym;
+  /** Mês mais recente navegável (última fatura do cartão, na tela da
+   *  Fatura): a barra PARA nele — mês sem fatura não aparece nem é
+   *  alcançável por seta, toque ou arrasto. Sem ele (Fluxo), futuro
+   *  sem teto como antes. */
+  maxMonth?: Ym;
   /** Segurar o mês do centro por 1,2s vira ano no mesmo carrossel;
    *  tocar num ano volta para os meses dele (ideia do Tiago para o
    *  histórico longo). Só o Fluxo liga. */
@@ -365,12 +370,13 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
   const [futureMonths, setFutureMonths] = React.useState(initialFutureMonths);
   const futureMonthsRef = React.useRef(initialFutureMonths);
   const ensureFutureThrough = React.useCallback((ym: Ym) => {
+    if (maxMonth && ym > maxMonth) ym = maxMonth;
     const needed = diffMonths(current, ym) + FUTURE_BUFFER_MONTHS;
     if (needed > futureMonthsRef.current) {
       futureMonthsRef.current = needed;
       setFutureMonths(needed);
     }
-  }, [current]);
+  }, [current, maxMonth]);
   const ensureFutureYear = React.useCallback((year: string) => {
     ensureFutureThrough(`${parseInt(year, 10) + FUTURE_BUFFER_YEARS}-12` as Ym);
   }, [ensureFutureThrough]);
@@ -389,10 +395,11 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
     for (let i = -behindCurrent; i <= futureMonths; i++) {
       const ym = monthAdd(current, i);
       if (minMonth && ym < minMonth) continue;
+      if (maxMonth && ym > maxMonth) break;
       list.push(ym);
     }
     return list;
-  }, [current, minMonth, futureMonths]);
+  }, [current, minMonth, maxMonth, futureMonths]);
 
   const years = React.useMemo<string[]>(() => {
     if (months.length === 0) return [];
@@ -555,6 +562,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
 
   /** Seleciona o mês no carrossel NA HORA; a tela recebe coalescido. */
   const selectMonth = React.useCallback((ym: Ym, opts: { commit: 'debounce' | 'now' | 'none'; center: boolean }) => {
+    if (maxMonth && ym > maxMonth) ym = maxMonth;
     ensureFutureThrough(ym);
     localMonthRef.current = ym;
     setLocalMonth(ym);
@@ -570,7 +578,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
       pendingCommitRef.current = ym;
       flushCommit();
     }
-  }, [scheduleCommit, flushCommit, scrollToIndex, ensureFutureThrough, indexOfMonth]);
+  }, [scheduleCommit, flushCommit, scrollToIndex, ensureFutureThrough, indexOfMonth, maxMonth]);
 
   const selectYear = React.useCallback((year: string, center: boolean) => {
     ensureFutureYear(year);
@@ -816,6 +824,11 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
     if (modeRef.current === 'year') {
       const active = yearCursorRef.current;
       const firstYear = monthsRef.current[0]?.slice(0, 4);
+      const lastYear = monthsRef.current[monthsRef.current.length - 1]?.slice(0, 4);
+      if (dir > 0 && maxMonth && lastYear && active >= lastYear) {
+        scrollToIndex(indexOfYear(active), true);
+        return;
+      }
       if (dir < 0 && firstYear && active <= firstYear) {
         scrollToIndex(indexOfYear(active), true);
         return;
@@ -824,13 +837,17 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
     } else {
       const active = localMonthRef.current;
       const first = monthsRef.current[0];
+      if (dir > 0 && maxMonth && active >= maxMonth) {
+        scrollToIndex(indexOfMonth(active), true);
+        return;
+      }
       if (dir < 0 && first && active <= first) {
         scrollToIndex(indexOfMonth(active), true);
         return;
       }
       selectMonth(monthAdd(active, dir), { commit: 'debounce', center: true });
     }
-  }, [selectYear, selectMonth, scrollToIndex, indexOfYear, indexOfMonth, cancelHold]);
+  }, [selectYear, selectMonth, scrollToIndex, indexOfYear, indexOfMonth, cancelHold, maxMonth]);
 
   // Mudança de mês vinda de FORA (ex.: voltar do Alterar com mês no
   // endereço): adota e centraliza. Eco do nosso próprio commit é
@@ -1080,7 +1097,7 @@ function MonthScrollerBase({ value, onChange, minMonth, enableYearMode = false, 
       <ScrollerArrow
         dir={1}
         label={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
-        dimmed={false /* futuro sem teto: a seta nunca morre */}
+        dimmed={!!maxMonth && selectedIndex >= items.length - 1}
         onNudge={nudge}
         edge={edgeToEdge}
       />

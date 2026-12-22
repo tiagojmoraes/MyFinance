@@ -109,6 +109,11 @@ export default function FaturaScreen() {
   // v201.1 — carrossel começa na fatura mais antiga do cartão (MIN no banco,
   // sem ler todas as faturas a cada troca de mês).
   const [minMonth, setMinMonth] = React.useState(mes);
+  // Carrossel travado nos meses com fatura (Tiago, vídeo 2026-12-21):
+  // dez/26 e jan/27 com fatura, fev/27 sem — fev não aparece nem é
+  // alcançável. undefined = ainda carregando; null = fixa no cartão
+  // sem fim (todo mês futuro tem fatura, sem teto).
+  const [maxMonth, setMaxMonth] = React.useState<string | null | undefined>(undefined);
   const [query, setQuery] = React.useState('');
   /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
@@ -278,7 +283,13 @@ export default function FaturaScreen() {
     ]);
     const { refundedKeys, refundBlockedInstallmentIds } = extras;
     if (!isCurrent()) return;
-    setMinMonth(extras.minMonth < mes ? extras.minMonth : mes);
+    setMinMonth(extras.minMonth);
+    setMaxMonth(extras.maxMonth);
+    // Mês fora do intervalo com fatura (link antigo, mês vazio além da
+    // última fatura): volta para a ponta com fatura em vez de mostrar
+    // "Sem fatura neste mês" navegável para sempre.
+    if (mes < extras.minMonth) { router.setParams({ mes: extras.minMonth }); return; }
+    if (extras.maxMonth && mes > extras.maxMonth) { router.setParams({ mes: extras.maxMonth }); return; }
     // v164: mês sem fatura (ainda não existe) — NÃO cria a fatura só por olhar
     // o mês; marca a carga como pronta para sair do "Carregando...".
     // v190: sem fatura no mês novo — só agora limpa o detalhe (para mostrar
@@ -346,6 +357,7 @@ export default function FaturaScreen() {
             value={mes}
             onChange={changeMonth}
             minMonth={minMonth}
+            maxMonth={maxMonth ?? undefined}
           />
         }
         scrollRef={scrollRef}
@@ -633,6 +645,7 @@ export default function FaturaScreen() {
           value={mes}
           onChange={changeMonth}
           minMonth={minMonth}
+            maxMonth={maxMonth ?? undefined}
         />
       )}
       body={(
