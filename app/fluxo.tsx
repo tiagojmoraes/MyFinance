@@ -213,13 +213,12 @@ type FlowRow =
   // uma desenhava a própria borda — nunca fundia. Chave/tipo próprios:
   // abrir troca a linha nos dados, a lista pinta o card novo inteiro.
   | { kind: 'groupExpanded'; key: string; entry: Entry; groupId: string; items: GroupSortedItem[]; settled: boolean; paginate: boolean; demo: boolean }
-  // Item da faturinha inline também é LINHA PRÓPRIA da lista, pelo
-  // mesmo motivo do filho do consolidado: o rodapé dentro da célula
-  // virtualizada da fatura não expandia no aparelho (corpo/pontinhos
-  // sem efeito, 2026-12-21), mesmo com open/closed na chave. Abrir/
-  // fechar insere/remove linhas nos dados — a lista sempre pinta.
-  | { kind: 'invoiceItem'; key: string; item: InvoiceAgg['items'][number]; paid: boolean; first: boolean }
-  | { kind: 'invoiceFooter'; key: string; invoiceId: string; hiddenItems: number; empty: boolean; paid: boolean };
+  // Fatura aberta = UM cartão fusão numa linha só da lista (desenho
+  // aprovado 2026-12-22, mesma ideia do consolidado): cabeçalho +
+  // pontilhada + itens em carta 5/página + faixa bege com pontinhos
+  // e botão âmbar, tudo dentro da MESMA borda. Antes itens/rodapé
+  // eram linhas próprias coladas e nunca fundiam de verdade.
+  | { kind: 'invoiceExpanded'; key: string; entry: Entry; invoiceId: string; items: InvoiceAgg['items']; paid: boolean; paginate: boolean; demo: boolean };
 
 type DailyBalState = {
   efetivado: Record<string, number>;
@@ -415,8 +414,8 @@ const FlowSymbol = React.memo(function FlowSymbol({ kind, settled, overdue, fuse
   // Cartão fusão aberto (desenho aprovado): caixa 34 âmbar claro,
   // ícone sem o apagado do efetivado fechado.
   if (fused) return (
-    <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: '#FEF3C7', alignItems: 'center', justifyContent: 'center', marginLeft: 2 }}>
-      <Text style={{ fontSize: 19, lineHeight: 21 }}>{ICONS.consolidado}</Text>
+    <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: settled ? '#EEF2F7' : kind === 'invoice' ? '#FFF3E4' : '#FEF3C7', alignItems: 'center', justifyContent: 'center', marginLeft: 2, opacity: settled ? 0.68 : 1 }}>
+      <Text style={{ fontSize: 19, lineHeight: 21 }}>{kind === 'invoice' ? ICONS.cartoes : ICONS.consolidado}</Text>
     </View>
   );
   return (
@@ -460,8 +459,8 @@ const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid,
           if (!line || line.text === description) return;
           setTrunc({ title: description, shown: line.text.replace(/…$/, '').length });
         }}
-        className={paid ? 'text-slate-400' : 'text-slate-600'}
-        style={{ fontSize: 13.5, lineHeight: 16 }}
+        className={paid ? 'text-slate-400' : 'text-slate-700'}
+        style={{ fontSize: 14.5, lineHeight: 17, fontWeight: '600' }}
       >
         {display}
       </Text>
@@ -469,25 +468,30 @@ const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid,
   );
 });
 
-/** Carta do consolidado aberto (desenho D v3 aprovado): cabeçalho fixo
- *  (linha própria acima) e filhos 5 por página deslizando embaixo.
+/** Carta paginada do cartão fusão (consolidado D v3 e fatura inline,
+ *  desenhos aprovados): cabeçalho fixo na casca única e filhos/itens
+ *  5 por página deslizando embaixo — UM gesto só para os dois.
  *  Eficiente: uma linha da lista (não uma por filho), só a página atual
- *  e a vizinha montam filhos (a vizinha é o "espiando" do desenho),
- *  arrasto só na faixa de baixo — o swipe de cada filho (efetivar/
- *  Ajuste) não briga com a carta — e a animação roda na thread nativa
- *  (shared value), sem render por pixel. Grupo ≤5 ou busca: sem faixa,
- *  filhos empilhados no mesmo card (busca nunca esconde resultado). */
+ *  e a vizinha montam filhos, arrasto só na faixa de baixo — o swipe
+ *  de cada filho não briga com a carta — e a animação roda na thread
+ *  nativa (shared value), sem render por pixel. ≤5 ou busca: filhos
+ *  empilhados no mesmo card (busca nunca esconde resultado); a fatura
+ *  mantém a faixa mesmo sem paginar, pelo botão âmbar. */
 const GROUP_PAGE_SIZE = 5;
 /** Memoizado por conteúdo: flowRows remonta o array de itens a cada
  *  tecla/expansão alheia, mas filho é o mesmo objeto — carta aberta
  *  não repinta os 5-10 filhos por redesenho da tela. */
-const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items, settled, paginate, pageWidth, renderChild }: {
-  groupId: string;
-  items: GroupSortedItem[];
+const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items, settled, paginate, pageWidth, itemHeight = 52, emptyText, footerAction, childKey, renderChild }: {
+  cardId: string;
+  items: unknown[];
   settled: boolean;
   paginate: boolean;
   pageWidth: number;
-  renderChild: (item: GroupSortedItem, last: boolean) => React.ReactNode;
+  itemHeight?: number;
+  emptyText?: string;
+  footerAction?: React.ReactNode;
+  childKey: (item: never, index: number) => string;
+  renderChild: (item: never, last: boolean) => React.ReactNode;
 }) {
   const pages = paginate ? Math.max(1, Math.ceil(items.length / GROUP_PAGE_SIZE)) : 1;
   const [page, setPage] = React.useState(0);
@@ -497,15 +501,15 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
   widthSV.value = pageWidth;
   // Célula reciclada para outro grupo / itens encolheram: volta à 1ª
   // página em vez de vazar o estado do grupo anterior.
-  const shownGroupRef = React.useRef(groupId);
+  const shownGroupRef = React.useRef(cardId);
   React.useEffect(() => {
-    if (shownGroupRef.current !== groupId || page >= pages) {
-      shownGroupRef.current = groupId;
+    if (shownGroupRef.current !== cardId || page >= pages) {
+      shownGroupRef.current = cardId;
       setPage(0);
       pageSV.value = 0;
       translateX.value = 0;
     }
-  }, [groupId, page, pages, pageSV, translateX]);
+  }, [cardId, page, pages, pageSV, translateX]);
   // Rotação/redimensionamento: realinha a página atual na largura nova.
   React.useEffect(() => {
     translateX.value = -pageSV.value * pageWidth;
@@ -559,26 +563,45 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
   // branco antes da faixa — modelo aprovado cola a faixa no último
   // filho. Morfa junto com o deslize, na thread de UI.
   const pageCount = Math.min(GROUP_PAGE_SIZE, Math.max(0, items.length - page * GROUP_PAGE_SIZE));
-  const pagesH = useSharedValue(pageCount * 52);
+  const pagesH = useSharedValue(pageCount * itemHeight);
   React.useEffect(() => {
-    pagesH.value = withTiming(pageCount * 52, { duration: 220 });
-  }, [pageCount, pagesH]);
+    pagesH.value = withTiming(pageCount * itemHeight, { duration: 220 });
+  }, [pageCount, itemHeight, pagesH]);
   const pagesHStyle = useAnimatedStyle(() => ({ height: pagesH.value }));
-  const childKey = (item: GroupSortedItem) =>
-    item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId;
   // Sem borda/fundo próprios: quem desenha o cartão é a casca única
-  // do consolidado aberto (renderRow/groupExpanded). Aqui só os
-  // filhos paginados e a faixa de pontinhos.
+  // do cartão fusão aberto (renderRow). Aqui só os filhos/itens
+  // paginados e a faixa bege de pontinhos (+ ação âmbar da fatura,
+  // fora do GestureDetector para o toque no botão não paginar junto).
+  const dots = pages > 1 ? (
+    <View className="flex-row items-center" style={{ gap: 7 }}>
+      {Array.from({ length: Math.min(pages, 7) }, (_, i) => {
+        const pg = (pages <= 7 ? 0 : Math.max(0, Math.min(page - 3, pages - 7))) + i;
+        return (
+          <View
+            key={pg}
+            className="rounded-full"
+            style={pg === page
+              ? { width: 24, height: 8, backgroundColor: '#B45309' }
+              : { width: 8, height: 8, backgroundColor: '#D8C9A8' }}
+          />
+        );
+      })}
+    </View>
+  ) : null;
   return (
     <View style={{ backgroundColor: '#FFFFFF' }}>
-        {pages > 1 ? (
+        {items.length === 0 && emptyText ? (
+          <View style={{ height: itemHeight, justifyContent: 'center', paddingLeft: 14 }}>
+            <Text className="text-slate-400" style={{ fontSize: 13.5 }}>{emptyText}</Text>
+          </View>
+        ) : pages > 1 ? (
           <Animated.View className="overflow-hidden" style={pagesHStyle}>
             <Animated.View className="flex-row" style={[{ width: pages * pageWidth }, pagesStyle]}>
               {Array.from({ length: pages }, (_, pg) => (
                 <View key={pg} style={{ width: pageWidth }}>
                   {Math.abs(pg - page) <= 1
                     ? items.slice(pg * GROUP_PAGE_SIZE, (pg + 1) * GROUP_PAGE_SIZE).map((item, i, pageItems) => (
-                        <React.Fragment key={childKey(item)}>{renderChild(item, i === pageItems.length - 1)}</React.Fragment>
+                        <React.Fragment key={childKey(item as never, pg * GROUP_PAGE_SIZE + i)}>{renderChild(item as never, i === pageItems.length - 1)}</React.Fragment>
                       ))
                     : null}
                 </View>
@@ -587,44 +610,47 @@ const GroupChildrenCard = React.memo(function GroupChildrenCard({ groupId, items
           </Animated.View>
         ) : (
           items.map((item, i) => (
-            <React.Fragment key={childKey(item)}>{renderChild(item, i === items.length - 1)}</React.Fragment>
+            <React.Fragment key={childKey(item as never, i)}>{renderChild(item as never, i === items.length - 1)}</React.Fragment>
           ))
         )}
-        {pages > 1 ? (
-          <GestureDetector gesture={dragGesture}>
-            <View
-              className="items-center justify-center"
-              style={{ height: 34, backgroundColor: '#F3EFE6' }}
-              accessibilityLabel={`Toque para a próxima página ou arraste para ver os outros itens do grupo. Página ${page + 1} de ${pages}`}
-              accessibilityRole="adjustable"
-              accessibilityActions={[{ name: 'increment', label: 'Próxima página' }, { name: 'decrement', label: 'Página anterior' }]}
-              onAccessibilityAction={(e) => goPage(page + (e.nativeEvent.actionName === 'increment' ? 1 : -1))}
-            >
-              <View className="flex-row items-center" style={{ gap: 7 }}>
-                {Array.from({ length: Math.min(pages, 7) }, (_, i) => {
-                  const pg = (pages <= 7 ? 0 : Math.max(0, Math.min(page - 3, pages - 7))) + i;
-                  return (
-                    <View
-                      key={pg}
-                      className="rounded-full"
-                      style={pg === page
-                        ? { width: 24, height: 8, backgroundColor: '#B45309' }
-                        : { width: 8, height: 8, backgroundColor: '#D8C9A8' }}
-                    />
-                  );
-                })}
-              </View>
-            </View>
-          </GestureDetector>
+        {pages > 1 || footerAction ? (
+          <View
+            className="flex-row items-center"
+            style={{ height: footerAction ? 54 : 34, backgroundColor: '#F3EFE6' }}
+          >
+            {pages > 1 ? (
+              <GestureDetector gesture={dragGesture}>
+                <View
+                  className={footerAction ? 'flex-1 items-start justify-center' : 'flex-1 items-center justify-center'}
+                  style={footerAction ? { height: 54, paddingLeft: 18 } : { height: 34 }}
+                  accessibilityLabel={`Toque para a próxima página ou arraste para ver os outros itens. Página ${page + 1} de ${pages}`}
+                  accessibilityRole="adjustable"
+                  accessibilityActions={[{ name: 'increment', label: 'Próxima página' }, { name: 'decrement', label: 'Página anterior' }]}
+                  onAccessibilityAction={(e) => goPage(page + (e.nativeEvent.actionName === 'increment' ? 1 : -1))}
+                >
+                  {dots}
+                </View>
+              </GestureDetector>
+            ) : (
+              <View className="flex-1" />
+            )}
+            {footerAction ? <View style={{ paddingRight: 10 }}>{footerAction}</View> : null}
+          </View>
         ) : null}
     </View>
   );
 }, (a, b) =>
-  a.groupId === b.groupId && a.settled === b.settled &&
+  a.cardId === b.cardId && a.settled === b.settled &&
   a.paginate === b.paginate &&
   a.pageWidth === b.pageWidth &&
+  a.itemHeight === b.itemHeight &&
+  !!a.footerAction === !!b.footerAction &&
   a.items.length === b.items.length &&
-  a.items.every((it, i) => it.kind === b.items[i].kind && it.node === b.items[i].node)
+  a.items.every((it, i) => {
+    const other = b.items[i] as { kind?: string; node?: unknown } | null;
+    const mine = it as { kind?: string; node?: unknown } | null;
+    return it === other || (!!mine && !!other && mine.kind === other.kind && mine.node === other.node);
+  })
 );
 
 /** Módulos do Resumo memoizados: redesenho alheio do Fluxo (tecla da
@@ -2007,37 +2033,31 @@ export default function FluxoScreen() {
             }
           }
         }
-        if (groupRow) {
-          rows.push(groupRow);
-        } else {
-          rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo });
-        }
-        // Fatura aberta: itens (3 primeiros) + rodapé viram linhas
-        // próprias logo abaixo do cabeçalho. Nada cresce dentro da
-        // célula virtualizada.
+        // Fatura aberta com a mesma ideia do consolidado: UMA linha =
+        // UM cartão fusão (cabeçalho + pontilhada + carta de itens +
+        // faixa bege), chave própria para a lista pintar o card novo.
         if (entry.kind === 'invoice' && open) {
           const inv = entry.inv;
           const search = searchIndex?.invoices[inv.invoiceId];
           const items = search && !search.header
             ? inv.items.filter((_, idx) => search.itemIdx.has(idx))
             : inv.items;
-          const paid = inv.liveStatus === 'PAID' && inv.dueCents === 0 && inv.paidCents > 0;
-          const shown = items.slice(0, 3);
-          shown.forEach((item, j) => {
-            rows.push({
-              kind: 'invoiceItem',
-              key: `invitem:${inv.invoiceId}:${j}`,
-              item, paid, first: j === 0,
-            });
-          });
           rows.push({
-            kind: 'invoiceFooter',
-            key: `invfooter:${inv.invoiceId}`,
+            kind: 'invoiceExpanded',
+            key: `invexpanded:${inv.invoiceId}`,
+            entry,
             invoiceId: inv.invoiceId,
-            hiddenItems: Math.max(0, items.length - shown.length),
-            empty: shown.length === 0,
-            paid,
+            items,
+            paid: inv.liveStatus === 'PAID' && inv.dueCents === 0 && inv.paidCents > 0,
+            // Na busca todos os resultados aparecem: paginar
+            // esconderia o item procurado na página seguinte.
+            paginate: !search,
+            demo,
           });
+        } else if (groupRow) {
+          rows.push(groupRow);
+        } else {
+          rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo });
         }
       });
     }
@@ -2117,8 +2137,8 @@ export default function FluxoScreen() {
   const renderGroupChildrenRef = React.useRef<
     (row: Extract<FlowRow, { kind: 'groupExpanded' }>) => React.ReactNode
   >(() => null);
-  const renderInvoiceChildRef = React.useRef<
-    (row: Extract<FlowRow, { kind: 'invoiceItem' | 'invoiceFooter' }>) => React.ReactNode
+  const renderInvoiceChildrenRef = React.useRef<
+    (row: Extract<FlowRow, { kind: 'invoiceExpanded' }>) => React.ReactNode
   >(() => null);
   const stableRenderEntry = React.useCallback(
     (e: Entry, demo: boolean) => renderEntryRef.current(e, demo),
@@ -2149,9 +2169,9 @@ export default function FluxoScreen() {
         />
       );
     }
-    if (item.kind === 'groupExpanded') {
+    if (item.kind === 'groupExpanded' || item.kind === 'invoiceExpanded') {
       // UM cartão só: casca única com a borda externa contínua;
-      // cabeçalho, pontilhada, filhos e faixa moram dentro dela.
+      // cabeçalho, pontilhada, filhos/itens e faixa moram dentro dela.
       return (
         <View style={{ paddingBottom: 6, paddingTop: 1 }}>
           <View
@@ -2161,13 +2181,12 @@ export default function FluxoScreen() {
             }}
           >
             {stableRenderEntry(item.entry, item.demo)}
-            {renderGroupChildrenRef.current(item)}
+            {item.kind === 'groupExpanded'
+              ? renderGroupChildrenRef.current(item)
+              : renderInvoiceChildrenRef.current(item)}
           </View>
         </View>
       );
-    }
-    if (item.kind === 'invoiceItem' || item.kind === 'invoiceFooter') {
-      return <>{renderInvoiceChildRef.current(item)}</>;
     }
     return (
       <FlowEntryRow
@@ -2648,7 +2667,9 @@ export default function FluxoScreen() {
     subtitle: string;
     statusText?: string | null;
     statusClassName?: string;
-    statusTone?: 'income' | 'expense' | 'neutral';
+    statusTone?: 'income' | 'expense' | 'neutral' | 'warning';
+    statusSolid?: boolean;
+    pressTone?: 'green' | 'amber';
     /** Asterisco vermelho no meio do chip do status — vencimento empurrado para o dia útil. */
     statusMark?: boolean;
     subLeading?: React.ReactNode | null;
@@ -2694,6 +2715,8 @@ export default function FluxoScreen() {
         statusText={a.statusText}
         statusClassName={a.statusClassName}
         statusTone={a.statusTone}
+        statusSolid={a.statusSolid}
+        pressTone={a.pressTone}
         statusMark={a.statusMark}
         subLeading={a.subLeading}
         onBodyPress={a.onBodyPress}
@@ -2913,7 +2936,7 @@ export default function FluxoScreen() {
         onPress: () => invoiceTogglePress(inv.invoiceId),
         label: isOpen ? `Recolher fatura ${inv.cardName}` : `Ver lançamentos da fatura ${inv.cardName}`,
       },
-      leading: <FlowSymbol kind="invoice" settled={paid} />,
+      leading: <FlowSymbol kind="invoice" settled={paid} fused={isOpen} />,
       expandTone: paid ? '#94A3B8' : '#E11D48',
       // Toque no corpo expande a faturinha inline (pontinhos são só
       // desenho, dono único é o card); fatura completa pelo rodapé.
@@ -2922,94 +2945,63 @@ export default function FluxoScreen() {
       settled: paid,
       overdue,
       subtitle: paid
-        ? `Paga em ${ymdToBr(inv.paidOn ?? inv.displayDate).slice(0, 5)} · Vence ${ymdToBr(inv.dueDate).slice(0, 5)}`
+        ? `Paga em ${ymdToBr(inv.paidOn ?? inv.displayDate).slice(0, 5)} · Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'item' : 'itens'}`
         : partial
-          ? `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · Falta ${formatBRL(inv.dueCents)}`
-          : `Vence ${ymdToBr(inv.dueDate).slice(0, 5)}`,
+          ? `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · Falta ${formatBRL(inv.dueCents)} · ${inv.items.length} ${inv.items.length === 1 ? 'item' : 'itens'}`
+          : `Vence ${ymdToBr(inv.dueDate).slice(0, 5)} · ${inv.items.length} ${inv.items.length === 1 ? 'item' : 'itens'}`,
+      // Status inteligente (pedido do Tiago): quitada cinza, parcial
+      // âmbar, aberta/fechada/vencida vermelha sólida.
       statusText: paid || inv.liveStatus === 'PAID'
-        ? 'Paga'
+        ? 'Quitada'
         : partial || inv.liveStatus === 'PARTIALLY_PAID'
-          ? 'Pagamento parcial'
+          ? 'Parcial'
           : inv.liveStatus === 'CLOSED'
             ? 'Fechada'
             : inv.liveStatus === 'OVERDUE'
               ? 'Vencida'
               : 'Aberta',
-      statusTone: 'expense',
+      statusTone: partial || inv.liveStatus === 'PARTIALLY_PAID' ? 'warning' : 'expense',
+      statusSolid: !paid,
+      pressTone: 'amber',
       amount: `−${formatBRL(paid ? inv.totalCents : inv.dueCents)}`,
       amountClass: paid ? undefined : 'text-rose-600',
       accentClass: paid ? 'bg-slate-300' : overdue ? 'bg-rose-600' : 'bg-rose-500',
       primary,
       actions,
       demo: opts.demo,
-      // Itens/rodapé são linhas próprias da lista (flowRows), não
-      // conteúdo desta célula — ver FlowRow/invoiceItem.
+      // Aberta, o cabeçalho mora dentro do cartão fusão (casca única
+      // em renderRow/invoiceExpanded), separado dos itens só pela
+      // linha pontilhada — igual ao consolidado aprovado.
       attachedBelow: isOpen,
+      fusedBelow: isOpen,
     });
   };
 
-  /** Linha própria da faturinha inline (item ou rodapé), colada no
-   *  cabeçalho: mesmo fundo/borda/faixa do card e itens alinhados à
-   *  esquerda, usando o espaço sob o ícone (pedido do Tiago — o recuo
-   *  de 62 deixava um branco feio e cortava o nome). Rodapé fecha o
-   *  arredondado. */
-  const renderInvoiceChildRow = (
-    row: Extract<FlowRow, { kind: 'invoiceItem' | 'invoiceFooter' }>
-  ) => {
-    const paid = row.paid;
-    const shell: ViewStyle = {
-      backgroundColor: paid ? '#F8FAFC' : '#FFFFFF',
-      borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#E2E8F0',
-      paddingLeft: 14, paddingRight: 12,
-      position: 'relative',
-    };
-    const stripe = (
-      <View pointerEvents="none" className={`absolute left-0 top-0 bottom-0 w-1 ${paid ? 'bg-slate-300' : 'bg-rose-500'}`}
-        style={row.kind === 'invoiceFooter' ? { borderBottomLeftRadius: 15 } : undefined} />
-    );
-    if (row.kind === 'invoiceItem') {
-      const it = row.item;
-      return (
-        <View style={{ ...shell, ...(row.first ? { borderTopWidth: 1, paddingTop: 4 } : null) }}>
-          {stripe}
-          <View className="flex-row justify-between items-center gap-2 py-1 border-b border-slate-100">
-            <View className="flex-1 flex-row items-center gap-1.5">
-              {it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} settled={paid} /> : null}
-              {it.sequenceNumber != null && it.totalInstallments != null ? (
-                <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} settled={paid} compact />
-              ) : null}
-              <InvoiceItemName description={it.description} paid={paid} onShowFullName={showNameBalloon} />
-            </View>
-            <Text className={`font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`} style={{ fontSize: 13.5 }}>−{formatBRL(it.amountCents)}</Text>
-          </View>
-        </View>
-      );
-    }
-    return (
-      <View className="pb-1.5">
-        <View style={{
-          ...shell,
-          ...(row.empty ? { borderTopWidth: 1, paddingTop: 4 } : null),
-          borderBottomWidth: 1, borderBottomLeftRadius: 15, borderBottomRightRadius: 15,
-          paddingBottom: 7,
-        }}>
-          {stripe}
-          {row.empty ? (
-            <Text className="text-slate-400" style={{ fontSize: 13.5 }}>Sem lançamentos nesta fatura.</Text>
-          ) : null}
-          <View className="flex-row items-center justify-between pt-2">
-            <Text className="text-slate-500" style={{ fontSize: 13.5 }}>
-              {row.hiddenItems > 0 ? `e mais ${row.hiddenItems} ${row.hiddenItems === 1 ? 'item' : 'itens'}…` : ''}
-            </Text>
-            <Pressable onPress={() => invoiceOpenPress(row.invoiceId)} hitSlop={8}>
-              <Text className="font-bold" style={{ fontSize: 13.5, color: '#064E3B' }}>Abrir fatura completa ›</Text>
-            </Pressable>
-          </View>
-        </View>
-      </View>
-    );
-  };
-  renderInvoiceChildRef.current = renderInvoiceChildRow;
+  /** Item da fatura dentro do cartão fusão (desenho aprovado): linha
+   *  plana branca, ponto/pílula/fixo à esquerda, nome numa linha com
+   *  balão ao tocar e valor à direita; divisória fina entre itens. */
+  const renderInvoiceItem = (it: InvoiceAgg['items'][number], paid: boolean, last: boolean) => (
+    <View
+      className="flex-row items-center"
+      style={{
+        height: 48, paddingLeft: 14, paddingRight: 12, gap: 10,
+        borderBottomWidth: last ? 0 : 1, borderBottomColor: '#EDF1F5',
+        backgroundColor: '#FFFFFF',
+      }}
+    >
+      {it.sequenceNumber != null && it.totalInstallments != null ? (
+        <InstallmentPill current={it.sequenceNumber} total={it.totalInstallments} settled={paid} compact />
+      ) : it.sourceSystem === 'RECURRENCE' ? (
+        <FixedDot size={14} settled={paid} />
+      ) : (
+        <View style={{ width: 13, height: 13, borderRadius: 7, backgroundColor: paid ? '#94A3B8' : '#E11D48' }} />
+      )}
+      <InvoiceItemName description={it.description} paid={paid} onShowFullName={showNameBalloon} />
+      <Text className={`font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`} style={{ fontSize: 14.5 }}>
+        −{formatBRL(it.amountCents)}
+      </Text>
+    </View>
+  );
 
   /** v14 (bug 4) → v68: parcela de PARCELADO em CONTA — mesma linha padrão,
    *  com selo X/N e cor da receita/despesa. */
@@ -3090,13 +3082,46 @@ export default function FluxoScreen() {
       ? renderTxCard(item.node as FlowTx, { child: true, childLast: last })
       : renderInstallmentRow(item.node as InstAgg, { child: true, childLast: last });
   renderGroupChildrenRef.current = (row) => (
-    <GroupChildrenCard
-      groupId={row.groupId}
+    <PagedChildrenCard
+      cardId={row.groupId}
       items={row.items}
       settled={row.settled}
       paginate={row.paginate}
       pageWidth={Math.max(200, windowWidth - 15)}
+      childKey={(item: GroupSortedItem) =>
+        item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId}
       renderChild={stableRenderGroupChild}
+    />
+  );
+  renderInvoiceChildrenRef.current = (row) => (
+    <PagedChildrenCard
+      cardId={row.invoiceId}
+      items={row.items}
+      settled={row.paid}
+      paginate={row.paginate}
+      pageWidth={Math.max(200, windowWidth - 15)}
+      itemHeight={48}
+      emptyText="Sem lançamentos nesta fatura."
+      childKey={(_item: InvoiceAgg['items'][number], index: number) => `${row.invoiceId}:${index}`}
+      renderChild={(item: InvoiceAgg['items'][number], last: boolean) =>
+        renderInvoiceItem(item, row.paid, last)}
+      footerAction={(
+        <Pressable
+          onPress={() => invoiceOpenPress(row.invoiceId)}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel="Abrir fatura completa"
+          style={({ pressed }) => ({
+            backgroundColor: pressed ? '#FDE68A' : '#FEF3C7',
+            borderWidth: 1, borderColor: '#F59E0B', borderRadius: 999,
+            paddingHorizontal: 16, paddingVertical: 9,
+          })}
+        >
+          <Text className="font-bold" style={{ fontSize: 14, color: '#92400E' }}>
+            Abrir fatura completa ›
+          </Text>
+        </Pressable>
+      )}
     />
   );
 

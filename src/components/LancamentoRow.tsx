@@ -51,7 +51,11 @@ export interface LancamentoRowProps {
   /** Classe de cor do status (ex.: text-rose-600). Ignorada quando `settled`. */
   statusClassName?: string;
   /** v130 — cor do chip do status: receita verde, despesa vermelho. */
-  statusTone?: 'income' | 'expense' | 'neutral';
+  statusTone?: 'income' | 'expense' | 'neutral' | 'warning';
+  /** Selo sólido mesmo sem vencer (fatura Aberta/Parcial do desenho). */
+  statusSolid?: boolean;
+  /** Cor do feedback de apertar: verde normal, âmbar na exceção. */
+  pressTone?: 'green' | 'amber';
   /** Marcador do item interno (bolinha ✓ / pill X/N) ANTES do subtítulo. */
   subLeading?: React.ReactNode | null;
   /** Press no corpo da linha (fatura abre a tela da fatura). */
@@ -257,14 +261,18 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   // Recebido, Paga, Transferido); vencido não efetivado é vermelho.
   const chipCls = a.settled
     ? 'bg-slate-500'
-    : a.overdue
-      ? 'bg-rose-700'
-      : tone === 'income'
-        ? 'bg-emerald-50 border border-emerald-300'
-        : tone === 'expense'
-          ? 'bg-rose-50 border border-rose-300'
-          : 'bg-slate-100 border border-slate-300';
-  const chipTxt = a.settled || a.overdue
+    : tone === 'warning'
+      ? 'bg-[#B45309]'
+      : a.overdue
+        ? 'bg-rose-700'
+        : a.statusSolid
+          ? tone === 'income' ? 'bg-emerald-600' : 'bg-rose-600'
+          : tone === 'income'
+            ? 'bg-emerald-50 border border-emerald-300'
+            : tone === 'expense'
+              ? 'bg-rose-50 border border-rose-300'
+              : 'bg-slate-100 border border-slate-300';
+  const chipTxt = a.settled || a.overdue || a.statusSolid || tone === 'warning'
     ? 'text-white'
     : tone === 'income' ? 'text-emerald-700' : tone === 'expense' ? 'text-rose-700' : 'text-slate-600';
   return (
@@ -305,14 +313,14 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             <Animated.View
               pointerEvents="none"
               style={[
-                { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(5,150,105,0.08)', zIndex: 5 },
+                { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: a.pressTone === 'amber' ? 'rgba(180,83,9,0.08)' : 'rgba(5,150,105,0.08)', zIndex: 5 },
                 pressTintStyle,
               ]}
             />
             <Animated.View
               pointerEvents="none"
               style={[
-                { position: 'absolute', left: 0, top: 0, width: 220, height: 220, borderRadius: 110, backgroundColor: 'rgba(5,150,105,0.13)', zIndex: 6 },
+                { position: 'absolute', left: 0, top: 0, width: 220, height: 220, borderRadius: 110, backgroundColor: a.pressTone === 'amber' ? 'rgba(180,83,9,0.13)' : 'rgba(5,150,105,0.13)', zIndex: 6 },
                 rippleStyle,
               ]}
             />
