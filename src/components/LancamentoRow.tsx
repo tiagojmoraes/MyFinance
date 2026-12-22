@@ -22,6 +22,7 @@
 import React from 'react';
 import { View, Text, Pressable, Vibration } from 'react-native';
 import Animated, {
+  Easing,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -217,7 +218,9 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   // responde NA HORA — afunda um pouquinho (escala 0,978), fundo
   // neutro quente (#FBF7EE), borda âmbar clara (#E3C98F) e toque de
   // âmbar leve onde o dedo pousou (desenho aprovado 2026-12-22, sem
-  // a luz verde). Soltar volta com elástico curto. Tudo em shared
+  // a luz verde). O âmbar já nasce visível no pouso e só completa
+  // em 35 ms: animar de zero em 90 ms parecia demora (Tiago,
+  // 2026-12-22). Soltar volta com elástico curto. Tudo em shared
   // value/worklet: nenhum render, nenhuma consulta. Se o dedo
   // arrastar para o swipe, o Pressable cancela, onPressOut dispara
   // e o efeito volta — vale o deslize.
@@ -231,7 +234,8 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     (e: { nativeEvent: { locationX: number; locationY: number } }) => {
       rippleX.value = e.nativeEvent.locationX;
       rippleY.value = e.nativeEvent.locationY;
-      pressSV.value = withTiming(1, { duration: 90 });
+      pressSV.value = 0.72;
+      pressSV.value = withTiming(1, { duration: 35, easing: Easing.out(Easing.quad) });
     },
     [pressSV, rippleX, rippleY]
   );
