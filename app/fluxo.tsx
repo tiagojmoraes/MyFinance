@@ -125,6 +125,8 @@ import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBa
 import { Ionicons } from '@expo/vector-icons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { LancamentoRow } from '../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
+import { BudgetCategoryRows, BudgetSheet } from '../src/components/BudgetResumo';
+import { budgetCategoryGroups } from '../src/lib/budgetSummaryView';
 import { FlowSwipeRow, type SwipeAction } from '../src/components/FlowSwipeRow'; // v68: swipe das linhas
 import { showToast } from '../lib/toast';
 import { startLoad } from '../src/lib/perf';
@@ -716,7 +718,7 @@ export default function FluxoScreen() {
   const [wishClassOpen, setWishClassOpen] = React.useState<Record<string, boolean>>({});
   // v68: ajustes DIÁRIOS do saldo do dia vindos de Orçamento/Poupança (null = módulo desligado)
   const [budgetOpen, setBudgetOpen] = React.useState(false);
-  const [budgetCatOpen, setBudgetCatOpen] = React.useState<Record<string, boolean>>({});
+  const [budgetSheetOpen, setBudgetSheetOpen] = React.useState(false);
   const [resumoOpen, setResumoOpen] = React.useState(false);
   const [resumoRecolhido, setResumoRecolhido] = React.useState(false);
   const [savingsOpen, setSavingsOpen] = React.useState(false);
@@ -2692,6 +2694,21 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
 // aberto (ou módulo único, que aparece direto).
 const resumoModuleCount = (showBudgetCard ? 1 : 0) + (wishlistOn ? 1 : 0) + (showSavingsCard ? 1 : 0);
 const buildResumoCards = !searchOpen && !loading && (resumoOpen || resumoModuleCount <= 1);
+// Resumo menor aprovado (2026-12-21): categorias derivadas UMA vez
+// do resumo já calculado; folha só monta aberta. Sem consulta nova.
+const budgetGroups = React.useMemo(() => budgetCategoryGroups(budgetSum), [budgetSum]);
+const toggleBudget = React.useCallback(() => setBudgetOpen((v) => !v), []);
+const openBudgetSheet = React.useCallback(() => setBudgetSheetOpen(true), []);
+const closeBudgetSheet = React.useCallback(() => setBudgetSheetOpen(false), []);
+const configureBudget = React.useCallback(() => {
+  setBudgetSheetOpen(false);
+  router.push({ pathname: '/orcamento', params: { month } });
+}, [month]);
+const budgetArrow = React.useMemo(() => ({
+  open: budgetOpen,
+  onPress: toggleBudget,
+  label: budgetOpen ? 'Recolher categorias do orçamento' : 'Expandir categorias do orçamento',
+}), [budgetOpen, toggleBudget]);
 
   /** v42 → v68 (BUGS 1 e 2): cards aglutinados de ORÇAMENTO e POUPANÇA no
    *  MESMO esqueleto LancamentoRow das demais linhas. Expandidos:
@@ -2703,96 +2720,34 @@ const buildResumoCards = !searchOpen && !loading && (resumoOpen || resumoModuleC
    *  do orçamento agora é DENTRO do saldo do dia (v68 BUG 1). */
   // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
   // cards separados embaixo do cabeçalho (antes era rodapé dentro do card).
+  // Resumo menor (2026-12-21): flechinha abre só as categorias
+  // principais sumarizadas; tocar no corpo abre a folha do
+  // Orçamento. Subitem não expande mais dentro do Fluxo.
   const budgetCard = buildResumoCards && showBudgetCard ? (
     <View key="card-orcamento" className="gap-1.5">
       <LancamentoRow
-        arrow={{ open: budgetOpen, onPress: () => setBudgetOpen((v) => !v), label: budgetOpen ? 'Recolher orçamento' : 'Expandir orçamento' }}
+        arrow={budgetArrow}
+        onBodyPress={openBudgetSheet}
         accentClass="bg-emerald-700"
         title={`${ICONS.orcamento} Orçamento`}
-        subtitle={budgetSum && budgetSum.items.length > 0 ? `${budgetSum.items.length} orçamento(s) ativo(s) no mês` : 'Nenhum orçamento ativo'}
-        amount={formatBRL(budgetSum?.remainingCents ?? 0)}
+        subtitle={budgetSum && budgetSum.items.length > 0
+          ? orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.spentCents)
+          : 'Nenhum orçamento ativo'}
+        amount={`falta ${formatBRL(budgetSum?.remainingCents ?? 0)} ›`}
         amountClass={(budgetSum?.remainingCents ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'}
+        footer={budgetSum && budgetSum.items.length > 0 ? (
+          <ProgressBar pct={budgetSum.budgetedCents > 0
+            ? Math.round((budgetSum.spentCents / budgetSum.budgetedCents) * 100)
+            : 0} />
+        ) : null}
       />
       {budgetOpen ? (
-        budgetSum && budgetSum.items.length > 0 ? (
-          <View className="gap-1.5">
-            {/* v94: o card mostra "Orçado R$ (x%) • Gasto R$ (x%)" na MESMA
-                linha, com a MESMA regra de % por movimento do v69 (sem o
-                "Previsto": agora o denominador é orçado+gasto).
-                · falta (orçado − efetivado) segue ao lado, intacto. */}
-            <Text className="text-xs text-center font-medium text-emerald-900/70 px-2">
-              {orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.spentCents)} · falta {formatBRL(budgetSum.remainingCents)}
-            </Text>
-            {(() => {
-              const groups = new Map<string, typeof budgetSum.items>();
-              for (const it of budgetSum.items) {
-                const cat = it.label.includes(' ▸ ') ? it.label.split(' ▸ ')[0] : it.label;
-                groups.set(cat, [...(groups.get(cat) ?? []), it]);
-              }
-              return Array.from(groups.entries()).map(([cat, items]) => {
-                const amount = items.filter((i) => !i.partOfParent).reduce((a, i) => a + i.amountCents, 0);
-                const efet = items.filter((i) => !i.partOfParent).reduce((a, i) => a + i.spentCents, 0);
-                const remaining = items.filter((i) => !i.partOfParent).reduce((a, i) => a + i.remainingCents, 0);
-                const open = budgetCatOpen[cat] ?? false;
-                return (
-                  <View key={cat} className="gap-1.5">
-                    <LancamentoRow
-                      dashed
-                      muted
-                      arrow={{ open, onPress: () => setBudgetCatOpen(open ? {} : { [cat]: true }), label: cat }}
-                      title={cat}
-                      subtitle={orcadoGastoLinha(amount, efet)}
-                      amount={`falta ${formatBRL(remaining)}`}
-                      amountClass={remaining < 0 ? 'text-rose-600' : 'text-slate-700'}
-                      footer={<ProgressBar pct={amount > 0 ? Math.round(((amount - remaining) / amount) * 100) : 0} />}
-                    />
-                    {open ? items.filter((i) => i.subBreakdown).flatMap((it) => {
-                      const subs = it.subBreakdown ?? [];
-                      const budgeted = subs.filter((x) => x.budgetCents);
-                      const resto = subs.filter((x) => !x.budgetCents).reduce((a, x) => a + x.spentCents, 0);
-                      const rows = budgeted.map((x) => x.name === 'Restante'
-                        ? { ...x, spentCents: x.spentCents + resto }
-                        : x);
-                      return rows.map((sub) => (
-                      <View key={`${it.budgetId}-${sub.categoryId}`} className="ml-4">
-                        <LancamentoRow
-                          dashed
-                          muted
-                          title={sub.name}
-                          subtitle={sub.budgetCents ? orcadoGastoLinha(sub.budgetCents, sub.spentCents) : `Gasto ${formatBRL(sub.spentCents)} · resto`}
-                          amount={sub.budgetCents ? `falta ${formatBRL(sub.budgetCents - sub.spentCents)}` : formatBRL(sub.spentCents)}
-                          amountClass="text-slate-700"
-                        />
-                      </View>
-                      ));
-                    }) : null}
-                    {open && !items.some((i) => i.subBreakdown) ? items.map((it) => (
-                      <View key={it.budgetId} className="ml-4">
-                        <LancamentoRow
-                          dashed
-                          muted
-                          title={it.label.includes(' ▸ ') ? it.label.split(' ▸ ')[1] : it.label}
-                          subtitle={orcadoGastoLinha(it.amountCents, it.spentCents)}
-                          amount={`falta ${formatBRL(it.remainingCents)}`}
-                          amountClass={it.remainingCents < 0 ? 'text-rose-600' : 'text-slate-700'}
-                          footer={<ProgressBar pct={it.pct} />}
-                        />
-                      </View>
-                    )) : null}
-                  </View>
-                );
-              });
-            })()}
-            {/* v98: botão "Cadastrar / alterar" (o link verde do
-                LancamentoRow saiu — regra geral dos cards aqui). Vai para a
-                tela de configuração do plano do orçamento (cadastro/altera os
-                orçamentos do mês). */}
-            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
-          </View>
+        budgetGroups.length > 0 ? (
+          <BudgetCategoryRows groups={budgetGroups} />
         ) : (
           <View className="gap-2">
             <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.</Text>
-            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={() => router.push({ pathname: '/orcamento', params: { month } })} />
+            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={configureBudget} />
           </View>
         )
       ) : null}
@@ -3446,6 +3401,15 @@ const buildResumoCards = !searchOpen && !loading && (resumoOpen || resumoModuleC
         </View>
       }
     >
+      {budgetSheetOpen ? (
+        <BudgetSheet
+          summary={budgetSum}
+          groups={budgetGroups}
+          month={month}
+          onClose={closeBudgetSheet}
+          onConfigure={configureBudget}
+        />
+      ) : null}
       <ConfirmDialog
         visible={!!rowMenu}
         title="Ações do lançamento"

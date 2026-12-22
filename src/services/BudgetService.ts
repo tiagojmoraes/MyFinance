@@ -46,6 +46,8 @@ export interface BudgetRow {
 export interface BudgetSummaryItem {
   budgetId: string;
   categoryId: string;
+  /** Pictograma da categoria (mesma consulta das categorias, sem leitura nova). */
+  icon?: string | null;
   label: string;
   amountCents: number;
   spentCents: number;
@@ -92,7 +94,7 @@ export interface BudgetMonthSummary {
 
 interface BudgetSummaryPrefetch {
   budgets: BudgetRow[];
-  catRows: Array<{ id: string; parent_id: string | null; name: string }>;
+  catRows: Array<{ id: string; parent_id: string | null; name: string; icon?: string | null }>;
   simpleRows: Array<{ cid: string; pending: number; confirmed: number }>;
   instRows: Array<{ cid: string; pending: number; confirmed: number }>;
   splitRows: Array<{ tx_id: string; cid: string | null; pending: number; confirmed: number; split_json: string | null }>;
@@ -289,8 +291,8 @@ export class BudgetService {
     const start = monthRange(fromMonth).start;
     const end = monthRange(toMonth).end;
     const [catRows, simpleRows, instRows, splitRows] = await Promise.all([
-      this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
-        'SELECT id, parent_id, name FROM categories'),
+      this.db.getAllAsync<{ id: string; parent_id: string | null; name: string; icon: string | null }>(
+        'SELECT id, parent_id, name, icon FROM categories'),
       this.db.getAllAsync<{ ym: string; cid: string; pending: number; confirmed: number }>(
         `SELECT substr(t.occurred_on,1,7) AS ym, t.category_id AS cid,
                 COALESCE(SUM(CASE WHEN t.status = 'PENDING' THEN t.amount_cents ELSE 0 END), 0) AS pending,
@@ -448,9 +450,10 @@ export class BudgetService {
     // v67 (BUG 4): mapa categoria-pai → orçamentos ativos dos SUBITENS
     // v72: mapa pai → filhos e SUBÁRVORE de cada categoria (todos os
     // descendentes, com ou sem orçamento — o pai cobre tudo o que está nele).
-    const catRows = prefetch?.catRows ?? await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
-      'SELECT id, parent_id, name FROM categories'
+    const catRows = prefetch?.catRows ?? await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string; icon: string | null }>(
+      'SELECT id, parent_id, name, icon FROM categories'
     );
+    const iconOf = new Map(catRows.map((c) => [c.id, c.icon ?? null]));
     const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
     const childrenOf = new Map<string, string[]>();
     for (const c of catRows) {
@@ -545,6 +548,7 @@ export class BudgetService {
       return {
         budgetId: b.id,
         categoryId: b.category_id,
+        icon: iconOf.get(pid ?? b.category_id) ?? null,
         label: b.parent_name ? `${b.parent_name} ▸ ${b.category_name}` : b.category_name,
         amountCents,
         spentCents,
@@ -573,6 +577,7 @@ export class BudgetService {
       items.push({
         budgetId: `cat-${pid}`,
         categoryId: pid,
+        icon: iconOf.get(pid) ?? null,
         label: catNameOf.get(pid) ?? '',
         amountCents,
         spentCents,
