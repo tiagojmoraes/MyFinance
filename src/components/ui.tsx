@@ -451,7 +451,9 @@ export const InstallmentPill = React.memo(function InstallmentPill({ current, to
   className?: string;
   /** Pílula dividida X/X|restante: cinza efetivada, vermelha sem efetivar. */
   settled?: boolean;
-  /** Fluxo (opção D aprovada): pílula mini encostada na borda, card baixo. */
+  /** Fluxo (opção D aprovada): pílula mini encostada na borda, card baixo,
+   *  centrada na vertical da linha (sem isso o self-start cola no topo,
+   *  desalinhada do texto e encostada na pontilhada da fatura inline). */
   compact?: boolean;
   /** Fatura v4 aprovada: ainda menor (18) e centrada na vertical do card de 32. */
   mini?: boolean;
@@ -469,7 +471,7 @@ export const InstallmentPill = React.memo(function InstallmentPill({ current, to
       style={mini
         ? { height: 18, alignSelf: 'center', borderWidth: 1.5, borderColor: tone, borderRadius: 7 }
         : compact
-          ? { height: 20, borderWidth: 1.5, borderColor: tone, borderRadius: 8 }
+          ? { height: 20, alignSelf: 'center', borderWidth: 1.5, borderColor: tone, borderRadius: 8 }
           : { height: 31, borderWidth: 2, borderColor: tone, borderRadius: 11 }}
     >
       <View className={`items-center justify-center ${small ? 'px-[3px]' : 'px-2'}`} style={{ backgroundColor: settled ? '#E2E8F0' : '#fff' }}>
