@@ -2374,8 +2374,10 @@ export default function FluxoScreen() {
   };
 
   /** Linha própria da faturinha inline (item ou rodapé), colada no
-   *  cabeçalho: mesmo fundo/borda/faixa do card, recuo igual ao do
-   *  rodapé antigo (símbolo 42 + gap), rodapé fecha o arredondado. */
+   *  cabeçalho: mesmo fundo/borda/faixa do card e itens alinhados à
+   *  esquerda, usando o espaço sob o ícone (pedido do Tiago — o recuo
+   *  de 62 deixava um branco feio e cortava o nome). Rodapé fecha o
+   *  arredondado. */
   const renderInvoiceChildRow = (
     row: Extract<FlowRow, { kind: 'invoiceItem' | 'invoiceFooter' }>
   ) => {
@@ -2383,7 +2385,7 @@ export default function FluxoScreen() {
     const shell: ViewStyle = {
       backgroundColor: paid ? '#F8FAFC' : '#FFFFFF',
       borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#E2E8F0',
-      paddingLeft: 62, paddingRight: 12,
+      paddingLeft: 14, paddingRight: 12,
       position: 'relative',
     };
     const stripe = (
