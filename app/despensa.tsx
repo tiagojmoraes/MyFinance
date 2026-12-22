@@ -19,7 +19,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { showToast } from '../lib/toast';
 import { Screen, Card, EmptyState, SectionTitle } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL, formatStockQty, parseKgToGrams, gramsToKgText } from '../src/lib/money';
 import { displayProductName, productKey } from '../src/lib/productName';
@@ -58,7 +58,7 @@ interface PantryItem {
 }
 
 export default function DespensaScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [listaTab, setListaTab] = React.useState<'ESTOQUE' | 'COMPRA'>('ESTOQUE');
   /** v133 (item 25) — busca na aba Estoque, mesmo campo do Catálogo. */
@@ -479,13 +479,11 @@ export default function DespensaScreen() {
             onGeneratePdf={generatePdf}
             onRemoveItem={async (productId) => {
               await services.shoppingList.removeItem(previewListId, productId);
-              await reloadPreview(previewListId);
-              bump();
+              bump(); // recarrega lista e preview pelo useDataEffect
             }}
             onSetQty={async (productId, qtyBase) => {
               await services.shoppingList.setItemQty(previewListId, productId, qtyBase);
-              await reloadPreview(previewListId);
-              bump();
+              bump(); // recarrega lista e preview pelo useDataEffect
             }}
           />
         ) : (

@@ -29,7 +29,7 @@ import { ScopeConfirmDialog } from '../../src/components/ScopeConfirmDialog';
 import { InstallmentPreview } from '../../src/components/InstallmentPreview';
 import { MoneyInput } from '../../src/components/MoneyInput';
 import { CategorySelect, type CategoryOption } from '../../src/components/CategorySelect';
-import { useDataEffect } from '../../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { showToast } from '../../lib/toast';
 import { formatBRL } from '../../src/lib/money';
@@ -38,7 +38,7 @@ import { loadAccounts, loadCards, loadCategories } from '../../src/lib/formOptio
 
 export default function PlanoEditScreen() {
   const { id, seq } = useLocalSearchParams<{ id: string; seq?: string }>();
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
 
   const [loading, setLoading] = React.useState(true);

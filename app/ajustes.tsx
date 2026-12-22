@@ -28,7 +28,7 @@ import { router } from 'expo-router';
 import { Screen, Card, Button, KeyValue, ToggleRow } from '../src/components/ui';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { BackupService } from '../src/services/BackupService';
@@ -117,7 +117,7 @@ function AboutBlock({ children }: { children: React.ReactNode }) {
 }
 
 export default function AjustesScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [backups, setBackups] = React.useState<string[]>([]);
   const [schemaVersion, setSchemaVersion] = React.useState<number | null>(null);
@@ -152,28 +152,34 @@ export default function AjustesScreen() {
   const [createdBackupPath, setCreatedBackupPath] = React.useState<string | null>(null);
 
   const load = React.useCallback(async () => {
-    const row = await services.db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-    setSchemaVersion(row?.user_version ?? null);
     const backupSvc = makeBackupService(services);
-    setBackups(await backupSvc.listBackups());
-    setShowDaily(await services.settings.getBool(SETTING_KEYS.fluxoSaldoPorDia, false));
-    // v42: flags dos novos módulos
-    setBudgetsOn(await services.settings.getBool(SETTING_KEYS.budgetsAtivado, false));
-    setSavingsOn(await services.settings.getBool(SETTING_KEYS.poupancaAtivado, false));
-    // v68: atalhos da tela inicial — v88: o padrão é DESLIGADO (nada vem
-    // ligado na primeira abertura; a escolha do usuário fica salva).
-    setOfxOn(await services.settings.getBool(SETTING_KEYS.ofxNaHome, false));
-    setDespensaOn(await services.settings.getBool(SETTING_KEYS.despensaNaHome, false));
-    setRelatoriosOn(await services.settings.getBool(SETTING_KEYS.relatoriosNaHome, true));
-    // v69: novos atalhos (padrão = desligado, o usuário liga em Ajustes)
-    setMensagensOn(await services.settings.getBool(SETTING_KEYS.mensagensNaHome, false));
-    setWishlistOn(await services.settings.getBool(SETTING_KEYS.wishlistNaHome, false));
-    // v158: atalho "Sincronizar banco" (padrão = ligado, pedido do usuário)
-    setSincronizarBancoOn(await services.settings.getBool(SETTING_KEYS.sincronizarBancoNaHome, true));
-    // v201.1: bloqueio por digital (padrão = ligado, pedido do usuário)
-    setBiometricOn(await services.settings.getBool(SETTING_KEYS.biometricLock, true));
-    // v88: a preferência "Começar do zero a cada abertura" foi REMOVIDA — os
-    // dados nunca são apagados sozinhos ao abrir o app.
+    const [row, backups, showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, relatoriosOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn] =
+      await Promise.all([
+        services.db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'),
+        backupSvc.listBackups(),
+        services.settings.getBool(SETTING_KEYS.fluxoSaldoPorDia, false),
+        services.settings.getBool(SETTING_KEYS.budgetsAtivado, false),
+        services.settings.getBool(SETTING_KEYS.poupancaAtivado, false),
+        services.settings.getBool(SETTING_KEYS.ofxNaHome, false),
+        services.settings.getBool(SETTING_KEYS.despensaNaHome, false),
+        services.settings.getBool(SETTING_KEYS.relatoriosNaHome, true),
+        services.settings.getBool(SETTING_KEYS.mensagensNaHome, false),
+        services.settings.getBool(SETTING_KEYS.wishlistNaHome, false),
+        services.settings.getBool(SETTING_KEYS.sincronizarBancoNaHome, true),
+        services.settings.getBool(SETTING_KEYS.biometricLock, true),
+      ]);
+    setSchemaVersion(row?.user_version ?? null);
+    setBackups(backups);
+    setShowDaily(showDaily);
+    setBudgetsOn(budgetsOn);
+    setSavingsOn(savingsOn);
+    setOfxOn(ofxOn);
+    setDespensaOn(despensaOn);
+    setRelatoriosOn(relatoriosOn);
+    setMensagensOn(mensagensOn);
+    setWishlistOn(wishlistOn);
+    setSincronizarBancoOn(sincronizarBancoOn);
+    setBiometricOn(biometricOn);
   }, [services]);
 
   useDataEffect(load);
@@ -260,8 +266,7 @@ export default function AjustesScreen() {
     try {
       const backupSvc = makeBackupService(services);
       const path = await backupSvc.createBackup();
-      bump();
-      await load();
+      bump(); // recarrega pelo useDataEffect
       if (await Sharing.isAvailableAsync()) {
         setCreatedBackupPath(path);
         setBackupCreatedOpen(true);

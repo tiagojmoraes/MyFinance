@@ -24,7 +24,7 @@ import { Screen, Card, EmptyState, Badge, SectionTitle, QrGlyph } from '../src/c
 import { ICONS } from '../src/theme/icons';
 import { NfceManualInput } from '../src/components/NfceManualInput';
 import { NfceScannerModal } from '../src/components/NfceScannerModal';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr, spDateOfIso } from '../src/lib/dates';
@@ -46,7 +46,7 @@ interface DocRow {
 }
 
 export default function NfceScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [docs, setDocs] = React.useState<DocRow[]>([]);
   const [scanning, setScanning] = React.useState(false);

@@ -2,14 +2,14 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card } from '../src/components/ui';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr } from '../src/lib/dates';
 
 type Item = { name: string; date: string; cents: number; categoryName: string; qty: number };
 
 export default function OrcamentoDetalheScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const params = useLocalSearchParams<{ categoryId: string; month: string; title: string }>();
   const [items, setItems] = React.useState<Item[]>([]);
   const [sort, setSort] = React.useState<{ by: 'date' | 'value'; dir: 1 | -1 }>({ by: 'date', dir: 1 });

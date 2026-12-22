@@ -62,7 +62,10 @@ export function BiometricLock({ onUnlocked, onNotAvailable }: {
   }, [authenticate]);
 
   return (
-    <View className="flex-1 items-center justify-center gap-5 bg-hero px-8">
+    <View
+      className="items-center justify-center gap-5 bg-hero px-8"
+      style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 60, elevation: 60 }}
+    >
       <Ionicons name="finger-print-outline" size={72} color="#a7f3d0" />
       <Text className="text-3xl font-bold text-white">MyFinance</Text>
       <Text className="text-sm text-emerald-200 text-center">

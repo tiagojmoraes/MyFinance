@@ -21,7 +21,7 @@ import { Screen, Card, Button, Badge, SectionTitle, EmptyState, KeyValue, TextFi
 import { ICONS } from '../../src/theme/icons';
 import { convertToBaseUnit } from '../../src/parsers/nfce';
 import { normalizeText } from '../../src/lib/text';
-import { useDataEffect } from '../../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { formatBRL } from '../../src/lib/money';
 import { ymdToBr, spDateOfIso } from '../../src/lib/dates';
@@ -85,7 +85,7 @@ function dimOf(unit: string | null | undefined): 'G' | 'ML' | 'UN' | null {
 
 export default function NfceReviewScreen() {
   const { key } = useLocalSearchParams<{ key: string }>();
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [doc, setDoc] = React.useState<{ store_name: string | null; cnpj: string | null; amount_paid_cents: number | null; issued_at: string | null; parse_status: string; needs_review: number; source_url: string | null; transaction_id: string | null } | null>(null);
   const [items, setItems] = React.useState<ItemRow[]>([]);

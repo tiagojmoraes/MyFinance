@@ -129,7 +129,10 @@ export default function RootLayout() {
   // progresso e sem nome. O texto só aparece se o banco falhar de verdade,
   // para a tela não ficar muda num erro que impede o app de abrir.
   const carga = (
-    <View className="flex-1 items-center justify-center gap-5 bg-hero">
+    <View
+      className="items-center justify-center gap-5 bg-hero"
+      style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 60, elevation: 60 }}
+    >
       <Image
         source={require('../assets/icon.png')}
         style={{ width: 176, height: 176, borderRadius: 40 }}
@@ -149,11 +152,16 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <StatusBar style="dark" />
         <GlobalErrorBoundary>
-        {!splashMinDone || !ready || lock === 'checking' ? carga : lock === 'locked' ? (
-          <BiometricLock onUnlocked={handleUnlocked} onNotAvailable={handleBioNotAvailable} />
-        ) : (
+        {/* Desempenho: capivara/digital são camada OPACA por cima; o app
+            fica montado atrás (carrega durante a capivara e não desmonta
+            ao sair/voltar — desmontar recarregava todas as telas). Coberto:
+            sem toque e fora da acessibilidade. */}
+        <View
+          style={{ flex: 1 }}
+          pointerEvents={!splashMinDone || !ready || lock !== 'open' ? 'none' : 'auto'}
+          importantForAccessibility={!splashMinDone || !ready || lock !== 'open' ? 'no-hide-descendants' : 'auto'}
+        >
           <View style={{ flex: 1 }}>
-            <View style={{ flex: 1 }}>
             <Stack
               screenOptions={{
                 headerShown: false,
@@ -196,8 +204,10 @@ export default function RootLayout() {
         {/* v35: motor do aparelho para a leitura NFC-e — invisível e ocioso
             até o NfceService pedir uma página pela ponte (NfceWebEngine). */}
         <NfceWebEngineView />
-          </View>
-        )}
+        </View>
+        {!splashMinDone || !ready || lock === 'checking' ? carga : lock === 'locked' ? (
+          <BiometricLock onUnlocked={handleUnlocked} onNotAvailable={handleBioNotAvailable} />
+        ) : null}
         </GlobalErrorBoundary>
       </SafeAreaProvider>
     </GestureHandlerRootView>

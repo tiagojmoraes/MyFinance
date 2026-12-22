@@ -16,7 +16,7 @@ import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button, DateField } from '../src/components/ui';
 import { MoneyInput } from '../src/components/MoneyInput';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { genId } from '../src/lib/id';
@@ -27,7 +27,7 @@ import { AccountRepo } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
 
 export default function ContaNovaScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const params = useLocalSearchParams<{ edit?: string }>();
   const editId = params.edit ? String(params.edit) : null;

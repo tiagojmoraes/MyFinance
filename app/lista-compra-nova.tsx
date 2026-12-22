@@ -12,7 +12,7 @@ import { View, Text, TextInput, Pressable } from 'react-native';
 import { router } from 'expo-router';
 import { Screen, Card, TextField, Button, EmptyState, SectionTitle } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatStockQty, parseKgToGrams } from '../src/lib/money';
@@ -51,7 +51,7 @@ function placeholderFor(_unit: 'G' | 'ML' | 'UN' | null): string {
 }
 
 export default function ListaCompraNovaScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [classified, setClassified] = React.useState<ClassifiedItem[]>([]);
   const [name, setName] = React.useState('');

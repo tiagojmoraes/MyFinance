@@ -12,7 +12,7 @@ import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button } from '../src/components/ui';
 import { MoneyInput } from '../src/components/MoneyInput';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { loadAccounts } from '../src/lib/formOptions';
 import { CardRepo } from '../src/repos/accounts';
@@ -21,7 +21,7 @@ import { genId } from '../src/lib/id';
 import { ICONS } from '../src/theme/icons';
 
 export default function CartaoNovoScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const params = useLocalSearchParams<{ edit?: string }>();
   const editId = params.edit ? String(params.edit) : null;

@@ -273,6 +273,15 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
   error?: string | null;
 }) {
   const [open, setOpen] = React.useState(false);
+  // Modal/opções só montam aberto: fechado, eram ~2 hosts por opção
+  // repintando a cada tecla do formulário. Desmonta 200ms após fechar
+  // para preservar o fade de saída.
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => {
+    if (open) { setMounted(true); return; }
+    const t = setTimeout(() => setMounted(false), 200);
+    return () => clearTimeout(t);
+  }, [open]);
   // v138 (item 68): busca dentro da lista + botão Fechar (lista longa
   // não tinha busca e só fechava tocando fora).
   const [query, setQuery] = React.useState('');
@@ -295,6 +304,7 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
         <Text className={theme.textMuted}>▾</Text>
       </Pressable>
       {error ? <Text className="text-xs text-rose-600 font-medium">{error}</Text> : null}
+      {mounted ? (
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable className="flex-1 bg-black/40 justify-end" onPress={() => setOpen(false)}>
           {/* v147: termina acima do menu de baixo (Footer ~64-72px + folga) */}
@@ -346,6 +356,7 @@ export function Select<T extends { id: string; label: string }>({ label, items, 
           </View>
         </Pressable>
       </Modal>
+      ) : null}
     </View>
   );
 }
@@ -455,6 +466,8 @@ export function ProgressBar({ pct, className = '', barClass }: { pct: number; cl
  */
 export function QrGlyph({ size = 24, color = '#ffffff' }: { size?: number; color?: string }) {
   // Padrão 7x7 com os três "finder patterns" de canto, lembrando um QR real.
+  // Células pretas contíguas viram faixas horizontais: 57 → 21 hosts,
+  // geometria idêntica.
   const pattern = [
     [1, 1, 1, 0, 1, 1, 1],
     [1, 0, 1, 0, 1, 0, 1],
@@ -466,21 +479,29 @@ export function QrGlyph({ size = 24, color = '#ffffff' }: { size?: number; color
   ];
   const cell = size / 7;
   return (
-    <View style={{ width: size, height: size, flexDirection: 'column' }}>
-      {pattern.map((row, r) => (
-        <View key={r} style={{ flexDirection: 'row', height: cell }}>
-          {row.map((on, c) => (
-            <View
-              key={c}
-              style={{
-                width: cell,
-                height: cell,
-                backgroundColor: on ? color : 'transparent',
-              }}
-            />
-          ))}
-        </View>
-      ))}
+    <View style={{ width: size, height: size }}>
+      {pattern.flatMap((row, r) => {
+        const runs: Array<{ start: number; len: number }> = [];
+        row.forEach((on, c) => {
+          if (!on) return;
+          const last = runs[runs.length - 1];
+          if (last && last.start + last.len === c) last.len += 1;
+          else runs.push({ start: c, len: 1 });
+        });
+        return runs.map((run) => (
+          <View
+            key={`${r}-${run.start}`}
+            style={{
+              position: 'absolute',
+              left: run.start * cell,
+              top: r * cell,
+              width: run.len * cell,
+              height: cell,
+              backgroundColor: color,
+            }}
+          />
+        ));
+      })}
     </View>
   );
 }

@@ -43,7 +43,7 @@ import { InstallmentPreview } from '../src/components/InstallmentPreview';
 import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
 import { NfceScannerModal } from '../src/components/NfceScannerModal';
 import { MoneyInput } from '../src/components/MoneyInput';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { extractAccessKey as extractAccessKeyNfce, type NfceHeader } from '../src/parsers/nfce';
 import type { NfcePreparedItem } from '../src/services/NfceService';
@@ -149,7 +149,7 @@ function suggestInvoiceMonth(closingDay: number, dateYmd: string): string {
 
 export default function LancamentoScreen() {
   const params = useLocalSearchParams<{ card?: string; dup?: string; edit?: string; msg?: string; nfce?: string; wish?: string; month?: string }>();
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
 
   const [kind, setKind] = React.useState<TxKind>('EXPENSE');
@@ -643,7 +643,7 @@ export default function LancamentoScreen() {
       }
     }
     setLoadingEdit(false);
-  });
+  }, [], 'Lançamento', 0);
 
   /** Ingestão NFC-e direto do lançamento (QR Code do "Novo Lançamento").
    *  v72 (LEITURA INVISÍVEL): o aparelho lê pelo MOTOR (WebView oculta 1×1).

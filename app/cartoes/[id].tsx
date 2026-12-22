@@ -12,7 +12,7 @@ import { showToast } from '../../lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, EmptyState, Badge, Button, SectionTitle } from '../../src/components/ui';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
-import { useDataEffect } from '../../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { formatBRL } from '../../src/lib/money';
 import { monthLabel, nowIso, monthOf, todaySP } from '../../src/lib/dates';
@@ -39,7 +39,7 @@ interface NextOpenInvoice {
 
 export default function CartaoDetalheScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [card, setCard] = React.useState<CardRow | null>(null);
   const [invoices, setInvoices] = React.useState<Array<{ invoice: { id: string; reference_month: string; total_cents: number }; dueCents: number; liveStatus: string }>>([]);

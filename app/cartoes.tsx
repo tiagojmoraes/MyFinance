@@ -12,7 +12,7 @@ import React from 'react';
 import { View, Text,  Pressable } from 'react-native';
 import { router } from 'expo-router';
 import { Screen, Card, EmptyState, Badge } from '../src/components/ui';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { CardRepo } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
@@ -29,7 +29,7 @@ interface CardItem {
 }
 
 export default function CartoesScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const [cards, setCards] = React.useState<CardItem[]>([]);
 
   useDataEffect(async (svc) => {

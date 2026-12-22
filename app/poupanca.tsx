@@ -21,7 +21,7 @@ import {
 import { MoneyInput } from '../src/components/MoneyInput';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { showToast } from '../lib/toast';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { loadAccounts } from '../src/lib/formOptions';
@@ -31,7 +31,7 @@ import type { SavingsPlanRow, SavingsMode } from '../src/services/SavingsService
 interface AccOption { id: string; label: string }
 
 export default function PoupancaScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
 
   const [mode, setMode] = React.useState<SavingsMode>('MONTHLY');

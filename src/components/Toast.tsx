@@ -28,7 +28,9 @@ export function ToastHost() {
   // v138 (item 65): FILA de avisos — um não apaga o anterior; cada um some
   // no seu tempo (erro fica 6 s, antes 3,5 s) e o próximo aparece em seguida.
   const [items, setItems] = React.useState<Item[]>([]);
-  const opacity = React.useRef(new Animated.Value(0)).current;
+  const opacityRef = React.useRef<Animated.Value | null>(null);
+  if (opacityRef.current === null) opacityRef.current = new Animated.Value(0);
+  const opacity = opacityRef.current;
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   React.useEffect(() => {

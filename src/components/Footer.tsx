@@ -32,6 +32,8 @@ const TABS: TabDef[] = [
 
 /** v195: href do botão central "+" (Novo Lançamento). */
 const CENTER_HREF = '/lancamento';
+const TABS_LEFT = TABS.slice(0, 2);
+const TABS_RIGHT = TABS.slice(2);
 
 export function Footer() {
   const pathname = usePathname() ?? '/';
@@ -62,8 +64,8 @@ export function Footer() {
         className="bg-white rounded-full flex-row items-stretch px-1 pt-1.5 shadow"
         style={{ elevation: 6 }}
       >
-        {TABS.slice(0, 2).map((tab) => (
-          <FooterTab key={tab.href} tab={tab} pathname={pathname} />
+        {TABS_LEFT.map((tab) => (
+          <FooterTab key={tab.href} tab={tab} active={pathname === tab.href || (tab.href !== '/' && pathname.startsWith(`${tab.href}/`))} />
         ))}
         {/* v195: botão central "+" — círculo verde elevado que abre o Novo Lançamento.
             v196: sem rótulo embaixo (esboço). */}
@@ -79,19 +81,19 @@ export function Footer() {
             <Text className="text-white text-3xl font-bold leading-none pb-0.5">+</Text>
           </View>
         </Pressable>
-        {TABS.slice(2).map((tab) => (
-          <FooterTab key={tab.href} tab={tab} pathname={pathname} />
+        {TABS_RIGHT.map((tab) => (
+          <FooterTab key={tab.href} tab={tab} active={pathname === tab.href || (tab.href !== '/' && pathname.startsWith(`${tab.href}/`))} />
         ))}
       </View>
     </View>
   );
 }
 
-function FooterTab({ tab, pathname }: {
+// Memoizada por `active`: trocar de aba redesenha só as 2 abas que mudam.
+const FooterTab = React.memo(function FooterTab({ tab, active }: {
   tab: TabDef;
-  pathname: string;
+  active: boolean;
 }) {
-  const active = pathname === tab.href || (tab.href !== '/' && pathname.startsWith(`${tab.href}/`));
   return (
     <Pressable
       onPress={() => {
@@ -113,13 +115,13 @@ function FooterTab({ tab, pathname }: {
       </Text>
     </Pressable>
   );
-}
+});
 
 /** v196 — ícone de linha da aba (cheio quando ativa, traço fino quando não). */
-function TabIcon({ tab, active }: { tab: TabDef; active: boolean }) {
+const TabIcon = React.memo(function TabIcon({ tab, active }: { tab: TabDef; active: boolean }) {
   const color = active ? '#047857' : '#94A3B8';
   if (tab.set === 'feather') {
     return <Feather name={tab.icon} size={22} color={color} />;
   }
   return <Ionicons name={active ? tab.iconActive : tab.icon} size={24} color={color} />;
-}
+});

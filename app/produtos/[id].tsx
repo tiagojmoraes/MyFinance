@@ -19,7 +19,7 @@ import { showToast } from '../../src/lib/toast';
 import { Screen, Card, TextField, Select, Segmented, Button } from '../../src/components/ui';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { FlowSwipeRow } from '../../src/components/FlowSwipeRow';
-import { useDataEffect } from '../../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { ICONS } from '../../src/theme/icons';
 import { theme } from '../../src/theme';
@@ -57,7 +57,7 @@ export default function ProdutoEditScreen() {
     if (!params.pending) return null;
     try { return JSON.parse(params.pending); } catch { return null; }
   }, [params.pending]);
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [loaded, setLoaded] = React.useState(isNew);
   const [name, setNameRaw] = React.useState(pending?.description ?? '');

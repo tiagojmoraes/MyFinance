@@ -40,7 +40,7 @@ import {
 } from '../src/components/ui';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
@@ -59,7 +59,7 @@ const CLASSES: Array<{ id: WishlistClass; label: string }> = [
 ];
 
 export default function ListaDesejosScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   // Mês visto no Fluxo é a fonte única desta tela: título, metodologia,
   // cadastro (início da fila) e reserva usam o MESMO mês. Antes o título e

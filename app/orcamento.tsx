@@ -26,14 +26,14 @@ import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../s
 import { MoneyInput } from '../src/components/MoneyInput';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { showToast } from '../lib/toast';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { todaySP, monthOf, monthLabel } from '../src/lib/dates';
 import type { BudgetRow, BudgetMonthSummary } from '../src/services/BudgetService';
 
 export default function OrcamentoScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
 
   /** v120: categorias completas — o seletor em dois passos (categoria,
@@ -76,8 +76,12 @@ export default function OrcamentoScreen() {
   /** v120 — categorias pai de despesa (para a mensagem de lista vazia). */
   const parents = catRows.filter((c) => !c.parent_id && categoryMatchesFilter(c, 'DEBIT'));
 
-  const load = React.useCallback(async () => {
-    const rows = await services.categories.listActive();
+  const load = React.useCallback(async (_svc?: unknown, _isCurrent?: unknown, dataVersion?: number) => {
+    const [rows, list, summary] = await Promise.all([
+      services.categories.listActive(),
+      services.budgets.list(),
+      services.budgets.getMonthSummary(month, dataVersion),
+    ]);
     setCatRows(rows.map((c: { id: string; name: string; parent_id?: string | null; icon?: string | null; direction?: string | null }) => ({
       id: c.id,
       name: c.name,
@@ -85,8 +89,8 @@ export default function OrcamentoScreen() {
       icon: c.icon ?? null,
       direction: c.direction ?? null,
     })));
-    setList(await services.budgets.list());
-    setSummary(await services.budgets.getMonthSummary(month));
+    setList(list);
+    setSummary(summary);
   }, [services, month]);
 
   useDataEffect(load);
@@ -123,8 +127,7 @@ export default function OrcamentoScreen() {
     try {
       await services.budgets.save(catId, amount);
       resetForm();
-      bump();
-      await load();
+      bump(); // recarrega pelo useDataEffect, sem load dobrado
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
@@ -135,8 +138,7 @@ export default function OrcamentoScreen() {
   const toggleActive = async (b: BudgetRow) => {
     try {
       await services.budgets.setActive(b.id, b.is_active !== 1);
-      bump();
-      await load();
+      bump(); // recarrega pelo useDataEffect, sem load dobrado
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -149,8 +151,7 @@ export default function OrcamentoScreen() {
       await services.budgets.removeWithStrategy(deleting.id, 'ONLY_THIS');
       if (deleting.id === editingId) resetForm();
       setDeleting(null);
-      bump();
-      await load();
+      bump(); // recarrega pelo useDataEffect, sem load dobrado
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -163,8 +164,7 @@ export default function OrcamentoScreen() {
       const n = await services.budgets.removeWithStrategy(deleting.id, 'WITH_SUBITEMS');
       if (deleting.id === editingId) resetForm();
       setDeleting(null);
-      bump();
-      await load();
+      bump(); // recarrega pelo useDataEffect, sem load dobrado
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }

@@ -20,7 +20,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Screen, Card, Button, Select, KeyValue, Badge, HeaderAction } from '../../../../../src/components/ui';
 import { MoneyInput } from '../../../../../src/components/MoneyInput';
-import { useDataEffect } from '../../../../../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../../../../../src/components/useDataEffect';
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
 import { monthLabel } from '../../../../../src/lib/dates';
@@ -29,7 +29,7 @@ import { showToast } from '../../../../../lib/toast';
 
 export default function RegistrarPagamentoScreen() {
   const { id, mes } = useLocalSearchParams<{ id: string; mes: string }>();
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [invoiceId, setInvoiceId] = React.useState<string | null>(null);
   const [dueCents, setDueCents] = React.useState(0);

@@ -135,6 +135,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   React.useEffect(() => {
     if (openSide === 0) return;
     autoCloseRef.current = setTimeout(() => {
+      scheduleDisarm();
       setOpenSide(0);
       translateX.value = withTiming(0, { duration: 150 });
     }, AUTO_CLOSE_MS);
@@ -256,7 +257,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
       withDelay(220, withTiming(target, { duration: 0 })),
       withTiming(0, { duration: 320 })
     );
-    const t = setTimeout(() => onDemoDoneRef.current?.(), 1050);
+    const t = setTimeout(() => { scheduleDisarm(); onDemoDoneRef.current?.(); }, 1050);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo]);

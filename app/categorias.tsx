@@ -26,7 +26,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { showToast } from '../lib/toast';
 import { Screen, Card, TextField, Button, Segmented, EmptyState, SectionTitle } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { ICONS, CATEGORY_ICON_OPTIONS, type CategoryDirection } from '../src/theme/icons';
 import { kindTheme } from '../src/theme';
@@ -44,7 +44,7 @@ interface CategoryRow {
 type DirFilter = 'DEBIT' | 'CREDIT';
 
 export default function CategoriasScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [cats, setCats] = React.useState<CategoryRow[]>([]);
   const [filter, setFilter] = React.useState<DirFilter>('DEBIT');

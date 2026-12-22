@@ -20,7 +20,7 @@ import { Text, Pressable, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Screen, Card, Button, EmptyState } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
@@ -41,7 +41,7 @@ import type { BankMessageRow } from '../src/services/BankMessageService';
 type Permissao = 'verificando' | 'concedida' | 'pendente' | 'sem-suporte';
 
 export default function MensagensScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [msgs, setMsgs] = React.useState<BankMessageRow[]>([]);
   const [bodiesAtivos, setBodiesAtivos] = React.useState<string[]>([]);
@@ -144,8 +144,7 @@ export default function MensagensScreen() {
       );
       router.push({ pathname: '/lancamento', params: { msg: r.id } });
       // sai do grid (agora está no banco) e entra na "Lista para lançar"
-      bump();
-      await load();
+      bump(); // recarrega pelo useDataEffect
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {

@@ -8,7 +8,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Screen, Card, Select, Button, EmptyState, SectionTitle, Badge } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr } from '../src/lib/dates';
@@ -24,7 +24,7 @@ interface ImportRow {
 }
 
 export default function OfxScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [imports, setImports] = React.useState<ImportRow[]>([]);
   const [accountId, setAccountId] = React.useState<string | null>(null);

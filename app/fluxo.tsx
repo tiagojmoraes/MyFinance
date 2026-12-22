@@ -160,7 +160,7 @@ import { useAppStore } from '../src/store/appStore';
 import { SETTING_KEYS } from '../src/services/SettingsService';
 import type { BudgetMonthSummary } from '../src/services/BudgetService';
 import type { SavingsMonthOverview } from '../src/services/SavingsService';
-import type { WishlistClassView, WishlistMethodology, WishlistProjection } from '../src/services/WishlistService';
+import type { WishlistClassView, WishlistProjection } from '../src/services/WishlistService';
 import { projectionMonthPlan } from '../src/services/WishlistService'; // v95: plano do mês visto (card fixo + Saldo do dia)
 import { ICONS } from '../src/theme/icons';
 
@@ -234,7 +234,6 @@ interface FluxoSnapshot {
   savingsSum: SavingsMonthOverview | null;
   budAdj: DayAdjustState | null;
   savAdj: DayAdjustState | null;
-  wishMethod: WishlistMethodology | null;
   wishProjection: WishlistProjection | null;
   wishClasses: WishlistClassView[];
   showDaily: boolean;
@@ -252,7 +251,7 @@ const EMPTY_FLUXO_SNAPSHOT: FluxoSnapshot = {
   txs: [], invoicesDue: [], accountInst: [], groupMonths: {}, childrenMap: {},
   dailyBal: { efetivado: {}, previsto: {} }, monthLedgerRow: null,
   budgetSum: null, savingsSum: null, budAdj: null, savAdj: null,
-  wishMethod: null, wishProjection: null, wishClasses: [],
+  wishProjection: null, wishClasses: [],
   showDaily: false, budgetsOn: false, savingsOn: false, wishlistOn: false,
   lastActivityDate: null, swipeHintSeen: true, focusTick: 0,
 };
@@ -483,7 +482,7 @@ export default function FluxoScreen() {
   const {
     txs, invoicesDue, accountInst, dailyBal, lastActivityDate, monthLedgerRow,
     showDaily, childrenMap, groupMonths, budgetsOn, savingsOn, wishlistOn,
-    wishMethod, wishProjection, wishClasses, budgetSum, savingsSum, budAdj,
+    wishProjection, wishClasses, budgetSum, savingsSum, budAdj,
     savAdj, swipeHintSeen,
   } = page.snap;
   const loading = paintedMonth !== month;
@@ -1118,7 +1117,6 @@ export default function FluxoScreen() {
         async (): Promise<void> => {
           if (!isCurrent()) return; // carga substituída não paga estágio pesado
           if (!wishlistFlag) {
-            snap.wishMethod = null;
             snap.wishClasses = [];
             snap.wishProjection = null;
             return;
@@ -1128,7 +1126,6 @@ export default function FluxoScreen() {
             snap.wishClasses = items;
             return;
           } catch {
-            snap.wishMethod = null;
             snap.wishClasses = [];
             return;
           }
@@ -1166,10 +1163,8 @@ export default function FluxoScreen() {
             (async (): Promise<void> => {
               try {
                 // null explícito: mês antigo sem linha do livro não relê o livro.
-                snap.wishMethod = await svc.wishlist.getMethodology(month, { dataVersion, ledgerRow: snap.monthLedgerRow ?? null });
               } catch {
-                snap.wishMethod = null;
-              }
+                  }
             })(),
             (async (): Promise<void> => {
               try {
@@ -1204,7 +1199,6 @@ export default function FluxoScreen() {
           savingsSum: snap.savingsSum ?? null,
           budAdj: snap.budAdj ?? null,
           savAdj: snap.savAdj ?? null,
-          wishMethod: snap.wishMethod ?? null,
           wishProjection: snap.wishProjection ?? null,
           wishClasses: snap.wishClasses ?? [],
           showDaily: snap.showDaily ?? false,
@@ -2543,7 +2537,7 @@ const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth
 // era trabalho jogado fora — o nó só entra na árvore com o Resumo
 // aberto (ou módulo único, que aparece direto).
 const resumoModuleCount = (showBudgetCard ? 1 : 0) + (wishlistOn ? 1 : 0) + (showSavingsCard ? 1 : 0);
-const buildResumoCards = resumoOpen || resumoModuleCount <= 1;
+const buildResumoCards = !searchOpen && !loading && (resumoOpen || resumoModuleCount <= 1);
 
   /** v42 → v68 (BUGS 1 e 2): cards aglutinados de ORÇAMENTO e POUPANÇA no
    *  MESMO esqueleto LancamentoRow das demais linhas. Expandidos:

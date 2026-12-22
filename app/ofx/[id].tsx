@@ -12,7 +12,7 @@ import { showToast } from '../../lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, Badge, SectionTitle, EmptyState, Button } from '../../src/components/ui';
 import { ICONS } from '../../src/theme/icons';
-import { useDataEffect } from '../../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { formatBRL } from '../../src/lib/money';
 import { ymdToBr } from '../../src/lib/dates';
@@ -29,7 +29,7 @@ interface LineRow {
 
 export default function OfxReviewScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [lines, setLines] = React.useState<LineRow[]>([]);
 
@@ -245,7 +245,7 @@ function NfceSuggestionBox({ line, onLink }: {
   line: LineRow;
   onLink: (transactionId: string) => void | Promise<void>;
 }) {
-  const services = useDataEffect();
+  const services = useServices();
   const [sugg, setSugg] = React.useState<Array<{
     id: string;
     description: string;

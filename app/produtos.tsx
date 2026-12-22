@@ -16,7 +16,7 @@ import { View, Text, Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Screen, Card, EmptyState, Segmented } from '../src/components/ui';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { ICONS } from '../src/theme/icons';
 import { theme } from '../src/theme';
@@ -73,7 +73,7 @@ interface IgnoredRule {
 type Tab = 'PENDENTES' | 'CLASSIFICADOS' | 'INATIVO';
 
 export default function ProdutosScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [products, setProducts] = React.useState<ProductRow[]>([]);
   const [pending, setPending] = React.useState<PendingGroup[]>([]);
@@ -94,25 +94,7 @@ export default function ProdutosScreen() {
     set((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   }, []);
 
-  // useDataEffect provides dataVersion trigger via appStore.bump().
-  // We fetch on mount and on data version changes.
-  React.useEffect(() => {
-    const load = async () => {
-      const [plist, clist, pend, rules] = await Promise.all([
-        services.products.listProducts(500),
-        services.categories.listActive(),
-        services.nfce.listPendingItems(),
-        services.nfce.listIgnoredRules(),
-      ]);
-      setProducts(plist as unknown as ProductRow[]);
-      setCategories(clist as unknown as CategoryRow[]);
-      setPending(pend as unknown as PendingGroup[]);
-      setIgnoredRules(rules as unknown as IgnoredRule[]);
-      setPendingLoaded(true);
-    };
-    void load();
-  }, [services]);
-  // Buscar subscribe to data version
+  // Carga única pelo useDataEffect (antes um useEffect repetia as 4 cargas).
   useDataEffect(async (svc) => {
     const [plist, clist, pend, rules] = await Promise.all([
       svc.products.listProducts(500),

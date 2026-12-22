@@ -11,14 +11,14 @@ import React from 'react';
 import { View, Text, Pressable, ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button, Segmented } from '../src/components/ui';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { ICONS, CATEGORY_ICON_OPTIONS, type CategoryDirection } from '../src/theme/icons';
 import { kindTheme } from '../src/theme';
 
 export default function CategoriaNovaScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const params = useLocalSearchParams<{ edit?: string; dir?: string }>();
   const editId = params.edit ? String(params.edit) : null;

@@ -25,7 +25,7 @@ import { router } from 'expo-router';
 import { showToast } from '../lib/toast';
 import { Screen, Card, EmptyState, ToggleRow } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { nowIso, todaySP, ymdToBr, addDays } from '../src/lib/dates';
@@ -60,7 +60,7 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 export default function ContasScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [accounts, setAccounts] = React.useState<AccountItem[]>([]);
 

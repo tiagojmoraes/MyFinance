@@ -49,7 +49,7 @@ import { theme } from '../src/theme';
 import { Screen, Card, Button, Select, EmptyState, SectionTitle } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { Group } from '../src/components/Group';
-import { useDataEffect } from '../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
@@ -105,7 +105,7 @@ function SecretField({ label, value, onChangeText, placeholder }: {
 }
 
 export default function BancosConectarScreen() {
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [proxyUrl, setProxyUrl] = React.useState('');
   const [proxyKey, setProxyKey] = React.useState('');

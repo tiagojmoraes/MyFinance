@@ -28,7 +28,7 @@ import { Screen, Card, TextField, Select, Button, DateField, SectionTitle } from
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { InstallmentPreview } from '../../src/components/InstallmentPreview';
 import { MoneyInput } from '../../src/components/MoneyInput';
-import { useDataEffect } from '../../src/components/useDataEffect';
+import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { showToast } from '../../lib/toast';
 import { formatBRL } from '../../src/lib/money';
@@ -56,7 +56,7 @@ export default function AjustarParcelasScreen() {
   // vale para todos os componentes de despesa de uma vez.
   const isGroup = grupo === '1';
   const [componentes, setComponentes] = React.useState<Componente[]>([]);
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
 
   const [loading, setLoading] = React.useState(true);

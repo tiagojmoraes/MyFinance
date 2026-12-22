@@ -40,7 +40,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Screen, Card, Badge, Button, FixedDot, InstallmentPill, HeaderAction } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { MonthScroller, shortMonthName } from '../../../../../src/components/MonthScroller';
-import { useDataEffect, type IsCurrent } from '../../../../../src/components/useDataEffect';
+import { useDataEffect, type IsCurrent, useServices } from '../../../../../src/components/useDataEffect';
 import type { Services } from '../../../../../src/services';
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
@@ -95,7 +95,7 @@ const shortDate = (ymd: string) => `${parseInt(ymd.slice(8, 10), 10)} ${shortMon
 
 export default function FaturaScreen() {
   const { id, mes } = useLocalSearchParams<{ id: string; mes: string }>();
-  const services = useDataEffect();
+  const services = useServices();
   const bump = useAppStore((s) => s.bump);
   const [detail, setDetail] = React.useState<Detail | null>(null);
   /** v164: a carga terminou (com fatura ou sem) — sem isso, mês sem fatura
