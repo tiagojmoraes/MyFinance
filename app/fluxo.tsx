@@ -1968,8 +1968,10 @@ export default function FluxoScreen() {
     const inv = invoiceByIdRef.current.find((i) => i.invoiceId === id); if (!inv) return;
     router.push(`/cartoes/${inv.cardId}/fatura/${inv.referenceMonth}`);
   }, []);
-  const invoiceTogglePress = React.useCallback((id: string, isOpen: boolean) => {
-    setExpandedInv((cur) => ({ ...cur, [id]: !isOpen }));
+  // Alterna pelo estado ATUAL: clicar de novo recolhe, sem depender
+  // do isOpen capturado no desenho anterior da linha memoizada.
+  const invoiceTogglePress = React.useCallback((id: string) => {
+    setExpandedInv((cur) => ({ ...cur, [id]: !cur[id] }));
   }, []);
   const instPrimaryPress = React.useCallback((id: string) => {
     const inst = instByIdRef.current.get(id); if (inst) void rowHandlersRef.current.toggleInstallment(inst);
@@ -2336,14 +2338,14 @@ export default function FluxoScreen() {
       key: `inv-${inv.invoiceId}`,
       arrow: {
         open: isOpen,
-        onPress: () => invoiceTogglePress(inv.invoiceId, isOpen),
+        onPress: () => invoiceTogglePress(inv.invoiceId),
         label: isOpen ? `Recolher fatura ${inv.cardName}` : `Ver lançamentos da fatura ${inv.cardName}`,
       },
       leading: <FlowSymbol kind="invoice" settled={paid} />,
       expandTone: paid ? '#64748B' : '#E11D48',
       // Toque no corpo expande a faturinha inline (pontinhos são só
       // desenho, dono único é o card); fatura completa pelo rodapé.
-      onBodyPress: () => invoiceTogglePress(inv.invoiceId, isOpen),
+      onBodyPress: () => invoiceTogglePress(inv.invoiceId),
       title: `Fatura ${inv.cardName}`,
       settled: paid,
       subtitle: paid
