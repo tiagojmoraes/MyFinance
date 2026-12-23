@@ -93,7 +93,6 @@ const LINE_TARGET_OPTIONS: Array<{ value: 'ACCOUNT' | 'CARD'; label: string }> =
   { value: 'CARD', label: `${ICONS.cartoes} Cartão de crédito` },
 ];
 const KIND_KEYS = Object.keys(KIND_ICONS) as TxKind[];
-const KIND_KEYS_BASIC = KIND_KEYS.filter((k) => k !== 'CONSOLIDATED');
 
 let lineKeySeq = 1;
 
@@ -227,9 +226,9 @@ export default function LancamentoScreen() {
   const [date, setDate] = React.useState(todaySP());
   const [categoryId, setCategoryId] = React.useState<string | null>(null);
   const [modality, setModality] = React.useState<Modality>('AVISTA');
-  // v26 (menos é mais): o essencial (tipo, valor, descrição, data, categoria,
-  // conta/cartão) fica à vista; Fixo, Parcelado e Grupo ficam em "Mais opções".
-  const [moreOpen, setMoreOpen] = React.useState(false);
+  // Sem botão "Mais opções" (pedido dele em 2026-12-23): os 4 tipos e a
+  // modalidade (À vista/Fixo/Parcelado) ficam à vista de uma vez — o botão
+  // só revelava o Consolidado e o resto continuava igual.
   // v68 "Repetir": cadência do Fixo/Parcelado (padrão Mensal = como sempre foi)
   const [repeat, setRepeat] = React.useState<Repeat>('MENSAL');
   const [repeatYearly, setRepeatYearly] = React.useState(false);
@@ -885,7 +884,6 @@ export default function LancamentoScreen() {
   const isTransfer = kind === 'TRANSFER';
   const isConsolidated = kind === 'CONSOLIDATED';
   const isPlain = kind === 'EXPENSE' || kind === 'INCOME';
-  const advanced = moreOpen || modality !== 'AVISTA' || kind === 'CONSOLIDATED';
   // v29 — parcela atual (125/360) e quantas parcelas ainda faltam gerar
   const nParc = parseInt(installments, 10);
   const atualParc = parcelaAtual.trim() === '' ? 1 : parseInt(parcelaAtual, 10);
@@ -1082,25 +1080,12 @@ export default function LancamentoScreen() {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Seletor de tipo por pictogramas (regra geral de design) */}
         <Card className="gap-3">
-          <View className="flex-row items-center justify-between">
-            <Text className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Tipo de operação</Text>
-            {!isEdit && !advanced ? (
-              <Pressable
-                onPress={() => setMoreOpen(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Mais opções: fixo, parcelado e grupo"
-                className="bg-[#f7ead2] border border-[#ecd9ae] rounded-full px-2.5 py-1.5"
-              >
-                <Text className="text-xs font-extrabold text-[#92400e]">Mais opções ›</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          {/* Mais opções (4 tipos): grade 2x2 — numa linha só,
-              Transferência/Consolidado ficavam espremidos. Básico
-              (3 tipos) continua numa linha. */}
+          <Text className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Tipo de operação</Text>
+          {/* 4 tipos sempre à vista, grade 2x2 — numa linha só,
+              Transferência/Consolidado ficavam espremidos. */}
           {isEdit ? null : (
-            <View className={`flex-row flex-wrap bg-[#e8eef3] border border-[#dbe4ec] ${advanced ? 'rounded-[22px]' : 'rounded-full'} p-1 gap-1`}>
-              {(advanced ? KIND_KEYS : KIND_KEYS_BASIC).map((k) => {
+            <View className="flex-row flex-wrap bg-[#e8eef3] border border-[#dbe4ec] rounded-[22px] p-1 gap-1">
+              {KIND_KEYS.map((k) => {
                 const active = kind === k;
                 const dot = k === 'EXPENSE' ? '#e11d48' : k === 'INCOME' ? '#059669' : k === 'CONSOLIDATED' ? '#b45309' : '#64748b';
                 return (
@@ -1109,12 +1094,12 @@ export default function LancamentoScreen() {
                     onPress={() => setKind(k)}
                     accessibilityRole="button"
                     accessibilityLabel={kindTheme[k].label}
-                    className={`${advanced ? 'w-[49.2%]' : 'flex-1'} flex-row items-center justify-center gap-1.5 rounded-full ${advanced ? 'py-3' : 'py-2.5'} px-1 ${active ? 'bg-white' : ''}`}
+                    className={`w-[49.2%] flex-row items-center justify-center gap-1.5 rounded-full py-3 px-1 ${active ? 'bg-white' : ''}`}
                     style={active ? { shadowColor: '#0f172a', shadowOpacity: 0.11, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 2 } : undefined}
                   >
                     <View style={{ width: 7, height: 7, borderRadius: 99, backgroundColor: dot }} />
                     <Text
-                      className={`${advanced ? 'text-sm' : 'text-[13px]'} ${active ? 'font-extrabold text-slate-900' : 'font-bold text-slate-500'}`}
+                      className={`text-sm ${active ? 'font-extrabold text-slate-900' : 'font-bold text-slate-500'}`}
                       numberOfLines={1}
                     >
                       {kindTheme[k].label}
@@ -1125,7 +1110,7 @@ export default function LancamentoScreen() {
             </View>
           )}
 
-          {isPlain && !isEdit && advanced ? (
+          {isPlain && !isEdit ? (
             <>
               <Segmented<Modality>
                 value={modality}
