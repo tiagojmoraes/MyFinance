@@ -93,6 +93,8 @@ export interface LancamentoRowProps {
   /** Balão do nome completo renderizado pela tela (acima da lista inteira,
    *  não dentro da célula — dentro, o card vizinho desenhava por cima). */
   onShowFullName?: (title: string, rect: { x: number; y: number; width: number; height: number }) => void;
+  /** Apaga o balão da tela (toque virou swipe/rolagem/toque longo). */
+  onHideFullName?: () => void;
 }
 
 const EXPAND_DOT_STYLE = { width: 3, height: 3, borderRadius: 2, backgroundColor: '#fff' } as const;
@@ -182,13 +184,20 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   // linha reciclada à toa (auditoria 2026-12-22).
   const showFullNameRef = React.useRef(false);
   showFullNameRef.current = showFullName;
+  const balloonTimers = React.useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const clearBalloonTimers = React.useCallback(() => {
+    balloonTimers.current.forEach(clearTimeout);
+    balloonTimers.current = [];
+  }, []);
   React.useEffect(() => {
     if (showFullNameRef.current) setShowFullName(false);
     clearHide();
-  }, [a.title, clearHide]);
-  React.useEffect(() => clearHide, [clearHide]);
+    clearBalloonTimers();
+  }, [a.title, clearHide, clearBalloonTimers]);
+  React.useEffect(() => () => { clearHide(); clearBalloonTimers(); }, [clearHide, clearBalloonTimers]);
   const rootRef = React.useRef<React.ElementRef<typeof View>>(null);
   const onShowFullName = a.onShowFullName;
+  const onHideFullName = a.onHideFullName;
   const title = a.title;
   const showName = React.useCallback(() => {
     if (onShowFullName) {
@@ -203,6 +212,17 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
     setShowFullName(true);
     hideTimer.current = setTimeout(() => setShowFullName(false), 1200);
   }, [clearHide, onShowFullName, title]);
+  const hideName = React.useCallback(() => {
+    if (onHideFullName) { onHideFullName(); return; }
+    clearHide();
+    if (showFullNameRef.current) setShowFullName(false);
+  }, [clearHide, onHideFullName]);
+  // Sensibilidade do balão (Tiago, 2026-12-22): ele nasce no POUSO do
+  // dedo (onPressIn), não ao soltar — esperar soltar lia como falta
+  // de sensibilidade. Se o toque virar swipe/rolagem, o Pressable
+  // cancela (onPressOut sem onPress) e o balão apaga; toque longo
+  // também apaga. Expandir continua ao soltar, como sempre.
+  const balloonPressRef = React.useRef<{ pending: boolean; completed: boolean; shown: boolean; timer: ReturnType<typeof setTimeout> | null }>({ pending: false, completed: false, shown: false, timer: null });
   // Toque no corpo faz AS DUAS coisas: nome cortado mostra o balão E a
   // ação do corpo roda (consolidado expande). Antes era um OU outro —
   // consolidado de nome comprido (Condomínio/Financiamento/Aluguel)
@@ -210,10 +230,26 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   // Card expansível já aberto: recolher NÃO repete o balão — ele é só
   // do momento de abrir (pedido do Tiago, vídeo 2026-12-21).
   const expandableOpen = !!a.arrow?.open;
+  const expandableClosed = !!a.arrow && !a.arrow.open;
   const handlePress = React.useCallback(() => {
-    if (truncated && !expandableOpen) showName();
+    balloonPressRef.current.completed = true;
+    if (truncated && !expandableOpen) {
+      // Toque rápido soltou antes dos 40 ms: mostra agora, sem esperar.
+      if (!balloonPressRef.current.shown) {
+        if (balloonPressRef.current.timer) clearTimeout(balloonPressRef.current.timer);
+        balloonPressRef.current.shown = true;
+        showName();
+      }
+      // Expandindo, a lista rola para alinhar o topo e apaga o balão
+      // medido na posição antiga: ele renasce medido na posição nova
+      // quando a rolagem assenta. Recolher nesse meio-tempo suprime
+      // o título na tela, então o renascimento não vaza.
+      if (expandableClosed) {
+        balloonTimers.current.push(setTimeout(showName, 520));
+      }
+    }
     bodyPress?.();
-  }, [truncated, expandableOpen, showName, bodyPress]);
+  }, [truncated, expandableOpen, expandableClosed, showName, bodyPress]);
   // Feedback de apertar (aprovado 2026-12-22): dedo pousa e o card
   // responde NA HORA — afunda um pouquinho (escala 0,978), fundo
   // neutro quente (#FBF7EE), borda âmbar clara (#E3C98F) e toque de
@@ -236,12 +272,33 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
       rippleY.value = e.nativeEvent.locationY;
       pressSV.value = 0.72;
       pressSV.value = withTiming(1, { duration: 35, easing: Easing.out(Easing.quad) });
+      // Balão logo no pouso do dedo, junto do âmbar — 40 ms de espera
+      // só para o swipe/rolagem cancelar antes e não piscar balão.
+      balloonPressRef.current = { pending: truncated && !expandableOpen, completed: false, shown: false, timer: null };
+      if (balloonPressRef.current.pending) {
+        balloonPressRef.current.timer = setTimeout(() => {
+          balloonPressRef.current.shown = true;
+          showName();
+        }, 40);
+      }
     },
-    [pressSV, rippleX, rippleY]
+    [pressSV, rippleX, rippleY, truncated, expandableOpen, showName]
   );
   const onPressOut = React.useCallback(() => {
     pressSV.value = withSpring(0, { damping: 14, stiffness: 320, mass: 0.6 });
-  }, [pressSV]);
+    // onPressOut vem antes do onPress no toque normal: espera um
+    // instante e, se o onPress não chegou, o toque foi cancelado
+    // (swipe/rolagem) — o balão do pouso apaga, sem piscar no swipe.
+    if (balloonPressRef.current.pending) {
+      balloonTimers.current.push(setTimeout(() => {
+        if (!balloonPressRef.current.completed) {
+          if (balloonPressRef.current.timer) clearTimeout(balloonPressRef.current.timer);
+          hideName();
+        }
+        balloonPressRef.current.pending = false;
+      }, 60));
+    }
+  }, [pressSV, hideName]);
   const fusedPart = !!a.flat || !!a.fusedBelow;
   const pressScaleStyle = useAnimatedStyle(() => ({
     transform: [{ scale: fusedPart ? 1 : 1 - 0.022 * pressSV.value }],
@@ -284,10 +341,14 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
       ref={rootRef}
       collapsable={false}
       onPress={truncated || bodyPress ? handlePress : undefined}
+      // Deriva pequena do dedo não cancela o toque (sensibilidade);
+      // o swipe continua vencendo aos 18px no gesto próprio.
+      pressRetentionOffset={{ top: 24, left: 24, bottom: 24, right: 24 }}
       // v131: toque longo de 0,8 s (era 3 s) + vibração curta ao abrir o menu.
       onLongPress={
         a.longPress
           ? () => {
+              hideName(); // menu abre: balão do pouso sai da frente
               Vibration.vibrate(15);
               a.longPress?.();
             }

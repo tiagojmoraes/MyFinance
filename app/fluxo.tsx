@@ -427,10 +427,11 @@ const FlowSymbol = React.memo(function FlowSymbol({ kind, settled, overdue, fuse
 
 /** Nome do item da faturinha inline: cortado na tela, tocar mostra o
  *  nome inteiro no mesmo balão dos cards (medição no texto desenhado). */
-const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid, onShowFullName }: {
+const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid, onShowFullName, onHideFullName }: {
   description: string;
   paid: boolean;
   onShowFullName: (title: string, rect: { x: number; y: number; width: number; height: number }) => void;
+  onHideFullName: () => void;
 }) {
   const ref = React.useRef<React.ElementRef<typeof View>>(null);
   const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
@@ -438,16 +439,43 @@ const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid,
   const display = valid
     ? `${description.slice(0, Math.max(6, (trunc?.shown ?? 29) - 5)).trimEnd()} (...)`
     : description;
+  // Mesmo padrão dos cards: balão no pouso do dedo (não ao soltar);
+  // se o toque virar arrasto da carta/rolagem, cancela e apaga.
+  const pressRef = React.useRef<{ pending: boolean; completed: boolean; shown: boolean; timer: ReturnType<typeof setTimeout> | null }>({ pending: false, completed: false, shown: false, timer: null });
+  const show = React.useCallback(() => {
+    ref.current?.measureInWindow((x, y, width, height) =>
+      onShowFullName(description, { x, y, width, height })
+    );
+  }, [description, onShowFullName]);
   return (
     <Pressable
       ref={ref}
       collapsable={false}
-      className="flex-1"
+      // Alvo na altura inteira da linha (48), não só na do texto.
+      style={{ flex: 1, alignSelf: 'stretch', justifyContent: 'center' }}
+      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+      pressRetentionOffset={{ top: 24, left: 24, bottom: 24, right: 24 }}
       disabled={!valid}
+      onPressIn={() => {
+        pressRef.current = { pending: true, completed: false, shown: false, timer: null };
+        pressRef.current.timer = setTimeout(() => { pressRef.current.shown = true; show(); }, 40);
+      }}
+      onPressOut={() => {
+        setTimeout(() => {
+          if (pressRef.current.pending && !pressRef.current.completed) {
+            if (pressRef.current.timer) clearTimeout(pressRef.current.timer);
+            onHideFullName();
+          }
+          pressRef.current.pending = false;
+        }, 60);
+      }}
       onPress={() => {
-        ref.current?.measureInWindow((x, y, width, height) =>
-          onShowFullName(description, { x, y, width, height })
-        );
+        pressRef.current.completed = true;
+        if (!pressRef.current.shown) {
+          if (pressRef.current.timer) clearTimeout(pressRef.current.timer);
+          pressRef.current.shown = true;
+          show();
+        }
       }}
     >
       <Text
@@ -2784,6 +2812,7 @@ export default function FluxoScreen() {
         leading={a.leading}
         expandTone={a.expandTone}
         onShowFullName={showNameBalloon}
+        onHideFullName={hideNameBalloon}
       />
     </FlowSwipeRow>
   );
@@ -3045,7 +3074,7 @@ export default function FluxoScreen() {
       ) : (
         <View style={{ width: 13, height: 13, borderRadius: 7, backgroundColor: paid ? '#94A3B8' : '#E11D48' }} />
       )}
-      <InvoiceItemName description={it.description} paid={paid} onShowFullName={showNameBalloon} />
+      <InvoiceItemName description={it.description} paid={paid} onShowFullName={showNameBalloon} onHideFullName={hideNameBalloon} />
       <Text className={`font-bold ${paid ? 'text-slate-400' : 'text-rose-600'}`} style={{ fontSize: 14.5 }}>
         −{formatBRL(it.amountCents)}
       </Text>
