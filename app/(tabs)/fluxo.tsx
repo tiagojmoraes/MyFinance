@@ -2375,16 +2375,15 @@ export default function FluxoScreen() {
         ? 68 + (o.open ? (o.reservaH + 12) * (1 - resumoProgress.value) : 0)
         : 8;
     };
-    // Topo que deixa o fundo livre: o "+" sobe 17 acima do fim da
-    // lista (marginTop -17 no Footer) e a bolinha do Fluxo sobe 3;
-    // fundo a 32 deixava só 15 de respiro acima do "+" — a faixa
-    // encostava nele e na bolinha, e o toque caía no botão (vídeo
-    // 2026-12-22). Fundo no máximo a 72 do fim da lista: 55 de
-    // respiro acima do "+", faixa inteira tocável. Se nesse
-    // topo a faixa já fica livre, manda o Resumo; se cairia atrás
-    // do "+", sobe o necessário. Expandido maior que a vista
-    // (busca com todos os itens empilhados) não cabe inteiro:
-    // manda o topo abaixo do Resumo, como antes.
+    // Desenho aprovado enxergando o botão INTEIRO (Tiago,
+    // 2026-12-22): o "+" tem Ø 66 e o topo dele sobe 17 acima do
+    // fim da lista (marginTop -17 no Footer); a faixa de pontinhos
+    // (34) termina 44 acima desse topo. Fundo do expandido a
+    // 17 + 44 = 61 do fim da lista — corredor livre de 78 para o
+    // dedo, sem encostar no "+" nem na bolinha do Fluxo (sobe 3).
+    // Se no topo do Resumo a faixa já fica mais longe que isso,
+    // manda o Resumo; se cairia mais perto, sobe até os 61.
+    const FUNDO_ACIMA_DO_FIM = 61;
     const topoAlvo = (index: number) => {
       const topo = topoResumo();
       try {
@@ -2392,9 +2391,8 @@ export default function FluxoScreen() {
         const altura = list?.getLayout(index)?.height ?? 0;
         const listaH = list?.getWindowSize().height ?? 0;
         if (!altura || !listaH) return topo;
-        const topoFaixa = listaH - 72 - altura;
-        if (topoFaixa >= topo || topoFaixa < 8) return topo;
-        return topoFaixa;
+        const topoFaixa = listaH - FUNDO_ACIMA_DO_FIM - altura;
+        return Math.min(topo, topoFaixa);
       } catch {
         return topo;
       }
@@ -2413,44 +2411,50 @@ export default function FluxoScreen() {
         // pelo alvo — a correção anterior lia o Resumo no meio do
         // recolhimento e assentava com a faixa atrás do "+".
         let topoAtual: number | null = null;
+        let destino: number | null = null;
         let semRolagemAbaixo = false;
         try {
           const list = listRef.current;
           const layout = list?.getLayout(index);
           if (list && layout) {
-            topoAtual = layout.y + list.getFirstItemOffset() - resumoScrollY.value;
-            const maxOffset = list.getChildContainerDimensions().height - list.getWindowSize().height;
+            const conteudoY = layout.y + list.getFirstItemOffset();
+            topoAtual = conteudoY - resumoScrollY.value;
+            destino = Math.max(0, conteudoY - topo);
+            // Fim REAL da rolagem: conteúdo + reserva final de 61
+            // (paddingBottom) - janela. A conta anterior esquecia
+            // a reserva e desistia antes de subir o necessário.
+            const maxOffset = list.getFirstItemOffset()
+              + list.getChildContainerDimensions().height + 61
+              - list.getWindowSize().height;
             semRolagemAbaixo = resumoScrollY.value >= maxOffset - 2;
           }
         } catch {
           topoAtual = null;
         }
         if (topoAtual != null && Math.abs(topoAtual - topo) <= 3) return;
-        // Fim do conteúdo: não há rolagem abaixo para subir mais
-        // (a reserva de 72 no fim da lista já deixa a faixa livre).
+        // Sem rolagem para onde precisa ir: não insiste.
         if (passada > 0 && topoAtual != null && topoAtual > topo && semRolagemAbaixo) return;
+        if (passada > 0 && topoAtual != null && topoAtual < topo && resumoScrollY.value <= 2) return;
         if (passada > 0) hideNameBalloon();
-        const rolar = () => {
-          try {
-            return listRef.current?.scrollToIndex({
-              index, animated: true, viewPosition: 0, viewOffset: -topo,
-            }) ?? Promise.resolve();
-          } catch {
-            return Promise.resolve();
+        // Rola por OFFSET direto, nunca scrollToIndex: o
+        // scrollToIndex do FlashList trava no fim do conteúdo
+        // SEM a reserva final (getMaxScrollOffset ignora o
+        // paddingBottom) — expandido perto do fim do mês parava
+        // com a faixa atrás do "+" mesmo com a conta certa
+        // (vídeo 2026-12-22). O offset nativo usa a reserva.
+        try {
+          if (destino != null) {
+            listRef.current?.scrollToOffset({ offset: destino, animated: true });
           }
-        };
+        } catch {}
         // A rolagem recolhe/expande o Resumo no caminho e a altura
-        // medida assenta: quando ela termina, confere de novo pelo
-        // alvo final (no máximo 4 passadas; dedo assumindo cancela
-        // pelo token). Teto de espera: promessa que não resolve
-        // não trava nada.
-        void Promise.race([
-          rolar(),
-          new Promise((resolve) => setTimeout(resolve, 700)),
-        ]).then(() => {
-          if (expandScrollTokenRef.current !== token || passada >= 3) return;
-          setTimeout(() => corrigir(passada + 1), 160);
-        });
+        // medida assenta: confere de novo pelo alvo final (no
+        // máximo 4 passadas; dedo assumindo cancela pelo token).
+        if (passada < 3) {
+          setTimeout(() => {
+            if (expandScrollTokenRef.current === token) corrigir(passada + 1);
+          }, 620);
+        }
       };
       corrigir(0);
     }));
@@ -4001,10 +4005,11 @@ const budgetSheetSelected = React.useMemo(
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingHorizontal: 6, paddingTop: resumoReserva,
-            // Reserva final = respiro da faixa de pontinhos acima do
-            // "+": sem ela, expandido no fim do mês não tem rolagem
-            // para subir até liberar a faixa (vídeo 2026-12-22).
-            paddingBottom: 72,
+            // Reserva final = fundo do expandido a 61 do fim da
+            // lista (17 do topo do "+" + 44 de respiro, desenho
+            // aprovado): sem ela, expandido no fim do mês não tem
+            // rolagem para subir até liberar a faixa.
+            paddingBottom: 61,
             // Resumo aberto: altura mínima rolável garante o
             // recolhimento completo mesmo com poucos lançamentos
             // (igual à Fatura) — sem isso a lista curta trava no
