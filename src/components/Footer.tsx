@@ -149,6 +149,44 @@ export function Footer() {
   const placedRef = React.useRef(false);
   const prevBarWRef = React.useRef(0);
 
+  // Viagem da bolinha disparada no TOQUE, antes de navegar: se esperasse
+  // a rota trocar (efeito abaixo), o destino Fluxo — a tela mais pesada
+  // do app, lista inteira montando — segurava a bolinha travada na
+  // origem até montar, e ela não deslizava como nas abas leves. Quem
+  // navega por fora (voltar, atalho) cai no efeito, que chama a mesma
+  // função; settledRef já no destino impede o efeito de reiniciar.
+  const startTravel = React.useCallback(
+    (to: number) => {
+      if (barW <= 0 || !placedRef.current || to === settledRef.current) return;
+      const from = settledRef.current;
+      settledRef.current = to;
+      fromTo.value = [from, to];
+      dir.value = Math.sign(to - from) || 1;
+      const distance = Math.abs(to - from);
+      // Duração proporcional à distância: vizinha igual a antes (~520 ms),
+      // salto cruzando o "+" ganha tempo em vez de chicotejar e sumir
+      // atrás dele.
+      const duration = Math.min(360 + 180 * distance, 1080);
+      cancelAnimation(posX);
+      cancelAnimation(phase);
+      phase.value = 0;
+      // Antecipação de 80 ms (afunda um fio) e só então viaja; o destino já
+      // acendeu verde no pouso do dedo, antes de a bolinha sair. Posição e
+      // fase usam a MESMA curva simétrica: velocidade máxima no meio da
+      // viagem (é onde fica o "+"), entrando e saindo do centro no mesmo
+      // ritmo — a curva anterior, carregada no começo, fazia a bolinha
+      // entrar rápido atrás do "+" e sair arrastando, meio escondida.
+      const travel = Easing.bezier(0.42, 0, 0.58, 1);
+      phase.value = withSequence(
+        withTiming(0.12, { duration: 80, easing: Easing.out(Easing.quad) }),
+        withTiming(1, { duration, easing: travel }),
+        withTiming(1.18, { duration: 200, easing: Easing.out(Easing.quad) }),
+      );
+      posX.value = withDelay(80, withTiming(centerOf(to), { duration, easing: travel }));
+    },
+    [barW, centerOf, posX, phase, dir, fromTo],
+  );
+
   React.useEffect(() => {
     if (barW <= 0) return;
     if (!placedRef.current) {
@@ -175,33 +213,8 @@ export function Footer() {
       }
       return;
     }
-    const from = settledRef.current;
-    const to = activeIndex;
-    settledRef.current = to;
-    fromTo.value = [from, to];
-    dir.value = Math.sign(to - from) || 1;
-    const distance = Math.abs(to - from);
-    // Duração proporcional à distância: vizinha igual a antes (~520 ms),
-    // salto cruzando o "+" ganha tempo em vez de chicotejar e sumir
-    // atrás dele.
-    const duration = Math.min(360 + 180 * distance, 1080);
-    cancelAnimation(posX);
-    cancelAnimation(phase);
-    phase.value = 0;
-    // Antecipação de 80 ms (afunda um fio) e só então viaja; o destino já
-    // acendeu verde no pouso do dedo, antes de a bolinha sair. Posição e
-    // fase usam a MESMA curva simétrica: velocidade máxima no meio da
-    // viagem (é onde fica o "+"), entrando e saindo do centro no mesmo
-    // ritmo — a curva anterior, carregada no começo, fazia a bolinha
-    // entrar rápido atrás do "+" e sair arrastando, meio escondida.
-    const travel = Easing.bezier(0.42, 0, 0.58, 1);
-    phase.value = withSequence(
-      withTiming(0.12, { duration: 80, easing: Easing.out(Easing.quad) }),
-      withTiming(1, { duration, easing: travel }),
-      withTiming(1.18, { duration: 200, easing: Easing.out(Easing.quad) }),
-    );
-    posX.value = withDelay(80, withTiming(centerOf(to), { duration, easing: travel }));
-  }, [activeIndex, barW, centerOf, posX, phase, dir, fromTo]);
+    startTravel(activeIndex);
+  }, [activeIndex, barW, centerOf, posX, phase, startTravel]);
 
   const onLayout = React.useCallback((e: LayoutChangeEvent) => {
     const w = Math.round(e.nativeEvent.layout.width);
@@ -210,6 +223,18 @@ export function Footer() {
 
   const pressIn = React.useCallback((i: number) => setPreIndex(i), []);
   const pressOut = React.useCallback(() => setPreIndex(-1), []);
+  // Toque numa aba: a bolinha sai ANTES da tela nova montar e a navegação
+  // espera um quadro, para o primeiro quadro da viagem pintar antes de a
+  // montagem pesada do Fluxo ocupar a thread — sem isso ela travava na
+  // origem e só deslizava depois, diferente das outras abas.
+  const navigate = React.useCallback(
+    (i: number, href: string) => {
+      setPreIndex(i);
+      startTravel(i);
+      requestAnimationFrame(() => router.replace(href));
+    },
+    [startTravel],
+  );
   // O destino continua verde durante a viagem da bolinha; apaga o
   // pré-acendimento só depois do pouso, quando a proximidade já assumiu.
   React.useEffect(() => {
@@ -472,6 +497,7 @@ export function Footer() {
                 fromTo={fromTo}
                 onPressIn={pressIn}
                 onPressOut={pressOut}
+                onNavigate={navigate}
               />
             ),
           )}
@@ -524,6 +550,7 @@ const FooterTab = React.memo(function FooterTab({
   fromTo,
   onPressIn,
   onPressOut,
+  onNavigate,
 }: {
   tab: TabDef;
   index: number;
@@ -534,6 +561,7 @@ const FooterTab = React.memo(function FooterTab({
   fromTo: SharedValue<[number, number]>;
   onPressIn: (i: number) => void;
   onPressOut: () => void;
+  onNavigate: (i: number, href: string) => void;
 }) {
   // Branco sob a bolinha deriva da posição animada — o símbolo em si
   // nunca se move nem muda de tamanho.
@@ -547,10 +575,9 @@ const FooterTab = React.memo(function FooterTab({
   return (
     <Pressable
       onPress={() => {
-        // Mantém o destino aceso durante a viagem (o pressOut já apagou).
-        onPressIn(index);
-        // replace, não push: a pilha não cresce a cada troca de aba.
-        if (!active) router.replace(tab.href);
+        // Bolinha sai no toque, antes de a tela montar (replace dentro
+        // do navigate: a pilha não cresce a cada troca de aba).
+        if (!active) onNavigate(index, tab.href);
       }}
       onPressIn={() => onPressIn(index)}
       onPressOut={onPressOut}
