@@ -106,11 +106,15 @@ const EXPAND_DOTS = [0, 1, 2].map((i) => <View key={i} style={EXPAND_DOT_STYLE} 
 /** Consolidado em UM card só (aprovado 2026-12-22): estilo explícito,
  *  sem depender de override de classe — filho não tem borda, raio nem
  *  fundo próprios, só a divisória fina; cabeçalho aberto perde o raio
- *  e a borda de baixo para colar nos filhos. */
+ *  e a borda de baixo para colar nos filhos.
+ *  Moldura do expandido (aprovado 2026-12-22 à noite): dentro do card
+ *  do dia, o expandido mora numa moldura bege recuada para começo e
+ *  fim ficarem óbvios entre parcelados vizinhos — filhos no bege
+ *  suave, cabeça no mesmo tom mais forte (sinal de ativado). */
 const FLAT_STYLE = {
   paddingTop: 7, paddingBottom: 7, paddingLeft: 8, paddingRight: 10,
   borderRadius: 0, borderLeftWidth: 0, borderRightWidth: 0, borderTopWidth: 0,
-  borderBottomWidth: 1, borderColor: '#EDF1F5', backgroundColor: '#FFFFFF',
+  borderBottomWidth: 1, borderColor: '#F0E7D3', backgroundColor: '#FBF7EE',
   overflow: 'hidden' as const,
 } as const;
 const FLAT_LAST_STYLE = { ...FLAT_STYLE, borderBottomWidth: 0 } as const;
@@ -136,11 +140,12 @@ const ATTACHED_STYLE = {
   borderBottomWidth: 1, borderBottomColor: '#EEF2F6',
 } as const;
 /** Cartão fusão (aprovado 2026-12-22): cabeçalho sem borda de baixo
- *  própria — a externa (topo/laterais) é a mesma dos filhos, 1,5
- *  slate-300, e quem separa é a pontilhada desenhada na base. */
+ *  própria — quem separa dos filhos é a pontilhada desenhada na base.
+ *  Cabeça ativada: mesmo tom bege dos filhos, mais forte (#F3DFAE),
+ *  para saber que está expandido sem texto nem símbolo novo. */
 const FUSED_STYLE = {
   paddingTop: 9, paddingBottom: 9, paddingLeft: 8, paddingRight: 10,
-  borderRadius: 0, borderWidth: 0, backgroundColor: '#FBFDFF',
+  borderRadius: 0, borderWidth: 0, backgroundColor: '#F3DFAE',
   overflow: 'hidden' as const,
 } as const;
 /** Pontilhada do desenho aprovado desenhada com pontos de verdade:
@@ -150,7 +155,7 @@ const FUSED_STYLE = {
 const FUSED_DOTS = (
   <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2, flexDirection: 'row', gap: 4, overflow: 'hidden', zIndex: 20 }}>
     {Array.from({ length: 120 }, (_, i) => (
-      <View key={i} style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: '#94A3B8' }} />
+      <View key={i} style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: '#C9A44C' }} />
     ))}
   </View>
 );
@@ -399,7 +404,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             <Animated.View
               pointerEvents="none"
               style={[
-                { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: '#FBF7EE', borderWidth: fusedPart ? 0 : 1, borderColor: '#E3C98F', borderRadius: 0, borderBottomLeftRadius: a.daySegment === 'last' ? 18 : 0, borderBottomRightRadius: a.daySegment === 'last' ? 18 : 0, borderTopLeftRadius: a.fusedBelow || a.flat || a.daySegment ? 0 : 15, borderTopRightRadius: a.fusedBelow || a.flat || a.daySegment ? 0 : 15, zIndex: 0 },
+                { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: a.fusedBelow ? '#EFD29A' : a.flat ? '#F3EFE6' : '#FBF7EE', borderWidth: fusedPart ? 0 : 1, borderColor: '#E3C98F', borderRadius: 0, borderBottomLeftRadius: a.daySegment === 'last' ? 18 : 0, borderBottomRightRadius: a.daySegment === 'last' ? 18 : 0, borderTopLeftRadius: a.fusedBelow || a.flat || a.daySegment ? 0 : 15, borderTopRightRadius: a.fusedBelow || a.flat || a.daySegment ? 0 : 15, zIndex: 0 },
                 pressTintStyle,
               ]}
             />
@@ -470,7 +475,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                   ellipsizeMode="tail"
                   onTextLayout={a.compact ? onTitleLayout : undefined}
                   className={`flex-1 ${a.compact ? 'font-bold' : 'font-semibold'} ${a.settled ? 'text-slate-500' : 'text-slate-900'} ${a.voided ? 'line-through text-slate-400' : ''}`}
-                  style={a.compact ? { fontSize: 14.5, lineHeight: 16 } : undefined}
+                  style={a.compact ? { fontSize: 14.5, lineHeight: 16, ...(a.fusedBelow && a.settled ? { color: '#475569' } : null) } : undefined}
                 >
                   {displayTitle}
               </Text>
@@ -484,7 +489,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                   <Text
                     numberOfLines={a.compact ? 1 : 2}
                     className={`flex-1 ${a.compact ? (a.settled ? 'text-slate-400' : 'text-slate-500') : 'text-xs leading-4 text-slate-500'}`}
-                    style={a.compact ? { fontSize: 12.5, lineHeight: 14 } : undefined}
+                    style={a.compact ? { fontSize: 12.5, lineHeight: 14, ...(a.fusedBelow && a.settled ? { color: '#8A7A52' } : null) } : undefined}
                   >
                     {a.subtitle}
                   </Text>

@@ -632,7 +632,7 @@ const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items,
     </View>
   ) : null;
   return (
-    <View style={{ backgroundColor: '#FFFFFF' }}>
+    <View style={{ backgroundColor: '#FBF7EE' }}>
         {items.length === 0 && emptyText ? (
           <View style={{ height: itemHeight, justifyContent: 'center', paddingLeft: 14 }}>
             <Text className="text-slate-400" style={{ fontSize: 13.5 }}>{emptyText}</Text>
@@ -2264,11 +2264,15 @@ export default function FluxoScreen() {
       );
     }
     if (item.kind === 'groupExpanded' || item.kind === 'invoiceExpanded') {
-      // UM cartão só: casca única com a borda externa contínua;
-      // cabeçalho, pontilhada, filhos/itens e faixa moram dentro dela.
-      // Dentro do card grande do dia: a casca desenha só laterais e
-      // (se última linha) base com raio; senão, divisória fina para
-      // o lançamento seguinte do mesmo dia.
+      // Moldura do expandido (aprovado 2026-12-22 à noite): dentro do
+      // card grande do dia, o expandido mora numa moldura bege
+      // recuada (borda âmbar fina, raio 16) para começo e fim ficarem
+      // óbvios entre parcelados vizinhos; cabeça em tom mais forte,
+      // filhos/itens e faixa de pontinhos dentro dela. A casca de
+      // fora continua desenhando só o pedaço do card do dia
+      // (laterais e, se última linha, base com raio; senão divisória
+      // fina para o lançamento seguinte). Um host a mais só na linha
+      // expandida; swipe recortado dentro da moldura.
       return (
         <View
           style={{
@@ -2279,12 +2283,20 @@ export default function FluxoScreen() {
             borderBottomLeftRadius: item.last ? 18 : 0,
             borderBottomRightRadius: item.last ? 18 : 0,
             overflow: 'hidden', backgroundColor: '#FFFFFF',
+            paddingHorizontal: 6, paddingTop: 6, paddingBottom: 6,
           }}
         >
-          {stableRenderEntry(item.entry, item.demo, item.last)}
-          {item.kind === 'groupExpanded'
-            ? renderGroupChildrenRef.current(item)
-            : renderInvoiceChildrenRef.current(item)}
+          <View
+            style={{
+              borderWidth: 1.5, borderColor: '#E3C98F', borderRadius: 16,
+              overflow: 'hidden', backgroundColor: '#FBF7EE',
+            }}
+          >
+            {stableRenderEntry(item.entry, item.demo, item.last)}
+            {item.kind === 'groupExpanded'
+              ? renderGroupChildrenRef.current(item)
+              : renderInvoiceChildrenRef.current(item)}
+          </View>
         </View>
       );
     }
@@ -3191,15 +3203,15 @@ export default function FluxoScreen() {
   };
 
   /** Item da fatura dentro do cartão fusão (desenho aprovado): linha
-   *  plana branca, ponto/pílula/fixo à esquerda, nome numa linha com
+   *  plana no bege suave da moldura, ponto/pílula/fixo à esquerda, nome numa linha com
    *  balão ao tocar e valor à direita; divisória fina entre itens. */
   const renderInvoiceItem = (it: InvoiceAgg['items'][number], paid: boolean, last: boolean) => (
     <View
       className="flex-row items-center"
       style={{
         height: 48, paddingLeft: 14, paddingRight: 12, gap: 10,
-        borderBottomWidth: last ? 0 : 1, borderBottomColor: '#EDF1F5',
-        backgroundColor: '#FFFFFF',
+        borderBottomWidth: last ? 0 : 1, borderBottomColor: '#F0E7D3',
+        backgroundColor: '#FBF7EE',
       }}
     >
       {it.sequenceNumber != null && it.totalInstallments != null ? (
@@ -3301,7 +3313,7 @@ export default function FluxoScreen() {
       items={row.items}
       settled={row.settled}
       paginate={row.paginate}
-      pageWidth={Math.max(200, windowWidth - 15)}
+      pageWidth={Math.max(200, windowWidth - 30)}
       childKey={(item: GroupSortedItem) =>
         item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId}
       renderChild={stableRenderGroupChild}
@@ -3313,7 +3325,7 @@ export default function FluxoScreen() {
       items={row.items}
       settled={row.paid}
       paginate={row.paginate}
-      pageWidth={Math.max(200, windowWidth - 15)}
+      pageWidth={Math.max(200, windowWidth - 30)}
       itemHeight={48}
       emptyText="Sem lançamentos nesta fatura."
       childKey={(_item: InvoiceAgg['items'][number], index: number) => `${row.invoiceId}:${index}`}
