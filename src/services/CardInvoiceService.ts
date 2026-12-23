@@ -865,6 +865,46 @@ export class CardInvoiceService {
   }
 
   /**
+   * Limite utilizado do cartão, numa consulta só: devido de TODAS as
+   * faturas em aberto + parcelas futuras do parcelamento que ainda não
+   * nasceram (só a regra está guardada — sem elas o disponível inflava).
+   * Parcela já nascida entra pela fatura dela; cancelada existe como
+   * linha e fica fora pelo NOT EXISTS. Receita parcelada abate.
+   */
+  async getCardLimitUsedCents(cardId: string): Promise<number> {
+    const row = await this.db.getFirstAsync<{ used_cents: number }>(
+      `WITH RECURSIVE seq(plan_id, seq, total, anchor_amount, last_amount, sign) AS (
+         SELECT p.id, p.anchor_sequence, p.total_installments,
+                COALESCE(p.anchor_amount_cents, p.fixed_amount_cents, 0),
+                p.last_amount_cents,
+                CASE WHEN t.type = 'INCOME' THEN -1 ELSE 1 END
+           FROM installment_plans p
+           LEFT JOIN transactions t ON t.id = p.original_transaction_id
+          WHERE p.card_id = ?
+            AND p.anchor_sequence IS NOT NULL
+            AND p.anchor_sequence <= p.total_installments
+         UNION ALL
+         SELECT plan_id, seq + 1, total, anchor_amount, last_amount, sign
+           FROM seq WHERE seq < total
+       )
+       SELECT
+         (SELECT COALESCE(SUM(MAX(0, total_cents - credit_from_prev_cents - paid_cents)), 0)
+            FROM invoices WHERE card_id = ?)
+         + COALESCE((
+             SELECT SUM(sign * CASE
+                      WHEN seq = total AND last_amount IS NOT NULL THEN last_amount
+                      ELSE anchor_amount END)
+               FROM seq
+              WHERE NOT EXISTS (
+                SELECT 1 FROM installments i
+                 WHERE i.plan_id = seq.plan_id AND i.sequence_number = seq.seq)
+           ), 0) AS used_cents`,
+      [cardId, cardId]
+    );
+    return row?.used_cents ?? 0;
+  }
+
+  /**
    * v67 (BUG 6) — A PRÓXIMA FATURA EM ABERTO do cartão (o saldo do topo):
    * entre as faturas NÃO quitadas com devido > 0 (Aberta / Fechada /
    * Pagamento parcial / Vencida), é a de
