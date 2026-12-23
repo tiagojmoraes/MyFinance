@@ -1,13 +1,13 @@
 /**
  * MonthScroller — seletor horizontal de Mês/Ano para o Fluxo.
  *  - Mês mostra só o NOME por extenso ("Novembro", "Dezembro",
- *    "Janeiro"), sem mês/ano numérico. Carrossel v31 (Tiago,
- *    2026-12-23, vídeo aprovado): trilho cinza-azulado em pílula,
- *    mês do centro em pílula branca, vizinhos descendo no arco de
- *    um círculo/tambor atrás do trilho (encolhem, esmaecem e viram
- *    de lado ao passar), pontinho verde girando no anel e setas
- *    medalhão brancas com haste. Sem frescura: nada de pontinhos
- *    do ano nem caminho pontilhado. O ano continua acessível
+ *    "Janeiro"), sem mês/ano numérico. Carrossel (Tiago,
+ *    2026-12-23): trilho cinza-azulado em pílula, mês do centro
+ *    em pílula branca, vizinhos descendo no arco ao passar
+ *    (encolhem, esmaecem e viram de lado) e setas medalhão
+ *    brancas com haste. Limpo: nada atrás dos meses — o
+ *    círculo/tambor da v31 saiu no mesmo dia ("coisa feia").
+ *    O ano continua acessível
  *    segurando o centro (modo ano) e dois toques voltam ao mês
  *    atual. Vale Fluxo e Fatura (componente compartilhado, sem
  *    divergir; parte é parte, sem fundir com o cabeçalho).
@@ -17,7 +17,7 @@
  *    no chip, setas e arrastar selecionam e centralizam o item.
  *  - Fatura com só dois meses (ex.: dez + jan): o selecionado
  *    continua no centro, o vizinho desce no arco de um lado e o
- *    outro lado é o fim da linha — trilho e círculo continuam, a
+ *    outro lado é o fim da linha — o trilho continua, a
  *    seta da ponta apaga e nenhum mês sem fatura é inventado.
  *    Quando os limites (min/max) chegam e a lista encolhe, o
  *    centro é refeito no mês selecionado (antes o deslocamento
@@ -146,7 +146,6 @@ const CHIP_W = 84; // px — largura fixa do chip ("Setembro"/"Dezembro" por ext
 const CHIP_H = 40; // px — altura fixa do chip E da pílula (mês e ano iguais)
 const CHIP_GAP = 2; // px — vão entre chips (passo real = 86)
 const TRACK_H = 52; // px — altura do trilho cinza-azulado (v31)
-const CAROUSEL_H = 76; // px — trilho + arcos do círculo acima/abaixo
 const PITCH = CHIP_W + CHIP_GAP;
 const PAD_X = 4; // respiro mínimo nas pontas
 // Espera após o ÚLTIMO toque para comitar o mês na tela: toques
@@ -244,7 +243,7 @@ const ScrollerChip = React.memo(function ScrollerChip({
   onPressItem, onPressInItem, onPressOutItem,
 }: ChipProps) {
   const [pressed, setPressed] = React.useState(false);
-  // Arco do tambor (v31): distância ao centro em passos de chip.
+  // Arco do carrossel: distância ao centro em passos de chip.
   // Centro na frente (maior, pílula branca acesa); vizinho desce,
   // encolhe, esmaece e vira de lado; além de 1,65 passo some na
   // borda do trilho. Tudo interpolado do deslocamento no driver
@@ -636,8 +635,8 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
   // conteúdo ainda do tamanho do modo anterior (era o corte que
   // deixava o chip fora do centro ao voltar de um ano antigo).
   const mountOffsetRef = React.useRef(Math.max(0, months.indexOf(value)) * PITCH);
-  // Deslocamento animado da barra: alimenta o arco dos chips e o
-  // giro do círculo atrás do trilho, tudo no driver nativo.
+  // Deslocamento animado da barra: alimenta o arco dos chips,
+  // tudo no driver nativo.
   const scrollAnim = React.useRef(new Animated.Value(mountOffsetRef.current)).current;
   // Centro a conferir depois da remontagem da troca de modo.
   const pendingCenterRef = React.useRef<{ mode: 'month' | 'year'; idx: number } | null>(null);
@@ -1069,7 +1068,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
   }, [nearestIndex, selectYear, selectMonth]);
 
   // Listener do arrasto (o deslocamento em si vai pelo driver
-  // nativo via Animated.event: arco e círculo giram sem JS).
+  // nativo via Animated.event: o arco gira sem JS).
   const handleScroll = (e: { nativeEvent: { contentOffset: { x: number } } }) => {
     scrollX.current = e.nativeEvent.contentOffset.x;
     // Janela acompanha a viagem animada longa (ver WINDOW_RADIUS):
@@ -1105,94 +1104,21 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
 
   return (
     // Segurar o centro tem UM dono: a camada sobre a pílula.
-    // Carrossel v31: peça própria de 76px — trilho no meio, arcos
-    // do círculo atrás aparecendo acima/abaixo dele.
+    // Carrossel limpo: peça própria na altura do trilho, nada
+    // atrás dos meses.
     <View
       className="flex-row items-center"
-      style={{ height: CAROUSEL_H, paddingHorizontal: 2, overflow: 'hidden' }}
+      style={{ height: TRACK_H, paddingHorizontal: 2, overflow: 'hidden' }}
     >
-      {/* Círculo/tambor atrás do trilho: disco suave + anel, com
-          pontinho verde girando junto ao passar de mês. */}
-      <View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          left: '50%',
-          top: '50%',
-          width: 196,
-          height: 196,
-          marginLeft: -98,
-          marginTop: -98,
-          borderRadius: 98,
-          borderWidth: 1.5,
-          borderColor: 'rgba(6,95,70,0.20)',
-          backgroundColor: 'rgba(6,95,70,0.05)',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <View
-          style={{
-            width: 158,
-            height: 158,
-            borderRadius: 79,
-            borderWidth: 1,
-            borderColor: 'rgba(100,116,139,0.16)',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <View style={{ width: 116, height: 116, borderRadius: 58, backgroundColor: 'rgba(6,95,70,0.05)' }} />
-        </View>
-      </View>
-      <Animated.View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          left: '50%',
-          top: '50%',
-          width: 196,
-          height: 196,
-          marginLeft: -98,
-          marginTop: -98,
-          zIndex: 1,
-          transform: [{
-            rotate: scrollAnim.interpolate({
-              inputRange: [0, PITCH],
-              outputRange: ['0deg', '-32deg'],
-              extrapolate: 'extend',
-            }),
-          }],
-        }}
-      >
-        <View
-          style={{
-            position: 'absolute',
-            left: '50%',
-            top: -3,
-            width: 7,
-            height: 7,
-            marginLeft: -3.5,
-            borderRadius: 4,
-            backgroundColor: '#0a7a5c',
-            shadowColor: '#0a7a5c',
-            shadowOpacity: 0.35,
-            shadowRadius: 3,
-            shadowOffset: { width: 0, height: 0 },
-            elevation: 2,
-          }}
-        />
-      </Animated.View>
       <ScrollerArrow
         dir={-1}
         label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
         dimmed={selectedIndex <= 0}
         onNudge={nudge}
       />
-      {/* Trilho cinza-azulado em pílula (v31), semitransparente
-          para o círculo atrás aparecer de leve por dentro dele.
-          A pílula branca do centro mora no chip e acende no arco;
-          altura do trilho igual nos dois modos (mês e ano). */}
+      {/* Trilho cinza-azulado em pílula, limpo. A pílula branca
+          do centro mora no chip e acende no arco; altura do
+          trilho igual nos dois modos (mês e ano). */}
       <View
         className="flex-1 relative"
         style={{
@@ -1208,7 +1134,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
       >
         <LinearGradient
           pointerEvents="none"
-          colors={['rgba(232,238,244,0.88)', 'rgba(219,228,238,0.88)']}
+          colors={['#e8eef4', '#dbe4ee']}
           start={{ x: 0, y: 0 }}
           end={{ x: 0, y: 1 }}
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
