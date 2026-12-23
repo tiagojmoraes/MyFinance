@@ -130,6 +130,7 @@ import { budgetCategoryGroups } from '../src/lib/budgetSummaryView';
 import { FlowSwipeRow, type SwipeAction } from '../src/components/FlowSwipeRow'; // v68: swipe das linhas
 import { showToast } from '../lib/toast';
 import { startLoad } from '../src/lib/perf';
+import { signalFluxoPainted } from '../src/lib/screenReady';
 import { MonthScroller } from '../src/components/MonthScroller';
 import {
   resumoMesInitial, resumoMesPress, resumoMesResetScroll,
@@ -1287,6 +1288,20 @@ export default function FluxoScreen() {
     }
     setLoadPending(false);
   }, []);
+  // Avisa o rodapé que a página pintou: a bolinha do indicador só viaja
+  // depois da montagem pesada do Fluxo (viajar durante travava o
+  // movimento no meio). Dois quadros = commit desenhado na tela.
+  React.useEffect(() => {
+    if (loading) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(signalFluxoPainted);
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [loading, paintedMonth]);
   // Troca de mês sem espera: cache pinta na hora; mês novo começa a
   // carga já (toque rápido acompanha — a substituída abandona em
   // isCurrent e a pendente é descartada pela fila latest-only).

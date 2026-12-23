@@ -40,6 +40,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { Ionicons, Feather } from './icons';
+import { onFluxoPainted } from '../lib/screenReady';
 
 /** Abas com ícones originais: `icon` traço fino (parado na barra) e
  *  `iconActive` cheio (verde do pré-acendimento e branco sob a bolinha). */
@@ -146,15 +147,18 @@ export function Footer() {
   const dir = useSharedValue(1);
   const fromTo = useSharedValue<[number, number]>([1, 1]);
   const settledRef = React.useRef(1);
+  // Viagem aguardando o Fluxo pintar (índice destino + cancelamento).
+  const pendingTravelRef = React.useRef<{ to: number; cancel: () => void } | null>(null);
   const placedRef = React.useRef(false);
   const prevBarWRef = React.useRef(0);
 
-  // Viagem da bolinha disparada no TOQUE, antes de navegar: se esperasse
-  // a rota trocar (efeito abaixo), o destino Fluxo — a tela mais pesada
-  // do app, lista inteira montando — segurava a bolinha travada na
-  // origem até montar, e ela não deslizava como nas abas leves. Quem
-  // navega por fora (voltar, atalho) cai no efeito, que chama a mesma
-  // função; settledRef já no destino impede o efeito de reiniciar.
+  // Viagem da bolinha: nas abas leves sai no TOQUE, antes de navegar.
+  // No Fluxo a ordem inverte (pedido do Tiago): a tela carrega e pinta
+  // PRIMEIRO, o movimento vem depois, sincronizado pelo sinal de
+  // "pintou" — viajar durante a montagem pesada travava o deslize no
+  // meio, e sair antes só melhorou, não corrigiu. Quem navega por fora
+  // (voltar, atalho) cai no efeito, que chama a mesma função;
+  // settledRef já no destino impede o efeito de reiniciar.
   const startTravel = React.useCallback(
     (to: number) => {
       if (barW <= 0 || !placedRef.current || to === settledRef.current) return;
@@ -213,6 +217,9 @@ export function Footer() {
       }
       return;
     }
+    // Toque rumo ao Fluxo: a viagem espera o sinal de "pintou" (ver
+    // navigate) — o efeito não adianta o movimento.
+    if (pendingTravelRef.current?.to === activeIndex) return;
     startTravel(activeIndex);
   }, [activeIndex, barW, centerOf, posX, phase, startTravel]);
 
@@ -223,15 +230,40 @@ export function Footer() {
 
   const pressIn = React.useCallback((i: number) => setPreIndex(i), []);
   const pressOut = React.useCallback(() => setPreIndex(-1), []);
-  // Toque numa aba: a bolinha sai ANTES da tela nova montar e a navegação
-  // espera um quadro, para o primeiro quadro da viagem pintar antes de a
-  // montagem pesada do Fluxo ocupar a thread — sem isso ela travava na
-  // origem e só deslizava depois, diferente das outras abas.
+  // Toque numa aba leve: a bolinha sai no toque e a navegação espera um
+  // quadro. Toque no Fluxo inverte: navega JÁ (destino aceso verde é o
+  // retorno do toque), a tela carrega e pinta, e só então a bolinha
+  // desliza — sincronizada pelo sinal, sem travar no meio da montagem.
+  // Teto de espera: se o sinal não vier, viaja mesmo assim.
   const navigate = React.useCallback(
     (i: number, href: string) => {
       setPreIndex(i);
-      startTravel(i);
-      requestAnimationFrame(() => router.replace(href));
+      pendingTravelRef.current?.cancel();
+      pendingTravelRef.current = null;
+      if (href !== '/fluxo') {
+        startTravel(i);
+        requestAnimationFrame(() => router.replace(href));
+        return;
+      }
+      const since = Date.now();
+      let done = false;
+      const go = () => {
+        if (done) return;
+        done = true;
+        pendingTravelRef.current = null;
+        startTravel(i);
+      };
+      const off = onFluxoPainted(since, go);
+      const timer = setTimeout(go, 1200);
+      pendingTravelRef.current = {
+        to: i,
+        cancel: () => {
+          done = true;
+          off();
+          clearTimeout(timer);
+        },
+      };
+      router.replace(href);
     },
     [startTravel],
   );
@@ -239,7 +271,7 @@ export function Footer() {
   // pré-acendimento só depois do pouso, quando a proximidade já assumiu.
   React.useEffect(() => {
     if (preIndex < 0 || preIndex !== activeIndex) return;
-    const t = setTimeout(() => setPreIndex(-1), 1600);
+    const t = setTimeout(() => setPreIndex(-1), 2400);
     return () => clearTimeout(t);
   }, [preIndex, activeIndex]);
 
@@ -575,8 +607,8 @@ const FooterTab = React.memo(function FooterTab({
   return (
     <Pressable
       onPress={() => {
-        // Bolinha sai no toque, antes de a tela montar (replace dentro
-        // do navigate: a pilha não cresce a cada troca de aba).
+        // Navigate decide a ordem (Fluxo pinta primeiro, bolinha depois;
+        // replace lá dentro: a pilha não cresce a cada troca de aba).
         if (!active) onNavigate(index, tab.href);
       }}
       onPressIn={() => onPressIn(index)}
