@@ -995,18 +995,10 @@ export default function FluxoScreen() {
     return () => clearTimeout(t);
   }, [loadPending, month]);
   const [filter, setFilter] = React.useState<Filter>('ALL');
-  // v201.1 — carrossel começa no primeiro mês com lançamento de conta:
-  // meses vazios de antes de começar a usar não aparecem para rolar.
-  const [minMonth, setMinMonth] = React.useState<string | undefined>(undefined);
-  React.useEffect(() => {
-    let alive = true;
-    void services.monthLedger.firstFlowMonth().then((m) => {
-      if (!alive) return;
-      setMinMonth((cur) => (cur === m ? cur : m));
-      setMonth((cur) => (cur < m ? m : cur));
-    }).catch(() => undefined);
-    return () => { alive = false; };
-  }, [services, dataVersion]);
+  // Carrossel SEM limite no passado (Tiago, 2026-12-23: parava em
+  // junho/2025 e ele cobrou a limitação): nada de primeiro mês com
+  // lançamento travando a navegação — a barra se estende sozinha
+  // para trás, sem consulta nenhuma.
   // v51: filtros (Tudo/Entradas/Saídas) saíram da tela e moraram no menu ⋮ do cabeçalho
   const [filterOpen, setFilterOpen] = React.useState(false);
   // v11: saldos por dia nas DUAS visões (Previsto / Efetivado) — contas "SIM"
@@ -3872,7 +3864,7 @@ const budgetSheetSelected = React.useMemo(
     <View className="gap-2" style={{ marginHorizontal: -10 }}>
       {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
           tocar em um mês ANIMA o chip até o CENTRO da barra */}
-      <MonthScroller key={minMonth ?? 'sem-minimo'} value={month} onChange={setMonth} minMonth={minMonth} enableYearMode />
+      <MonthScroller value={month} onChange={setMonth} enableYearMode />
       {/* Na troca de mês, resumo some até os estágios do mês novo chegarem
           (lista já pintou; nunca número do mês anterior). */}
       {searchOpen || loading || modulosMes.length >= 2 ? null : resumoMes}
