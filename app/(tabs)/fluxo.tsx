@@ -2894,7 +2894,7 @@ export default function FluxoScreen() {
     // à esquerda do subtítulo — nunca mais viram chips.
     const settled = isTxSettled(tx);
     const leading = hasPill ? (
-      <InstallmentPill current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} settled={settled} compact />
+      <InstallmentPill current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} settled={settled} income={tx.type === 'INCOME'} compact />
     ) : tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id ? (
       <FlowSymbol kind="fixed" settled={settled} overdue={!settled && tx.type === 'EXPENSE' && tx.occurred_on < today} />
     ) : (
@@ -3029,7 +3029,7 @@ export default function FluxoScreen() {
           title: tx.description,
           subtitle: `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
           leading: headInst ? (
-            <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} settled={settled} compact />
+            <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} settled={settled} income={groupSaldo > 0} compact />
           ) : (
             <FlowSymbol kind="group" settled={settled} fused={isOpen && itemCount > 0} />
           ),
@@ -3160,7 +3160,7 @@ export default function FluxoScreen() {
   const renderInstallmentRow = (inst: InstAgg, opts: { child?: boolean; childLast?: boolean; demo?: boolean; dayLast?: boolean } = {}) => {
     const paid = inst.status === 'PAID';
     const isIncome = inst.type === 'INCOME';
-    const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} settled={paid} compact />;
+    const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} settled={paid} income={isIncome} compact />;
     const late = !paid && !isIncome && inst.dueDate < today;
     const statusText = paid ? (isIncome ? 'Recebido' : 'Pago') : late ? 'Venceu' : (isIncome ? 'Não recebido' : 'Não pago');
     const primary: SwipeAction | null = opts.child

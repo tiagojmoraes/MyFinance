@@ -445,12 +445,14 @@ export const FixedDot = React.memo(function FixedDot({ size = 18, settled = fals
  * v138 (item 71): era preta, igual a transferência e conta fixa — agora
  * cinza-escuro, cor só dela (ver installmentStyle no tema).
  */
-export const InstallmentPill = React.memo(function InstallmentPill({ current, total, className = '', settled = false, compact = false, mini = false }: {
+export const InstallmentPill = React.memo(function InstallmentPill({ current, total, className = '', settled = false, income = false, compact = false, mini = false }: {
   current: number;
   total: number;
   className?: string;
-  /** Pílula dividida X/X|restante: cinza efetivada, vermelha sem efetivar. */
+  /** Pílula dividida X/X|restante: cinza efetivada; aberta segue o sinal
+   *  (aprovado 2026-12-22): crédito verde, débito vermelho. */
   settled?: boolean;
+  income?: boolean;
   /** Fluxo (opção D aprovada): pílula mini encostada na borda, card baixo,
    *  centrada na vertical da linha (sem isso o self-start cola no topo,
    *  desalinhada do texto e encostada na pontilhada da fatura inline). */
@@ -460,7 +462,7 @@ export const InstallmentPill = React.memo(function InstallmentPill({ current, to
 }) {
   const seq = Math.min(Math.max(1, current), Math.max(1, total));
   const rest = Math.max(0, total - seq);
-  const tone = settled ? '#475569' : '#E11D48';
+  const tone = settled ? '#475569' : income ? '#059669' : '#E11D48';
   const small = compact || mini;
   const font = mini
     ? { fontSize: 10, lineHeight: 12 }
