@@ -80,6 +80,10 @@ export interface LancamentoRowProps {
   flat?: boolean;
   /** Último filho visível do cartão fusão: sem divisória antes da faixa. */
   flatLast?: boolean;
+  /** Linha dentro do card grande do dia (Fluxo): sem card próprio —
+   *  desenha só o seu pedaço da borda (laterais sempre, base e raio
+   *  só na última linha do dia) e a divisória fina entre linhas. */
+  daySegment?: 'middle' | 'last';
   /** Lançamento liquidado (pago/recebido): valor apagado (v70) — sem deixar a linha toda cinza. */
   settled?: boolean;
   /** Vencido e não efetivado: padrão vermelho (faixa/valor/selo). */
@@ -110,6 +114,23 @@ const FLAT_STYLE = {
   overflow: 'hidden' as const,
 } as const;
 const FLAT_LAST_STYLE = { ...FLAT_STYLE, borderBottomWidth: 0 } as const;
+/** Card grande do dia (aprovado 2026-12-22): a linha continua linha
+ *  própria da lista (reciclagem/desempenho iguais); visualmente é um
+ *  card só porque cada pedaço desenha a sua parte da borda contínua
+ *  1,5 slate-300, raio 18 só no topo (cabeçalho do dia) e na base
+ *  (última linha). Sem sombra por linha: criaria emenda. */
+const DAY_MID_STYLE = {
+  paddingTop: 5, paddingBottom: 7, paddingLeft: 8, paddingRight: 12,
+  borderRadius: 0, borderLeftWidth: 1.5, borderRightWidth: 1.5,
+  borderTopWidth: 0, borderBottomWidth: 1,
+  borderLeftColor: '#CBD5E1', borderRightColor: '#CBD5E1',
+  borderBottomColor: '#EDF1F5', backgroundColor: '#FFFFFF',
+  overflow: 'hidden' as const,
+} as const;
+const DAY_LAST_STYLE = {
+  ...DAY_MID_STYLE, borderBottomWidth: 1.5, borderBottomColor: '#CBD5E1',
+  borderBottomLeftRadius: 18, borderBottomRightRadius: 18,
+} as const;
 const ATTACHED_STYLE = {
   borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
   borderBottomWidth: 1, borderBottomColor: '#EEF2F6',
@@ -299,7 +320,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
       }, 60));
     }
   }, [pressSV, hideName]);
-  const fusedPart = !!a.flat || !!a.fusedBelow;
+  const fusedPart = !!a.flat || !!a.fusedBelow || !!a.daySegment;
   const pressScaleStyle = useAnimatedStyle(() => ({
     transform: [{ scale: fusedPart ? 1 : 1 - 0.022 * pressSV.value }],
   }));
@@ -367,10 +388,10 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
         // sem ele a faixa vazava reta para fora dos cantos. Os pontinhos
         // de expandir já moram dentro dos limites do card e o toque é
         // do Pressable raiz, então o recorte não come gesto nenhum.
-        className={`${a.flat || a.fusedBelow ? '' : a.compact ? `!pt-[5px] !pb-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat && !a.fusedBelow ? (a.compact ? '!pl-2' : '!pl-5') : ''}`}
-        bare={!!a.flat || !!a.fusedBelow}
-        muted={a.flat || a.fusedBelow ? false : a.settled || a.muted}
-        style={a.flat ? (a.flatLast ? FLAT_LAST_STYLE : FLAT_STYLE) : a.fusedBelow ? FUSED_STYLE : a.attachedBelow ? ATTACHED_STYLE : undefined}
+        className={`${a.flat || a.fusedBelow || a.daySegment ? '' : a.compact ? `!pt-[5px] !pb-[7px] !px-3 ${a.attachedBelow ? '!rounded-t-[15px] !rounded-b-none' : '!rounded-[15px]'}` : '!py-2'} overflow-hidden ${a.dashed && !a.flat ? 'border-dashed' : ''} ${a.accentClass && !a.flat && !a.fusedBelow && !a.daySegment ? (a.compact ? '!pl-2' : '!pl-5') : ''}`}
+        bare={!!a.flat || !!a.fusedBelow || !!a.daySegment}
+        muted={a.flat || a.fusedBelow || a.daySegment ? false : a.settled || a.muted}
+        style={a.flat ? (a.flatLast ? FLAT_LAST_STYLE : FLAT_STYLE) : a.fusedBelow ? FUSED_STYLE : a.daySegment ? (a.daySegment === 'last' ? DAY_LAST_STYLE : DAY_MID_STYLE) : a.attachedBelow ? ATTACHED_STYLE : undefined}
       >
         {a.fusedBelow ? FUSED_DOTS : null}
         {pressableCard ? (
@@ -378,7 +399,7 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             <Animated.View
               pointerEvents="none"
               style={[
-                { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: '#FBF7EE', borderWidth: fusedPart ? 0 : 1, borderColor: '#E3C98F', borderRadius: a.attachedBelow ? 0 : 15, borderTopLeftRadius: 15, borderTopRightRadius: 15, zIndex: 0 },
+                { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: '#FBF7EE', borderWidth: fusedPart ? 0 : 1, borderColor: '#E3C98F', borderRadius: 0, borderBottomLeftRadius: a.daySegment === 'last' ? 18 : 0, borderBottomRightRadius: a.daySegment === 'last' ? 18 : 0, borderTopLeftRadius: a.fusedBelow || a.flat || a.daySegment ? 0 : 15, borderTopRightRadius: a.fusedBelow || a.flat || a.daySegment ? 0 : 15, zIndex: 0 },
                 pressTintStyle,
               ]}
             />
@@ -391,8 +412,8 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
             />
           </>
         ) : null}
-        {a.accentClass && !a.flat && !a.fusedBelow ? (
-          <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.attachedBelow ? 'rounded-tl-[15px]' : 'rounded-l-[15px]'} ${a.accentClass}`} />
+        {a.accentClass && !a.flat && !a.fusedBelow && (!a.daySegment || a.overdue) ? (
+          <View className={`absolute left-0 top-0 bottom-0 w-1 ${a.daySegment ? (a.daySegment === 'last' ? 'rounded-bl-[18px]' : '') : a.attachedBelow ? 'rounded-tl-[15px]' : 'rounded-l-[15px]'} ${a.accentClass}`} />
         ) : null}
         {a.swipeHint ? (
           <View className="absolute right-0.5 top-3 bottom-3 w-[3px] rounded-full bg-slate-300" />

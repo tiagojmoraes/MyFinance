@@ -63,6 +63,11 @@ const ACTION_W = 64;
 const GAP = 8;
 const SPRING = { damping: 28, stiffness: 380, mass: 0.5 };
 const INTEGRATED_SHELL = { borderRadius: 0, overflow: 'hidden' as const };
+/** Última linha do card grande do dia: recorte com o raio da base. */
+const INTEGRATED_LAST_SHELL = {
+  borderRadius: 0, borderBottomLeftRadius: 18, borderBottomRightRadius: 18,
+  overflow: 'hidden' as const,
+};
 const ATTACHED_SHELL = {
   borderTopLeftRadius: 18, borderTopRightRadius: 18,
   borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
@@ -80,6 +85,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   demo = false,
   onDemoDone,
   integrated = false,
+  integratedLast = false,
   attachedBelow = false,
 }: {
   children: React.ReactNode;
@@ -97,6 +103,8 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
    *  vão e recortadas no card (desenho aprovado 2026-12-22). Gesto e
    *  limiares são os mesmos — muda só o acabamento. */
   integrated?: boolean;
+  /** Integrado na última linha do card do dia: raio só na base. */
+  integratedLast?: boolean;
   /** Cabeçalho aberto colado nos filhos: raio só em cima. */
   attachedBelow?: boolean;
 }) {
@@ -283,7 +291,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   // Integrado/colado (consolidado um card só): recorta no raio do
   // card único — o balão do Fluxo é desenhado pela tela, por cima
   // da lista, então o recorte não come o balão.
-  const shellStyle = integrated ? INTEGRATED_SHELL : attachedBelow ? ATTACHED_SHELL : undefined;
+  const shellStyle = integrated ? (integratedLast ? INTEGRATED_LAST_SHELL : INTEGRATED_SHELL) : attachedBelow ? ATTACHED_SHELL : undefined;
   return (
     <View className={shellStyle ? undefined : "rounded-2xl"} style={shellStyle} onLayout={(e) => { rowWidth.value = e.nativeEvent.layout.width; }}>
       {/* Ações ficam ATRÁS da linha: esquerda = principal, direita = Alterar/Excluir. */}

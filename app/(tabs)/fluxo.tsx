@@ -197,7 +197,7 @@ type FlowRow =
   // Estado visual POR LINHA (open/demo), não global: expandir
   // um consolidado repinta só ele + filhos, não as ~25 linhas montadas
   // (auditoria 2026-12-21: extraData global = ~875 hosts por toque).
-  | { kind: 'entry'; key: string; entry: Entry; open: boolean; demo: boolean }
+  | { kind: 'entry'; key: string; entry: Entry; open: boolean; demo: boolean; last: boolean }
   // Filho do consolidado aberto é LINHA PRÓPRIA da lista, não conteúdo
   // dentro da célula do cabeçalho: célula virtualizada que cresce por
   // dentro não redesenhava no aparelho (3 correções sem expandir,
@@ -212,13 +212,13 @@ type FlowRow =
   // MESMA borda. Antes eram duas células (cabeçalho + filhos) e cada
   // uma desenhava a própria borda — nunca fundia. Chave/tipo próprios:
   // abrir troca a linha nos dados, a lista pinta o card novo inteiro.
-  | { kind: 'groupExpanded'; key: string; entry: Entry; groupId: string; items: GroupSortedItem[]; settled: boolean; paginate: boolean; demo: boolean }
+  | { kind: 'groupExpanded'; key: string; entry: Entry; groupId: string; items: GroupSortedItem[]; settled: boolean; paginate: boolean; demo: boolean; last: boolean }
   // Fatura aberta = UM cartão fusão numa linha só da lista (desenho
   // aprovado 2026-12-22, mesma ideia do consolidado): cabeçalho +
   // pontilhada + itens em carta 5/página + faixa bege com pontinhos
   // e botão âmbar, tudo dentro da MESMA borda. Antes itens/rodapé
   // eram linhas próprias coladas e nunca fundiam de verdade.
-  | { kind: 'invoiceExpanded'; key: string; entry: Entry; invoiceId: string; items: InvoiceAgg['items']; paid: boolean; paginate: boolean; demo: boolean };
+  | { kind: 'invoiceExpanded'; key: string; entry: Entry; invoiceId: string; items: InvoiceAgg['items']; paid: boolean; paginate: boolean; demo: boolean; last: boolean };
 
 type DailyBalState = {
   efetivado: Record<string, number>;
@@ -277,17 +277,17 @@ const FlowEntryRow = React.memo(
     entry: Entry;
     demo: boolean;
     open: boolean;
-    renderEntry: (e: Entry, demo: boolean) => React.ReactNode;
+    last: boolean;
+    renderEntry: (e: Entry, demo: boolean, last: boolean) => React.ReactNode;
   }) {
-    // Fatura aberta: sem respiro embaixo do cabeçalho — os itens são
-    // linhas próprias coladas nele (mesmo card visual).
-    const attached = (props.entry.kind === 'invoice' || props.entry.kind === 'group') && props.open;
-    return <View className={attached ? 'pt-px' : 'pb-1.5 pt-px'}>{props.renderEntry(props.entry, props.demo)}</View>;
+    // Card grande do dia: linhas coladas, sem respiro entre elas —
+    // a divisória fina e a borda contínua fazem o card único.
+    return <>{props.renderEntry(props.entry, props.demo, props.last)}</>;
   },
   // Wrapper Entry é recriado a cada snapshot; quem manda é a identidade
   // do objeto subjacente + estado visual da própria linha.
   (a, b) =>
-    a.demo === b.demo && a.open === b.open &&
+    a.demo === b.demo && a.open === b.open && a.last === b.last &&
     a.entry.kind === b.entry.kind && entryNode(a.entry) === entryNode(b.entry)
 );
 /** Cabeçalho de dia memoizado por primitivos: expandir/buscar não o repinta. */
@@ -296,9 +296,11 @@ const FlowDayRow = React.memo(function FlowDayRow(props: {
 }) {
   const { day, prev, efet, adjustCents, showDaily } = props;
   return (
-    <View>
-      <View className="flex-row justify-between items-center mt-3.5 mb-px pb-0.5 border-b border-slate-200 gap-2">
-        <Text className="font-extrabold uppercase text-slate-600 shrink-0" style={flowDayTextStyle} numberOfLines={1}>
+    // Cabeçalho DENTRO do card grande do dia: topo e laterais da
+    // borda contínua, raio só em cima; Prev./Efet. moram aqui.
+    <View style={flowDayCardStyle}>
+      <View className="flex-row justify-between items-center gap-2">
+        <Text className="font-extrabold text-slate-900 shrink-0" style={flowDayTextStyle} numberOfLines={1}>
           {ymdToBr(day).slice(0, 5)} · {weekdayOf(day)}
         </Text>
         {showDaily && prev != null ? (
@@ -315,7 +317,7 @@ const FlowDayRow = React.memo(function FlowDayRow(props: {
         ) : null}
       </View>
       {adjustCents !== 0 ? (
-        <Text className="text-[11px] text-slate-500 mt-0.5 text-right">
+        <Text className="text-[11px] text-slate-500 mt-1 text-right">
           Ajuste previsto (poupança/fora do escopo): {formatBRL(adjustCents)}
         </Text>
       ) : null}
@@ -326,7 +328,18 @@ const FlowDayRow = React.memo(function FlowDayRow(props: {
 // fora do componente e reciclagem separada por tipo de card — a lista
 // reaproveita a árvore certa em vez de remontar linha de outro tipo.
 const flowKeyExtractor = (row: FlowRow) => row.key;
-const flowItemType = (row: FlowRow) => row.kind === 'entry' ? `entry:${row.entry.kind}` : row.kind;
+const flowItemType = (row: FlowRow) =>
+  row.kind === 'entry' ? `entry:${row.entry.kind}:${row.last ? 'last' : 'mid'}`
+  : row.kind === 'groupExpanded' || row.kind === 'invoiceExpanded' ? `${row.kind}:${row.last ? 'last' : 'mid'}`
+  : row.kind;
+const flowDayCardStyle = {
+  marginTop: 12, paddingTop: 10, paddingBottom: 9, paddingLeft: 12, paddingRight: 12,
+  backgroundColor: '#FFFFFF', borderLeftWidth: 1.5, borderRightWidth: 1.5,
+  borderTopWidth: 1.5, borderBottomWidth: 1,
+  borderLeftColor: '#CBD5E1', borderRightColor: '#CBD5E1',
+  borderTopColor: '#CBD5E1', borderBottomColor: '#EDF1F5',
+  borderTopLeftRadius: 18, borderTopRightRadius: 18, overflow: 'hidden' as const,
+};
 const flowListStyle = { flex: 1, overflow: 'hidden' as const };
 const flowDayTextStyle = { fontSize: 14, lineHeight: 16 };
 const flowPillTextStyle = { fontSize: 11, lineHeight: 13 };
@@ -2027,9 +2040,12 @@ export default function FluxoScreen() {
         prev: dailyShown.previsto[day],
         efet: dailyShown.efetivado[day],
         adjustCents: (budAdj?.previsto[day] ?? 0) + (savAdj?.previsto[day] ?? 0),
-        showDaily,
+        // Na busca só os resultados entram no card: Prev./Efet. são
+        // do dia inteiro e pareceriam soma do visível — escondem.
+        showDaily: showDaily && !searchQuery,
       });
-      list.forEach((entry) => {
+      list.forEach((entry, entryIdx) => {
+        const last = entryIdx === list.length - 1;
         const open =
           entry.kind === 'invoice'
             ? !!searchIndex?.invoices[entry.inv.invoiceId] || !!expandedInv[entry.inv.invoiceId]
@@ -2073,6 +2089,7 @@ export default function FluxoScreen() {
                 // esconderia o item procurado na página seguinte.
                 paginate: !search,
                 demo,
+                last,
               };
             }
           }
@@ -2097,11 +2114,12 @@ export default function FluxoScreen() {
             // esconderia o item procurado na página seguinte.
             paginate: !search,
             demo,
+            last,
           });
         } else if (groupRow) {
           rows.push(groupRow);
         } else {
-          rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo });
+          rows.push({ kind: 'entry', key: entryId(entry), entry, open, demo, last });
         }
       });
     }
@@ -2208,7 +2226,7 @@ export default function FluxoScreen() {
     }, 80);
   };
 
-  const renderEntryRef = React.useRef<(e: Entry, demo: boolean) => React.ReactNode>(() => null);
+  const renderEntryRef = React.useRef<(e: Entry, demo: boolean, last: boolean) => React.ReactNode>(() => null);
   const renderGroupChildRef = React.useRef<(item: GroupSortedItem, last: boolean) => React.ReactNode>(() => null);
   const renderGroupChildrenRef = React.useRef<
     (row: Extract<FlowRow, { kind: 'groupExpanded' }>) => React.ReactNode
@@ -2217,7 +2235,7 @@ export default function FluxoScreen() {
     (row: Extract<FlowRow, { kind: 'invoiceExpanded' }>) => React.ReactNode
   >(() => null);
   const stableRenderEntry = React.useCallback(
-    (e: Entry, demo: boolean) => renderEntryRef.current(e, demo),
+    (e: Entry, demo: boolean, last: boolean) => renderEntryRef.current(e, demo, last),
     []
   );
   const stableRenderGroupChild = React.useCallback(
@@ -2227,7 +2245,7 @@ export default function FluxoScreen() {
   const renderRow = React.useCallback(({ item }: { item: FlowRow }) => {
     if (item.kind === 'today') {
       return (
-        <View className="flex-row items-center gap-2 my-4">
+        <View className="flex-row items-center gap-2 mt-4">
           <View className="flex-1 h-px bg-slate-300" />
           <Text className="text-xs font-bold text-slate-600">Hoje · {ymdToBr(item.day).slice(0, 5)}</Text>
           <View className="flex-1 h-px bg-slate-300" />
@@ -2248,19 +2266,25 @@ export default function FluxoScreen() {
     if (item.kind === 'groupExpanded' || item.kind === 'invoiceExpanded') {
       // UM cartão só: casca única com a borda externa contínua;
       // cabeçalho, pontilhada, filhos/itens e faixa moram dentro dela.
+      // Dentro do card grande do dia: a casca desenha só laterais e
+      // (se última linha) base com raio; senão, divisória fina para
+      // o lançamento seguinte do mesmo dia.
       return (
-        <View style={{ paddingBottom: 6, paddingTop: 1 }}>
-          <View
-            style={{
-              borderWidth: 1.5, borderColor: '#CBD5E1', borderRadius: 18,
-              overflow: 'hidden', backgroundColor: '#FFFFFF',
-            }}
-          >
-            {stableRenderEntry(item.entry, item.demo)}
-            {item.kind === 'groupExpanded'
-              ? renderGroupChildrenRef.current(item)
-              : renderInvoiceChildrenRef.current(item)}
-          </View>
+        <View
+          style={{
+            borderLeftWidth: 1.5, borderRightWidth: 1.5,
+            borderLeftColor: '#CBD5E1', borderRightColor: '#CBD5E1',
+            borderBottomWidth: item.last ? 1.5 : 1,
+            borderBottomColor: item.last ? '#CBD5E1' : '#EDF1F5',
+            borderBottomLeftRadius: item.last ? 18 : 0,
+            borderBottomRightRadius: item.last ? 18 : 0,
+            overflow: 'hidden', backgroundColor: '#FFFFFF',
+          }}
+        >
+          {stableRenderEntry(item.entry, item.demo, item.last)}
+          {item.kind === 'groupExpanded'
+            ? renderGroupChildrenRef.current(item)
+            : renderInvoiceChildrenRef.current(item)}
         </View>
       );
     }
@@ -2269,6 +2293,7 @@ export default function FluxoScreen() {
         entry={item.entry}
         demo={item.demo}
         open={item.open}
+        last={item.last}
         renderEntry={stableRenderEntry}
       />
     );
@@ -2808,6 +2833,7 @@ export default function FluxoScreen() {
     fusedBelow?: boolean;
     flat?: boolean;
     flatLast?: boolean;
+    dayLast?: boolean;
     leading?: React.ReactNode | null;
     expandTone?: string;
   }) => (
@@ -2819,7 +2845,8 @@ export default function FluxoScreen() {
       onDemoDone={markSwipeHintSeen}
       // Consolidado em um card só: filho desliza dentro do card
       // (ações grudadas, sem vão); cabeçalho aberto cola nos filhos.
-      integrated={!!a.flat || !!a.fusedBelow}
+      integrated={!!a.flat || !!a.fusedBelow || a.dayLast != null}
+      integratedLast={!!a.dayLast}
       attachedBelow={!!a.attachedBelow}
     >
       <LancamentoRow
@@ -2842,13 +2869,14 @@ export default function FluxoScreen() {
         amount={a.amount}
         amountClass={a.amountClass}
         accentClass={a.accentClass}
-        swipeHint={!a.flat && !a.fusedBelow}
+        swipeHint={!a.flat && !a.fusedBelow && a.dayLast == null}
         footer={a.footer}
         footerOpen={a.footerOpen}
         attachedBelow={a.attachedBelow}
         fusedBelow={a.fusedBelow}
         flat={a.flat}
         flatLast={a.flatLast}
+        daySegment={a.dayLast == null ? undefined : a.dayLast ? 'last' : 'middle'}
         compact
         leading={a.leading}
         expandTone={a.expandTone}
@@ -2860,7 +2888,7 @@ export default function FluxoScreen() {
 
   /** v14: MESMO card para todo lançamento comum (à vista, fixa, transferência,
    *  OFX, NFC-e e as LINHAS do grupo — com recuo tracejado). */
-  const renderTxCard = (tx: FlowTx, opts: { child?: boolean; childLast?: boolean; demo?: boolean } = {}) => {
+  const renderTxCard = (tx: FlowTx, opts: { child?: boolean; childLast?: boolean; demo?: boolean; dayLast?: boolean } = {}) => {
     const hasPill = tx.plan_total_installments != null && tx.plan_total_installments > 1;
     // Marcadores do item interno (bolinha ✓ de conta fixa / selo X/N de parcela)
     // à esquerda do subtítulo — nunca mais viram chips.
@@ -2878,6 +2906,7 @@ export default function FluxoScreen() {
       key: tx.id,
       flat: opts.child,
       flatLast: opts.childLast,
+      dayLast: opts.child ? undefined : opts.dayLast,
       dashed: opts.child,
       longPress: opts.child ? null : () => txMenuPress(tx.id),
       settled,
@@ -2909,7 +2938,7 @@ export default function FluxoScreen() {
    *  negativo vermelho, quitado cinza), valor sem o prefixo "Saldo:" e seta à
    *  esquerda. v109: itens internos mantêm a própria cor e NÃO deslizam —
    *  o comando (efetivar, alterar, excluir) é só do CABEÇALHO do grupo. */
-  const renderGroupCard = (grp: GroupMonth, opts: { demo?: boolean } = {}) => {
+  const renderGroupCard = (grp: GroupMonth, opts: { demo?: boolean; dayLast?: boolean } = {}) => {
     const tx = grp.header;
     const children = childrenMap[tx.id] ?? [];
     const { debits, credits } = totalsByGroupV48.get(grp.header.id) ?? groupMonthTotals(grp);
@@ -3024,12 +3053,15 @@ export default function FluxoScreen() {
           longPress: () => txMenuPress(tx.id),
           attachedBelow: isOpen && itemCount > 0,
           fusedBelow: isOpen && itemCount > 0,
+          // Aberto, quem desenha a borda é a casca do expandido;
+          // fechado, a linha desenha o seu pedaço do card do dia.
+          dayLast: isOpen && itemCount > 0 ? undefined : opts.dayLast,
         });
   };
 
   /** v9 → v68: fatura do cartão — mesma linha, ícone de cartão, cor vermelha
    *  (cinza quando quitada) e swipe para pagar/desfazer. */
-  const renderInvoiceCard = (inv: InvoiceAgg, opts: { demo?: boolean } = {}) => {
+  const renderInvoiceCard = (inv: InvoiceAgg, opts: { demo?: boolean; dayLast?: boolean } = {}) => {
     const search = searchIndex?.invoices[inv.invoiceId];
     const isOpen = !!search || !!expandedInv[inv.invoiceId];
     const paid = inv.liveStatus === 'PAID' && inv.dueCents === 0 && inv.paidCents > 0;
@@ -3093,6 +3125,7 @@ export default function FluxoScreen() {
       // linha pontilhada — igual ao consolidado aprovado.
       attachedBelow: isOpen,
       fusedBelow: isOpen,
+      dayLast: isOpen ? undefined : opts.dayLast,
     });
   };
 
@@ -3124,7 +3157,7 @@ export default function FluxoScreen() {
 
   /** v14 (bug 4) → v68: parcela de PARCELADO em CONTA — mesma linha padrão,
    *  com selo X/N e cor da receita/despesa. */
-  const renderInstallmentRow = (inst: InstAgg, opts: { child?: boolean; childLast?: boolean; demo?: boolean } = {}) => {
+  const renderInstallmentRow = (inst: InstAgg, opts: { child?: boolean; childLast?: boolean; demo?: boolean; dayLast?: boolean } = {}) => {
     const paid = inst.status === 'PAID';
     const isIncome = inst.type === 'INCOME';
     const pill = <InstallmentPill current={inst.sequenceNumber} total={inst.totalInstallments} settled={paid} compact />;
@@ -3170,6 +3203,7 @@ export default function FluxoScreen() {
       key: `inst-${inst.installmentId}`,
       flat: opts.child,
       flatLast: opts.childLast,
+      dayLast: opts.child ? undefined : opts.dayLast,
       dashed: opts.child,
       settled: paid,
       overdue: late,
@@ -3189,11 +3223,11 @@ export default function FluxoScreen() {
     });
   };
 
-  const renderEntry = (e: Entry, demo = false) => {
-    if (e.kind === 'invoice') return renderInvoiceCard(e.inv, { demo });
-    if (e.kind === 'installment') return renderInstallmentRow(e.inst, { demo });
-    if (e.kind === 'group') return renderGroupCard(e.grp, { demo });
-    return renderTxCard(e.tx, { child: false, demo });
+  const renderEntry = (e: Entry, demo = false, dayLast = false) => {
+    if (e.kind === 'invoice') return renderInvoiceCard(e.inv, { demo, dayLast });
+    if (e.kind === 'installment') return renderInstallmentRow(e.inst, { demo, dayLast });
+    if (e.kind === 'group') return renderGroupCard(e.grp, { demo, dayLast });
+    return renderTxCard(e.tx, { child: false, demo, dayLast });
   };
   renderEntryRef.current = renderEntry;
   renderGroupChildRef.current = (item, last) =>
