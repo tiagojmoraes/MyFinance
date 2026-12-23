@@ -409,8 +409,8 @@ const FlowSymbol = React.memo(function FlowSymbol({ kind, settled, overdue, fuse
   if (kind === 'fixed') return (
     <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: settled ? '#64748B' : overdue ? '#BE123C' : '#0F172A', alignItems: 'center', justifyContent: 'center' }}>
       {/* Ícone desenhado (não o glifo ↻ da fonte, torto e fino):
-          centrado na caixa e traço ligeiramente mais grosso. */}
-      <Ionicons name="refresh" size={15} color="#fff" />
+          centrado na caixa; 17 no print v2 aprovado, traço mais grosso. */}
+      <Ionicons name="refresh" size={17} color="#fff" />
     </View>
   );
   // Cartão fusão aberto (desenho aprovado): caixa 34 âmbar claro,
