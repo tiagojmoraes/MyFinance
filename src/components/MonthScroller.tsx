@@ -2,10 +2,11 @@
  * MonthScroller — seletor horizontal de Mês/Ano para o Fluxo.
  *  - Mês mostra o NOME por extenso ("Novembro", "Dezembro",
  *    "Janeiro") e o ANO de referência pequenino embaixo do nome
- *    só nos VIZINHOS, frente e trás (v36 aprovada, Tiago
- *    2026-12-23 à noite: o ano do mês do centro não precisa,
- *    mas sem o dos vizinhos perde-se a referência ao cruzar
- *    dez→jan — "Novembro 2026 · Dezembro · Janeiro 2027").
+ *    só no vizinho de ano DIFERENTE do centro (Tiago,
+ *    2026-12-23 à noite, vídeo: "janeiro de 27 tem, novembro
+ *    de 26 não precisaria" — mesmo ano do centro é redundância;
+ *    cruzando dez→jan, "Dezembro · Janeiro 2027" mantém a
+ *    referência sem repetir o ano corrente).
  *    Vizinhos ALINHADOS na mesma linha do centro (v32: sem
  *    arco, sem giro, sem desvanecer). Trilho cinza-azulado em
  *    pílula, mês do centro em pílula branca e setas medalhão
@@ -22,6 +23,14 @@
  *    que já tinha andado. Completou, já está no modo ano sem
  *    salto (o rótulo final do segurar é o próprio chip do
  *    ano). Tocar num ano volta leve pelo caminho inverso.
+ *    SEM PISCADA na troca (vídeo do Tiago, 2026-12-23 à noite:
+ *    ao completar, os meses reapareciam sem pílula por um
+ *    instante e voltava o ano): valor animado no driver nativo
+ *    aplica na hora, antes do render do novo modo — zerar o
+ *    progresso e trocar o deslocamento no handler repintava
+ *    os chips de mês ainda montados. Agora os dois só mudam
+ *    DEPOIS do commit do novo modo (useLayoutEffect), com o
+ *    visual velho congelado até lá.
  *    Dois toques voltam ao mês atual.
  *    Vale Fluxo e Fatura (componente compartilhado, sem
  *    divergir; parte é parte, sem fundir com o cabeçalho).
@@ -236,9 +245,9 @@ function centerOffsetFor(idx: number, viewW: number): number {
 type ChipProps = {
   item: string;
   label: string;
-  /** Ano pequenino embaixo do nome, só nos vizinhos (v36):
-   *  o mês do centro não traz ano; frente e trás trazem o
-   *  deles, para não perder a referência ao cruzar o ano. */
+  /** Ano pequenino embaixo do nome, só no vizinho de ano
+   *  diferente do centro: mesmo ano não precisa (redundância),
+   *  cruzando dez→jan ele mantém a referência. */
   subLabel?: string;
   /** Ano grande que entra durante o segurar (v36), só nos
    *  chips a ±1 do centro: centro = ano dele, vizinhos =
@@ -404,8 +413,8 @@ const ScrollerChip = React.memo(function ScrollerChip({
             desalinhar número nenhum. includeFontPadding false
             tira o respiro extra que o Android soma em cima da
             fonte e empurrava o ano (fonte maior) para baixo.
-            V36: vizinho traz nome + ano pequenino embaixo
-            (frente e trás); o centro, só o nome — ao arrastar,
+            Vizinho de ano diferente do centro traz nome + ano
+            pequenino embaixo; mesmo ano e centro, só o nome — ao arrastar,
             o ano pequeno acende/apaga no cruzamento junto com
             a pílula. Segurando, os rótulos de mês sobem e somem
             no ritmo do dedo (monthTranslateY/monthOpacity) e os
@@ -895,6 +904,15 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
   const scrollAnim = React.useRef(new Animated.Value(mountOffsetRef.current)).current;
   // Centro a conferir depois da remontagem da troca de modo.
   const pendingCenterRef = React.useRef<{ mode: 'month' | 'year'; idx: number } | null>(null);
+  // Visual da troca de modo a aplicar DEPOIS do commit (ver
+  // cabeçalho, piscada): deslocamento novo + destino do
+  // progresso do segurar. Até lá, nada animado muda e o desenho
+  // velho fica congelado — mês segurando em 1 já é o ano.
+  const pendingModeVisualRef = React.useRef<{
+    mode: 'month' | 'year';
+    offset: number;
+    hold: 'reset' | 'return';
+  } | null>(null);
   // Item a recentrar depois que o passado prepende (índice muda
   // com a lista nova; o efeito de limites resolve pelo item).
   const recenterAfterPrependRef = React.useRef<{ mode: 'month' | 'year'; item: string } | null>(null);
@@ -1079,6 +1097,19 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
     });
   }, [holdProgress]);
 
+  // Troca de modo sem piscada: deslocamento e progresso só
+  // mudam depois que o novo modo commitou (antes da pintura),
+  // nunca no handler — no handler eles repintavam os chips do
+  // modo velho ainda montados (meses sem pílula por um instante).
+  React.useLayoutEffect(() => {
+    const pending = pendingModeVisualRef.current;
+    if (!pending || pending.mode !== mode) return;
+    pendingModeVisualRef.current = null;
+    scrollAnim.setValue(pending.offset);
+    if (pending.hold === 'return') startReturnTransition();
+    else resetHold();
+  }, [mode, scrollAnim, startReturnTransition, resetHold]);
+
   // Segurar o mês do centro por 1,2s vira ANO (só na ida). Ao
   // completar, os rótulos já são os anos (v36): trocar de modo
   // é o mesmo desenho, sem salto nem camada pulando.
@@ -1093,12 +1124,18 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
     setYearCursor(year);
     modeRef.current = 'year';
     mountOffsetRef.current = Math.max(0, idx) * PITCH;
-    scrollAnim.setValue(mountOffsetRef.current);
+    // Congela o desenho final do segurar (progresso em 1 =
+    // anos no lugar, pílula acesa) até o modo ano commitar;
+    // deslocamento/progresso novos entram no useLayoutEffect.
+    // Fase idle já: soltar o dedo depois não volta transição.
+    holdPhaseRef.current = { kind: 'idle' };
+    holdProgress.stopAnimation();
+    setHoldingCenter(false);
+    pendingModeVisualRef.current = { mode: 'year', offset: mountOffsetRef.current, hold: 'reset' };
     setScrollWindowIdx(null); // índice da janela é da escala do modo
     setMode('year');
-    resetHold();
     queueCenterCheck('year', idx);
-  }, [queueCenterCheck, ensurePastYear, ensureFutureYear, indexOfYear, resetHold, scrollAnim]);
+  }, [queueCenterCheck, ensurePastYear, ensureFutureYear, indexOfYear, holdProgress]);
 
   // Dedo pousou no centro: barrinha e rótulos começam a andar
   // juntos, no ritmo do segurar. Se soltar antes, o onFinalize
@@ -1139,15 +1176,16 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
     setYearCursor(year);
     modeRef.current = 'month';
     mountOffsetRef.current = Math.max(0, idx) * PITCH;
-    scrollAnim.setValue(mountOffsetRef.current);
+    // Deslocamento e volta leve só depois do commit (sem
+    // piscada): até lá os chips de ano ficam como estão.
+    pendingModeVisualRef.current = { mode: 'month', offset: mountOffsetRef.current, hold: 'return' };
     setScrollWindowIdx(null); // índice da janela é da escala do modo
     setMode('month');
-    startReturnTransition(); // meses voltam leve, pelo caminho inverso
     queueCenterCheck('month', idx);
     // A barra remonta já centrada (contentOffset); comita na hora —
     // é um toque deliberado, a lista do mês escolhido carrega já.
     selectMonth(clamped, { commit: 'now', center: false });
-  }, [queueCenterCheck, selectMonth, ensurePastYear, ensureFutureYear, indexOfMonth, startReturnTransition, scrollAnim, minMonth]);
+  }, [queueCenterCheck, selectMonth, ensurePastYear, ensureFutureYear, indexOfMonth, minMonth]);
 
   // DOIS TOQUES rápidos no centro voltam ao MÊS ATUAL (Tiago,
   // 2026-12-17), centralizado, nos dois modos: no modo ano sai do
@@ -1167,20 +1205,23 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
       setYearCursor(currentYear);
       modeRef.current = 'month';
       mountOffsetRef.current = Math.max(0, idx) * PITCH;
-    scrollAnim.setValue(mountOffsetRef.current);
+      // Volta leve só se o ano do centro já é o corrente (rótulos
+      // contínuos); vindo de outro ano é salto, sem fingir
+      // odômetro. Os dois depois do commit, sem piscada.
+      pendingModeVisualRef.current = {
+        mode: 'month',
+        offset: mountOffsetRef.current,
+        hold: wasCurrentYear ? 'return' : 'reset',
+      };
       setScrollWindowIdx(null); // índice da janela é da escala do modo
       setMode('month');
-      // Volta leve só se o ano do centro já é o corrente (rótulos
-      // contínuos); vindo de outro ano é salto, sem fingir odômetro.
-      if (wasCurrentYear) startReturnTransition();
-      else resetHold();
       queueCenterCheck('month', idx);
       // Barra remonta já centrada no mês atual; comita na hora.
       selectMonth(current, { commit: 'now', center: false });
     } else {
       selectMonth(current, { commit: 'now', center: true });
     }
-  }, [enableYearMode, cancelHold, current, currentYear, ensureFutureThrough, indexOfMonth, queueCenterCheck, selectMonth, scrollAnim, startReturnTransition, resetHold]);
+  }, [enableYearMode, cancelHold, current, currentYear, ensureFutureThrough, indexOfMonth, queueCenterCheck, selectMonth]);
 
   // Toque SIMPLES no centro: no modo ano é o toque no ano do
   // centro (janeiro dele); no modo mês não faz nada (já é o
@@ -1600,7 +1641,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
                 key={item}
                 item={item}
                 label={mode === 'year' ? item : fullMonthLabel(item as Ym)}
-                subLabel={mode === 'year' ? undefined : item.slice(0, 4)}
+                subLabel={mode === 'year' || item.slice(0, 4) === localMonth.slice(0, 4) ? undefined : item.slice(0, 4)}
                 holdYearLabel={holdYear}
                 holdYearIsCurrent={holdYear === currentYear}
                 active={item === activeItem}
