@@ -27,7 +27,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, TextInput, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, StyleSheet, TextInput, useWindowDimensions, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Extrapolation, interpolate, interpolateColor, useAnimatedScrollHandler,
@@ -124,6 +124,95 @@ const FIXED_SYMBOL_STYLE = {
   width: 24, height: 24, borderRadius: 12,
   alignItems: 'center' as const, justifyContent: 'center' as const,
 } as const;
+
+/** Pagamento confirmado harmonizado (print aprovado 2026-12-23):
+ *  mesmo card branco dos itens, tudo cinza — pagamento é efetivado,
+ *  e efetivado é cinza; o verde destoava da tela. Sem card dentro
+ *  de card e sem a mensagem "segure por 3 segundos": segurar enche
+ *  a barrinha âmbar (exceção) na base em 3 s e libera excluir com
+ *  estorno; soltou antes, cancela. Mesmo mecanismo da barrinha do
+ *  carrossel (scaleX no driver nativo, sem passar pela thread JS). */
+const PAY_CARD_STYLE = { ...DAY_CARD_STYLE, marginBottom: 0 } as const;
+const PAY_ROW_STYLE = {
+  flexDirection: 'row' as const, alignItems: 'center' as const, gap: 11,
+  paddingTop: 13, paddingBottom: 13, paddingLeft: 14, paddingRight: 14,
+} as const;
+const PAY_ROW_DIVIDER_STYLE = { ...PAY_ROW_STYLE, borderTopWidth: 1, borderTopColor: '#EEF2F6' } as const;
+const PAY_CHECK_STYLE = {
+  width: 32, height: 32, borderRadius: 16, backgroundColor: '#64748B',
+  alignItems: 'center' as const, justifyContent: 'center' as const, flexShrink: 0,
+} as const;
+const PAY_TITLE_STYLE = { fontSize: 14.5, lineHeight: 18, fontWeight: '700' as const, color: '#334155' } as const;
+const PAY_SUB_STYLE = { fontSize: 12.5, lineHeight: 16, color: '#94A3B8' } as const;
+const PAY_AMOUNT_STYLE = { fontSize: 15, lineHeight: 19, fontWeight: '800' as const, color: '#475569' } as const;
+const HOLD_MS = 3000;
+
+function PaymentHoldRow({ pay, divider, onExclude }: {
+  pay: Detail['payments'][number];
+  divider: boolean;
+  onExclude: (paymentId: string, label: string) => void;
+}) {
+  const holdProgress = React.useRef(new NativeAnimated.Value(0)).current;
+  const [holding, setHolding] = React.useState(false);
+  const cancelHold = React.useCallback(() => {
+    holdProgress.stopAnimation();
+    holdProgress.setValue(0);
+    setHolding(false);
+  }, [holdProgress]);
+  const armHold = React.useCallback(() => {
+    setHolding(true);
+    holdProgress.stopAnimation();
+    holdProgress.setValue(0);
+    NativeAnimated.timing(holdProgress, {
+      toValue: 1,
+      duration: HOLD_MS,
+      easing: NativeEasing.linear,
+      useNativeDriver: true,
+    }).start();
+  }, [holdProgress]);
+  return (
+    <Pressable
+      onPressIn={armHold}
+      onPressOut={cancelHold}
+      onLongPress={() => { cancelHold(); onExclude(pay.id, formatBRL(pay.amount_cents)); }}
+      delayLongPress={HOLD_MS}
+      accessibilityLabel={`Pagamento de ${formatBRL(pay.amount_cents)} em ${pay.paid_on ? ymdToBr(pay.paid_on) : '—'}. Segure 3 segundos para excluir.`}
+      style={divider ? PAY_ROW_DIVIDER_STYLE : PAY_ROW_STYLE}
+    >
+      <View style={PAY_CHECK_STYLE}>
+        <Text className="text-white font-bold" style={{ fontSize: 16, lineHeight: 20 }}>{ICONS.check}</Text>
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={PAY_TITLE_STYLE} numberOfLines={1}>Pagamento confirmado</Text>
+        <Text style={PAY_SUB_STYLE} numberOfLines={1}>
+          {pay.paid_on ? ymdToBr(pay.paid_on) : '—'}{pay.account_name ? ` · ${pay.account_name}` : ''}
+        </Text>
+      </View>
+      <Text style={PAY_AMOUNT_STYLE}>− {formatBRL(pay.amount_cents)}</Text>
+      {holding ? (
+        <View
+          pointerEvents="none"
+          style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 5, backgroundColor: '#E8EEF4' }}
+        >
+          <NativeAnimated.View
+            style={{
+              position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
+              transformOrigin: 'left center',
+              transform: [{ scaleX: holdProgress }],
+            }}
+          >
+            <LinearGradient
+              colors={['#D97706', '#F59E0B']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={{ flex: 1, borderTopRightRadius: 99, borderBottomRightRadius: 99 }}
+            />
+          </NativeAnimated.View>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
 
 type NameRect = { x: number; y: number; width: number; height: number };
 
@@ -969,12 +1058,14 @@ export default function FaturaScreen() {
         {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
             colunas no cartão escuro (mesmo gradiente do cartão da Início,
             v197); valor à esquerda, Vence e Período à direita. */}
-        {/* Altura fixa (print aprovado 2026-12-23): trocar de fatura no
-            carrossel não faz o card preto pular — período sempre numa
-            linha só e bloco do limite ancorado embaixo. */}
+        {/* Altura fixa e enxuta (prints aprovados 2026-12-23): trocar
+            de fatura no carrossel não faz o card preto pular — período
+            sempre numa linha só e bloco do limite ancorado embaixo,
+            sem a faixa preta vazia dos 282 anteriores. 244 é a altura
+            natural do conteúdo (título + colunas + limite). */}
         <View
           className="rounded-card px-4 py-3.5 overflow-hidden"
-          style={detail.card?.limit_cents ? { minHeight: 282 } : undefined}
+          style={detail.card?.limit_cents ? { minHeight: 244 } : undefined}
         >
           <LinearGradient
             colors={['#1E293B', colors.ink]}
@@ -1041,78 +1132,45 @@ export default function FaturaScreen() {
           ) : null}
 
           {/* Pagamento logo abaixo do resumo/botão — informação de primeiro.
-              Card separado do resumo; 1 pagamento inteiro, 2+ sintetizado. */}
+              Card branco igual ao dos itens, tudo cinza (print aprovado
+              2026-12-23); 1 pagamento inteiro, 2+ sintetizado. Segurar
+              enche a barrinha âmbar e libera excluir com estorno. */}
           {detail.payments.length === 1 ? (
-            <Card className="gap-1.5">
-              {detail.payments.map((pay) => (
-                <Pressable
-                  key={pay.id}
-                  onLongPress={() => setConfirm({ kind: 'pagamento', paymentId: pay.id, label: formatBRL(pay.amount_cents) })}
-                  delayLongPress={3000}
-                  accessibilityLabel={`Pagamento de ${formatBRL(pay.amount_cents)} em ${pay.paid_on ? ymdToBr(pay.paid_on) : '—'}. Segure 3 segundos para excluir.`}
-                  className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
-                >
-                  <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
-                    <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
-                  </View>
-                  <View className="flex-1">
-                    <Text className="text-sm font-semibold text-emerald-800">Pagamento confirmado</Text>
-                    <Text className="text-xs text-emerald-700">
-                      {pay.paid_on ? ymdToBr(pay.paid_on) : '—'}{pay.account_name ? ` · ${pay.account_name}` : ''}
-                    </Text>
-                  </View>
-                  <Text className="font-bold text-emerald-700">− {formatBRL(pay.amount_cents)}</Text>
-                </Pressable>
-              ))}
-              <Text className="text-xs text-slate-400 text-center">
-                Segure o pagamento por 3 segundos para excluir (com estorno total).
-              </Text>
-            </Card>
+            <View style={PAY_CARD_STYLE}>
+              <PaymentHoldRow
+                pay={detail.payments[0]}
+                divider={false}
+                onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
+              />
+            </View>
           ) : detail.payments.length > 1 ? (
-            <Card className="gap-1.5">
+            <View style={PAY_CARD_STYLE}>
               <Pressable
                 onPress={() => setPaymentsOpen((v) => !v)}
                 accessibilityRole="button"
                 accessibilityLabel={`${detail.payments.length} pagamentos. Toque para ${paymentsOpen ? 'recolher' : 'abrir um a um'}.`}
-                className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
+                style={PAY_ROW_STYLE}
               >
-                <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
-                  <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
+                <View style={PAY_CHECK_STYLE}>
+                  <Text className="text-white font-bold" style={{ fontSize: 16, lineHeight: 20 }}>{ICONS.check}</Text>
                 </View>
-                <Text className="flex-1 text-sm font-semibold text-emerald-800">
+                <Text style={{ ...PAY_TITLE_STYLE, flex: 1 }} numberOfLines={1}>
                   {detail.payments.length} pagamentos
                 </Text>
-                <Text className="font-bold text-emerald-700">
+                <Text style={PAY_AMOUNT_STYLE}>
                   − {formatBRL(detail.payments.reduce((a, pay) => a + pay.amount_cents, 0))}
                 </Text>
-                <Text className="text-emerald-700 font-bold">{paymentsOpen ? '▾' : '▸'}</Text>
+                <Text style={{ ...PAY_AMOUNT_STYLE, color: '#94A3B8' }}>{paymentsOpen ? '▾' : '▸'}</Text>
               </Pressable>
               {paymentsOpen ? detail.payments.map((pay) => (
-                <Pressable
+                <PaymentHoldRow
                   key={pay.id}
-                  onLongPress={() => setConfirm({ kind: 'pagamento', paymentId: pay.id, label: formatBRL(pay.amount_cents) })}
-                  delayLongPress={3000}
-                  accessibilityLabel={`Pagamento de ${formatBRL(pay.amount_cents)} em ${pay.paid_on ? ymdToBr(pay.paid_on) : '—'}. Segure 3 segundos para excluir.`}
-                  className="flex-row items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
-                >
-                  <View className="w-7 h-7 rounded-full bg-emerald-600 items-center justify-center">
-                    <Text className="text-white font-bold text-sm">{ICONS.check}</Text>
-                  </View>
-                  <View className="flex-1">
-                    <Text className="text-sm font-semibold text-emerald-800">Pagamento confirmado</Text>
-                    <Text className="text-xs text-emerald-700">
-                      {pay.paid_on ? ymdToBr(pay.paid_on) : '—'}{pay.account_name ? ` · ${pay.account_name}` : ''}
-                    </Text>
-                  </View>
-                  <Text className="font-bold text-emerald-700">− {formatBRL(pay.amount_cents)}</Text>
-                </Pressable>
+                  pay={pay}
+                  divider
+                  onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
+                />
               )) : null}
-              {paymentsOpen ? (
-                <Text className="text-xs text-slate-400 text-center">
-                  Segure o pagamento por 3 segundos para excluir (com estorno total).
-                </Text>
-              ) : null}
-            </Card>
+            </View>
           ) : null}
           </View>
           </Animated.View>
