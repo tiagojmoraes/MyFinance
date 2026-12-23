@@ -2357,47 +2357,101 @@ export default function FluxoScreen() {
    *  BUG 1.B resolvido: a expansão NÃO refaz busca nem acumula linhas — o que
    *  aparece é exatamente o conteúdo real do mês do grupo. */
   const groupTimers = React.useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-  // Topo do cartão expandido logo abaixo do Resumo visível: título
-  // (8+44) + módulos ainda não recolhidos pela rolagem + respiro 16.
-  // Sem Resumo sobre a lista (busca/módulo único), respiro de 8.
+  // Cartão expandido inteiro na vista, pelos DOIS lados (Tiago,
+  // 2026-12-22): topo logo abaixo do Resumo visível — título (8+44)
+  // + módulos ainda não recolhidos pela rolagem + respiro 16; sem
+  // Resumo sobre a lista (busca/módulo único), respiro de 8 — E
+  // fundo/faixa de pontinhos livre acima do botão "+". Só olhar o
+  // topo deixava a faixa atrás do "+" quando o Resumo estava aberto
+  // ou a rolagem assentava no meio do caminho (print do Salário
+  // Líquido). Vale para todo consolidado/fatura expandido, com ou
+  // sem faixa: quem manda é a altura medida da linha expandida.
   const alinharExpandido = React.useCallback((key: string) => {
     const token = ++expandScrollTokenRef.current;
     hideNameBalloon(); // balão medido na posição antiga não acompanha a rolagem
-    const topoDesejado = () => {
+    const topoResumo = () => {
       const o = resumoOverlayRef.current;
       return o.visible
         ? 68 + (o.open ? (o.reservaH + 12) * (1 - resumoProgress.value) : 0)
         : 8;
     };
+    // Topo que deixa o fundo livre: o "+" sobe 17 acima do fim da
+    // lista (marginTop -17 no Footer) e a faixa precisa de respiro
+    // acima dele — fundo no máximo a 32 do fim da lista. Se nesse
+    // topo a faixa já fica livre, manda o Resumo; se cairia atrás
+    // do "+", sobe o necessário. Expandido maior que a vista
+    // (busca com todos os itens empilhados) não cabe inteiro:
+    // manda o topo abaixo do Resumo, como antes.
+    const topoAlvo = (index: number) => {
+      const topo = topoResumo();
+      try {
+        const list = listRef.current;
+        const altura = list?.getLayout(index)?.height ?? 0;
+        const listaH = list?.getWindowSize().height ?? 0;
+        if (!altura || !listaH) return topo;
+        const topoFaixa = listaH - 32 - altura;
+        if (topoFaixa >= topo || topoFaixa < 8) return topo;
+        return topoFaixa;
+      } catch {
+        return topo;
+      }
+    };
     // Dois frames: o estado de aberto já pintou e a linha nova
     // (cartão fusão) já tem altura medida antes de rolar.
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (expandScrollTokenRef.current !== token) return;
-      const index = flowRowsRef.current.findIndex((r) => r.key === key);
-      if (index < 0) return; // sem filhos/itens: nada expandiu
-      const rolar = (topo: number) => {
-        try {
-          return listRef.current?.scrollToIndex({
-            index, animated: true, viewPosition: 0, viewOffset: -topo,
-          }) ?? Promise.resolve();
-        } catch {
-          return Promise.resolve();
-        }
-      };
-      const topo = topoDesejado();
-      // A rolagem recolhe/expande o Resumo no caminho: quando ela
-      // assenta, uma correção curta alinha pelo Resumo final.
-      // Teto de espera: promessa que não resolve não trava nada.
-      void Promise.race([
-        rolar(topo),
-        new Promise((resolve) => setTimeout(resolve, 700)),
-      ]).then(() => {
+      const corrigir = (passada: number) => {
         if (expandScrollTokenRef.current !== token) return;
-        const topoFinal = topoDesejado();
-        if (Math.abs(topoFinal - topo) > 2) void rolar(topoFinal);
-      });
+        const index = flowRowsRef.current.findIndex((r) => r.key === key);
+        if (index < 0) return; // sem filhos/itens: nada expandiu
+        const topo = topoAlvo(index);
+        // Onde o cartão realmente pousou (layout + reserva inicial
+        // - rolagem atual): conferir a posição medida, não chutar
+        // pelo alvo — a correção anterior lia o Resumo no meio do
+        // recolhimento e assentava com a faixa atrás do "+".
+        let topoAtual: number | null = null;
+        let semRolagemAbaixo = false;
+        try {
+          const list = listRef.current;
+          const layout = list?.getLayout(index);
+          if (list && layout) {
+            topoAtual = layout.y + list.getFirstItemOffset() - resumoScrollY.value;
+            const maxOffset = list.getChildContainerDimensions().height - list.getWindowSize().height;
+            semRolagemAbaixo = resumoScrollY.value >= maxOffset - 2;
+          }
+        } catch {
+          topoAtual = null;
+        }
+        if (topoAtual != null && Math.abs(topoAtual - topo) <= 3) return;
+        // Fim do conteúdo: não há rolagem abaixo para subir mais
+        // (a reserva de 32 no fim da lista já deixa a faixa livre).
+        if (passada > 0 && topoAtual != null && topoAtual > topo && semRolagemAbaixo) return;
+        if (passada > 0) hideNameBalloon();
+        const rolar = () => {
+          try {
+            return listRef.current?.scrollToIndex({
+              index, animated: true, viewPosition: 0, viewOffset: -topo,
+            }) ?? Promise.resolve();
+          } catch {
+            return Promise.resolve();
+          }
+        };
+        // A rolagem recolhe/expande o Resumo no caminho e a altura
+        // medida assenta: quando ela termina, confere de novo pelo
+        // alvo final (no máximo 4 passadas; dedo assumindo cancela
+        // pelo token). Teto de espera: promessa que não resolve
+        // não trava nada.
+        void Promise.race([
+          rolar(),
+          new Promise((resolve) => setTimeout(resolve, 700)),
+        ]).then(() => {
+          if (expandScrollTokenRef.current !== token || passada >= 3) return;
+          setTimeout(() => corrigir(passada + 1), 160);
+        });
+      };
+      corrigir(0);
     }));
-  }, [resumoProgress, hideNameBalloon]);
+  }, [resumoProgress, resumoScrollY, hideNameBalloon]);
   const toggleGroup = (grp: GroupMonth) => {
     const tx = grp.header;
     const willOpen = !expanded[tx.id];
