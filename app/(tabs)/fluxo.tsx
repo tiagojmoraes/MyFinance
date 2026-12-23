@@ -1257,6 +1257,10 @@ export default function FluxoScreen() {
   // a carga pelo focusTick. A primeira montagem não conta (a carga
   // inicial já roda pelo useDataEffect).
   const jaFocouRef = React.useRef(false);
+  /** Reposiciona no dia de hoje ao voltar (padrão dele, 2026-12-22):
+   *  a tela fica montada e carregada, só a rolagem volta para o hoje
+   *  — sem recarregar nada. A função mora abaixo, junto da âncora. */
+  const ancorarHojeRef = React.useRef<(() => void) | null>(null);
   useFocusEffect(
     React.useCallback(() => {
       const hoje = todaySP();
@@ -1269,6 +1273,10 @@ export default function FluxoScreen() {
         transitorySyncedRef.current = null;
         if (jaFocouRef.current) setFocusTick((t) => t + 1);
       }
+      // Saiu e voltou: começa no dia de hoje, posição padrão, mesmo
+      // com a tela montada/carregada. Primeira montagem não conta
+      // (a âncora inicial já posiciona quando a lista pinta).
+      if (jaFocouRef.current) ancorarHojeRef.current?.();
       jaFocouRef.current = true;
       // Sair da tela apaga o balão do nome (não volta pendurado).
       return () => hideNameBalloon();
@@ -1322,6 +1330,7 @@ export default function FluxoScreen() {
   const listRef = React.useRef<FlashListRef<FlowRow> | null>(null);
   const preSearchOffsetRef = React.useRef(0);
   const todayScrolledRef = React.useRef<string | null>(null);
+  const anchorTokenRef = React.useRef(0);
   // Reserva do Resumo sobre a lista (valor vivo p/ ancoragem em "Hoje")
   // e se o dedo já assumiu a rolagem (não corrigir posição por cima).
   const resumoReservaRef = React.useRef(16);
@@ -2149,6 +2158,37 @@ export default function FluxoScreen() {
     const t2 = setTimeout(ancorar, 550);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [loading, month, todayRowIndex, searchOpen]);
+
+  // Voltar ao Fluxo (aba ou tela interna): mesma âncora do hoje, na
+  // hora, sem recarregar — a lista montada só rola para a posição
+  // padrão (divisor Hoje abaixo do Resumo, linhas do dia à vista).
+  // Fora do mês corrente ou com busca aberta, fica onde estava.
+  // Passadas curtas corrigem se uma gravação repintar a lista no
+  // caminho (índice lido fresco); dedo assumindo cancela tudo.
+  ancorarHojeRef.current = () => {
+    if (searchOpen) return;
+    if (month !== monthOf(todaySP())) return;
+    if (loading) { todayScrolledRef.current = null; return; }
+    userDraggedRef.current = false;
+    const token = ++anchorTokenRef.current;
+    const ancorar = () => {
+      if (anchorTokenRef.current !== token || userDraggedRef.current) return;
+      const index = flowRowsRef.current.findIndex((r) => r.kind === 'today');
+      if (index < 0) return;
+      try {
+        listRef.current?.scrollToIndex({
+          index, animated: false, viewPosition: 0,
+          viewOffset: -resumoReservaRef.current,
+        });
+        todayScrolledRef.current = month;
+      } catch {
+        // lista ainda sem layout: a próxima passada tenta de novo
+      }
+    };
+    requestAnimationFrame(ancorar);
+    setTimeout(ancorar, 90);
+    setTimeout(ancorar, 260);
+  };
 
   const openSearch = () => {
     preSearchOffsetRef.current = resumoScrollY.value;
@@ -3859,8 +3899,10 @@ const budgetSheetSelected = React.useMemo(
           onScroll={resumoScrollHandler as never}
           onScrollBeginDrag={() => {
             userDraggedRef.current = true;
-            // Dedo assumiu: cancela o alinhamento do expandir.
+            // Dedo assumiu: cancela o alinhamento do expandir e a
+            // âncora do hoje do retorno.
             expandScrollTokenRef.current++;
+            anchorTokenRef.current++;
             hideNameBalloon();
           }}
           scrollEventThrottle={16}
