@@ -3872,7 +3872,7 @@ const budgetSheetSelected = React.useMemo(
     <View className="gap-2" style={{ marginHorizontal: -10 }}>
       {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
           tocar em um mês ANIMA o chip até o CENTRO da barra */}
-      <MonthScroller key={minMonth ?? 'sem-minimo'} value={month} onChange={setMonth} minMonth={minMonth} enableYearMode edgeToEdge />
+      <MonthScroller key={minMonth ?? 'sem-minimo'} value={month} onChange={setMonth} minMonth={minMonth} enableYearMode />
       {/* Na troca de mês, resumo some até os estágios do mês novo chegarem
           (lista já pintou; nunca número do mês anterior). */}
       {searchOpen || loading || modulosMes.length >= 2 ? null : resumoMes}

@@ -1,8 +1,13 @@
 /**
  * MonthScroller — seletor horizontal de Mês/Ano para o Fluxo.
- *  - Mês mostra MÊS/ANO numéricos curtos ("01/26", "02/27"), sempre
- *    no mesmo formato: poupa espaço e cabem mais chips visíveis
- *    (Tiago, 2026-12-17). Uma linha só, sem "atual".
+ *  - Mês mostra só o NOME por extenso ("Novembro", "Dezembro",
+ *    "Janeiro"), sem mês/ano numérico (Tiago, 2026-12-23, print
+ *    v13 aprovado depois de rejeitar mês/ano e várias setas):
+ *    barra única clara igual aos cards, setas em medalhão circular
+ *    verde-suave com haste, separador em emenda fina azul-acinzentada
+ *    desvanecendo nas pontas e mês do centro em pílula verde-escura.
+ *    O ano continua acessível segurando o centro (modo ano).
+ *    Vale Fluxo e Fatura (componente compartilhado, sem divergir).
  *  - Pílula FIXA no centro, atrás dos chips (só texto, sem caixa): o
  *    item do centro é o selecionado, em negrito. Toque no chip, setas
  *    e arrastar selecionam e centralizam o item na pílula.
@@ -112,8 +117,8 @@ import React from 'react';
 import { View, Text, Pressable, ScrollView, Animated, Easing, type ScrollViewInstance } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
+import { LinearGradient } from 'expo-linear-gradient';
 import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
-import { ICONS } from '../theme/icons';
 
 const PAST_MONTHS = 18;
 // Futuro SEM teto (Tiago, 2026-12-13/17): a barra nasce com
@@ -125,9 +130,9 @@ const PAST_MONTHS = 18;
 const INITIAL_FUTURE_MONTHS = 36;
 const FUTURE_BUFFER_MONTHS = 36;
 const FUTURE_BUFFER_YEARS = 5;
-const CHIP_W = 64; // px — largura fixa do chip ("01/26"/"2026" cabem; mais chips visíveis)
-const CHIP_H = 48; // px — altura fixa do chip E da pílula (mês e ano iguais)
-const CHIP_GAP = 8; // px — vão entre chips (passo real = 72)
+const CHIP_W = 84; // px — largura fixa do chip ("Setembro"/"Dezembro" por extenso cabem; 3 meses à vista)
+const CHIP_H = 40; // px — altura fixa do chip E da pílula (mês e ano iguais)
+const CHIP_GAP = 2; // px — vão entre chips (passo real = 86)
 const PITCH = CHIP_W + CHIP_GAP;
 const PAD_X = 4; // respiro mínimo nas pontas
 // Espera após o ÚLTIMO toque para comitar o mês na tela: toques
@@ -151,7 +156,7 @@ const BURST_WINDOW_MS = 450;
 const HOLD_MS = 1200;
 // Alvo do segurar mais largo que a pílula: o dedo do Tiago pousa à
 // direita do rótulo (vídeos de 2026-12-17). 128px cobre o centro
-// com folga sem cobrir o centro dos chips vizinhos (passo de 72px).
+// com folga sem cobrir o centro dos chips vizinhos (passo de 86px).
 const HOLD_TARGET_W = 128;
 // Dois toques rápidos no centro voltam ao mês atual (Tiago,
 // 2026-12-17). Janela generosa para o segundo toque, mas curta o
@@ -175,11 +180,11 @@ export function shortMonthName(ym: Ym): string {
   return MONTH_NAMES[parseInt(ym.slice(5, 7), 10) - 1] ?? '';
 }
 
-/**
- * Rótulo do chip: mês/ano numéricos curtos, sempre ("01/26").
- */
-export function shortMonthLabel(ym: Ym): string {
-  return `${ym.slice(5, 7)}/${ym.slice(2, 4)}`;
+const MONTH_FULL = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+
+/** Rótulo do chip: só o nome do mês por extenso, sem ano (v13). */
+function fullMonthLabel(ym: Ym): string {
+  return MONTH_FULL[parseInt(ym.slice(5, 7), 10) - 1] ?? '';
 }
 
 /** Respiro nas pontas para o PRIMEIRO e o ÚLTIMO item também
@@ -238,7 +243,7 @@ const ScrollerChip = React.memo(function ScrollerChip({
       // Style OBJETO estático: com style-função + className o
       // NativeWind descartava a largura e o chip encolhia para o
       // texto (anos colados no print de 2026-12-17). flexShrink 0
-      // trava o passo real de 72px que o centro usa na conta.
+      // trava o passo real de 86px que o centro usa na conta.
       style={{
         width: CHIP_W,
         height: CHIP_H,
@@ -251,7 +256,7 @@ const ScrollerChip = React.memo(function ScrollerChip({
         transform: [{ scale: pressed ? 0.94 : 1 }],
       }}
     >
-      {/* UMA linha só: "07/27" / "12/26" / "2026", sem a palavra
+      {/* UMA linha só: "Dezembro" / "2026", sem a palavra
           "atual". Chip sem caixa; o destaque é a pílula fixa atrás
           do item do centro, com o texto em negrito. UM Text só nos
           dois modos, mesma caixa de linha: includeFontPadding false
@@ -259,11 +264,12 @@ const ScrollerChip = React.memo(function ScrollerChip({
           empurrava o ano (fonte maior) para baixo dentro da pílula. */}
       <Text
         numberOfLines={1}
-        className={active ? (mode === 'year' ? 'text-emerald-900' : 'text-slate-900') : isCurrent ? 'text-emerald-700' : 'text-slate-500'}
         style={{
-          fontSize: mode === 'year' ? 18 : 16,
-          lineHeight: 22,
-          fontWeight: '700',
+          color: active ? '#ffffff' : isCurrent ? '#047857' : '#64748B',
+          fontSize: mode === 'year' ? 17 : active ? 15.5 : 14.5,
+          lineHeight: 20,
+          fontWeight: active ? '800' : '600',
+          letterSpacing: active ? -0.3 : -0.2,
           textAlign: 'center',
           textAlignVertical: 'center',
           includeFontPadding: false,
@@ -280,13 +286,13 @@ type ArrowProps = {
   label: string;
   dimmed: boolean;
   onNudge: (dir: -1 | 1) => void;
-  /** Círculo encostado na borda externa (alvo de toque continua
-   *  54 para dentro): Fluxo aprovado bem perto da borda. */
-  edge?: boolean;
 };
 
-/** Seta com estado próprio de toque: apertar não repinta a barra. */
-const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, onNudge, edge }: ArrowProps) {
+/** Seta medalhão (v13) com estado próprio de toque: apertar não
+ *  repinta a barra. Separador em emenda fina na divisa com os meses:
+ *  degradê vertical desvanecendo nas pontas + fio de luz ao lado,
+ *  mesma família das bordas/divisórias dos cards do Fluxo. */
+const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, onNudge }: ArrowProps) {
   const [pressed, setPressed] = React.useState(false);
   // A seta responde no pressIn (dedo pousou = já anda, sem esperar
   // soltar); o onPress que vem atrás é o MESMO toque e não anda de
@@ -300,46 +306,105 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
       onPressOut={() => setPressed(false)}
       accessibilityRole="button"
       accessibilityLabel={label}
-      // Área de toque MAIOR que o círculo desenhado (Tiago,
-      // 2026-12-17: setas mais sensíveis e afastadas da borda):
-      // alvo de 54x54 + hitSlop, círculo visual de 44 no centro.
-      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
       style={{
-        width: 54,
-        height: 54,
+        width: 44,
+        height: CHIP_H,
         flexShrink: 0,
-        alignItems: edge ? (dir < 0 ? 'flex-start' : 'flex-end') : 'center',
+        alignItems: 'center',
         justifyContent: 'center',
-        opacity: dimmed ? 0.35 : pressed ? 0.55 : 1,
-        transform: [{ scale: pressed ? 0.92 : 1 }],
+        opacity: dimmed ? 0.35 : pressed ? 0.7 : 1,
+        transform: [{ scale: pressed ? 0.94 : 1 }],
       }}
     >
-      <View
+      <LinearGradient
+        colors={['#ffffff', '#e9f7ef', '#c9ecd9']}
+        locations={[0, 0.55, 1]}
+        start={{ x: 0.32, y: 0 }}
+        end={{ x: 0.68, y: 1 }}
         style={{
-          width: 44,
-          height: 44,
-          borderRadius: 22,
-          backgroundColor: '#ffffff',
-          borderWidth: 1,
-          borderColor: '#e2e8f0',
+          width: 37,
+          height: 37,
+          borderRadius: 19,
+          borderWidth: 1.5,
+          borderColor: '#93cdb0',
           alignItems: 'center',
           justifyContent: 'center',
-          elevation: 2,
+          elevation: 3,
+          shadowColor: '#053f31',
+          shadowOpacity: 0.17,
+          shadowRadius: 4,
+          shadowOffset: { width: 0, height: 3 },
         }}
       >
-        <Text className="text-xl font-bold text-slate-600">{dir < 0 ? ICONS.voltar : ICONS.avancar}</Text>
-      </View>
+        {/* Anel interno fino do medalhão. */}
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 3,
+            left: 3,
+            right: 3,
+            bottom: 3,
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: 'rgba(5,150,105,0.19)',
+          }}
+        />
+        {/* Seta com haste desenhada (glifo novo exigiria regenerar
+            a fonte subset): haste + cabeça em chevron grosso,
+            espelhada para a esquerda. */}
+        <View style={{ width: 20, height: 20, transform: [{ scaleX: dir }] }}>
+          <View style={{ position: 'absolute', left: 1, top: 8.6, width: 14, height: 2.8, borderRadius: 2, backgroundColor: '#065f46' }} />
+          <View
+            style={{
+              position: 'absolute',
+              right: 1,
+              top: 4.5,
+              width: 11,
+              height: 11,
+              borderTopWidth: 2.8,
+              borderRightWidth: 2.8,
+              borderColor: '#065f46',
+              borderTopRightRadius: 2,
+              transform: [{ rotate: '45deg' }],
+            }}
+          />
+        </View>
+      </LinearGradient>
+      {/* Emenda fina entre a seta e os meses. */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['transparent', '#c7d5e1', '#aebfd0', '#c7d5e1', 'transparent']}
+        locations={[0, 0.16, 0.5, 0.84, 1]}
+        style={{
+          position: 'absolute',
+          top: '50%',
+          marginTop: -18,
+          height: 36,
+          width: 1.5,
+          ...(dir < 0 ? { right: 0 } : { left: 0 }),
+        }}
+      />
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          top: '50%',
+          marginTop: -18,
+          height: 36,
+          width: 1,
+          backgroundColor: 'rgba(255,255,255,0.9)',
+          ...(dir < 0 ? { right: -1 } : { left: -1 }),
+        }}
+      />
     </Pressable>
   );
 });
 
-function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode = false, edgeToEdge = false }: {
+function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode = false }: {
   value: Ym;
   onChange: (ym: Ym) => void;
-  /** Sem respiro lateral próprio e setas na borda externa: quem
-   *  chama define a margem (Fluxo: bem perto da borda, aprovado
-   *  em desenho 2026-12-18). Demais telas ficam como estavam. */
-  edgeToEdge?: boolean;
   /** Mês mais antigo navegável (primeiro mês com lançamento no
    *  Fluxo, incluindo histórico arquivado): a barra começa NELE, sem
    *  teto de meses no passado. Sem ele, volta 18 meses como antes. */
@@ -905,13 +970,26 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
 
   return (
     // Segurar o centro tem UM dono: a camada sobre a pílula.
-    <View className="flex-row items-center" style={{ paddingHorizontal: edgeToEdge ? 0 : 6 }}>
+    <View
+      className="flex-row items-center"
+      style={{
+        backgroundColor: '#f8fafc',
+        borderWidth: 1.5,
+        borderColor: '#dbe3ec',
+        borderRadius: 17,
+        padding: 5,
+        elevation: 2,
+        shadowColor: '#0f172a',
+        shadowOpacity: 0.07,
+        shadowRadius: 6,
+        shadowOffset: { width: 0, height: 3 },
+      }}
+    >
       <ScrollerArrow
         dir={-1}
         label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
         dimmed={selectedIndex <= 0}
         onNudge={nudge}
-        edge={edgeToEdge}
       />
       {/* A pílula fica FIXA no centro, ATRÁS dos itens — pointerEvents
           none para não roubar o toque; os itens deslizam por trás.
@@ -919,17 +997,24 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
           chips têm exatamente a mesma altura e o texto centraliza
           nela (no modo ano o 2026 aparecia para baixo na pílula). */}
       <View className="flex-1 relative" style={{ height: CHIP_H, justifyContent: 'center' }}>
-        <View
+        <LinearGradient
           pointerEvents="none"
+          colors={['#0a6b4f', '#053f31']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
           style={{
             position: 'absolute',
-            top: 0,
-            height: CHIP_H,
+            top: 1,
+            height: CHIP_H - 2,
             left: '50%',
             width: CHIP_W,
             transform: [{ translateX: -CHIP_W / 2 }],
-            backgroundColor: mode === 'year' ? '#D1FAE5' : '#ECEFF1', // ano: pílula verde, sinal do modo
-            borderRadius: 14,
+            borderRadius: 99,
+            elevation: 4,
+            shadowColor: '#053f31',
+            shadowOpacity: 0.25,
+            shadowRadius: 5,
+            shadowOffset: { width: 0, height: 4 },
           }}
         />
         <ScrollView
@@ -1020,7 +1105,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
             <ScrollerChip
               key={item}
               item={item}
-              label={mode === 'year' ? item : shortMonthLabel(item as Ym)}
+              label={mode === 'year' ? item : fullMonthLabel(item as Ym)}
               active={item === activeItem}
               isCurrent={mode === 'year' ? item === currentYear : item === current}
               mode={mode}
@@ -1049,7 +1134,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
               accessibilityRole="button"
               accessibilityLabel={mode === 'year'
                 ? `Ano ${yearCursor}. Tocar para janeiro. Dois toques para voltar ao mês atual`
-                : `Mês ${shortMonthLabel(localMonth)}. Segurar para escolher o ano. Dois toques para voltar ao mês atual`}
+                : `Mês ${fullMonthLabel(localMonth)}. Segurar para escolher o ano. Dois toques para voltar ao mês atual`}
               accessibilityActions={[
                 { name: 'activate', label: mode === 'year' ? 'Ir para janeiro' : 'Escolher o ano' },
                 { name: 'voltarMesAtual', label: 'Voltar ao mês atual' },
@@ -1083,7 +1168,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
               marginLeft: -(CHIP_W - 16) / 2,
               height: 3,
               borderRadius: 2,
-              backgroundColor: '#047857',
+              backgroundColor: '#FBBF24',
               // scaleX no driver nativo: encher a barrinha não passa
               // pela thread JS (antes width interpolada a cada frame
               // disputava com a carga da tela).
@@ -1099,7 +1184,6 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
         label={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
         dimmed={!!maxMonth && selectedIndex >= items.length - 1}
         onNudge={nudge}
-        edge={edgeToEdge}
       />
     </View>
   );
