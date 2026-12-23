@@ -37,7 +37,7 @@ import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '../../../../../src/components/icons';
-import { Screen, Card, Badge, Button, FixedDot, InstallmentPill, HeaderAction } from '../../../../../src/components/ui';
+import { Screen, Card, Badge, Button, InstallmentPill, HeaderAction } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { MonthScroller, shortMonthName } from '../../../../../src/components/MonthScroller';
 import { useDataEffect, type IsCurrent, useServices } from '../../../../../src/components/useDataEffect';
@@ -68,16 +68,17 @@ interface Detail {
   payments: Array<{ id: string; amount_cents: number; paid_on: string | null; account_name: string | null }>;
 }
 
-/** v157 — "24 de junho" (ou "Sem data"). */
-const dayMonthFmt = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', timeZone: 'UTC' });
-const dayMonthLabelCache = new Map<string, string>();
-function dayMonthLabel(ymd: string | null): string {
+/** Cabeçalho do card do dia, igual ao Fluxo: "14/12 · seg"
+ *  (dia da semana minúsculo, aprovado 2026-12-22) ou "Sem data". */
+const WEEK = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const dayLabelCache = new Map<string, string>();
+function dayLabel(ymd: string | null): string {
   if (!ymd) return 'Sem data';
-  const hit = dayMonthLabelCache.get(ymd);
+  const hit = dayLabelCache.get(ymd);
   if (hit != null) return hit;
   const [y, m, d] = ymd.split('-').map((x) => parseInt(x, 10));
-  const label = dayMonthFmt.format(new Date(Date.UTC(y, m - 1, d)));
-  dayMonthLabelCache.set(ymd, label);
+  const label = `${ymd.slice(8, 10)}/${ymd.slice(5, 7)} · ${WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—'}`;
+  dayLabelCache.set(ymd, label);
   return label;
 }
 
@@ -92,7 +93,7 @@ function groupItemsByDate(items: Detail['items']): Array<{ key: string; label: s
     else {
       const arr = [item];
       byKey.set(key, arr);
-      groups.push({ key, label: dayMonthLabel(item.occurred_on), items: arr });
+      groups.push({ key, label: dayLabel(item.occurred_on), items: arr });
     }
   }
   return groups;
@@ -101,16 +102,43 @@ function groupItemsByDate(items: Detail['items']): Array<{ key: string; label: s
 /** Data curta "13 nov" para o Período (mais limpa que 13/11/2026). */
 const shortDate = (ymd: string) => `${parseInt(ymd.slice(8, 10), 10)} ${shortMonthName(ymd.slice(0, 7))}`;
 
+/** Card grande por dia (aprovado 2026-12-23, mesma disposição do
+ *  Fluxo): um card só por dia, cabeçalho dentro dele e itens
+ *  separados por divisória fina — sem card individual por item. */
+const DAY_CARD_STYLE = {
+  marginBottom: 12, backgroundColor: '#FFFFFF', borderWidth: 1.5,
+  borderColor: '#DBE3EC', borderRadius: 20, overflow: 'hidden' as const,
+  shadowColor: '#0F172A', shadowOpacity: 0.07, shadowRadius: 6,
+  shadowOffset: { width: 0, height: 2 }, elevation: 2,
+} as const;
+const DAY_HEAD_STYLE = {
+  paddingTop: 8, paddingBottom: 7, paddingLeft: 12, paddingRight: 12,
+  backgroundColor: '#F8FAFC', borderBottomWidth: 1, borderBottomColor: '#E8EEF4',
+} as const;
+const DAY_HEAD_TEXT_STYLE = { fontSize: 15.5, lineHeight: 19, letterSpacing: -0.2 } as const;
+const DAY_ITEM_STYLE = {
+  flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: 10,
+  paddingTop: 8, paddingBottom: 8, paddingLeft: 10, paddingRight: 12,
+  borderTopWidth: 1, borderTopColor: '#EEF2F6',
+} as const;
+const DAY_ITEM_FIRST_STYLE = { ...DAY_ITEM_STYLE, borderTopWidth: 0 } as const;
+const CASH_DOT_STYLE = { width: 15, height: 15, borderRadius: 8, marginTop: 3, marginLeft: 2 } as const;
+const FIXED_SYMBOL_STYLE = {
+  width: 24, height: 24, borderRadius: 12,
+  alignItems: 'center' as const, justifyContent: 'center' as const,
+} as const;
+
 type NameRect = { x: number; y: number; width: number; height: number };
 
 /**
- * Linha do item da fatura — v3 aprovada (2026-12-22): card de 32,
- * pílula mini encostada na borda, título numa linha só sem colidir
- * com o valor e, cortado com " (...)", toque mostra o nome inteiro
- * no balão da tela (some em 1,2 s, mesmo padrão do Fluxo).
+ * Linha do item dentro do card do dia (aprovado 2026-12-23, mesma
+ * disposição do Fluxo): símbolo na borda — ponto à vista, circular
+ * de fixo, pílula dividida de parcelado — nome no início, valor à
+ * direita e ações logo abaixo do nome. Título numa linha só, cortado
+ * com " (...)" e balão do nome inteiro ao tocar (some em 1,2 s).
  * O corte é medido no texto desenhado; só linha cortada repinta.
  */
-const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked, isFixed, sequence, total, isRefunded, amount, amountClassName, onShowFullName }: {
+const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked, isFixed, sequence, total, isRefunded, amount, amountClassName, credit, first, actions, onShowFullName }: {
   description: string;
   locked: boolean;
   isFixed: boolean;
@@ -119,6 +147,9 @@ const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked,
   isRefunded: boolean;
   amount: string;
   amountClassName: string;
+  credit: boolean;
+  first: boolean;
+  actions: React.ReactNode;
   onShowFullName: (title: string, rect: NameRect) => void;
 }) {
   const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
@@ -126,7 +157,7 @@ const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked,
   const displayTitle = truncValid
     ? `${description.slice(0, Math.max(6, trunc.shown - 5)).trimEnd()} (...)`
     : description;
-  const rootRef = React.useRef<React.ElementRef<typeof Pressable>>(null);
+  const rootRef = React.useRef<React.ElementRef<typeof View>>(null);
   const onTitleLayout = React.useCallback(
     (e: { nativeEvent: { lines: Array<{ text: string }> } }) => {
       const line = e.nativeEvent.lines[0];
@@ -147,49 +178,56 @@ const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked,
     });
   }, [truncValid, description, onShowFullName]);
   return (
-    <Pressable
-      ref={rootRef}
-      collapsable={false}
-      onPress={truncValid ? handlePress : undefined}
-      accessibilityLabel={description}
-      className="flex-row items-center"
-      style={{ minHeight: 32, paddingVertical: 2, paddingLeft: 8, paddingRight: 12, gap: 7 }}
-    >
-      {isFixed ? <FixedDot settled={locked} /> : null}
+    <View ref={rootRef} collapsable={false} style={first ? DAY_ITEM_FIRST_STYLE : DAY_ITEM_STYLE}>
       {sequence != null && total ? (
-        <InstallmentPill mini settled={locked} current={sequence} total={total} />
-      ) : null}
-      <Text
-        numberOfLines={1}
-        ellipsizeMode="tail"
-        onTextLayout={onTitleLayout}
-        className={`flex-1 font-semibold ${locked ? 'text-slate-400' : 'text-slate-900'}`}
-        style={{ fontSize: 13, lineHeight: 16, minWidth: 0 }}
-      >
-        {displayTitle}
-      </Text>
+        <View style={{ alignSelf: 'flex-start' }}>
+          <InstallmentPill mini settled={locked} current={sequence} total={total} />
+        </View>
+      ) : isFixed ? (
+        <View style={[FIXED_SYMBOL_STYLE, { backgroundColor: locked ? '#64748B' : '#0F172A' }]}>
+          <Ionicons name="refresh" size={17} color="#fff" />
+        </View>
+      ) : (
+        <View style={[CASH_DOT_STYLE, { backgroundColor: locked ? '#94A3B8' : credit ? '#059669' : '#E11D48' }]} />
+      )}
+      <View className="flex-1" style={{ minWidth: 0 }}>
+        <Pressable
+          onPress={truncValid ? handlePress : undefined}
+          hitSlop={{ top: 8, bottom: 8 }}
+          accessibilityLabel={description}
+        >
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            onTextLayout={onTitleLayout}
+            className={`font-semibold ${locked ? 'text-slate-400' : 'text-slate-900'}`}
+            style={{ fontSize: 14.5, lineHeight: 18, minWidth: 0 }}
+          >
+            {displayTitle}
+          </Text>
+        </Pressable>
+        {actions}
+      </View>
       {isRefunded ? (
         <Text className="text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5 shrink-0">Estornado</Text>
       ) : null}
       <Text
         className={`font-bold shrink-0 ${amountClassName}`}
-        style={{ fontSize: 13.5, lineHeight: 16 }}
+        style={{ fontSize: 15, lineHeight: 18 }}
       >
         {amount}
       </Text>
-    </Pressable>
+    </View>
   );
 });
 
-
 type InvoiceItem = Detail['items'][number];
 
-/** Card do item memoizado: tecla da busca refaz a lista filtrada,
- *  mas card que continua nela não repinta (item é o mesmo objeto da
- *  carga; ações despacham por callbacks estáveis da tela). Antes o
- *  Card + botões + formatBRL de TODOS os itens nasciam a cada tecla. */
+/** Linha do item memoizada: tecla da busca refaz a lista filtrada,
+ *  mas linha que continua nela não repinta (item é o mesmo objeto da
+ *  carga; ações despacham por callbacks estáveis da tela). */
 const InvoiceItemCard = React.memo(function InvoiceItemCard({
-  item, locked, isFixed, isRefunded, canRefund,
+  item, locked, isFixed, isRefunded, canRefund, first,
   showNameBalloon, onRefund, onConfirmTx, onConfirmParcela,
 }: {
   item: InvoiceItem;
@@ -197,6 +235,7 @@ const InvoiceItemCard = React.memo(function InvoiceItemCard({
   isFixed: boolean;
   isRefunded: boolean;
   canRefund: boolean;
+  first: boolean;
   showNameBalloon: (title: string, rect: NameRect) => void;
   onRefund: (item: InvoiceItem) => void;
   onConfirmTx: (txId: string, label: string) => void;
@@ -223,81 +262,77 @@ const InvoiceItemCard = React.memo(function InvoiceItemCard({
     }
   }, [item, onConfirmTx, onConfirmParcela]);
   return (
-    <Card className="!p-0 !rounded-[10px] overflow-hidden mb-px">
-      {/* v3 aprovada: card de 32, pílula mini na borda, título
-          numa linha sem colidir com o valor, balão ao tocar.
-          Fatura paga = padrão cinza (pílula settled), sem vermelho. */}
-      <InvoiceItemRow
-        description={item.description}
-        locked={locked}
-        isFixed={isFixed}
-        sequence={item.sequence_number}
-        total={item.total_installments}
-        isRefunded={isRefunded}
-        amount={`${item.amount_cents < 0 ? '+' : ''}${formatBRL(item.amount_cents)}`}
-        amountClassName={locked ? 'text-slate-400' : item.amount_cents < 0 ? 'text-emerald-600' : 'text-rose-600'}
-        onShowFullName={showNameBalloon}
-      />
-      {/* v10 (Req 6): Ações Alterar/Excluir — fatura paga trava tudo */}
-      {!locked ? (
-      <View className="flex-row gap-1 px-2 pb-1.5 justify-end">
-        {/* v149: Estornar — crédito do item na fatura escolhida */}
-        {canRefund ? (
-          <Pressable
-            onPress={handleRefund}
-            accessibilityLabel={`Estornar ${item.description}`}
-            className="px-2 py-1 rounded-lg bg-emerald-50"
-          >
-            <Text className="text-xs font-semibold text-emerald-700">Estornar</Text>
-          </Pressable>
-        ) : null}
-        {item.transaction_id ? (
-          <>
+    <InvoiceItemRow
+      description={item.description}
+      locked={locked}
+      isFixed={isFixed}
+      sequence={item.sequence_number}
+      total={item.total_installments}
+      isRefunded={isRefunded}
+      amount={`${item.amount_cents < 0 ? '+' : ''}${formatBRL(item.amount_cents)}`}
+      amountClassName={locked ? 'text-slate-400' : item.amount_cents < 0 ? 'text-emerald-600' : 'text-rose-600'}
+      credit={item.amount_cents < 0}
+      first={first}
+      onShowFullName={showNameBalloon}
+      actions={!locked ? (
+        <View className="flex-row gap-1.5 mt-1.5">
+          {/* v149: Estornar — crédito do item na fatura escolhida */}
+          {canRefund ? (
             <Pressable
-              onPress={handleAlterar}
-              accessibilityLabel={`Alterar ${item.description}`}
-              className="px-2 py-1 rounded-lg bg-slate-100"
+              onPress={handleRefund}
+              accessibilityLabel={`Estornar ${item.description}`}
+              className="px-[11px] py-1 rounded-lg bg-emerald-50"
             >
-              <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
+              <Text className="text-xs font-bold text-emerald-700">Estornar</Text>
             </Pressable>
-            <Pressable
-              onPress={handleExcluir}
-              accessibilityLabel={`Excluir ${item.description}`}
-              className="px-2 py-1 rounded-lg bg-rose-50"
-            >
-              <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
-            </Pressable>
-          </>
-        ) : item.installment_id ? (
-          <>
-            <Pressable
-              onPress={handleAlterar}
-              accessibilityLabel={`Alterar parcelamento ${item.description}`}
-              className="px-2 py-1 rounded-lg bg-slate-100"
-            >
-              <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
-            </Pressable>
-            {item.amount_cents >= 0 ? (
+          ) : null}
+          {item.transaction_id ? (
+            <>
               <Pressable
-                onPress={handleAjuste}
-                accessibilityLabel={`Ajustar parcelas ${item.description}`}
-                className="px-2 py-1 rounded-lg bg-violet-50"
+                onPress={handleAlterar}
+                accessibilityLabel={`Alterar ${item.description}`}
+                className="px-[11px] py-1 rounded-lg bg-slate-100"
               >
-                <Text className="text-xs font-semibold text-violet-700">{ICONS.ajuste} Ajuste</Text>
+                <Text className="text-xs font-bold text-slate-600">Alterar</Text>
               </Pressable>
-            ) : null}
-            <Pressable
-              onPress={handleExcluir}
-              accessibilityLabel={`Excluir ${item.description} da parcela em diante`}
-              className="px-2 py-1 rounded-lg bg-rose-50"
-            >
-              <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
-            </Pressable>
-          </>
-        ) : null}
-      </View>
+              <Pressable
+                onPress={handleExcluir}
+                accessibilityLabel={`Excluir ${item.description}`}
+                className="px-[11px] py-1 rounded-lg bg-rose-50"
+              >
+                <Text className="text-xs font-bold text-rose-600">Excluir</Text>
+              </Pressable>
+            </>
+          ) : item.installment_id ? (
+            <>
+              <Pressable
+                onPress={handleAlterar}
+                accessibilityLabel={`Alterar parcelamento ${item.description}`}
+                className="px-[11px] py-1 rounded-lg bg-slate-100"
+              >
+                <Text className="text-xs font-bold text-slate-600">Alterar</Text>
+              </Pressable>
+              {item.amount_cents >= 0 ? (
+                <Pressable
+                  onPress={handleAjuste}
+                  accessibilityLabel={`Ajustar parcelas ${item.description}`}
+                  className="px-[11px] py-1 rounded-lg bg-violet-50"
+                >
+                  <Text className="text-xs font-bold text-violet-700">{ICONS.ajuste} Ajuste</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={handleExcluir}
+                accessibilityLabel={`Excluir ${item.description} da parcela em diante`}
+                className="px-[11px] py-1 rounded-lg bg-rose-50"
+              >
+                <Text className="text-xs font-bold text-rose-600">Excluir</Text>
+              </Pressable>
+            </>
+          ) : null}
+        </View>
       ) : null}
-    </Card>
+    />
   );
 });
 
@@ -336,19 +371,18 @@ const groups = React.useMemo(() => groupItemsByDate(filteredItems), [filteredIte
 /** Itens: conteúdo da lista que rola por baixo do
  *  conjunto sobreposto e do ITENS travado. */
 return (
-  <View>
+  <View style={{ marginHorizontal: -8 }}>
     {filteredItems.length === 0 ? (
       <Card><Text className="text-slate-500 text-sm">{query.trim() ? `Nada encontrado para "${query.trim()}".` : 'Nenhum item nesta fatura.'}</Text></Card>
     ) : (
       groups.map((g) => (
-        <View key={g.key}>
-          <Text
-            className="font-bold uppercase text-slate-500"
-            style={{ fontSize: 11.5, lineHeight: 14, letterSpacing: 0.4, paddingTop: 6, paddingBottom: 3, paddingHorizontal: 2 }}
-          >
-            {g.label}
-          </Text>
-          {g.items.map((item) => {
+        <View key={g.key} style={DAY_CARD_STYLE}>
+          <View style={DAY_HEAD_STYLE}>
+            <Text className="font-extrabold text-slate-800" style={DAY_HEAD_TEXT_STYLE}>
+              {g.label}
+            </Text>
+          </View>
+          {g.items.map((item, idx) => {
         const refundKey = item.transaction_id
           ? `TX:${item.transaction_id}`
           : item.installment_id
@@ -370,6 +404,7 @@ return (
             isFixed={isFixed}
             isRefunded={isRefunded}
             canRefund={canRefund}
+            first={idx === 0}
             showNameBalloon={showNameBalloon}
             onRefund={onRefund}
             onConfirmTx={onConfirmTx}
