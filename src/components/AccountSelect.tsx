@@ -88,7 +88,9 @@ export function AccountSelect({ label, groups, selectedId, selectedLabel, onSele
           <Pressable className="flex-1 bg-black/40 justify-end" onPress={() => setOpen(false)}>
             <Pressable
               onPress={() => {}}
-              className="bg-[#f8fafc] rounded-t-[28px] pt-2.5 pb-9"
+              // Sobe acima do rodapé (mesma folga da folha do Select):
+              // encostada embaixo, a primeira conta ficava cortada.
+              className="bg-[#f8fafc] rounded-[28px] pt-2.5 pb-5 mb-[88px] mx-2"
               style={{ shadowColor: '#0f172a', shadowOpacity: 0.25, shadowRadius: 18, shadowOffset: { width: 0, height: -8 }, elevation: 12 }}
             >
               <View className="w-11 h-[5px] rounded-full bg-slate-300 self-center mb-3.5" />

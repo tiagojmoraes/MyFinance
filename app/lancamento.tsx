@@ -1095,8 +1095,11 @@ export default function LancamentoScreen() {
               </Pressable>
             ) : null}
           </View>
+          {/* Mais opções (4 tipos): grade 2x2 — numa linha só,
+              Transferência/Consolidado ficavam espremidos. Básico
+              (3 tipos) continua numa linha. */}
           {isEdit ? null : (
-            <View className="flex-row bg-[#e8eef3] border border-[#dbe4ec] rounded-full p-1 gap-0.5">
+            <View className={`flex-row flex-wrap bg-[#e8eef3] border border-[#dbe4ec] ${advanced ? 'rounded-[22px]' : 'rounded-full'} p-1 gap-1`}>
               {(advanced ? KIND_KEYS : KIND_KEYS_BASIC).map((k) => {
                 const active = kind === k;
                 const dot = k === 'EXPENSE' ? '#e11d48' : k === 'INCOME' ? '#059669' : k === 'CONSOLIDATED' ? '#b45309' : '#64748b';
@@ -1106,14 +1109,13 @@ export default function LancamentoScreen() {
                     onPress={() => setKind(k)}
                     accessibilityRole="button"
                     accessibilityLabel={kindTheme[k].label}
-                    className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full py-2.5 px-1 ${active ? 'bg-white' : ''}`}
+                    className={`${advanced ? 'w-[49.2%]' : 'flex-1'} flex-row items-center justify-center gap-1.5 rounded-full ${advanced ? 'py-3' : 'py-2.5'} px-1 ${active ? 'bg-white' : ''}`}
                     style={active ? { shadowColor: '#0f172a', shadowOpacity: 0.11, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 2 } : undefined}
                   >
                     <View style={{ width: 7, height: 7, borderRadius: 99, backgroundColor: dot }} />
                     <Text
-                      className={`text-[13px] ${active ? 'font-extrabold text-slate-900' : 'font-bold text-slate-500'}`}
+                      className={`${advanced ? 'text-sm' : 'text-[13px]'} ${active ? 'font-extrabold text-slate-900' : 'font-bold text-slate-500'}`}
                       numberOfLines={1}
-                      adjustsFontSizeToFit
                     >
                       {kindTheme[k].label}
                     </Text>
