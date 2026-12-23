@@ -124,7 +124,9 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
   }, []);
   const scheduleDisarm = React.useCallback(() => {
     if (disarmTimer.current) clearTimeout(disarmTimer.current);
-    disarmTimer.current = setTimeout(() => setActionsMounted(false), 400);
+    // 650 ms cobre a mola de volta ao repouso: desmontar no meio do
+    // deslize deixaria o vão vazio atrás da linha ainda deslocada.
+    disarmTimer.current = setTimeout(() => setActionsMounted(false), 650);
   }, []);
 
   const callbacks = React.useRef<{ primary?: () => void; actions: Array<() => void> }>({
@@ -149,15 +151,20 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
 
   const close = React.useCallback(() => {
     clearAutoClose();
+    // Camada montada durante os 150 ms de fechamento: sem isto, se ela
+    // já tinha desmontado com a linha aberta, os botões sumiam de uma
+    // vez em vez de serem cobertos pela linha voltando.
+    armActions();
     scheduleDisarm();
     setOpenSide(0);
     translateX.value = withTiming(0, { duration: 150 });
-  }, [translateX, clearAutoClose, scheduleDisarm]);
+  }, [translateX, clearAutoClose, armActions, scheduleDisarm]);
 
   // Aberto → agenda o fechamento sozinho; fechar/tocar cancela.
   React.useEffect(() => {
     if (openSide === 0) return;
     autoCloseRef.current = setTimeout(() => {
+      armActions();
       scheduleDisarm();
       setOpenSide(0);
       translateX.value = withTiming(0, { duration: 150 });
@@ -203,6 +210,15 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
         .onBegin(() => {
           runOnJS(clearAutoClose)();
           runOnJS(armActions)();
+        })
+        // Toque que vira rolagem/toque simples: o Pan falha sem passar
+        // pelo onEnd e a camada de ações ficava montada atrás da linha
+        // para sempre — qualquer fresta (canto arredondado, emenda
+        // entre linhas do card do dia, escala do toque) vazava a cor
+        // dos botões (Tiago, 2026-12-22). Finalize roda em todo fim de
+        // gesto; aberto, a camada continua pelo openSide.
+        .onFinalize(() => {
+          runOnJS(scheduleDisarm)();
         })
         .onUpdate((e) => {
           // v70: acompanha o dedo até o botão; além dele, resiste (0,35) e
@@ -257,11 +273,20 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
           translateX.value = withSpring(0, SPRING);
           runOnJS(closeSide)();
         }),
-    [enabled, hasPrimary, actionCount, actionWidth, gap, firePrimary, fireSingleAction, translateX, rowWidth, clearAutoClose, armActions, closeSide]
+    [enabled, hasPrimary, actionCount, actionWidth, gap, firePrimary, fireSingleAction, translateX, rowWidth, clearAutoClose, armActions, scheduleDisarm, closeSide]
   );
 
   const rowStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
+  }));
+
+  // Camada de ações só existe visualmente com a linha deslocada: em
+  // repouso (toque, rolagem, linha reciclada) a opacidade é zero e
+  // nenhuma cor vaza por canto/emenda/escala do toque, mesmo com a
+  // camada montada. No primeiro pixel do deslize ela já está visível
+  // no mesmo quadro — gesto e botões intactos.
+  const actionsStyle = useAnimatedStyle(() => ({
+    opacity: Math.abs(translateX.value) >= 1 ? 1 : 0,
   }));
 
   // Dica da primeira abertura: desliza na direção da ação principal (ou da
@@ -296,7 +321,13 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
     <View className={shellStyle ? undefined : "rounded-2xl"} style={shellStyle} onLayout={(e) => { rowWidth.value = e.nativeEvent.layout.width; }}>
       {/* Ações ficam ATRÁS da linha: esquerda = principal, direita = Alterar/Excluir. */}
       {actionsMounted || openSide !== 0 ? (
-      <View style={[StyleSheet.absoluteFill, shellStyle]} className={`flex-row justify-between overflow-hidden ${shellStyle ? '' : 'rounded-2xl'}`}>
+      <Animated.View
+        // Botão só recebe toque com a linha aberta para ele: fechada,
+        // a camada invisível não intercepta toque em fresta nenhuma.
+        pointerEvents={openSide !== 0 ? 'auto' : 'none'}
+        style={[StyleSheet.absoluteFill, shellStyle, actionsStyle]}
+        className={`flex-row justify-between overflow-hidden ${shellStyle ? '' : 'rounded-2xl'}`}
+      >
         <View className="flex-row">
           {primary ? (
             <Pressable
@@ -330,7 +361,7 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
             </Pressable>
           ))}
         </View>
-      </View>
+      </Animated.View>
       ) : null}
 
       <GestureDetector gesture={gesture}>
