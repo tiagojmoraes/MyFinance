@@ -143,6 +143,18 @@ export function ymdToBr(ymd: Ymd): string {
   return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
 }
 
+const MONTH_SHORT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const WEEK_SHORT = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+
+/** Cabeçalho do card do dia (Fluxo e Fatura, aprovado 2026-12-23):
+ *  "23 de dez • qua" — tabelas fixas, sem Intl por linha. Normaliza
+ *  data vinda de fora (ex.: com hora) e nunca devolve undefined. */
+export function dayLabelExtenso(ymd: Ymd): string {
+  const { y, m, d } = partsOf(normalizeYmd(ymd));
+  const week = WEEK_SHORT[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—';
+  return `${d} de ${MONTH_SHORT[m - 1] ?? '—'} • ${week}`;
+}
+
 /**
  * Converte texto digitado em 'YYYY-MM-DD' (padrão do sistema: dd/mm/aaaa).
  * Aceita: 'dd/mm/aaaa', 'ddmmyyyy' (máscara) e 'aaaa-mm-dd' (colar de fora).
@@ -182,7 +194,7 @@ export function maskBrDate(text: string): string {
  * Aceita 'YYYY-MM-DD', ISO com hora ('2026-12-18T03:00:00.000Z' — o dia são
  * os 10 primeiros caracteres) e 'dd/mm/aaaa'. Sem formato reconhecível,
  * devolve os 10 primeiros caracteres aparados; o chamador não deve confiar
- * no valor — `weekdayOf` (Fluxo) trata o resto como desconhecido.
+ * no valor — `dayLabelExtenso` trata o resto como desconhecido.
  */
 export function normalizeYmd(value: string): Ymd {
   const t = (value ?? '').trim();

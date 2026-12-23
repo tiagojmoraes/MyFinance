@@ -146,7 +146,7 @@ import { AccountRepo } from '../../src/repos/accounts';
 import { orcadoGastoLinha } from '../../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../../src/lib/monthEndBalance';
 import { diffExtrato } from '../../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
-import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf, normalizeYmd, wasShiftedToBusinessDay, dayInMonth, monthAdd, addDays, daysBetween, addMonths } from '../../src/lib/dates';
+import { todaySP, monthOf, ymdToBr, dayLabelExtenso, lastDayNumberOf, normalizeYmd, wasShiftedToBusinessDay, dayInMonth, monthAdd, addDays, daysBetween, addMonths } from '../../src/lib/dates';
 import {
   buildGroupMonths,
   groupMonthDate,
@@ -301,7 +301,7 @@ const FlowDayRow = React.memo(function FlowDayRow(props: {
     <View style={flowDayCardStyle}>
       <View className="flex-row justify-between items-center gap-2">
         <Text className="font-extrabold text-slate-900 shrink-0" style={flowDayTextStyle} numberOfLines={1}>
-          {ymdToBr(day).slice(0, 5)} · {weekdayOf(day)}
+          {dayLabelExtenso(day)}
         </Text>
         {showDaily && prev != null ? (
           <View className="flex-row gap-1 shrink">
@@ -341,8 +341,8 @@ const flowDayCardStyle = {
   borderTopLeftRadius: 18, borderTopRightRadius: 18, overflow: 'hidden' as const,
 };
 const flowListStyle = { flex: 1, overflow: 'hidden' as const };
-const flowDayTextStyle = { fontSize: 14, lineHeight: 16 };
-const flowPillTextStyle = { fontSize: 11, lineHeight: 13 };
+const flowDayTextStyle = { fontSize: 14.5, lineHeight: 17, letterSpacing: -0.2 };
+const flowPillTextStyle = { fontSize: 11.5, lineHeight: 14 };
 const flowPrevNegStyle = { backgroundColor: '#E11D48' };
 const flowPrevPosStyle = { backgroundColor: '#F5C518' };
 const flowEfetStyle = { backgroundColor: '#64748B' };
@@ -401,14 +401,6 @@ function isTxSettled(tx: FlowTx): boolean {
     (tx.type === 'TRANSFER' ||
       ((tx.type === 'INCOME' || tx.type === 'EXPENSE') && tx.kind === 'SIMPLE' && !tx.card_id))
   );
-}
-
-const WEEK = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
-function weekdayOf(ymd: string): string {
-  // v162: a chave do dia pode chegar fora de 'YYYY-MM-DD' (ex.: vencimento
-  // da fatura com hora, vindo do banco) — normaliza e nunca devolve undefined.
-  const { y, m, d } = partsOf(normalizeYmd(ymd));
-  return WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—';
 }
 
 const FlowSymbol = React.memo(function FlowSymbol({ kind, settled, overdue, fused }: { kind: 'fixed' | 'cash' | 'group' | 'invoice'; settled?: boolean; overdue?: boolean; fused?: boolean }) {
@@ -2247,7 +2239,7 @@ export default function FluxoScreen() {
       return (
         <View className="flex-row items-center gap-2 mt-4">
           <View className="flex-1 h-px bg-slate-300" />
-          <Text className="text-xs font-bold text-slate-600">Hoje · {ymdToBr(item.day).slice(0, 5)}</Text>
+          <Text className="text-xs font-bold text-slate-600">Hoje • {dayLabelExtenso(item.day)}</Text>
           <View className="flex-1 h-px bg-slate-300" />
         </View>
       );

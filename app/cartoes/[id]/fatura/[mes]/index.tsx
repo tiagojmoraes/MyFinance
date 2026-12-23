@@ -44,7 +44,7 @@ import { useDataEffect, type IsCurrent, useServices } from '../../../../../src/c
 import type { Services } from '../../../../../src/services';
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
-import { ymdToBr, monthLabel, todaySP, monthAdd } from '../../../../../src/lib/dates';
+import { ymdToBr, dayLabelExtenso, monthLabel, todaySP, monthAdd } from '../../../../../src/lib/dates';
 import { ICONS } from '../../../../../src/theme/icons';
 import { normalizeText } from '../../../../../src/lib/text';
 
@@ -68,18 +68,10 @@ interface Detail {
   payments: Array<{ id: string; amount_cents: number; paid_on: string | null; account_name: string | null }>;
 }
 
-/** Cabeçalho do card do dia, igual ao Fluxo: "14/12 · seg"
- *  (dia da semana minúsculo, aprovado 2026-12-22) ou "Sem data". */
-const WEEK = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
-const dayLabelCache = new Map<string, string>();
+/** Cabeçalho do card do dia, igual ao Fluxo: "14 de dez • seg"
+ *  (aprovado 2026-12-23) ou "Sem data". */
 function dayLabel(ymd: string | null): string {
-  if (!ymd) return 'Sem data';
-  const hit = dayLabelCache.get(ymd);
-  if (hit != null) return hit;
-  const [y, m, d] = ymd.split('-').map((x) => parseInt(x, 10));
-  const label = `${ymd.slice(8, 10)}/${ymd.slice(5, 7)} · ${WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '—'}`;
-  dayLabelCache.set(ymd, label);
-  return label;
+  return ymd ? dayLabelExtenso(ymd) : 'Sem data';
 }
 
 /** v157 — itens agrupados por data (ordem original preservada). */
@@ -115,7 +107,7 @@ const DAY_HEAD_STYLE = {
   paddingTop: 8, paddingBottom: 7, paddingLeft: 12, paddingRight: 12,
   backgroundColor: '#F8FAFC', borderBottomWidth: 1, borderBottomColor: '#E8EEF4',
 } as const;
-const DAY_HEAD_TEXT_STYLE = { fontSize: 15.5, lineHeight: 19, letterSpacing: -0.2 } as const;
+const DAY_HEAD_TEXT_STYLE = { fontSize: 14.5, lineHeight: 17, letterSpacing: -0.2 } as const;
 const DAY_ITEM_STYLE = {
   flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: 10,
   paddingTop: 8, paddingBottom: 8, paddingLeft: 10, paddingRight: 12,
