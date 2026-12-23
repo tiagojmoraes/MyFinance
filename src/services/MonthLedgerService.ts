@@ -536,6 +536,24 @@ export class MonthLedgerService {
     }));
   }
 
+  /**
+   * Primeiro mês com dado de CONTA (o que o Fluxo mostra): o
+   * carrossel PARA nele — nem solto para trás, nem parado num
+   * teto inventado (Tiago, 2026-12-23: parava em junho/2025,
+   * que não era o último dado antigo; no backup dele o dado
+   * mais antigo é de abril/2016). Sem lançamento de conta,
+   * começa no mês atual.
+   */
+  async firstFlowMonth(): Promise<Ym> {
+    const current = monthOf(todaySP());
+    const row = await this.db.getFirstAsync<{ v: string | null }>(
+      `SELECT MIN(occurred_on) AS v FROM transactions
+        WHERE status != 'VOIDED' AND account_id IS NOT NULL`
+    );
+    const m = safeMonthOf(row?.v ?? null);
+    return m && m < current ? m : current;
+  }
+
   // ---------------------------------------------------- cálculo ----------
 
   /** Lista de ids de contas do escopo (mesmo filtro do Fluxo legado). */

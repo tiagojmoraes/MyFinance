@@ -995,10 +995,27 @@ export default function FluxoScreen() {
     return () => clearTimeout(t);
   }, [loadPending, month]);
   const [filter, setFilter] = React.useState<Filter>('ALL');
-  // Carrossel SEM limite no passado (Tiago, 2026-12-23: parava em
-  // junho/2025 e ele cobrou a limitação): nada de primeiro mês com
-  // lançamento travando a navegação — a barra se estende sozinha
-  // para trás, sem consulta nenhuma.
+  // Carrossel para no PRIMEIRO mês com dado (Tiago, 2026-12-23:
+  // nem solto para trás, nem parado em junho/2025, que não era
+  // o último dado antigo). A consulta NÃO pode falhar em
+  // silêncio — era assim que a barra ficava no fallback de 18
+  // meses: tenta de novo até o limite chegar.
+  const [minMonth, setMinMonth] = React.useState<string | undefined>(undefined);
+  React.useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const buscar = (tentativa: number) => {
+      void services.monthLedger.firstFlowMonth().then((m) => {
+        if (!alive) return;
+        setMinMonth((cur) => (cur === m ? cur : m));
+        setMonth((cur) => (cur < m ? m : cur));
+      }).catch(() => {
+        if (alive && tentativa < 5) timer = setTimeout(() => buscar(tentativa + 1), 800);
+      });
+    };
+    buscar(0);
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+  }, [services, dataVersion]);
   // v51: filtros (Tudo/Entradas/Saídas) saíram da tela e moraram no menu ⋮ do cabeçalho
   const [filterOpen, setFilterOpen] = React.useState(false);
   // v11: saldos por dia nas DUAS visões (Previsto / Efetivado) — contas "SIM"
@@ -3864,7 +3881,7 @@ const budgetSheetSelected = React.useMemo(
     <View className="gap-2" style={{ marginHorizontal: -10 }}>
       {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
           tocar em um mês ANIMA o chip até o CENTRO da barra */}
-      <MonthScroller value={month} onChange={setMonth} enableYearMode />
+      <MonthScroller value={month} onChange={setMonth} minMonth={minMonth} enableYearMode />
       {/* Na troca de mês, resumo some até os estágios do mês novo chegarem
           (lista já pintou; nunca número do mês anterior). */}
       {searchOpen || loading || modulosMes.length >= 2 ? null : resumoMes}
