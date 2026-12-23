@@ -4,13 +4,17 @@
  * Renderizado uma vez no _layout, fora do Stack (não desliza nem renasce
  * na troca de tela). Teclado aberto: sai de cena em vez de vibrar com o pan.
  *
- * Indicador de navegação (desenho aprovado em vídeo, v6): o símbolo ativo
+ * Indicador de navegação (desenho aprovado em vídeo, v7): o símbolo ativo
  * mora numa bolinha verde-escura levantada, encaixada numa escavação da
- * borda de cima da barra. Ao trocar de aba, o destino acende verde no
- * pouso do dedo e depois a bolinha viaja até ele — a escavação acompanha
- * como líquido (rasa e larga no caminho, fecha no pouso) e o símbolo
- * original fica parado, recebendo a ação: a versão branca aparece
- * exatamente sobre ele quando a bolinha o cobre. Cruzando o meio, a
+ * borda de cima da barra. Símbolo inativo mora embaixo, dentro da forma
+ * de trás e encostado no nome; ao trocar de aba, o destino acende verde
+ * no pouso do dedo ainda embaixo, a bolinha viaja até ele e o símbolo
+ * sobe para o centro dela, branco, ficando naquela altura enquanto a aba
+ * estiver ativa — quando a bolinha sai, ele desce de volta para junto do
+ * nome. A escavação acompanha como líquido (rasa e larga no caminho,
+ * fecha no pouso) e a forma de trás é mais plana nas pontas, para os
+ * símbolos das extremidades (Início/Ajustes) ficarem dentro dela.
+ * Cruzando o meio, a
  * bolinha salta por trás do "+" (sobe, encolhe um fio e a escavação
  * some sob ele; o "+" abaixa um fio) — sem sumir atrás dele nem
  * arrastar na saída: a curva da viagem é simétrica, com a mesma
@@ -60,12 +64,15 @@ const CENTER_HREF = '/lancamento';
 const CENTER_INDEX = 2;
 
 // Geometria do desenho aprovado (dp): barra de 62 com o topo a 16 do
-// contêiner; centro do símbolo 6 abaixo do topo da barra; bolinha de 50
-// centrada no símbolo; escavação de profundidade 33 e meia-largura 39
-// abraçando a metade de baixo da bolinha.
+// contêiner; centro da bolinha 6 abaixo do topo da barra; símbolo inativo
+// 22 abaixo do topo (dentro da forma, encostado no nome) e sobe 16 até o
+// centro da bolinha quando a aba ativa; bolinha de 50; escavação de
+// profundidade 33 e meia-largura 39 abraçando a metade de baixo dela.
 const TOP_SPACE = 16;
 const BAR_H = 62;
 const ICON_CY = TOP_SPACE + 6;
+const ICON_LOW = TOP_SPACE + 22;
+const ICON_RISE = ICON_LOW - ICON_CY;
 const CIRCLE = 50;
 const NOTCH_DEPTH = 33;
 const NOTCH_HALF = 39;
@@ -118,6 +125,31 @@ function metrics(phase: number) {
     squashY = 1 - 0.035 * k;
   }
   return { lift, depth, half, squashX, squashY, speed };
+}
+
+/**
+ * Quanto o símbolo de uma aba já subiu (0 embaixo junto ao nome, 1 no
+ * centro da bolinha), derivado da mesma fase da viagem: quem sai desce
+ * na primeira metade do caminho, quem recebe sobe na última metade —
+ * no pouso já está no centro, branco sob a bolinha.
+ */
+function riseAmount(index: number, phase: number, from: number, to: number) {
+  'worklet';
+  if (from === to) return index === from ? 1 : 0;
+  if (phase < 0.12) return index === from ? 1 : 0;
+  const prog = clamp01((phase - 0.12) / 0.88);
+  if (index === from) return 1 - smooth01(prog / 0.42);
+  if (index === to) return smooth01((prog - 0.58) / 0.42);
+  return 0;
+}
+
+/** Deslocamento vertical do símbolo: sobe ICON_RISE ao ativar e acompanha
+ *  o afundar da antecipação/pouso enquanto está na bolinha. */
+function iconShift(index: number, phase: number, from: number, to: number) {
+  'worklet';
+  const sobe = riseAmount(index, phase, from, to);
+  const segue = phase < 0.12 || phase > 1 ? metrics(phase).lift * sobe : 0;
+  return -ICON_RISE * sobe + segue;
 }
 
 export function Footer() {
@@ -320,7 +352,13 @@ export function Footer() {
             right: 0,
             top: TOP_SPACE,
             height: BAR_H,
-            borderRadius: BAR_H / 2,
+            // Forma de trás da v7: topo mais plano e pontas menos
+            // arredondadas que a pílula, para Início/Ajustes ficarem
+            // dentro da forma, não fora dela.
+            borderTopLeftRadius: 24,
+            borderTopRightRadius: 24,
+            borderBottomLeftRadius: 30,
+            borderBottomRightRadius: 30,
             borderWidth: 1.2,
             borderColor: '#dbe5df',
             elevation: 6,
@@ -376,9 +414,12 @@ export function Footer() {
               <TabUnder
                 key={tab.href}
                 tab={tab}
+                index={i}
                 pre={i === preIndex}
                 centerX={barW > 0 ? centerOf(i) : -1}
                 posX={posX}
+                phase={phase}
+                fromTo={fromTo}
               />
             ),
           )}
@@ -494,6 +535,7 @@ export function Footer() {
                 pre={i === preIndex}
                 centerX={barW > 0 ? centerOf(i) : -1}
                 posX={posX}
+                phase={phase}
                 fromTo={fromTo}
                 onPressIn={pressIn}
                 onPressOut={pressOut}
@@ -513,28 +555,45 @@ export function Footer() {
  */
 const TabUnder = React.memo(function TabUnder({
   tab,
+  index,
   pre,
   centerX,
   posX,
+  phase,
+  fromTo,
 }: {
   tab: TabDef;
+  index: number;
   pre: boolean;
   centerX: number;
   posX: SharedValue<number>;
+  phase: SharedValue<number>;
+  fromTo: SharedValue<[number, number]>;
 }) {
   const greenStyle = useAnimatedStyle(() => {
     const dx = Math.abs(posX.value - centerX);
     const near = centerX < 0 ? 0 : smooth01(1 - dx / 48);
     return { opacity: Math.max(near, pre ? 0.92 : 0) };
   });
+  // Inativo mora embaixo (ICON_LOW), encostado no nome; sobe para o
+  // centro da bolinha quando ela chega nesta aba.
+  const riseStyle = useAnimatedStyle(() => {
+    const [from, to] = fromTo.value;
+    return { transform: [{ translateY: iconShift(index, phase.value, from, to) }] };
+  });
   return (
     <View style={{ flex: 1, alignItems: 'center' }}>
-      <View style={{ marginTop: ICON_CY - 12, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}>
+      <Animated.View
+        style={[
+          { marginTop: ICON_LOW - 12, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+          riseStyle,
+        ]}
+      >
         <TabIcon tab={tab} variant="base" />
         <Animated.View style={[{ position: 'absolute' }, greenStyle]}>
           <TabIcon tab={tab} variant="green" />
         </Animated.View>
-      </View>
+      </Animated.View>
     </View>
   );
 });
@@ -547,6 +606,7 @@ const FooterTab = React.memo(function FooterTab({
   pre,
   centerX,
   posX,
+  phase,
   fromTo,
   onPressIn,
   onPressOut,
@@ -558,18 +618,22 @@ const FooterTab = React.memo(function FooterTab({
   pre: boolean;
   centerX: number;
   posX: SharedValue<number>;
+  phase: SharedValue<number>;
   fromTo: SharedValue<[number, number]>;
   onPressIn: (i: number) => void;
   onPressOut: () => void;
   onNavigate: (i: number, href: string) => void;
 }) {
-  // Branco sob a bolinha deriva da posição animada — o símbolo em si
-  // nunca se move nem muda de tamanho.
+  // Branco sob a bolinha deriva da posição animada e sobe junto com o
+  // símbolo (mesmo deslocamento do TabUnder, sem mudar de tamanho).
   const whiteStyle = useAnimatedStyle(() => {
     const dx = Math.abs(posX.value - centerX);
     const [from, to] = fromTo.value;
     const recebe = index === from || index === to;
-    return { opacity: recebe && centerX >= 0 ? smooth01((16 - dx) / 10) : 0 };
+    return {
+      opacity: recebe && centerX >= 0 ? smooth01((16 - dx) / 10) : 0,
+      transform: [{ translateY: iconShift(index, phase.value, from, to) }],
+    };
   });
   const lit = active || pre;
   return (
@@ -586,7 +650,7 @@ const FooterTab = React.memo(function FooterTab({
       accessibilityState={{ selected: active }}
       style={{ flex: 1, alignItems: 'center' }}
     >
-      <View style={{ marginTop: ICON_CY - 12, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ marginTop: ICON_LOW - 12, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}>
         <Animated.View style={[{ position: 'absolute' }, whiteStyle]}>
           <TabIcon tab={tab} variant="white" />
         </Animated.View>
@@ -594,7 +658,7 @@ const FooterTab = React.memo(function FooterTab({
       <Text
         numberOfLines={1}
         style={{
-          marginTop: 12,
+          marginTop: 2,
           fontSize: 12,
           fontWeight: lit ? '800' : '600',
           color: lit ? '#047857' : '#94a3b8',
