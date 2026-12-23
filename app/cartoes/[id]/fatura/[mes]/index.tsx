@@ -37,7 +37,7 @@ import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '../../../../../src/components/icons';
-import { Screen, Card, Badge, Button, InstallmentPill, HeaderAction, DottedVerticalDivider } from '../../../../../src/components/ui';
+import { Screen, Card, Badge, Button, InstallmentPill, HeaderAction, DottedVerticalDivider, CardLimitAvailable } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { FlowSwipeRow, type SwipeAction } from '../../../../../src/components/FlowSwipeRow';
 import { MonthScroller, shortMonthName } from '../../../../../src/components/MonthScroller';
@@ -53,7 +53,10 @@ interface Detail {
   liveStatus: string;
   dueCents: number;
   /** v149: fechamento do cartão (sugestão do estorno) + itens já estornados. */
-  card: { closing_day: number; name: string } | null;
+  card: { closing_day: number; name: string; limit_cents: number | null } | null;
+  /** Limite utilizado do cartão (todas as faturas em aberto + parcelas
+   *  futuras) — mesma conta do detalhe do cartão, 1 consulta em paralelo. */
+  limitUsedCents: number;
   refundedKeys: string[];
   /** v166: parcelas com estorno bloqueado (plano com alguma parcela PAGA). */
   refundBlockedInstallmentIds: string[];
@@ -625,10 +628,14 @@ export default function FaturaScreen() {
         day: todaySP(),
       };
     }
-    const [d, extras] = await Promise.all([
+    const [d, extras, limitUsedCents] = await Promise.all([
       svc.invoices.getInvoiceDetailByCardMonth(id, mes),
       // Mês mínimo + estornados/bloqueados só desta fatura.
       svc.invoices.getInvoiceScreenExtras(id, mes),
+      // Limite disponível no card preto, igual ao detalhe do cartão
+      // (Tiago, 2026-12-23: a informação tem que estar na fatura do
+      // mês, onde ele olha). Mesma consulta única de lá.
+      svc.invoices.getCardLimitUsedCents(id),
     ]);
     const { refundedKeys, refundBlockedInstallmentIds } = extras;
     if (!isCurrent()) return;
@@ -647,7 +654,8 @@ export default function FaturaScreen() {
     setDetail({
       liveStatus: d.liveStatus,
       dueCents: d.dueCents,
-      card: d.card ? { closing_day: d.card.closing_day, name: d.card.name } : null,
+      card: d.card ? { closing_day: d.card.closing_day, name: d.card.name, limit_cents: d.card.limit_cents } : null,
+      limitUsedCents,
       refundedKeys,
       refundBlockedInstallmentIds,
       invoice: d.invoice,
@@ -1000,6 +1008,10 @@ export default function FaturaScreen() {
               </View>
             </>
           ) : null}
+          {/* Limite disponível + barra Disponível × Utilizado, igual ao
+              detalhe do cartão (componente único) — vale para a fatura
+              de qualquer mês/cartão; é o limite atual do cartão. */}
+          <CardLimitAvailable limitCents={detail.card?.limit_cents} usedCents={detail.limitUsedCents} />
         </View>
 
           {/* Botão só quando ainda falta pagar. */}

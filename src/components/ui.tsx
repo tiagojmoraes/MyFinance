@@ -525,6 +525,58 @@ export const DottedVerticalDivider = React.memo(function DottedVerticalDivider({
   );
 });
 
+/** Limite disponível do cartão no card preto (print v7 aprovado por
+ *  Tiago em 2026-12-23 no detalhe do cartão; a pedido dele, o mesmo
+ *  bloco na fatura do mês, onde ele realmente olha): valor disponível
+ *  e barra separando Disponível (verde) de Utilizado (vermelho), com
+ *  marcador branco na divisa. Fonte única das duas telas. Sem limite
+ *  cadastrado, não aparece. */
+export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limitCents, usedCents }: {
+  limitCents: number | null | undefined;
+  usedCents: number;
+}) {
+  if (limitCents == null || limitCents <= 0) return null;
+  const usedBarCents = Math.min(limitCents, Math.max(0, usedCents));
+  const availableCents = limitCents - usedBarCents;
+  const usedPct = Math.round((usedBarCents / limitCents) * 100);
+  const availablePct = 100 - usedPct;
+  return (
+    <View className="mt-3.5 pt-3 border-t border-white/15">
+      <View className="flex-row items-end justify-between gap-3">
+        <Text className="text-[13.5px] font-bold text-slate-300">Limite disponível</Text>
+        <Text className="text-[21px] font-extrabold text-emerald-300" numberOfLines={1}>
+          {formatBRL(availableCents)}
+        </Text>
+      </View>
+      <View className="flex-row items-center gap-1 mt-[11px]">
+        {availableCents > 0 ? (
+          <LinearGradient
+            colors={['#34D399', '#6EE7B7']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={{ flex: availableCents, height: 12, borderRadius: 99 }}
+          />
+        ) : null}
+        {availableCents > 0 && usedBarCents > 0 ? (
+          <View style={{ width: 3, height: 18, borderRadius: 99, backgroundColor: '#FFFFFF', shadowColor: '#FFFFFF', shadowOpacity: 0.35, shadowRadius: 2, shadowOffset: { width: 0, height: 0 } }} />
+        ) : null}
+        {usedBarCents > 0 ? (
+          <LinearGradient
+            colors={['#F87171', '#EF4444']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={{ flex: usedBarCents, height: 12, borderRadius: 99 }}
+          />
+        ) : null}
+      </View>
+      <View className="flex-row justify-between mt-[7px]">
+        <Text className="text-[11.5px] font-bold text-emerald-300">● Disponível · {availablePct}%</Text>
+        <Text className="text-[11.5px] font-bold text-red-300">Utilizado · {usedPct}% ●</Text>
+      </View>
+    </View>
+  );
+});
+
 /**
  * Ícone de QR Code desenhado com Views (sem dependência extra de ícones).
  * Usado no atalho "Ler NFC-e" do lançamento e no scanner da tela NFC-e.
