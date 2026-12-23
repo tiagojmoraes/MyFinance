@@ -2376,8 +2376,11 @@ export default function FluxoScreen() {
         : 8;
     };
     // Topo que deixa o fundo livre: o "+" sobe 17 acima do fim da
-    // lista (marginTop -17 no Footer) e a faixa precisa de respiro
-    // acima dele — fundo no máximo a 32 do fim da lista. Se nesse
+    // lista (marginTop -17 no Footer) e a bolinha do Fluxo sobe 3;
+    // fundo a 32 deixava só 15 de respiro acima do "+" — a faixa
+    // encostava nele e na bolinha, e o toque caía no botão (vídeo
+    // 2026-12-22). Fundo no máximo a 72 do fim da lista: 55 de
+    // respiro acima do "+", faixa inteira tocável. Se nesse
     // topo a faixa já fica livre, manda o Resumo; se cairia atrás
     // do "+", sobe o necessário. Expandido maior que a vista
     // (busca com todos os itens empilhados) não cabe inteiro:
@@ -2389,7 +2392,7 @@ export default function FluxoScreen() {
         const altura = list?.getLayout(index)?.height ?? 0;
         const listaH = list?.getWindowSize().height ?? 0;
         if (!altura || !listaH) return topo;
-        const topoFaixa = listaH - 32 - altura;
+        const topoFaixa = listaH - 72 - altura;
         if (topoFaixa >= topo || topoFaixa < 8) return topo;
         return topoFaixa;
       } catch {
@@ -2424,7 +2427,7 @@ export default function FluxoScreen() {
         }
         if (topoAtual != null && Math.abs(topoAtual - topo) <= 3) return;
         // Fim do conteúdo: não há rolagem abaixo para subir mais
-        // (a reserva de 32 no fim da lista já deixa a faixa livre).
+        // (a reserva de 72 no fim da lista já deixa a faixa livre).
         if (passada > 0 && topoAtual != null && topoAtual > topo && semRolagemAbaixo) return;
         if (passada > 0) hideNameBalloon();
         const rolar = () => {
@@ -3997,7 +4000,11 @@ const budgetSheetSelected = React.useMemo(
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingHorizontal: 6, paddingTop: resumoReserva, paddingBottom: 32,
+            paddingHorizontal: 6, paddingTop: resumoReserva,
+            // Reserva final = respiro da faixa de pontinhos acima do
+            // "+": sem ela, expandido no fim do mês não tem rolagem
+            // para subir até liberar a faixa (vídeo 2026-12-22).
+            paddingBottom: 72,
             // Resumo aberto: altura mínima rolável garante o
             // recolhimento completo mesmo com poucos lançamentos
             // (igual à Fatura) — sem isso a lista curta trava no
