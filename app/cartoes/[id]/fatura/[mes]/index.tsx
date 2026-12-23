@@ -54,9 +54,10 @@ interface Detail {
   dueCents: number;
   /** v149: fechamento do cartão (sugestão do estorno) + itens já estornados. */
   card: { closing_day: number; name: string; limit_cents: number | null } | null;
-  /** Limite utilizado do cartão (todas as faturas em aberto + parcelas
-   *  futuras) — mesma conta do detalhe do cartão, 1 consulta em paralelo. */
+  /** Limite utilizado na fatura vista, 1 consulta em paralelo: aberta =
+   *  consumo de hoje; quitada = retrato do fechamento dela (cinza). */
   limitUsedCents: number;
+  limitSettled: boolean;
   refundedKeys: string[];
   /** v166: parcelas com estorno bloqueado (plano com alguma parcela PAGA). */
   refundBlockedInstallmentIds: string[];
@@ -628,14 +629,15 @@ export default function FaturaScreen() {
         day: todaySP(),
       };
     }
-    const [d, extras, limitUsedCents] = await Promise.all([
+    const [d, extras, limit] = await Promise.all([
       svc.invoices.getInvoiceDetailByCardMonth(id, mes),
       // Mês mínimo + estornados/bloqueados só desta fatura.
       svc.invoices.getInvoiceScreenExtras(id, mes),
-      // Limite disponível no card preto, igual ao detalhe do cartão
-      // (Tiago, 2026-12-23: a informação tem que estar na fatura do
-      // mês, onde ele olha). Mesma consulta única de lá.
-      svc.invoices.getCardLimitUsedCents(id),
+      // Limite disponível no card preto (Tiago, 2026-12-23: a
+      // informação tem que estar na fatura do mês, onde ele olha).
+      // Aberta mostra o consumo de hoje; quitada, o retrato do
+      // fechamento dela. Uma consulta só, em paralelo.
+      svc.invoices.getInvoiceLimitUsedCents(id, mes),
     ]);
     const { refundedKeys, refundBlockedInstallmentIds } = extras;
     if (!isCurrent()) return;
@@ -655,7 +657,8 @@ export default function FaturaScreen() {
       liveStatus: d.liveStatus,
       dueCents: d.dueCents,
       card: d.card ? { closing_day: d.card.closing_day, name: d.card.name, limit_cents: d.card.limit_cents } : null,
-      limitUsedCents,
+      limitUsedCents: limit.usedCents,
+      limitSettled: limit.settled,
       refundedKeys,
       refundBlockedInstallmentIds,
       invoice: d.invoice,
@@ -966,7 +969,13 @@ export default function FaturaScreen() {
         {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
             colunas no cartão escuro (mesmo gradiente do cartão da Início,
             v197); valor à esquerda, Vence e Período à direita. */}
-        <View className="rounded-card px-4 py-3.5 overflow-hidden">
+        {/* Altura fixa (print aprovado 2026-12-23): trocar de fatura no
+            carrossel não faz o card preto pular — período sempre numa
+            linha só e bloco do limite ancorado embaixo. */}
+        <View
+          className="rounded-card px-4 py-3.5 overflow-hidden"
+          style={detail.card?.limit_cents ? { minHeight: 282 } : undefined}
+        >
           <LinearGradient
             colors={['#1E293B', colors.ink]}
             start={{ x: 0, y: 0 }}
@@ -974,24 +983,24 @@ export default function FaturaScreen() {
             style={StyleSheet.absoluteFill}
             pointerEvents="none"
           />
-          <Text className="text-lg font-bold text-white">Fatura de {monthLabel(detail.invoice.reference_month)}</Text>
-          <View className="flex-row mt-3">
+          <Text className="text-lg font-bold text-white" numberOfLines={1}>Fatura de {monthLabel(detail.invoice.reference_month)}</Text>
+          <View className="flex-row mt-3" style={{ height: 86 }}>
             <View style={{ flex: 1.4 }}>
-              <Text className="text-xs font-medium text-slate-400">
+              <Text className="text-xs font-medium text-slate-400" style={{ lineHeight: 16 }} numberOfLines={1}>
                 {detail.dueCents > 0 ? 'Devido' : 'Quitado'}
               </Text>
-              <Text className="text-[28px] font-bold text-white" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+              <Text className="text-[28px] font-bold text-white" style={{ lineHeight: 34 }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
                 {formatBRL(detail.dueCents)}
               </Text>
             </View>
             <DottedVerticalDivider style={{ marginHorizontal: 12 }} />
             <View style={{ flex: 1 }} className="items-end">
-              <Text className="text-xs font-medium text-slate-400">Vence</Text>
-              <Text className="text-[15px] font-bold text-white">
+              <Text className="text-xs font-medium text-slate-400" style={{ lineHeight: 16 }} numberOfLines={1}>Vence</Text>
+              <Text className="text-[15px] font-bold text-white" style={{ lineHeight: 20 }} numberOfLines={1}>
                 {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date).slice(0, 5) : '—'}
               </Text>
-              <Text className="text-xs font-medium text-slate-400 mt-2.5">Período</Text>
-              <Text className="text-[15px] font-medium text-white">
+              <Text className="text-xs font-medium text-slate-400 mt-2.5" style={{ lineHeight: 16 }} numberOfLines={1}>Período</Text>
+              <Text className="text-[14px] font-bold text-white" style={{ lineHeight: 20 }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
                 {`${detail.invoice.period_start ? shortDate(detail.invoice.period_start) : '—'} até ${detail.invoice.period_end ? shortDate(detail.invoice.period_end) : '—'}`}
               </Text>
             </View>
@@ -1008,10 +1017,18 @@ export default function FaturaScreen() {
               </View>
             </>
           ) : null}
-          {/* Limite disponível + barra Disponível × Utilizado, igual ao
-              detalhe do cartão (componente único) — vale para a fatura
-              de qualquer mês/cartão; é o limite atual do cartão. */}
-          <CardLimitAvailable limitCents={detail.card?.limit_cents} usedCents={detail.limitUsedCents} />
+          {/* Limite disponível + barra Disponível × Utilizado (componente
+              único): fatura em aberto colorida, com o consumo de hoje;
+              quitada em cinza, com o retrato do fechamento dela. */}
+          <CardLimitAvailable
+            limitCents={detail.card?.limit_cents}
+            usedCents={detail.limitUsedCents}
+            grey={detail.limitSettled}
+            anchored
+            suffix={detail.limitSettled && detail.invoice.period_end && detail.invoice.period_end < todaySP()
+              ? `· ${ymdToBr(detail.invoice.period_end).slice(0, 5)}`
+              : '· hoje'}
+          />
         </View>
 
           {/* Botão só quando ainda falta pagar. */}

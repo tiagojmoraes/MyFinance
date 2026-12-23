@@ -905,6 +905,107 @@ export class CardInvoiceService {
   }
 
   /**
+   * Limite utilizado NA FATURA VISTA (print aprovado por Tiago em
+   * 2026-12-23), numa consulta só:
+   *  - fatura em aberto (Aberta/Fechada/Parcial/Vencida): o utilizado
+   *    DE HOJE — devido de todas as faturas em aberto + parcelas que
+   *    ainda não nasceram. Compra parcelada consome o limite inteiro
+   *    já na compra, então fevereiro e março mostram o mesmo consumo.
+   *  - fatura QUITADA: o utilizado DA ÉPOCA do fechamento dela (cinza
+   *    na tela — já foi, saldo restabelecido): totais das faturas até
+   *    ela, menos pagamentos feitos até o fechamento, mais o que já
+   *    estava comprometido para o futuro naquela data (parcelas
+   *    nascidas em faturas seguintes + parcelas ainda não nascidas de
+   *    compras feitas até lá). Pagamento depois do fechamento não
+   *    apaga o retrato da época; pagar libera o limite daí em diante,
+   *    parcela a parcela nas faturas seguintes.
+   */
+  async getInvoiceLimitUsedCents(
+    cardId: string,
+    referenceMonth: string
+  ): Promise<{ usedCents: number; settled: boolean }> {
+    const row = await this.db.getFirstAsync<{ used_cents: number; settled: number }>(
+      `WITH RECURSIVE
+       params(card_id, month, today) AS (SELECT ?, ?, ?),
+       viewed AS (
+         SELECT i.*,
+                CASE WHEN i.total_cents - i.credit_from_prev_cents - i.paid_cents <= 0
+                          AND (i.total_cents > 0 OR i.paid_cents > 0)
+                     THEN 1 ELSE 0 END AS settled,
+                CASE WHEN i.period_end IS NOT NULL AND i.period_end < p.today
+                     THEN i.period_end ELSE p.today END AS as_of
+           FROM invoices i, params p
+          WHERE i.card_id = p.card_id AND i.reference_month = p.month
+       ),
+       seq(plan_id, seq, total, anchor_amount, last_amount, sign, started_on) AS (
+         SELECT p.id, p.anchor_sequence, p.total_installments,
+                COALESCE(p.anchor_amount_cents, p.fixed_amount_cents, 0),
+                p.last_amount_cents,
+                CASE WHEN t.type = 'INCOME' THEN -1 ELSE 1 END,
+                COALESCE(t.occurred_on, p.first_due_date)
+           FROM installment_plans p
+           LEFT JOIN transactions t ON t.id = p.original_transaction_id
+           CROSS JOIN params
+          WHERE p.card_id = params.card_id
+            AND p.anchor_sequence IS NOT NULL
+            AND p.anchor_sequence <= p.total_installments
+         UNION ALL
+         SELECT plan_id, seq + 1, total, anchor_amount, last_amount, sign, started_on
+           FROM seq WHERE seq < total
+       ),
+       unborn AS (
+         SELECT COALESCE(SUM(sign * CASE
+                  WHEN seq = total AND last_amount IS NOT NULL THEN last_amount
+                  ELSE anchor_amount END), 0) AS all_cents,
+                COALESCE(SUM(CASE WHEN started_on <= (SELECT as_of FROM viewed)
+                  THEN sign * CASE
+                    WHEN seq = total AND last_amount IS NOT NULL THEN last_amount
+                    ELSE anchor_amount END ELSE 0 END), 0) AS then_cents
+           FROM seq
+          WHERE NOT EXISTS (
+            SELECT 1 FROM installments i
+             WHERE i.plan_id = seq.plan_id AND i.sequence_number = seq.seq)
+       )
+       SELECT
+         COALESCE((SELECT settled FROM viewed), 0) AS settled,
+         CASE WHEN COALESCE((SELECT settled FROM viewed), 0) = 1 THEN
+           -- Retrato do fechamento: faturas até a vista, sem os
+           -- pagamentos posteriores a ele, + compromisso futuro da época.
+           (SELECT COALESCE(SUM(i.total_cents), 0)
+              FROM invoices i, params p
+             WHERE i.card_id = p.card_id AND i.reference_month <= p.month)
+           - (SELECT COALESCE(SUM(pay.amount_cents), 0)
+                FROM invoice_payments pay
+                JOIN invoices i ON i.id = pay.invoice_id, params p
+               WHERE i.card_id = p.card_id AND pay.status = 'CONFIRMED'
+                 AND (pay.paid_on IS NULL
+                      OR pay.paid_on <= (SELECT as_of FROM viewed)))
+           + (SELECT COALESCE(SUM(ii.amount_cents), 0)
+                FROM invoice_items ii
+                JOIN invoices i ON i.id = ii.invoice_id
+                LEFT JOIN installments inst ON inst.id = ii.installment_id
+                LEFT JOIN installment_plans plan ON plan.id = inst.plan_id
+                LEFT JOIN transactions orig ON orig.id = plan.original_transaction_id
+                LEFT JOIN transactions tx ON tx.id = ii.transaction_id, params p
+               WHERE i.card_id = p.card_id AND i.reference_month > p.month
+                 AND CASE WHEN ii.installment_id IS NOT NULL
+                          THEN inst.status <> 'CANCELED'
+                               AND COALESCE(orig.occurred_on, plan.first_due_date)
+                                     <= (SELECT as_of FROM viewed)
+                          ELSE tx.occurred_on <= (SELECT as_of FROM viewed) END)
+           + (SELECT then_cents FROM unborn)
+         ELSE
+           -- Hoje: devido de tudo em aberto + parcelas não nascidas.
+           (SELECT COALESCE(SUM(MAX(0, i.total_cents - i.credit_from_prev_cents - i.paid_cents)), 0)
+              FROM invoices i, params p WHERE i.card_id = p.card_id)
+           + (SELECT all_cents FROM unborn)
+         END AS used_cents`,
+      [cardId, referenceMonth, todaySP()]
+    );
+    return { usedCents: row?.used_cents ?? 0, settled: row?.settled === 1 };
+  }
+
+  /**
    * v67 (BUG 6) — A PRÓXIMA FATURA EM ABERTO do cartão (o saldo do topo):
    * entre as faturas NÃO quitadas com devido > 0 (Aberta / Fechada /
    * Pagamento parcial / Vencida), é a de
