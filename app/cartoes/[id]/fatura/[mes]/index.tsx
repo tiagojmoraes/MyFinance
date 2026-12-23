@@ -37,7 +37,7 @@ import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '../../../../../src/components/icons';
-import { Screen, Card, Badge, Button, InstallmentPill, HeaderAction } from '../../../../../src/components/ui';
+import { Screen, Card, Badge, Button, InstallmentPill, HeaderAction, DottedVerticalDivider } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { FlowSwipeRow, type SwipeAction } from '../../../../../src/components/FlowSwipeRow';
 import { MonthScroller, shortMonthName } from '../../../../../src/components/MonthScroller';
@@ -976,7 +976,7 @@ export default function FaturaScreen() {
                 {formatBRL(detail.dueCents)}
               </Text>
             </View>
-            <View className="w-px self-stretch mx-3" style={{ backgroundColor: 'rgba(255,255,255,0.14)' }} />
+            <DottedVerticalDivider style={{ marginHorizontal: 12 }} />
             <View style={{ flex: 1 }} className="items-end">
               <Text className="text-xs font-medium text-slate-400">Vence</Text>
               <Text className="text-[15px] font-bold text-white">

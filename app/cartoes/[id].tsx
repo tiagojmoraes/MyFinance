@@ -9,7 +9,7 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Screen, Card, EmptyState, Badge, SectionTitle } from '../../src/components/ui';
+import { Screen, Card, EmptyState, Badge, SectionTitle, DottedVerticalDivider } from '../../src/components/ui';
 import { useDataEffect } from '../../src/components/useDataEffect';
 import { formatBRL } from '../../src/lib/money';
 import { monthLabel, ymdToBr } from '../../src/lib/dates';
@@ -111,13 +111,16 @@ export default function CartaoDetalheScreen() {
                 </Text>
               </View>
               {nextOpen ? (
-                <View className="items-end border-l border-white/15 pl-[18px] ml-3">
-                  <Text className="text-[13px] text-slate-400">Vence</Text>
-                  <Text className="text-[19px] font-bold text-white mt-0.5 mb-3">
-                    {nextOpen.dueDate ? ymdToBr(nextOpen.dueDate).slice(0, 5) : '—'}
-                  </Text>
-                  <View><Badge status={nextOpen.liveStatus} /></View>
-                </View>
+                <>
+                  <DottedVerticalDivider style={{ marginLeft: 12 }} />
+                  <View className="items-end pl-[18px]">
+                    <Text className="text-[13px] text-slate-400">Vence</Text>
+                    <Text className="text-[19px] font-bold text-white mt-0.5 mb-3">
+                      {nextOpen.dueDate ? ymdToBr(nextOpen.dueDate).slice(0, 5) : '—'}
+                    </Text>
+                    <View><Badge status={nextOpen.liveStatus} /></View>
+                  </View>
+                </>
               ) : null}
             </View>
 

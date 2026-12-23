@@ -506,6 +506,25 @@ export const ProgressBar = React.memo(function ProgressBar({ pct, className = ''
   );
 });
 
+/** Pontos da divisória vertical do card preto (cartão/fatura): desenhados
+ *  de verdade porque borderStyle dotted não pinta no Android (mesma lição
+ *  da pontilhada do cartão fusão). Elemento único reaproveitado. */
+const DOTTED_VERTICAL_DOTS = Array.from({ length: 40 }, (_, i) => (
+  <View key={i} style={{ width: 3, height: 3, borderRadius: 1.5, backgroundColor: 'rgba(255,255,255,0.6)' }} />
+));
+
+/** Linha vertical pontilhada, mais grossa e saliente (print v8 aprovado
+ *  por Tiago em 2026-12-23): separa o Devido do Vence no card preto. */
+export const DottedVerticalDivider = React.memo(function DottedVerticalDivider({ style }: { style?: ViewStyle }) {
+  return (
+    <View pointerEvents="none" style={[{ width: 3, alignSelf: 'stretch' }, style]}>
+      <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, overflow: 'hidden', gap: 5 }}>
+        {DOTTED_VERTICAL_DOTS}
+      </View>
+    </View>
+  );
+});
+
 /**
  * Ícone de QR Code desenhado com Views (sem dependência extra de ícones).
  * Usado no atalho "Ler NFC-e" do lançamento e no scanner da tela NFC-e.
