@@ -40,6 +40,7 @@ import { Screen, Card, TextField, Select, Button, DateField, Segmented, QrGlyph 
 import { ScopeConfirmDialog } from '../src/components/ScopeConfirmDialog';
 import { InstallmentPreview } from '../src/components/InstallmentPreview';
 import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
+import { AccountSelect, type AccountGroup } from '../src/components/AccountSelect';
 import { NfceScannerModal } from '../src/components/NfceScannerModal';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
@@ -105,9 +106,12 @@ export function RepeatButtons({ value, onChange, tone }: {
   onChange: (v: Repeat) => void;
   tone: RepeatTone;
 }) {
-  const solid = tone === 'rose' ? 'bg-rose-600' : 'bg-emerald-600';
-  const soft = tone === 'rose' ? 'bg-rose-50 border border-rose-200' : 'bg-emerald-50 border border-emerald-200';
-  const softText = tone === 'rose' ? 'text-rose-700' : 'text-emerald-700';
+  // Chips neutros, selecionado verde-escuro (aprovado 2026-12-23):
+  // a cor do sinal não pinta a cadência. `tone` fica por compatibilidade.
+  void tone;
+  const solid = 'bg-[#053f31]';
+  const soft = 'bg-white border border-[#dbe4ec]';
+  const softText = 'text-slate-500';
   return (
     <View className="flex-row flex-wrap gap-1.5">
       {REPEAT_BUTTONS.map((o) => {
@@ -118,7 +122,7 @@ export function RepeatButtons({ value, onChange, tone }: {
             onPress={() => onChange(o.value)}
             accessibilityRole="button"
             accessibilityLabel={`Repetir ${o.label}`}
-            className={`px-2.5 py-2 rounded-lg border ${active ? `${solid} border-transparent` : soft}`}
+            className={`px-3 py-2 rounded-full border ${active ? `${solid} border-transparent` : soft}`}
           >
             <Text className={`text-xs font-bold ${active ? 'text-white' : softText}`}>{o.label}</Text>
           </Pressable>
@@ -248,10 +252,10 @@ export default function LancamentoScreen() {
   /** v9: sanfona das linhas — só a linha aberta mostra o formulário. */
   const [openLineKey, setOpenLineKey] = React.useState<number | null>(0);
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
-  const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
+  const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string; type?: string }>>([]);
   // Transferência: origem/destino aceitam corrente E poupança (a lista de
   // despesa/receita continua só corrente, v94).
-  const [transferAccounts, setTransferAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
+  const [transferAccounts, setTransferAccounts] = React.useState<Array<{ id: string; label: string; type?: string }>>([]);
   const [cards, setCards] = React.useState<Array<{ id: string; label: string; closingDay: number }>>([]);
   /** v9: mês da fatura escolhido (cartão) — default = sugestão do dia de fechamento. */
   const [invoiceMonth, setInvoiceMonth] = React.useState<string | null>(null);
@@ -372,9 +376,9 @@ export default function LancamentoScreen() {
         if (oid && (!accList.some((a) => a.id === oid) || !transferAccList.some((a) => a.id === oid))) {
           const orig = await new AccountRepo(svc.db).getById(oid);
           if (orig) {
-            if (!accList.some((a) => a.id === oid)) accList = [...accList, { id: oid, label: `${orig.name} (orig.)` }];
+            if (!accList.some((a) => a.id === oid)) accList = [...accList, { id: oid, label: `${orig.name} (orig.)`, type: orig.type }];
             if (!transferAccList.some((a) => a.id === oid)) {
-              transferAccList = [...transferAccList, { id: oid, label: `${orig.name} (orig.)` }];
+              transferAccList = [...transferAccList, { id: oid, label: `${orig.name} (orig.)`, type: orig.type }];
             }
           }
         }
@@ -941,15 +945,34 @@ export default function LancamentoScreen() {
     setInvoiceMonth(suggestInvoiceMonth(selectedCard.closingDay, date));
   }, [target, cardId, date, kind, modality, isEdit, invoiceMonthTouched, selectedCard]);
 
-  // v132 (item 19): destino num seletor só — contas e cartões juntos; o
-  // prefixo do id diz se é conta ou cartão (o resto da tela depende disso).
-  const destinationOptions = React.useMemo(
-    () => [
-      ...accounts.map((a) => ({ id: `account:${a.id}`, label: `Conta · ${a.label}` })),
-      ...cards.map((c) => ({ id: `card:${c.id}`, label: `Cartão · ${c.label}` })),
-    ],
-    [accounts, cards],
-  );
+
+  // Escolha separada por tipo (aprovado 2026-12-23): grupos montados das
+  // listas que já existem — zero consulta nova. Despesa/Receita:
+  // Corrente ⇄ Cartão; Transferência: Corrente ⇄ Poupança (+ tipo da
+  // conta original em edição, se for outro).
+  const groupsByType = React.useCallback((list: Array<{ id: string; label: string; type?: string }>, prefix = ''): AccountGroup[] => {
+    const by = (t: string) => list.filter((a) => (a.type ?? 'CHECKING') === t)
+      .map((a) => ({ id: `${prefix}${a.id}`, label: a.label }));
+    const groups: AccountGroup[] = [
+      { key: 'CHECKING', label: 'Corrente', icon: ICONS.contas, items: by('CHECKING') },
+      { key: 'SAVINGS', label: 'Poupança', icon: ICONS.poupanca, beige: true, items: by('SAVINGS') },
+      { key: 'CASH', label: 'Dinheiro', icon: '💵', beige: true, items: by('CASH') },
+    ];
+    const known = new Set(['CHECKING', 'SAVINGS', 'CASH']);
+    const other = list.filter((a) => a.type && !known.has(a.type))
+      .map((a) => ({ id: `${prefix}${a.id}`, label: a.label }));
+    if (other.length) groups.push({ key: 'OTHER', label: 'Conta', icon: ICONS.contas, items: other });
+    return groups;
+  }, []);
+  const destinationGroups = React.useMemo<AccountGroup[]>(() => [
+    ...groupsByType(accounts, 'account:'),
+    { key: 'CARD', label: 'Cartão', icon: ICONS.cartoes, beige: true, items: cards.map((c) => ({ id: `card:${c.id}`, label: c.label })) },
+  ], [accounts, cards, groupsByType]);
+  const checkingGroups = React.useMemo<AccountGroup[]>(() => groupsByType(accounts), [accounts, groupsByType]);
+  const cardGroups = React.useMemo<AccountGroup[]>(() => [
+    { key: 'CARD', label: 'Cartão', icon: ICONS.cartoes, beige: true, items: cards },
+  ], [cards]);
+  const transferGroups = React.useMemo<AccountGroup[]>(() => groupsByType(transferAccounts), [transferAccounts, groupsByType]);
 
   // Opções de fatura: mês anterior (retroativo), sugestão e até 6 meses à frente
   const invoiceOptions = React.useMemo(
@@ -1010,7 +1033,7 @@ export default function LancamentoScreen() {
         ? 'Transferência · entre contas'
         : isConsolidated
           ? `Grupo: −${formatBRL(debitTotal)} / +${formatBRL(creditTotal)}`
-          : `Valor: ${formatBRL(cents)}`;
+          : `${ks.label} · ${modality === 'FIXO' ? 'fixo' : modality === 'PARCELADO' ? 'parcelado' : 'à vista'}`;
   const hero = (
     <View className="flex-row items-center gap-3">
       <Pressable
@@ -1059,23 +1082,39 @@ export default function LancamentoScreen() {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Seletor de tipo por pictogramas (regra geral de design) */}
         <Card className="gap-3">
-          <Text className={`text-sm font-medium ${theme.textMuted}`}>Tipo de operação</Text>
+          <View className="flex-row items-center justify-between">
+            <Text className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Tipo de operação</Text>
+            {!isEdit && !advanced ? (
+              <Pressable
+                onPress={() => setMoreOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Mais opções: fixo, parcelado e grupo"
+                className="bg-[#f7ead2] border border-[#ecd9ae] rounded-full px-2.5 py-1.5"
+              >
+                <Text className="text-xs font-extrabold text-[#92400e]">Mais opções ›</Text>
+              </Pressable>
+            ) : null}
+          </View>
           {isEdit ? null : (
-            <View className="flex-row gap-1.5">
+            <View className="flex-row bg-[#e8eef3] border border-[#dbe4ec] rounded-full p-1 gap-0.5">
               {(advanced ? KIND_KEYS : KIND_KEYS_BASIC).map((k) => {
                 const active = kind === k;
+                const dot = k === 'EXPENSE' ? '#e11d48' : k === 'INCOME' ? '#059669' : k === 'CONSOLIDATED' ? '#b45309' : '#64748b';
                 return (
                   <Pressable
                     key={k}
                     onPress={() => setKind(k)}
                     accessibilityRole="button"
                     accessibilityLabel={kindTheme[k].label}
-                    className={`flex-1 items-center gap-0.5 rounded-xl border py-2 ${
-                      active ? `${kindTheme[k].solid} border-transparent` : `${theme.surface} ${theme.border} border`
-                    }`}
+                    className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full py-2.5 px-1 ${active ? 'bg-white' : ''}`}
+                    style={active ? { shadowColor: '#0f172a', shadowOpacity: 0.11, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 2 } : undefined}
                   >
-                    <Text className="text-xl leading-6">{KIND_ICONS[k]}</Text>
-                    <Text className={`text-xs font-semibold ${active ? 'text-white' : theme.textMuted}`}>
+                    <View style={{ width: 7, height: 7, borderRadius: 99, backgroundColor: dot }} />
+                    <Text
+                      className={`text-[13px] ${active ? 'font-extrabold text-slate-900' : 'font-bold text-slate-500'}`}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
                       {kindTheme[k].label}
                     </Text>
                   </Pressable>
@@ -1084,24 +1123,13 @@ export default function LancamentoScreen() {
             </View>
           )}
 
-          {!isEdit && !advanced ? (
-            <Pressable
-              onPress={() => setMoreOpen(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Mais opções: fixo, parcelado e grupo"
-              className="self-start py-1"
-            >
-              <Text className="text-sm font-medium text-slate-500">Mais opções {ICONS.expandir}</Text>
-            </Pressable>
-          ) : null}
-
           {isPlain && !isEdit && advanced ? (
             <>
               <Segmented<Modality>
                 value={modality}
                 onChange={setModality}
                 options={MODALITY_OPTIONS}
-                activeBg={ks.solid}
+                activeBg="bg-[#053f31]"
               />
               {/* v68→v69 "Repetir": SÓ quando for Crédito/Débito E Fixo/Parcelado —
                   AGORA em BOTÕES no esquema de cores do tipo (débito rose /
@@ -1119,13 +1147,13 @@ export default function LancamentoScreen() {
                     value={repeatYearly ? 'SIM' : 'NAO'}
                     onChange={onRepeatYearly}
                     options={REPEAT_YEARLY_OPTIONS}
-                    activeBg={ks.solid}
+                    activeBg="bg-[#053f31]"
                   />
                   <Segmented<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>
                     value={planMode}
                     onChange={setPlanMode}
                     options={PLAN_MODE_OPTIONS}
-                    activeBg={ks.solid}
+                    activeBg="bg-[#053f31]"
                   />
                 </>
               ) : null}
@@ -1143,19 +1171,20 @@ export default function LancamentoScreen() {
             </Text>
           ) : null}
 
-          <View className="flex-row items-end gap-2">
+          <View className="flex-row items-center gap-3">
             <View className="flex-1">
               {isConsolidated && !isEditGroup ? null : isEditGroup ? (
                 <Text className={`text-sm font-medium ${theme.textMuted} h-[22px]`}>Edição do grupo</Text>
               ) : (
                 <MoneyInput
-                  label={modality === 'PARCELADO' && planMode === 'FIXED_PER_MONTH' ? 'Valor da parcela (R$)' : emAndamento && planMode === 'DIVIDE_TOTAL' ? 'Valor total restante (R$)' : 'Valor'}
+                  label={modality === 'PARCELADO' && planMode === 'FIXED_PER_MONTH' ? 'Valor da parcela' : emAndamento && planMode === 'DIVIDE_TOTAL' ? 'Valor total restante' : 'Valor'}
                   cents={cents}
                   onChangeCents={setCents}
                   // v132 (item 17): na edição o teclado não abre sozinho — só
                   // quando o usuário tocar num campo.
                   autoFocus={!isEdit}
-                  accentTextClass={ks.softText}
+                  accentTextClass={kind === 'EXPENSE' ? 'text-rose-600' : kind === 'INCOME' ? 'text-emerald-600' : 'text-slate-500'}
+                  large
                 />
               )}
             </View>
@@ -1166,9 +1195,10 @@ export default function LancamentoScreen() {
                   setScannerOpen(true);
                 }}
                 accessibilityLabel="Escanear QR Code da NFC-e"
-                className="bg-black rounded-lg px-2 h-[52px] items-center justify-center self-end"
+                className="bg-[#fdf3df] border border-[#ecd9ae] rounded-2xl w-[58px] h-[58px] items-center justify-center self-end gap-0.5"
               >
-                <QrGlyph size={16} />
+                <QrGlyph size={24} color="#92400e" />
+                <Text className="text-[9px] font-extrabold text-[#92400e]">NFC-e</Text>
               </Pressable>
             ) : null}
           </View>
@@ -1186,7 +1216,7 @@ export default function LancamentoScreen() {
               💬 Mensagem bancária ({msgInfo.kind === 'CREDIT' ? 'entrada' : 'saída'}{msgInfo.sender ? ` · ${msgInfo.sender}` : ''}) — ao salvar, sai da lista de mensagens.
             </Text>
           ) : null}
-          <DateField label="Data de vencimento" value={date} onChange={setDate} />
+          <DateField label="Data de vencimento" value={date} onChange={setDate} extenso />
           {/* v10: no CONSOLIDADO o campo "Categoria (opcional)" foi REMOVIDO de vez —
               fica apenas para despesa/receita (a transferência nunca teve).
               v100: com NF o campo aparece — a categoria do lançamento é a do
@@ -1224,14 +1254,137 @@ export default function LancamentoScreen() {
           ) : null}
           {/* A conta do grupo vale para todas as linhas à vista e as linhas em conta. */}
           {isConsolidated ? (
-            <Select
-              label={`${ICONS.contaDoGrupo} Conta do grupo`}
-              items={accounts}
+            <AccountSelect
+              label="Conta do grupo"
+              groups={checkingGroups}
               selectedId={accountId}
               onSelect={setAccountId}
             />
           ) : null}
           {/* v41: nota lida exige DESPESA — em outro tipo ela fica na tela NFC-e */}
+        {/* ---------- TRANSFERÊNCIA ---------- */}
+        {isTransfer ? (
+          <View className="gap-3">
+            <AccountSelect label="De (origem)" groups={transferGroups} selectedId={fromId} onSelect={setFromId} />
+            <AccountSelect label="Para (destino)" groups={transferGroups} selectedId={toId} onSelect={setToId} />
+          </View>
+        ) : null}
+
+        {/* ---------- DESPESA/RECEITA: destino e parcelas ---------- */}
+        {isPlain ? (
+          <View className="gap-3">
+            {isEdit ? (
+              <>
+                <Text className={`text-sm font-medium ${theme.textMuted}`}>Destino</Text>
+                {target === 'CARD' ? (
+                  <>
+                    <Text className="text-sm font-semibold text-slate-900">
+                      {`Cartão · ${selectedCard?.label ?? 'cartão'}`}
+                    </Text>
+                    <Text className="text-xs text-slate-500 -mt-1">
+                      No cartão, o destino não muda neste lançamento — a fatura não deixa.
+                    </Text>
+                    <Select
+                      label="Mês da fatura"
+                      items={invoiceOptions}
+                      selectedId={invoiceMonth}
+                      onSelect={onSelectInvoiceMonth}
+                    />
+                  </>
+                ) : (
+                  <AccountSelect label="Conta" groups={checkingGroups} selectedId={accountId} onSelect={setAccountId} />
+                )}
+              </>
+            ) : (
+              <>
+                <AccountSelect
+                  label="Destino"
+                  groups={destinationGroups}
+                  selectedId={
+                    target === 'CARD'
+                      ? cardId
+                        ? `card:${cardId}`
+                        : null
+                      : accountId
+                        ? `account:${accountId}`
+                        : null
+                  }
+                  selectedLabel={
+                    target === 'CARD'
+                      ? cardId
+                        ? `Cartão · ${selectedCard?.label ?? 'cartão'}`
+                        : null
+                      : accountId
+                        ? `Conta · ${accounts.find((a) => a.id === accountId)?.label ?? 'conta'}`
+                        : null
+                  }
+                  onSelect={onSelectDestination}
+                />
+                {target === 'CARD' ? (
+                  <View className="gap-1">
+                    {modality === 'AVISTA' || modality === 'FIXO' || modality === 'PARCELADO' ? (
+                      <>
+                        <Select
+                          label="Mês da fatura"
+                          items={invoiceOptions}
+                          selectedId={invoiceMonth}
+                          onSelect={onSelectInvoiceMonth}
+                        />
+                      </>
+                    ) : null}
+                  </View>
+                ) : null}
+              </>
+            )}
+            {modality === 'PARCELADO' ? (
+              <>
+                {/* v52: Nº de parcelas e Parcela atual LADO A LADO (mesmo formato do consolidado) */}
+                <View className="flex-row gap-3">
+                  <View className="flex-1">
+                    <TextField
+                      label="Nº de parcelas"
+                      value={installments}
+                      onChangeText={setInstallments}
+                      keyboardType="numeric"
+                      placeholder="Ex.: 12"
+                    />
+                  </View>
+                  {!isEdit ? (
+                    <View className="flex-1">
+                      <TextField
+                        label="Parcela atual"
+                        value={parcelaAtual}
+                        onChangeText={(t) => setParcelaAtual(t.replace(/\D/g, ''))}
+                        keyboardType="numeric"
+                        placeholder="1"
+                      />
+                    </View>
+                  ) : null}
+                </View>
+                {emAndamento ? (
+                  <Text className="text-xs font-semibold text-slate-600 -mt-1">
+                    Começa na parcela {atualParc}/{nParc} · {restantes} parcela(s) restante(s)
+                  </Text>
+                ) : null}
+                {/* v11 (Req 4): no modo "Parcela fixa" o total é calculado automaticamente.
+                    v17 (melhoria 1): em AMBOS os modos o valor de cada parcela fica
+                    visível — em "Dividir total" é o cálculo exato (resto na última). */}
+                {planMode === 'FIXED_PER_MONTH' ? (
+                  <Text className="text-xs text-slate-500 -mt-1">
+                    Total {emAndamento ? 'restante' : 'do parcelamento'}: {formatBRL(cents * restantes)} em {restantes} parcela(s) · cada parcela: {formatBRL(cents)}
+                  </Text>
+                ) : Number.isInteger(nParc) && nParc >= 2 && restantes >= 1 && cents > 0 ? (
+                  <InstallmentPreview totalCents={cents} count={restantes} className="text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg px-2.5 py-1.5 -mt-1" />
+                ) : null}
+              </>
+            ) : null}
+            {kind === 'INCOME' && target === 'CARD' && modality === 'AVISTA' ? (
+              <Text className="text-xs text-rose-600">
+                Receita à vista só em conta. No cartão, use Fixo ou Parcelado.
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
           {nfceNote && !isPlain ? (
             <Text className="text-xs text-amber-700 bg-amber-50 rounded-lg px-2.5 py-2">
               🧾 Nota lida ({nfceNote.storeName ?? 'loja'} · {formatBRL(nfceNote.totalCents ?? 0)}) só é lançada em DESPESA — em outro tipo ela fica na tela NFC-e para revisão.
@@ -1340,7 +1493,19 @@ export default function LancamentoScreen() {
                 l.persistedKind === 'FIXO' ||
                 (l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0);
               return isOpen ? (
-                <View key={l.key} className="gap-1.5 rounded-xl border border-slate-200 p-2.5">
+                <View key={l.key} className="gap-2 rounded-[18px] border border-slate-200 bg-[#fbfcfd] p-3">
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-[13px] font-bold text-slate-700">Linha {lines.indexOf(l) + 1}</Text>
+                    {lines.length > 1 ? (
+                      <Pressable
+                        onPress={() => removeLine(l.key)}
+                        accessibilityLabel="Remover linha"
+                        className="rounded-full bg-[#f7ead2] border border-[#ecd9ae] px-2.5 py-1"
+                      >
+                        <Text className="text-[11px] font-extrabold text-[#92400e]">remover</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
                   {/* v10: alternância EXPLÍCITA — Débito e Crédito sempre visíveis.
                       v67 (BUG 5): trocar o lado LIMPA a categoria da linha que
                       não pertence ao novo lado (cada direção com a sua lista). */}
@@ -1362,7 +1527,7 @@ export default function LancamentoScreen() {
                       value={l.modality}
                       onChange={(v) => updateLine(l.key, { modality: v })}
                       options={MODALITY_OPTIONS}
-                      activeBg="bg-violet-600"
+                      activeBg="bg-[#053f31]"
                     />
                   )}
                   {/* v21 (melhoria 1): CÁLCULO da linha parcelada — Dividir total
@@ -1377,7 +1542,7 @@ export default function LancamentoScreen() {
                         value={l.planMode}
                         onChange={(v) => updateLine(l.key, { planMode: v })}
                         options={PLAN_MODE_OPTIONS}
-                        activeBg="bg-violet-600"
+                        activeBg="bg-[#053f31]"
                       />
                     )
                   ) : null}
@@ -1401,7 +1566,7 @@ export default function LancamentoScreen() {
                         value={l.repeatYearly ? 'SIM' : 'NAO'}
                         onChange={(v) => updateLine(l.key, { repeatYearly: v === 'SIM' })}
                         options={REPEAT_YEARLY_OPTIONS}
-                        activeBg="bg-violet-600"
+                        activeBg="bg-[#053f31]"
                       />
                       {l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0 && !l.repeatYearly ? (
                         <Text className="text-xs text-slate-500">
@@ -1421,13 +1586,13 @@ export default function LancamentoScreen() {
                           value={l.target}
                           onChange={(v) => updateLine(l.key, { target: v, invoiceMonth: null })}
                           options={LINE_TARGET_OPTIONS}
-                          activeBg="bg-violet-600"
+                          activeBg="bg-[#053f31]"
                         />
                       )}
                       {l.target === 'CARD' && !destinationLocked ? (
-                        <Select
+                        <AccountSelect
                           label="Cartão de crédito (destino da linha)"
-                          items={cards}
+                          groups={cardGroups}
                           selectedId={l.cardId}
                           onSelect={(id) => updateLine(l.key, { cardId: id, invoiceMonth: null })}
                         />
@@ -1471,15 +1636,6 @@ export default function LancamentoScreen() {
                         placeholder="Ex.: Feira, Farmácia, Salário extra…"
                       />
                     </View>
-                    {lines.length > 1 ? (
-                      <Pressable
-                        onPress={() => removeLine(l.key)}
-                        accessibilityLabel="Remover linha"
-                        className="rounded-lg bg-slate-100 px-2.5 py-1.5 self-end"
-                      >
-                        <Text className="text-sm font-bold text-slate-500">✕</Text>
-                      </Pressable>
-                    ) : null}
                   </View>
                   {l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0 ? (
                     <Text className="text-sm text-slate-600">
@@ -1547,7 +1703,7 @@ export default function LancamentoScreen() {
                         if (n < 1) return null;
                         if (l.planMode === 'FIXED_PER_MONTH') {
                           return (
-                            <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">
+                            <Text className="text-xs text-slate-600 bg-slate-100 rounded-lg px-2.5 py-1.5">
                               Total do parcelamento: {formatBRL(l.cents * n)} em {n} parcela(s) · cada parcela: {formatBRL(l.cents)}
                             </Text>
                           );
@@ -1573,10 +1729,10 @@ export default function LancamentoScreen() {
                     {l.description.trim() || 'Linha sem descrição'}
                   </Text>
                   {l.modality === 'FIXO' ? (
-                    <Text className="text-xs text-violet-600 bg-violet-50 px-1.5 py-0.5 rounded font-semibold">FIXA</Text>
+                    <Text className="text-xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded font-semibold">FIXA</Text>
                   ) : null}
                   {l.modality === 'PARCELADO' ? (
-                    <Text className="text-xs text-violet-600 bg-violet-50 px-1.5 py-0.5 rounded font-semibold">{l.parcelas}x</Text>
+                    <Text className="text-xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded font-semibold">{l.parcelas}x</Text>
                   ) : null}
                   {l.modality !== 'AVISTA' && l.target === 'CARD' ? (
                     <Text className="text-xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded font-semibold">
@@ -1600,127 +1756,19 @@ export default function LancamentoScreen() {
                 </Pressable>
               );
             })}
-            <Button label={`＋ Adicionar linha`} variant="outline" onPress={addLine} />
+            <Pressable
+              onPress={addLine}
+              accessibilityRole="button"
+              accessibilityLabel="Adicionar linha"
+              className="border-[1.5px] border-dashed border-[#d9b96a] bg-[#fdf8ec] rounded-2xl py-2.5 items-center"
+            >
+              <Text className="text-sm font-extrabold text-[#92400e]">＋ Adicionar linha</Text>
+            </Pressable>
             {fixoCount > 0 || parceladoCount > 0 ? (
-              <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-2">
+              <Text className="text-xs text-slate-600 bg-slate-100 rounded-lg px-2.5 py-2">
                 Resumo: {avistaComValor} linha(s) à vista no grupo
                 {fixoCount ? ` · ${fixoCount} conta(s) fixa(s)` : ''}
                 {parceladoCount ? ` · ${parceladoCount} parcelamento(s)` : ''}.
-              </Text>
-            ) : null}
-          </Card>
-        ) : null}
-
-        {/* ---------- TRANSFERÊNCIA ---------- */}
-        {isTransfer ? (
-          <Card className="gap-3 mt-3">
-            <Select label="De (origem)" items={transferAccounts} selectedId={fromId} onSelect={setFromId} />
-            <Select label="Para (destino)" items={transferAccounts} selectedId={toId} onSelect={setToId} />
-          </Card>
-        ) : null}
-
-        {/* ---------- DESPESA/RECEITA: destino e parcelas ---------- */}
-        {isPlain ? (
-          <Card className="gap-3 mt-3">
-            {isEdit ? (
-              <>
-                <Text className={`text-sm font-medium ${theme.textMuted}`}>Destino</Text>
-                {target === 'CARD' ? (
-                  <>
-                    <Text className="text-sm font-semibold text-slate-900">
-                      {`Cartão · ${selectedCard?.label ?? 'cartão'}`}
-                    </Text>
-                    <Text className="text-xs text-slate-500 -mt-1">
-                      No cartão, o destino não muda neste lançamento — a fatura não deixa.
-                    </Text>
-                    <Select
-                      label="Mês da fatura"
-                      items={invoiceOptions}
-                      selectedId={invoiceMonth}
-                      onSelect={onSelectInvoiceMonth}
-                    />
-                  </>
-                ) : (
-                  <Select label="Conta" items={accounts} selectedId={accountId} onSelect={setAccountId} />
-                )}
-              </>
-            ) : (
-              <>
-                <Select
-                  label="Destino"
-                  items={destinationOptions}
-                  selectedId={
-                    target === 'CARD'
-                      ? cardId
-                        ? `card:${cardId}`
-                        : null
-                      : accountId
-                        ? `account:${accountId}`
-                        : null
-                  }
-                  onSelect={onSelectDestination}
-                />
-                {target === 'CARD' ? (
-                  <View className="gap-1">
-                    {modality === 'AVISTA' || modality === 'FIXO' || modality === 'PARCELADO' ? (
-                      <>
-                        <Select
-                          label="Mês da fatura"
-                          items={invoiceOptions}
-                          selectedId={invoiceMonth}
-                          onSelect={onSelectInvoiceMonth}
-                        />
-                      </>
-                    ) : null}
-                  </View>
-                ) : null}
-              </>
-            )}
-            {modality === 'PARCELADO' ? (
-              <>
-                {/* v52: Nº de parcelas e Parcela atual LADO A LADO (mesmo formato do consolidado) */}
-                <View className="flex-row gap-3">
-                  <View className="flex-1">
-                    <TextField
-                      label="Nº de parcelas"
-                      value={installments}
-                      onChangeText={setInstallments}
-                      keyboardType="numeric"
-                      placeholder="Ex.: 12"
-                    />
-                  </View>
-                  {!isEdit ? (
-                    <View className="flex-1">
-                      <TextField
-                        label="Parcela atual"
-                        value={parcelaAtual}
-                        onChangeText={(t) => setParcelaAtual(t.replace(/\D/g, ''))}
-                        keyboardType="numeric"
-                        placeholder="1"
-                      />
-                    </View>
-                  ) : null}
-                </View>
-                {emAndamento ? (
-                  <Text className="text-xs font-semibold text-slate-600 -mt-1">
-                    Começa na parcela {atualParc}/{nParc} · {restantes} parcela(s) restante(s)
-                  </Text>
-                ) : null}
-                {/* v11 (Req 4): no modo "Parcela fixa" o total é calculado automaticamente.
-                    v17 (melhoria 1): em AMBOS os modos o valor de cada parcela fica
-                    visível — em "Dividir total" é o cálculo exato (resto na última). */}
-                {planMode === 'FIXED_PER_MONTH' ? (
-                  <Text className="text-xs text-slate-500 -mt-1">
-                    Total {emAndamento ? 'restante' : 'do parcelamento'}: {formatBRL(cents * restantes)} em {restantes} parcela(s) · cada parcela: {formatBRL(cents)}
-                  </Text>
-                ) : Number.isInteger(nParc) && nParc >= 2 && restantes >= 1 && cents > 0 ? (
-                  <InstallmentPreview totalCents={cents} count={restantes} className="text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg px-2.5 py-1.5 -mt-1" />
-                ) : null}
-              </>
-            ) : null}
-            {kind === 'INCOME' && target === 'CARD' && modality === 'AVISTA' ? (
-              <Text className="text-xs text-rose-600">
-                Receita à vista só em conta. No cartão, use Fixo ou Parcelado.
               </Text>
             ) : null}
           </Card>

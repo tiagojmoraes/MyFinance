@@ -10,6 +10,9 @@ import type { CategoryOption } from '../components/CategorySelect';
 export interface FormOption {
   id: string;
   label: string;
+  /** Tipo da conta (CHECKING/SAVINGS/CASH) quando a consulta já o traz —
+   *  a escolha separada por tipo agrupa sem consulta nova. */
+  type?: string;
 }
 
 export interface CardOption extends FormOption {
@@ -48,8 +51,8 @@ export async function loadCheckingAndTransferAccounts(
     "SELECT id, name, type FROM accounts WHERE archived_at IS NULL AND type IN ('CHECKING', 'SAVINGS') ORDER BY name"
   );
   return {
-    checking: rows.filter((a) => a.type === 'CHECKING').map((a) => ({ id: a.id, label: a.name })),
-    transfer: rows.map((a) => ({ id: a.id, label: a.name })),
+    checking: rows.filter((a) => a.type === 'CHECKING').map((a) => ({ id: a.id, label: a.name, type: a.type })),
+    transfer: rows.map((a) => ({ id: a.id, label: a.name, type: a.type })),
   };
 }
 

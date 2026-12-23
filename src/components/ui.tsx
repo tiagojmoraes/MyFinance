@@ -13,7 +13,7 @@ import Animated from 'react-native-reanimated';
 import { theme, colors, STATUS_LABELS, statusStyles } from '../theme';
 import { formatBRL } from '../lib/money';
 import {
-  ymdToBr, todaySP, monthOf, monthAdd, monthLabel, partsOf, makeYmd,
+  ymdToBr, dayLabelExtenso, todaySP, monthOf, monthAdd, monthLabel, partsOf, makeYmd,
   firstDayOf, lastDayOfMonth, type Ym,
 } from '../lib/dates';
 import { ICONS } from '../theme/icons';
@@ -760,7 +760,7 @@ export function CalendarModal({ visible, onClose, value, onSelect }: {
  * O valor default das telas continua sendo HOJE; o formato exibido é pt-BR dd/mm/aaaa.
  * O valor trafegado continua sendo 'YYYY-MM-DD' (formato interno do banco).
  */
-export function DateField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+export function DateField({ label, value, onChange, extenso = false }: { label: string; value: string; onChange: (v: string) => void; /** "23 de dez • qua" (mesma data do Fluxo/Fatura). */ extenso?: boolean }) {
   const [open, setOpen] = React.useState(false);
   return (
     <View className="gap-1">
@@ -772,7 +772,7 @@ export function DateField({ label, value, onChange }: { label: string; value: st
         className={`${theme.surface} ${theme.border} border rounded-xl px-3 py-2.5 flex-row items-center justify-between`}
       >
         <Text className={`${theme.text} text-base ${value ? '' : 'opacity-40'}`}>
-          {value ? ymdToBr(value) : 'dd/mm/aaaa'}
+          {value ? (extenso ? dayLabelExtenso(value) : ymdToBr(value)) : 'dd/mm/aaaa'}
         </Text>
         <Text className="text-lg">{ICONS.calendario}</Text>
       </Pressable>
@@ -827,12 +827,14 @@ function SegmentedInner<T extends string>({ options, value, onChange, activeBg }
   activeBg?: string;
 }) {
   return (
-    <View className={`flex-row ${theme.surface} ${theme.border} border rounded-xl p-1 gap-1`}>
+    // Trilho cinza-azulado em pílula (mesma língua do scroller, aprovado
+    // 2026-12-23): escolha neutra; a cor entra só no selecionado.
+    <View className="flex-row bg-[#e8eef3] border border-[#dbe4ec] rounded-full p-1 gap-0.5">
       {options.map((opt) => (
         <Pressable
           key={opt.value}
           onPress={() => onChange(opt.value)}
-          className={`flex-1 py-2 rounded-lg items-center ${value === opt.value ? (activeBg ?? theme.primary) : 'bg-transparent'}`}
+          className={`flex-1 py-2 px-1 rounded-full items-center ${value === opt.value ? (activeBg ?? 'bg-[#053f31]') : 'bg-transparent'}`}
         >
           <Text
             className={`text-sm font-semibold ${value === opt.value ? 'text-white' : theme.textMuted}`}
