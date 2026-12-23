@@ -39,7 +39,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button, DateField, Segmented, QrGlyph } from '../src/components/ui';
 import { ScopeConfirmDialog } from '../src/components/ScopeConfirmDialog';
 import { InstallmentPreview } from '../src/components/InstallmentPreview';
-import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
+import { CategorySelect, SubcategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
 import { AccountSelect, type AccountGroup } from '../src/components/AccountSelect';
 import { NfceScannerModal } from '../src/components/NfceScannerModal';
 import { MoneyInput } from '../src/components/MoneyInput';
@@ -899,13 +899,11 @@ export default function LancamentoScreen() {
   const cardById = React.useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
   const catSel = categoryId ? categoryById.get(categoryId) ?? null : null;
   const catPaiId = catSel ? (catSel.parent_id ?? catSel.id) : null;
+  const catPai = catPaiId ? categoryById.get(catPaiId) ?? null : null;
   const subcatOptions = React.useMemo(() => {
-    if (!catPaiId) return [] as Array<{ id: string; label: string }>;
+    if (!catPaiId) return [] as CategoryOption[];
     const filter = kind === 'INCOME' ? 'CREDIT' : kind === 'EXPENSE' ? 'DEBIT' : 'ANY';
-    return categories
-      .filter((c) => c.parent_id === catPaiId && categoryMatchesFilter(c, filter))
-      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
-      .map((c) => ({ id: c.id, label: c.name }));
+    return categories.filter((c) => c.parent_id === catPaiId && categoryMatchesFilter(c, filter));
   }, [categories, catPaiId, kind]);
   const hasSubcats = subcatOptions.length > 0;
   const isEdit = editId != null;
@@ -1230,13 +1228,12 @@ export default function LancamentoScreen() {
             />
           ) : null}
           {!isTransfer && !isConsolidated && !nfceNote && hasSubcats ? (
-            <Select
+            <SubcategorySelect
               label="Subcategoria (opcional)"
+              parent={catPai}
               items={subcatOptions}
-              selectedId={catSel?.parent_id ? catSel.id : null}
-              onSelect={onSelectSubcat}
-              allowEmpty
-              emptyLabel="Sem subcategoria"
+              value={catSel?.parent_id ? catSel.id : null}
+              onChange={onSelectSubcat}
             />
           ) : null}
           {/* A conta do grupo vale para todas as linhas à vista e as linhas em conta. */}

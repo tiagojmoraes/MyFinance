@@ -20,9 +20,9 @@
 import React from 'react';
 import { View, Text, Pressable, type ScrollViewInstance } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, Button, SectionTitle, EmptyState, ProgressBar, Select } from '../src/components/ui';
+import { Screen, Card, Button, SectionTitle, EmptyState, ProgressBar } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
-import { CategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
+import { CategorySelect, SubcategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { showToast } from '../lib/toast';
@@ -217,12 +217,12 @@ export default function OrcamentoScreen() {
           error={fieldError === 'category' ? 'Escolha a categoria' : null}
         />
         {subcats.length > 0 ? (
-          <Select
+          <SubcategorySelect
             label="Subcategoria (opcional)"
-            items={subcats.map((c) => ({ id: c.id, label: c.name }))}
-            selectedId={catId && catId !== catPaiId ? catId : null}
-            onSelect={(id) => setCatId(id ?? catPaiId)}
-            allowEmpty
+            parent={catRows.find((c) => c.id === catPaiId) ?? null}
+            items={subcats}
+            value={catId && catId !== catPaiId ? catId : null}
+            onChange={(id) => setCatId(id ?? catPaiId)}
             emptyLabel="A categoria toda"
           />
         ) : null}
