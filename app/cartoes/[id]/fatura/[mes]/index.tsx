@@ -581,7 +581,12 @@ export default function FaturaScreen() {
   const [listViewportH, setListViewportH] = React.useState(0);
   const BAR_H = 44;
   const ITENS_H = 36;
-  const HEAD_GAP = 16;
+  /** ITENS encostado no conjunto (print aprovado 2026-12-23): o vão
+   *  de 16 entre a barra recolhida e o rótulo sumiu — restam 2 + o
+   *  respiro interno do próprio rótulo. Vale expandido e recolhido,
+   *  porque o respiro da lista usa a mesma constante: o primeiro
+   *  item continua 12 abaixo do ITENS nos dois estados. */
+  const HEAD_GAP = 2;
   /** Nivelamento sob o carrossel (vídeo 2026-12-15): o card da fatura
    *  encostava no carrossel (0px) e o "Sem fatura neste mês" ficava
    *  16px abaixo — ao trocar de mês, um saltava em relação ao outro.
@@ -614,19 +619,26 @@ export default function FaturaScreen() {
       borderRadius: interpolate(scrollY.value, [0, d], [20, 16], Extrapolation.CLAMP),
     };
   });
-  /** Superfície que vira a linha verde: transparente no repouso (os
-   *  cards separados aparecem), verde sólido no fim do caminho.
-   *  Preenche o recorte inteiro — a forma de trás é a forma do card. */
+  /** Superfície que vira a linha recolhida: transparente no repouso
+   *  (os cards separados aparecem), sólida no fim do caminho.
+   *  Preenche o recorte inteiro — a forma de trás é a forma do card.
+   *  Fatura paga recolhe em cinza do efetivado (#64748B), igual ao
+   *  limite histórico e ao pagamento (print aprovado 2026-12-23);
+   *  em aberto, parcial, fechada devendo e vencida seguem verdes —
+   *  o saldo continua consumido. */
+  const invoicePaid = detail?.liveStatus === 'PAID';
   const headMorphStyle = useAnimatedStyle(() => {
     const d = headDelta();
     return {
       backgroundColor: interpolateColor(
         interpolate(scrollY.value, [0, d], [0, 1], Extrapolation.CLAMP),
         [0, 0.45, 1],
-        ['rgba(6,95,70,0)', 'rgba(6,95,70,0.55)', colors.brand800]
+        invoicePaid
+          ? ['rgba(100,116,139,0)', 'rgba(100,116,139,0.55)', '#64748B']
+          : ['rgba(6,95,70,0)', 'rgba(6,95,70,0.55)', colors.brand800]
       ),
     };
-  });
+  }, [invoicePaid]);
   const headExpandedStyle = useAnimatedStyle(() => {
     const d = headDelta();
     return {
@@ -1174,8 +1186,8 @@ export default function FaturaScreen() {
           ) : null}
           </View>
           </Animated.View>
-          {/* Texto da linha verde: aparece no fim do caminho, sobre a
-              superfície já verde — sem dois textos legíveis juntos. */}
+          {/* Texto da linha recolhida: aparece no fim do caminho, sobre
+              a superfície já sólida — sem dois textos legíveis juntos. */}
           <Animated.View
             pointerEvents="none"
             style={[{
