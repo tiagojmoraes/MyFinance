@@ -39,6 +39,7 @@ import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '../../../../../src/components/icons';
 import { Screen, Card, Badge, Button, InstallmentPill, HeaderAction } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
+import { FlowSwipeRow, type SwipeAction } from '../../../../../src/components/FlowSwipeRow';
 import { MonthScroller, shortMonthName } from '../../../../../src/components/MonthScroller';
 import { useDataEffect, type IsCurrent, useServices } from '../../../../../src/components/useDataEffect';
 import type { Services } from '../../../../../src/services';
@@ -109,12 +110,12 @@ const DAY_HEAD_STYLE = {
 } as const;
 const DAY_HEAD_TEXT_STYLE = { fontSize: 14.5, lineHeight: 17, letterSpacing: -0.2 } as const;
 const DAY_ITEM_STYLE = {
-  flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: 10,
-  paddingTop: 8, paddingBottom: 8, paddingLeft: 10, paddingRight: 12,
-  borderTopWidth: 1, borderTopColor: '#EEF2F6',
+  flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10,
+  minHeight: 48, paddingTop: 8, paddingBottom: 8, paddingLeft: 10, paddingRight: 12,
+  borderTopWidth: 1, borderTopColor: '#EEF2F6', backgroundColor: '#FFFFFF',
 } as const;
 const DAY_ITEM_FIRST_STYLE = { ...DAY_ITEM_STYLE, borderTopWidth: 0 } as const;
-const CASH_DOT_STYLE = { width: 15, height: 15, borderRadius: 8, marginTop: 3, marginLeft: 2 } as const;
+const CASH_DOT_STYLE = { width: 15, height: 15, borderRadius: 8, marginLeft: 2 } as const;
 const FIXED_SYMBOL_STYLE = {
   width: 24, height: 24, borderRadius: 12,
   alignItems: 'center' as const, justifyContent: 'center' as const,
@@ -125,12 +126,13 @@ type NameRect = { x: number; y: number; width: number; height: number };
 /**
  * Linha do item dentro do card do dia (aprovado 2026-12-23, mesma
  * disposição do Fluxo): símbolo na borda — ponto à vista, circular
- * de fixo, pílula dividida de parcelado — nome no início, valor à
- * direita e ações logo abaixo do nome. Título numa linha só, cortado
+ * de fixo, pílula dividida de parcelado — nome no início e valor à
+ * direita, linha limpa; as funções moram no swipe (print v2 aprovado
+ * 2026-12-23). Título numa linha só, cortado
  * com " (...)" e balão do nome inteiro ao tocar (some em 1,2 s).
  * O corte é medido no texto desenhado; só linha cortada repinta.
  */
-const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked, isFixed, sequence, total, isRefunded, amount, amountClassName, credit, first, actions, onShowFullName }: {
+const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked, isFixed, sequence, total, isRefunded, amount, amountClassName, credit, first, onShowFullName }: {
   description: string;
   locked: boolean;
   isFixed: boolean;
@@ -141,7 +143,6 @@ const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked,
   amountClassName: string;
   credit: boolean;
   first: boolean;
-  actions: React.ReactNode;
   onShowFullName: (title: string, rect: NameRect) => void;
 }) {
   const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
@@ -173,7 +174,7 @@ const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked,
     <View ref={rootRef} collapsable={false} style={first ? DAY_ITEM_FIRST_STYLE : DAY_ITEM_STYLE}>
       {sequence != null && total ? (
         <View style={{ alignSelf: 'flex-start' }}>
-          <InstallmentPill mini settled={locked} current={sequence} total={total} />
+          <InstallmentPill mini settled={locked} income={credit} current={sequence} total={total} />
         </View>
       ) : isFixed ? (
         <View style={[FIXED_SYMBOL_STYLE, { backgroundColor: locked ? '#64748B' : '#0F172A' }]}>
@@ -198,7 +199,6 @@ const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked,
             {displayTitle}
           </Text>
         </Pressable>
-        {actions}
       </View>
       {isRefunded ? (
         <Text className="text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5 shrink-0">Estornado</Text>
@@ -219,7 +219,7 @@ type InvoiceItem = Detail['items'][number];
  *  mas linha que continua nela não repinta (item é o mesmo objeto da
  *  carga; ações despacham por callbacks estáveis da tela). */
 const InvoiceItemCard = React.memo(function InvoiceItemCard({
-  item, locked, isFixed, isRefunded, canRefund, first,
+  item, locked, isFixed, isRefunded, canRefund, first, last,
   showNameBalloon, onRefund, onConfirmTx, onConfirmParcela,
 }: {
   item: InvoiceItem;
@@ -228,6 +228,7 @@ const InvoiceItemCard = React.memo(function InvoiceItemCard({
   isRefunded: boolean;
   canRefund: boolean;
   first: boolean;
+  last: boolean;
   showNameBalloon: (title: string, rect: NameRect) => void;
   onRefund: (item: InvoiceItem) => void;
   onConfirmTx: (txId: string, label: string) => void;
@@ -253,7 +254,28 @@ const InvoiceItemCard = React.memo(function InvoiceItemCard({
       onConfirmParcela(item.plan_id, item.sequence_number, item.description);
     }
   }, [item, onConfirmTx, onConfirmParcela]);
-  return (
+  // Swipe no mesmo gesto do Fluxo (print v2 aprovado 2026-12-23):
+  // deslizar para a DIREITA revela o Estornar à esquerda; para a
+  // ESQUERDA, Alterar/Ajuste/Excluir à direita. Sem botõezinhos embaixo
+  // do nome. Fatura paga (locked) e item sem função: linha pura, sem
+  // gesto nem camada de ações montada.
+  const primary: SwipeAction | null = !locked && canRefund
+    ? { label: 'Estornar', bgClass: 'bg-emerald-600', icon: '↩', onPress: handleRefund }
+    : null;
+  const actions: SwipeAction[] = [];
+  if (!locked && item.transaction_id) {
+    actions.push(
+      { label: 'Alterar', bgClass: 'bg-slate-700', onPress: handleAlterar },
+      { label: 'Excluir', bgClass: 'bg-rose-600', onPress: handleExcluir },
+    );
+  } else if (!locked && item.installment_id) {
+    actions.push({ label: 'Alterar', bgClass: 'bg-slate-700', onPress: handleAlterar });
+    if (item.amount_cents >= 0) {
+      actions.push({ label: 'Ajuste', bgClass: 'bg-violet-600', onPress: handleAjuste });
+    }
+    actions.push({ label: 'Excluir', bgClass: 'bg-rose-600', onPress: handleExcluir });
+  }
+  const row = (
     <InvoiceItemRow
       description={item.description}
       locked={locked}
@@ -266,65 +288,13 @@ const InvoiceItemCard = React.memo(function InvoiceItemCard({
       credit={item.amount_cents < 0}
       first={first}
       onShowFullName={showNameBalloon}
-      actions={!locked ? (
-        <View className="flex-row gap-1.5 mt-1.5">
-          {/* v149: Estornar — crédito do item na fatura escolhida */}
-          {canRefund ? (
-            <Pressable
-              onPress={handleRefund}
-              accessibilityLabel={`Estornar ${item.description}`}
-              className="px-[11px] py-1 rounded-lg bg-emerald-50"
-            >
-              <Text className="text-xs font-bold text-emerald-700">Estornar</Text>
-            </Pressable>
-          ) : null}
-          {item.transaction_id ? (
-            <>
-              <Pressable
-                onPress={handleAlterar}
-                accessibilityLabel={`Alterar ${item.description}`}
-                className="px-[11px] py-1 rounded-lg bg-slate-100"
-              >
-                <Text className="text-xs font-bold text-slate-600">Alterar</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleExcluir}
-                accessibilityLabel={`Excluir ${item.description}`}
-                className="px-[11px] py-1 rounded-lg bg-rose-50"
-              >
-                <Text className="text-xs font-bold text-rose-600">Excluir</Text>
-              </Pressable>
-            </>
-          ) : item.installment_id ? (
-            <>
-              <Pressable
-                onPress={handleAlterar}
-                accessibilityLabel={`Alterar parcelamento ${item.description}`}
-                className="px-[11px] py-1 rounded-lg bg-slate-100"
-              >
-                <Text className="text-xs font-bold text-slate-600">Alterar</Text>
-              </Pressable>
-              {item.amount_cents >= 0 ? (
-                <Pressable
-                  onPress={handleAjuste}
-                  accessibilityLabel={`Ajustar parcelas ${item.description}`}
-                  className="px-[11px] py-1 rounded-lg bg-violet-50"
-                >
-                  <Text className="text-xs font-bold text-violet-700">{ICONS.ajuste} Ajuste</Text>
-                </Pressable>
-              ) : null}
-              <Pressable
-                onPress={handleExcluir}
-                accessibilityLabel={`Excluir ${item.description} da parcela em diante`}
-                className="px-[11px] py-1 rounded-lg bg-rose-50"
-              >
-                <Text className="text-xs font-bold text-rose-600">Excluir</Text>
-              </Pressable>
-            </>
-          ) : null}
-        </View>
-      ) : null}
     />
+  );
+  if (!primary && actions.length === 0) return row;
+  return (
+    <FlowSwipeRow primary={primary} actions={actions} integrated integratedLast={last}>
+      {row}
+    </FlowSwipeRow>
   );
 });
 
@@ -397,6 +367,7 @@ return (
             isRefunded={isRefunded}
             canRefund={canRefund}
             first={idx === 0}
+            last={idx === g.items.length - 1}
             showNameBalloon={showNameBalloon}
             onRefund={onRefund}
             onConfirmTx={onConfirmTx}
