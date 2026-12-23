@@ -23,6 +23,13 @@
  *    que já tinha andado. Completou, já está no modo ano sem
  *    salto (o rótulo final do segurar é o próprio chip do
  *    ano). Tocar num ano volta leve pelo caminho inverso.
+ *    Vizinho ABREVIADO (vídeo do Tiago, 2026-12-23 à noite:
+ *    "pode colocar uma abreviação do mês anterior e próximo
+ *    para economizar espaço" — Novembro/Dezembro/Setembro por
+ *    extenso apertavam e cortavam ao lado da pílula): centro
+ *    continua por extenso, vizinho é "Nov"/"Dez"/"Jan" (com o
+ *    ano pequenino quando é de outro ano). No cruzamento, a
+ *    abreviação some enquanto o nome inteiro acende no centro.
  *    SEM PISCADA na troca (vídeo do Tiago, 2026-12-23 à noite:
  *    ao completar, os meses reapareciam sem pílula por um
  *    instante e voltava o ano): valor animado no driver nativo
@@ -230,6 +237,13 @@ function fullMonthLabel(ym: Ym): string {
   return MONTH_FULL[parseInt(ym.slice(5, 7), 10) - 1] ?? '';
 }
 
+/** Vizinho abreviado com inicial maiúscula ("Nov", "Dez"): mês
+ *  grande por extenso apertava/cortava ao lado da pílula. */
+function shortMonthLabel(ym: Ym): string {
+  const s = shortMonthName(ym);
+  return s ? s[0].toUpperCase() + s.slice(1) : '';
+}
+
 /** Respiro nas pontas para o PRIMEIRO e o ÚLTIMO item também
  *  centralizarem na pílula. Com ele, o deslocamento que centraliza o
  *  item idx é idx * PITCH (para largura visível >= CHIP_W). */
@@ -245,6 +259,9 @@ function centerOffsetFor(idx: number, viewW: number): number {
 type ChipProps = {
   item: string;
   label: string;
+  /** Rótulo do vizinho (mês abreviado); sem ele, usa `label`.
+   *  O centro sempre mostra `label` por extenso. */
+  farLabel?: string;
   /** Ano pequenino embaixo do nome, só no vizinho de ano
    *  diferente do centro: mesmo ano não precisa (redundância),
    *  cruzando dez→jan ele mantém a referência. */
@@ -286,7 +303,7 @@ type ChipProps = {
  * segurar um chip repinta só ele, nunca os ~100 chips da barra.
  */
 const ScrollerChip = React.memo(function ScrollerChip({
-  item, label, subLabel, holdYearLabel, holdYearIsCurrent, active, isCurrent, mode, index, scrollAnim, carousel, holding, holdProgress,
+  item, label, farLabel, subLabel, holdYearLabel, holdYearIsCurrent, active, isCurrent, mode, index, scrollAnim, carousel, holding, holdProgress,
   onPressItem, onPressInItem, onPressOutItem,
 }: ChipProps) {
   const [pressed, setPressed] = React.useState(false);
@@ -430,7 +447,7 @@ const ScrollerChip = React.memo(function ScrollerChip({
             transform: [{ translateY: monthTranslateY }],
           }}
         >
-          {/* Vizinho: nome + ano de referência pequenino. */}
+          {/* Vizinho: mês abreviado + ano de referência pequenino. */}
           <Animated.View
             style={{
               position: 'absolute',
@@ -455,7 +472,7 @@ const ScrollerChip = React.memo(function ScrollerChip({
                 includeFontPadding: false,
               }}
             >
-              {label}
+              {farLabel ?? label}
             </Animated.Text>
             {mode === 'month' && subLabel ? (
               <Animated.Text
@@ -1641,6 +1658,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
                 key={item}
                 item={item}
                 label={mode === 'year' ? item : fullMonthLabel(item as Ym)}
+                farLabel={mode === 'year' ? undefined : shortMonthLabel(item as Ym)}
                 subLabel={mode === 'year' || item.slice(0, 4) === localMonth.slice(0, 4) ? undefined : item.slice(0, 4)}
                 holdYearLabel={holdYear}
                 holdYearIsCurrent={holdYear === currentYear}
