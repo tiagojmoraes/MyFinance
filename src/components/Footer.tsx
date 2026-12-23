@@ -11,7 +11,11 @@
  * como líquido (rasa e larga no caminho, fecha no pouso) e o símbolo
  * original fica parado, recebendo a ação: a versão branca aparece
  * exatamente sobre ele quando a bolinha o cobre. Cruzando o meio, a
- * bolinha passa por trás do "+".
+ * bolinha salta por trás do "+" (sobe, encolhe um fio e a escavação
+ * some sob ele; o "+" abaixa um fio) — sem sumir atrás dele nem
+ * arrastar na saída: a curva da viagem é simétrica, com a mesma
+ * velocidade entrando e saindo do centro, e a duração cresce com a
+ * distância para a bolinha não chicotejar nos saltos longos.
  *
  * Eficiência: UMA posição animada (posX) + uma fase (phase) em shared
  * values; bolinha, escavação, sombra de contato, pré-acendimento, branco
@@ -177,21 +181,26 @@ export function Footer() {
     fromTo.value = [from, to];
     dir.value = Math.sign(to - from) || 1;
     const distance = Math.abs(to - from);
-    const duration = Math.min(380 + 140 * distance, 720);
+    // Duração proporcional à distância: vizinha igual a antes (~520 ms),
+    // salto cruzando o "+" ganha tempo em vez de chicotejar e sumir
+    // atrás dele.
+    const duration = Math.min(360 + 180 * distance, 1080);
     cancelAnimation(posX);
     cancelAnimation(phase);
     phase.value = 0;
     // Antecipação de 80 ms (afunda um fio) e só então viaja; o destino já
-    // acendeu verde no pouso do dedo, antes de a bolinha sair.
+    // acendeu verde no pouso do dedo, antes de a bolinha sair. Posição e
+    // fase usam a MESMA curva simétrica: velocidade máxima no meio da
+    // viagem (é onde fica o "+"), entrando e saindo do centro no mesmo
+    // ritmo — a curva anterior, carregada no começo, fazia a bolinha
+    // entrar rápido atrás do "+" e sair arrastando, meio escondida.
+    const travel = Easing.bezier(0.42, 0, 0.58, 1);
     phase.value = withSequence(
       withTiming(0.12, { duration: 80, easing: Easing.out(Easing.quad) }),
-      withTiming(1, { duration, easing: Easing.linear }),
+      withTiming(1, { duration, easing: travel }),
       withTiming(1.18, { duration: 200, easing: Easing.out(Easing.quad) }),
     );
-    posX.value = withDelay(
-      80,
-      withTiming(centerOf(to), { duration, easing: Easing.bezier(0.34, 1.2, 0.64, 1) }),
-    );
+    posX.value = withDelay(80, withTiming(centerOf(to), { duration, easing: travel }));
   }, [activeIndex, barW, centerOf, posX, phase, dir, fromTo]);
 
   const onLayout = React.useCallback((e: LayoutChangeEvent) => {
@@ -205,21 +214,31 @@ export function Footer() {
   // pré-acendimento só depois do pouso, quando a proximidade já assumiu.
   React.useEffect(() => {
     if (preIndex < 0 || preIndex !== activeIndex) return;
-    const t = setTimeout(() => setPreIndex(-1), 1000);
+    const t = setTimeout(() => setPreIndex(-1), 1600);
     return () => clearTimeout(t);
   }, [preIndex, activeIndex]);
 
+  // Proximidade do centro ("+"): só existe cruzando o meio — aba pousada
+  // nunca mora no centro. É ela que faz a bolinha saltar por trás do "+"
+  // em vez de sumir atrás dele.
+  const centerNear = (x: number) => {
+    'worklet';
+    return seg > 0 ? smooth01(1 - Math.abs(x - seg * 2.5) / (seg * 0.85)) : 0;
+  };
   // Bolinha: viaja com arco, inclina e estica um fio na direção da viagem.
+  // No centro sobe mais um fio e encolhe um pouco: a calotinha aparece
+  // por cima do "+" durante toda a travessia, lendo como salto por trás.
   const circleStyle = useAnimatedStyle(() => {
     const m = metrics(phase.value);
+    const near = centerNear(posX.value);
     return {
       opacity: posX.value < 0 ? 0 : 1,
       transform: [
         { translateX: posX.value - CIRCLE / 2 },
-        { translateY: m.lift },
+        { translateY: m.lift - 15 * near },
         { rotate: `${(dir.value * 3.2 * m.speed).toFixed(2)}deg` },
-        { scaleX: m.squashX },
-        { scaleY: m.squashY },
+        { scaleX: m.squashX * (1 - 0.08 * near) },
+        { scaleY: m.squashY * (1 - 0.08 * near) },
       ],
     };
   });
@@ -227,20 +246,25 @@ export function Footer() {
   // curva abraça a bolinha pousada e relaxa (rasa e larga) viajando.
   const notchStyle = useAnimatedStyle(() => {
     const m = metrics(phase.value);
+    const near = centerNear(posX.value);
     return {
       opacity: posX.value < 0 ? 0 : 1,
       transform: [
         { translateX: posX.value - NOTCH_HALF },
-        { scaleX: m.half / NOTCH_HALF },
-        { scaleY: m.depth / NOTCH_HALF },
+        { scaleX: (m.half / NOTCH_HALF) * (1 - 0.3 * near) },
+        // Sob o "+" a escavação fecha: sem ela, o recorte cor do fundo
+        // vazava dos dois lados do "+" como um buraco na barra.
+        { scaleY: (m.depth / NOTCH_HALF) * (1 - 0.85 * near) },
       ],
     };
   });
-  // Sombra de contato dentro da escavação, some um pouco no arco.
+  // Sombra de contato dentro da escavação, some um pouco no arco e
+  // some de vez sob o "+".
   const contactStyle = useAnimatedStyle(() => {
     const m = metrics(phase.value);
+    const near = centerNear(posX.value);
     return {
-      opacity: posX.value < 0 ? 0 : 0.55 * (1 - 0.55 * m.speed),
+      opacity: posX.value < 0 ? 0 : 0.55 * (1 - 0.55 * m.speed) * (1 - near),
       transform: [
         { translateX: posX.value - 31 },
         { translateY: m.depth - NOTCH_DEPTH },
@@ -248,10 +272,11 @@ export function Footer() {
       ],
     };
   });
-  // O "+" reage discretamente quando a bolinha passa por trás dele.
+  // O "+" abaixa um fio quando a bolinha salta por trás dele, abrindo
+  // caminho para a calotinha aparecer por cima.
   const plusStyle = useAnimatedStyle(() => {
-    const near = seg > 0 ? clamp01(1 - Math.abs(posX.value - seg * 2.5) / (seg * 0.9)) : 0;
-    return { transform: [{ scale: 1 + 0.035 * near }] };
+    const near = centerNear(posX.value);
+    return { transform: [{ translateY: 2.5 * near }, { scale: 1 - 0.045 * near }] };
   });
 
   if (keyboardOpen) return null;
