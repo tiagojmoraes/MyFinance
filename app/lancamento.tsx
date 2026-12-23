@@ -867,7 +867,7 @@ export default function LancamentoScreen() {
           if (editId != null && cameFromMonthRef.current === targetMonth && router.canGoBack()) {
             router.back();
           } else {
-            router.replace({ pathname: '/fluxo', params: { month: targetMonth } });
+            router.navigate({ pathname: '/fluxo', params: { month: targetMonth } });
           }
         },
       });
@@ -1014,7 +1014,7 @@ export default function LancamentoScreen() {
   const hero = (
     <View className="flex-row items-center gap-3">
       <Pressable
-        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        onPress={() => { if (router.canGoBack()) router.back(); else router.navigate('/'); }}
         accessibilityRole="button"
         accessibilityLabel="Voltar"
         hitSlop={8}

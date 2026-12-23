@@ -23,6 +23,9 @@
  *   · tela FORA DE FOCO não recarrega nada (ela recarrega ao ganhar foco);
  *   · a mesma `dataVersion` (e as mesmas deps, ex.: mês) não é recarregada
  *     duas vezes — voltar para uma tela sem mudanças é instantâneo;
+ *   · virada de DIA recarrega mesmo sem bump (promoção de vencidas,
+ *     previsão e "hoje" dependem da data): o dia entra na chave do que
+ *     já foi carregado e o foco novo confere;
  *   · cargas pedidas no mesmo instante (bump + foco) são agrupadas (30 ms)
  *     numa única carga.
  */
@@ -33,6 +36,7 @@ import { getServices, type Services } from '../services';
 import { useAppStore } from '../store/appStore';
 import { enqueueLoad } from '../lib/loadQueue';
 import { startLoad } from '../lib/perf';
+import { todaySP } from '../lib/dates';
 
 export function useServices(): Services {
   return getServices();
@@ -84,6 +88,7 @@ export function useDataEffect(
   // O que esta tela já carregou com sucesso (evita recarga repetida).
   const loadedVersionRef = React.useRef<number | null>(null);
   const loadedKeyRef = React.useRef<string | null>(null);
+  const loadedDayRef = React.useRef<string | null>(null);
   // Função de carga sempre atual, sem re-disparar o efeito a cada render.
   const fnRef = React.useRef(fn);
   fnRef.current = fn;
@@ -103,7 +108,12 @@ export function useDataEffect(
   React.useEffect(() => {
     if (!fnRef.current) return; // só services, sem carga: nada entra na fila
     if (!isFocused) return; // tela fora de foco: nada de carga
-    if (loadedVersionRef.current === dataVersion && loadedKeyRef.current === depsKey) return;
+    const day = todaySP();
+    if (
+      loadedVersionRef.current === dataVersion &&
+      loadedKeyRef.current === depsKey &&
+      loadedDayRef.current === day
+    ) return; // nada mudou (dado, deps e dia iguais): zero carga
 
     const myRun = ++runRef.current;
     let alive = true;
@@ -125,12 +135,14 @@ export function useDataEffect(
           if (isCurrent() && done !== false) {
             loadedVersionRef.current = dataVersion;
             loadedKeyRef.current = depsKey;
+            loadedDayRef.current = day;
           }
           perf.end();
         } catch (err) {
           // Uma carga que falha NUNCA deixa a tela em estado velho travado:
           // registra e deixa a próxima carga (bump/foco) recompor tudo.
           loadedVersionRef.current = null;
+          loadedDayRef.current = null;
           if (isCurrent()) {
             console.warn('[useDataEffect] carga de dados falhou:', err);
           }

@@ -243,7 +243,7 @@ export default function PlanoEditScreen() {
         });
       }
       bump();
-      router.replace('/fluxo');
+      router.navigate('/fluxo');
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
@@ -258,7 +258,7 @@ export default function PlanoEditScreen() {
   const hero = (
     <View className="flex-row items-center gap-3">
       <Pressable
-        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        onPress={() => { if (router.canGoBack()) router.back(); else router.navigate('/'); }}
         accessibilityRole="button"
         accessibilityLabel="Voltar"
         hitSlop={8}

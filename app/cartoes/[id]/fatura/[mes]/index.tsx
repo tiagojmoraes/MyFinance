@@ -679,7 +679,7 @@ export default function FaturaScreen() {
   /** Voltar — o hero não tem o botão padrão do cabeçalho. */
   const goBack = React.useCallback(() => {
     if (router.canGoBack()) router.back();
-    else router.replace('/');
+    else router.navigate('/');
   }, []);
   const changeMonth = React.useCallback((m: string) => router.setParams({ mes: m }), []);
   // Callbacks estáveis para a lista memoizada de itens (a lógica de

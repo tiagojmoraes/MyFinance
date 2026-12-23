@@ -93,7 +93,7 @@ export default function RegistrarPagamentoScreen() {
   /** Voltar — o hero não tem o botão padrão do cabeçalho. */
   const goBack = () => {
     if (router.canGoBack()) router.back();
-    else router.replace('/');
+    else router.navigate('/');
   };
 
   // Conta do projetado: a escolhida; sem escolha, a única corrente (se houver

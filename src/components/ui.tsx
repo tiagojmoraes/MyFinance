@@ -100,7 +100,7 @@ export function Screen({ title, titleNode, subtitle, children, action, accent, a
               <Pressable
                 onPress={() => {
                   if (router.canGoBack()) router.back();
-                  else router.replace('/');
+                  else router.navigate('/');
                 }}
                 accessibilityRole="button"
                 accessibilityLabel="Voltar para a tela principal"

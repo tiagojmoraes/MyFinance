@@ -170,10 +170,9 @@ export default function RootLayout() {
                 freezeOnBlur: true,
               }}
             >
-          {/* Troca de aba do rodapé sem animação: replace em Stack deslizava
-              e sobrepunha as duas telas (fantasma/hero deslizando). */}
-          <Stack.Screen name="index" options={{ animation: 'none' }} />
-          <Stack.Screen name="fluxo" options={{ animation: 'none' }} />
+          {/* Abas principais montadas (app/(tabs)): trocar de aba não
+              destrói nem remonta tela; internas abrem por cima daqui. */}
+          <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
           {/* "+" do rodapé troca de aba principal: sem deslize, igual às
               outras abas — deslizar fazia o rodapé ir e voltar (vibração). */}
           <Stack.Screen name="lancamento" options={{ animation: 'none' }} />
@@ -185,7 +184,6 @@ export default function RootLayout() {
           <Stack.Screen name="cartao-novo" />
           <Stack.Screen name="cartoes" />
           <Stack.Screen name="categorias" />
-          <Stack.Screen name="cadastro" options={{ animation: 'none' }} />
           {/* v70 (MELHORIA 2.3): cadastro/edição de categoria em TELA PRÓPRIA */}
           <Stack.Screen name="categoria-nova" />
           <Stack.Screen name="despensa" />
@@ -193,7 +191,6 @@ export default function RootLayout() {
           <Stack.Screen name="lista-compra-nova" />
           <Stack.Screen name="nfce" />
           <Stack.Screen name="ofx" />
-          <Stack.Screen name="ajustes" options={{ animation: 'none' }} />
         </Stack>
             </View>
             {/* Rodapé ÚNICO e fixo, fora do Stack: não desliza na troca de

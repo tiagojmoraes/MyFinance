@@ -6,8 +6,8 @@
 
 import { View, Text, Pressable } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card } from '../src/components/ui';
-import { ICONS } from '../src/theme/icons';
+import { Screen, Card } from '../../src/components/ui';
+import { ICONS } from '../../src/theme/icons';
 
 const ITEMS = [
   // v90 (MELHORIA): ordem da tela Cadastro = Contas › Cartões de Crédito ›

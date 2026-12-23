@@ -121,33 +121,32 @@ import Animated, {
   useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../src/components/ui';
-import { Ionicons } from '../src/components/icons';
-import { ConfirmDialog } from '../src/components/ConfirmDialog';
-import { LancamentoRow } from '../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
-import { BudgetCategoryRows, BudgetSheet } from '../src/components/BudgetResumo';
-import { budgetCategoryGroups } from '../src/lib/budgetSummaryView';
-import { FlowSwipeRow, type SwipeAction } from '../src/components/FlowSwipeRow'; // v68: swipe das linhas
-import { showToast } from '../lib/toast';
-import { startLoad } from '../src/lib/perf';
-import { signalFluxoPainted } from '../src/lib/screenReady';
-import { MonthScroller } from '../src/components/MonthScroller';
+import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../../src/components/ui';
+import { Ionicons } from '../../src/components/icons';
+import { ConfirmDialog } from '../../src/components/ConfirmDialog';
+import { LancamentoRow } from '../../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
+import { BudgetCategoryRows, BudgetSheet } from '../../src/components/BudgetResumo';
+import { budgetCategoryGroups } from '../../src/lib/budgetSummaryView';
+import { FlowSwipeRow, type SwipeAction } from '../../src/components/FlowSwipeRow'; // v68: swipe das linhas
+import { showToast } from '../../lib/toast';
+import { startLoad } from '../../src/lib/perf';
+import { MonthScroller } from '../../src/components/MonthScroller';
 import {
   resumoMesInitial, resumoMesPress, resumoMesResetScroll,
   resumoMesHeight, resumoMesCap, type ResumoMesState,
-} from '../src/lib/resumoMes';
-import { useDataEffect, useServices } from '../src/components/useDataEffect';
+} from '../../src/lib/resumoMes';
+import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 
 // FlashList animada (Reanimated): handler de rolagem na thread
 // NATIVA, igual à Fatura — o progresso do Resumo é função contínua
 // da posição, sem ponte JS por evento (era o "brigando com a tela").
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList) as typeof FlashList;
-import { formatBRL } from '../src/lib/money';
-import { AccountRepo } from '../src/repos/accounts';
-import { orcadoGastoLinha } from '../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
-import { mergeDailyAdjust } from '../src/lib/monthEndBalance';
-import { diffExtrato } from '../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
-import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf, normalizeYmd, wasShiftedToBusinessDay, dayInMonth, monthAdd, addDays, daysBetween, addMonths } from '../src/lib/dates';
+import { formatBRL } from '../../src/lib/money';
+import { AccountRepo } from '../../src/repos/accounts';
+import { orcadoGastoLinha } from '../../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
+import { mergeDailyAdjust } from '../../src/lib/monthEndBalance';
+import { diffExtrato } from '../../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
+import { todaySP, monthOf, ymdToBr, partsOf, lastDayNumberOf, normalizeYmd, wasShiftedToBusinessDay, dayInMonth, monthAdd, addDays, daysBetween, addMonths } from '../../src/lib/dates';
 import {
   buildGroupMonths,
   groupMonthDate,
@@ -159,14 +158,14 @@ import {
   type GroupMonth,
   type InstAgg,
   type GroupSortedItem,
-} from '../src/lib/flowModel';
-import { useAppStore } from '../src/store/appStore';
-import { SETTING_KEYS } from '../src/services/SettingsService';
-import type { BudgetMonthSummary } from '../src/services/BudgetService';
-import type { SavingsMonthOverview } from '../src/services/SavingsService';
-import type { WishlistClassView, WishlistProjection } from '../src/services/WishlistService';
-import { projectionMonthPlan } from '../src/services/WishlistService'; // v95: plano do mês visto (card fixo + Saldo do dia)
-import { ICONS } from '../src/theme/icons';
+} from '../../src/lib/flowModel';
+import { useAppStore } from '../../src/store/appStore';
+import { SETTING_KEYS } from '../../src/services/SettingsService';
+import type { BudgetMonthSummary } from '../../src/services/BudgetService';
+import type { SavingsMonthOverview } from '../../src/services/SavingsService';
+import type { WishlistClassView, WishlistProjection } from '../../src/services/WishlistService';
+import { projectionMonthPlan } from '../../src/services/WishlistService'; // v95: plano do mês visto (card fixo + Saldo do dia)
+import { ICONS } from '../../src/theme/icons';
 
 type Filter = 'ALL' | 'INCOME' | 'EXPENSE';
 
@@ -242,7 +241,7 @@ interface FluxoSnapshot {
   groupMonths: Record<string, GroupMonth>;
   childrenMap: Record<string, FlowTx[]>;
   dailyBal: DailyBalState;
-  monthLedgerRow: import('../src/services/MonthLedgerService').MonthLedgerRow | null;
+  monthLedgerRow: import('../../src/services/MonthLedgerService').MonthLedgerRow | null;
   budgetSum: BudgetMonthSummary | null;
   savingsSum: SavingsMonthOverview | null;
   budAdj: DayAdjustState | null;
@@ -1077,9 +1076,8 @@ export default function FluxoScreen() {
   // linhas próprias): o data muda de verdade e só o tocado repinta.
   /** Último mês carregado — a expansão só é limpa quando o MÊS muda. */
   const mesExpandidoRef = React.useRef(month);
-  // v18 (bug 3): ao voltar o foco para o Fluxo, recarrega TUDO (saldos do dia,
-  // listas, grupos) — garantia de atualização imediata mesmo que a tela que
-  // alterou o dado não tenha propagado o bump.
+  // focusTick só anda na virada de dia (ver useFocusEffect abaixo):
+  // voltar o foco sem dado mudar não recarrega nada.
   const [focusTick, setFocusTick] = React.useState(0);
   // v42 — ORÇAMENTOS e POUPANÇA (flags de Ajustes; cards recolhidos/expandíveis)
   // v70 (BUG 1.1) — PROGRAMAÇÃO DE COMPRA: bloco PRÓPRIO no Fluxo (mesma visualização
@@ -1245,33 +1243,33 @@ export default function FluxoScreen() {
   /** Mês pintado direto do cache: a carga que o useDataEffect dispara
    *  pela troca de loadMonth NÃO refaz o mês inteiro por trás (era o
    *  "Calculando" mesmo com a página já pintada na hora). A chave leva
-   *  dataVersion+focusTick: gravação ou volta de foco revalida. */
+   *  dataVersion+focusTick: gravação ou virada de dia revalida. */
   const cachePaintedRef = React.useRef<string | null>(null);
   /** Último mês cuja LISTA já pintou — trocar de mês limpa os derivados
    *  (cards/saldo/livro do mês anterior) junto com a lista nova. */
   const paintedMonthRef = React.useRef<string | null>(null);
   const todayRef = React.useRef(todaySP());
-  // NUNCA informação errada: voltar ao Fluxo de QUALQUER tela recarrega e
-  // recalcula (orçamento, transitória e livro juntos) — salvar a NFC-e no
-  // cartão atualizava o orçamento mas o Previsto do último dia só acertava
-  // ao sair e voltar. A primeira montagem não conta (a carga inicial já
-  // roda pelo useDataEffect).
+  // NUNCA informação errada, sem recarregar à toa: a aba fica MONTADA e
+  // voltar a ela sem dado mudar não refaz carga nenhuma (era o custo de
+  // remontar/recarregar o Fluxo a cada volta). Quem manda recarregar é
+  // o dataVersion — toda gravação dá bump e o useDataEffect recarrega
+  // ao ganhar foco — e a VIRADA DE DIA, que rearma manutenção e força
+  // a carga pelo focusTick. A primeira montagem não conta (a carga
+  // inicial já roda pelo useDataEffect).
   const jaFocouRef = React.useRef(false);
   useFocusEffect(
     React.useCallback(() => {
       const hoje = todaySP();
-      if (hoje !== todayRef.current) {
+      const diaVirou = hoje !== todayRef.current;
+      if (diaVirou) {
         todayRef.current = hoje;
         maintenanceRef.current = new Set(); // dia virou: refaz a manutenção
         maintenanceGlobalRef.current = false;
         maintainedThroughRef.current = null;
         transitorySyncedRef.current = null;
+        if (jaFocouRef.current) setFocusTick((t) => t + 1);
       }
-      if (jaFocouRef.current) {
-        setFocusTick((t) => t + 1);
-      } else {
-        jaFocouRef.current = true;
-      }
+      jaFocouRef.current = true;
       // Sair da tela apaga o balão do nome (não volta pendurado).
       return () => hideNameBalloon();
     }, [hideNameBalloon])
@@ -1288,20 +1286,6 @@ export default function FluxoScreen() {
     }
     setLoadPending(false);
   }, []);
-  // Avisa o rodapé que a página pintou: a bolinha do indicador só viaja
-  // depois da montagem pesada do Fluxo (viajar durante travava o
-  // movimento no meio). Dois quadros = commit desenhado na tela.
-  React.useEffect(() => {
-    if (loading) return;
-    let raf2 = 0;
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(signalFluxoPainted);
-    });
-    return () => {
-      cancelAnimationFrame(raf1);
-      if (raf2) cancelAnimationFrame(raf2);
-    };
-  }, [loading, paintedMonth]);
   // Troca de mês sem espera: cache pinta na hora; mês novo começa a
   // carga já (toque rápido acompanha — a substituída abandona em
   // isCurrent e a pendente é descartada pela fila latest-only).

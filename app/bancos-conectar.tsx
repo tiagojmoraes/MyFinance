@@ -347,7 +347,7 @@ export default function BancosConectarScreen() {
   const hero = (
     <View className="flex-row items-center gap-3">
       <Pressable
-        onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/'); }}
+        onPress={() => { if (router.canGoBack()) router.back(); else router.navigate('/'); }}
         accessibilityRole="button"
         accessibilityLabel="Voltar"
         hitSlop={8}

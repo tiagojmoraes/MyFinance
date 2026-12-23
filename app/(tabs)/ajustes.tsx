@@ -25,16 +25,16 @@ import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import * as SQLite from 'expo-sqlite';
 import { router } from 'expo-router';
-import { Screen, Card, Button, KeyValue, ToggleRow } from '../src/components/ui';
-import { MaterialCommunityIcons } from '../src/components/icons';
-import { ConfirmDialog } from '../src/components/ConfirmDialog';
-import { useDataEffect, useServices } from '../src/components/useDataEffect';
-import { useAppStore } from '../src/store/appStore';
-import { showToast } from '../lib/toast';
-import { BackupService } from '../src/services/BackupService';
-import { SETTING_KEYS } from '../src/services/SettingsService';
-import { clearLancamentos } from '../src/db/seed';
-import { ICONS } from '../src/theme/icons';
+import { Screen, Card, Button, KeyValue, ToggleRow } from '../../src/components/ui';
+import { MaterialCommunityIcons } from '../../src/components/icons';
+import { ConfirmDialog } from '../../src/components/ConfirmDialog';
+import { useDataEffect, useServices } from '../../src/components/useDataEffect';
+import { useAppStore } from '../../src/store/appStore';
+import { showToast } from '../../lib/toast';
+import { BackupService } from '../../src/services/BackupService';
+import { SETTING_KEYS } from '../../src/services/SettingsService';
+import { clearLancamentos } from '../../src/db/seed';
+import { ICONS } from '../../src/theme/icons';
 
 /** v39.2: versão 100% DINÂMICA — número e etiqueta derivados SEMPRE do app.json
  *  (expo-constants). Subiu a versão no app.json? O SOBRE acompanha sozinho,
@@ -375,7 +375,7 @@ export default function AjustesScreen() {
   const resetAllNow = async () => {
     setResetting(true);
     try {
-      const { resetUserData } = require('../src/db/seed') as typeof import('../src/db/seed');
+      const { resetUserData } = require('../../src/db/seed') as typeof import('../../src/db/seed');
       await resetUserData(services.db);
       bump();
       showToast('Dados apagados — o app está vazio (só as categorias que você cadastrou)');

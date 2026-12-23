@@ -22,21 +22,21 @@
 import React from 'react'; // v48 #2 — useMemo para totais da Home
 import { View, Text, Pressable, Animated, PanResponder } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { Ionicons, MaterialCommunityIcons, Feather } from '../src/components/icons';
-import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton, HeaderAction } from '../src/components/ui';
-import { CreditCardDeck, CreditCardFace } from '../src/components/CreditCardDeck';
-import { useDataEffect, useServices } from '../src/components/useDataEffect';
-import { useAppStore } from '../src/store/appStore';
-import { formatBRL } from '../src/lib/money';
-import { todaySP, addDays } from '../src/lib/dates';
-import { loadCategories } from '../src/lib/formOptions';
-import { ICONS } from '../src/theme/icons';
-import { SETTING_KEYS } from '../src/services/SettingsService';
-import { getCapturedBankNotifications } from '../src/lib/bankNotifications';
-import type { Services } from '../src/services';
-import type { AccountBalance } from '../src/services/BalanceService';
-import type { PluggyReviewItem } from '../src/services/PluggyService';
-import { RESERVA_ACCOUNT_NAME } from '../src/services/WishlistService';
+import { Ionicons, MaterialCommunityIcons, Feather } from '../../src/components/icons';
+import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton, HeaderAction } from '../../src/components/ui';
+import { CreditCardDeck, CreditCardFace } from '../../src/components/CreditCardDeck';
+import { useDataEffect, useServices } from '../../src/components/useDataEffect';
+import { useAppStore } from '../../src/store/appStore';
+import { formatBRL } from '../../src/lib/money';
+import { todaySP, addDays } from '../../src/lib/dates';
+import { loadCategories } from '../../src/lib/formOptions';
+import { ICONS } from '../../src/theme/icons';
+import { SETTING_KEYS } from '../../src/services/SettingsService';
+import { getCapturedBankNotifications } from '../../src/lib/bankNotifications';
+import type { Services } from '../../src/services';
+import type { AccountBalance } from '../../src/services/BalanceService';
+import type { PluggyReviewItem } from '../../src/services/PluggyService';
+import { RESERVA_ACCOUNT_NAME } from '../../src/services/WishlistService';
 
 // v173 — marca de sessão (módulo): a sincronização automática roda uma vez
 // por abertura do app; fechar e reabrir recarrega o módulo e zera a marca.
