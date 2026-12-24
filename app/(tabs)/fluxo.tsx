@@ -117,7 +117,7 @@ import { View, Text, Pressable, TextInput, Keyboard, ScrollView, useWindowDimens
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, {
-  Easing as ReanimatedEasing, runOnJS, useAnimatedScrollHandler,
+  cancelAnimation, Easing as ReanimatedEasing, runOnJS, useAnimatedScrollHandler,
   useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -603,10 +603,9 @@ const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items,
   // pontinhos sempre no mesmo ponto e nada se mexe ao paginar.
   const pageSlots = Math.min(GROUP_PAGE_SIZE, items.length);
   const pagesHStyle = { height: pageSlots * itemHeight };
-  // Recolher LENTO (vídeo 2026-12-24: "um soco, precisa ser
-  // lento"): a carta encolhe deslizando em 550ms — mesmo tempo e
-  // easing do recolher da Visão Geral — e só desmonta no fim
-  // (onCloseDone); tocar de novo no meio reabre de volta.
+  // Recolher deslizando (vídeo 2026-12-24: "um soco, precisa ser
+  // lento"; depois ele achou 550ms longo demais): 280ms e só
+  // desmonta no fim (onCloseDone); tocar no meio reabre em 220ms.
   const footerH = pages > 1 || footerAction ? (footerAction ? 54 : 34) : 0;
   const naturalH = (items.length === 0
     ? itemHeight
@@ -616,22 +615,41 @@ const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items,
   const closeH = useSharedValue(naturalH);
   const closeDoneRef = React.useRef(onCloseDone);
   closeDoneRef.current = onCloseDone;
+  // Callback JS estável para o worklet chamar via runOnJS. Antes a
+  // seta era criada DENTRO do worklet capturando o ref — ao voltar
+  // para a tela a animação disparava esse fechamento inválido e a
+  // tela ficava toda branca, só reiniciando o app (2026-12-24).
+  const notifyCloseDone = React.useCallback(() => closeDoneRef.current(), []);
+  // Célula reciclada para outro cartão: altura volta ao natural na
+  // hora — nunca herda o zero do recolhimento anterior (era outra
+  // via para a carta voltar em branco).
+  const closeCardRef = React.useRef(cardId);
+  React.useEffect(() => {
+    if (closeCardRef.current !== cardId) {
+      closeCardRef.current = cardId;
+      cancelAnimation(closeH);
+      closeH.value = naturalH;
+    }
+  }, [cardId, naturalH, closeH]);
   React.useEffect(() => {
     if (closing) {
       closeH.value = withTiming(
         0,
-        { duration: 550, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic) },
+        { duration: 280, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic) },
         (finished) => {
-          if (finished) runOnJS(() => closeDoneRef.current())();
+          if (finished) runOnJS(notifyCloseDone)();
         }
       );
     } else {
       closeH.value = withTiming(naturalH, {
-        duration: 450,
+        duration: 220,
         easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
       });
     }
-  }, [closing, naturalH, closeH]);
+    // Desmontou/reciclou no meio: cancela — callback de animação
+    // morta não fecha cartão alheio nem volta para tela branca.
+    return () => cancelAnimation(closeH);
+  }, [closing, naturalH, closeH, notifyCloseDone]);
   const closeStyle = useAnimatedStyle(() => ({ height: closeH.value, overflow: 'hidden' as const }));
   // Sem borda/fundo próprios: quem desenha o cartão é a casca única
   // do cartão fusão aberto (renderRow). Aqui só os filhos/itens
@@ -1062,7 +1080,7 @@ export default function FluxoScreen() {
   // v9: expansor das faturas de cartão
   const [expandedInv, setExpandedInv] = React.useState<Record<string, boolean>>({});
   // Recolhendo devagar (vídeo 2026-12-24): a carta continua montada
-  // encolhendo em 550ms; expanded só cai no fim da animação.
+  // encolhendo em 280ms; expanded só cai no fim da animação.
   const [closing, setClosing] = React.useState<Record<string, boolean>>({});
   const [closingInv, setClosingInv] = React.useState<Record<string, boolean>>({});
   // Espelhos síncronos para o toque saber se está abrindo ou recolhendo
@@ -2559,7 +2577,7 @@ export default function FluxoScreen() {
     }));
   }, [resumoProgress, resumoScrollY, scrollerProgress, hideNameBalloon]);
   // Recolher lento da carta (vídeo 2026-12-24): toque e timer de
-  // 20s só MARCAM closing — a carta encolhe em 550ms dentro do
+  // 20s só MARCAM closing — a carta encolhe em 280ms dentro do
   // PagedChildrenCard e expanded cai no fim (onCloseDone). O
   // timeout de segurança fecha mesmo se a célula reciclar no meio
   // da animação e o callback não voltar.
@@ -2572,7 +2590,7 @@ export default function FluxoScreen() {
   const startCloseGroup = React.useCallback((id: string) => {
     setClosing((cur) => ({ ...cur, [id]: true }));
     if (closingTimers.current[`g:${id}`]) clearTimeout(closingTimers.current[`g:${id}`]);
-    closingTimers.current[`g:${id}`] = setTimeout(() => finishCloseGroup(id), 700);
+    closingTimers.current[`g:${id}`] = setTimeout(() => finishCloseGroup(id), 420);
   }, [finishCloseGroup]);
   const finishCloseInv = React.useCallback((id: string) => {
     if (closingTimers.current[`i:${id}`]) clearTimeout(closingTimers.current[`i:${id}`]);
@@ -2582,7 +2600,7 @@ export default function FluxoScreen() {
   const startCloseInv = React.useCallback((id: string) => {
     setClosingInv((cur) => ({ ...cur, [id]: true }));
     if (closingTimers.current[`i:${id}`]) clearTimeout(closingTimers.current[`i:${id}`]);
-    closingTimers.current[`i:${id}`] = setTimeout(() => finishCloseInv(id), 700);
+    closingTimers.current[`i:${id}`] = setTimeout(() => finishCloseInv(id), 420);
   }, [finishCloseInv]);
   const toggleGroup = (grp: GroupMonth) => {
     const tx = grp.header;
@@ -3438,6 +3456,7 @@ export default function FluxoScreen() {
       : renderInstallmentRow(item.node as InstAgg, { child: true, childLast: last });
   renderGroupChildrenRef.current = (row) => (
     <PagedChildrenCard
+      key={`grp:${row.groupId}`}
       cardId={row.groupId}
       items={row.items}
       settled={row.settled}
@@ -3452,6 +3471,7 @@ export default function FluxoScreen() {
   );
   renderInvoiceChildrenRef.current = (row) => (
     <PagedChildrenCard
+      key={`inv:${row.invoiceId}`}
       cardId={row.invoiceId}
       items={row.items}
       settled={row.paid}
