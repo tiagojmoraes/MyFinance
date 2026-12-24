@@ -2,16 +2,23 @@
  *  cabeçalho só com o nome (sem "+ Compra" e sem subtítulo), próxima fatura
  *  em aberto em destaque no card preto Modelo B com o limite disponível e a
  *  barra Disponível × Utilizado, "Pagar fatura" logo abaixo e a lista de
- *  faturas sem repetir a do destaque. Alterar/Arquivar e "Abrir fatura do
- *  mês atual" saíram desta tela a pedido dele (sem redundância). */
+ *  faturas sem repetir a do destaque.
+ *  2026-12-24: Alterar/Arquivar/Excluir voltaram (vídeo dele: "cadê as opções
+ *  de editar o cartão?") — tinham saído no v7 achando que duplicavam o
+ *  Cadastro, mas a lista do Cadastro só abre esta tela: editar fechamento,
+ *  vencimento e limite ficou sem porta de entrada. A tela de alterar já
+ *  existia (/cartao-novo?edit=ID); faltava o botão. */
 
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, EmptyState, Badge, SectionTitle, DottedVerticalDivider, CardLimitAvailable } from '../../src/components/ui';
-import { useDataEffect } from '../../src/components/useDataEffect';
+import { ConfirmDialog } from '../../src/components/ConfirmDialog';
+import { useDataEffect, useServices } from '../../src/components/useDataEffect';
+import { useAppStore } from '../../src/store/appStore';
+import { showToast } from '../../lib/toast';
 import { formatBRL } from '../../src/lib/money';
-import { monthLabel, ymdToBr } from '../../src/lib/dates';
+import { monthLabel, nowIso, ymdToBr } from '../../src/lib/dates';
 import { CardRepo } from '../../src/repos/accounts';
 import { ICONS } from '../../src/theme/icons';
 
@@ -32,17 +39,26 @@ interface InvoiceItem {
 
 export default function CartaoDetalheScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const services = useServices();
+  const bump = useAppStore((s) => s.bump);
   const [card, setCard] = React.useState<CardRow | null>(null);
   const [invoices, setInvoices] = React.useState<InvoiceItem[]>([]);
   /** Limite utilizado (faturas em aberto + parcelas futuras) — 1 consulta. */
   const [usedCents, setUsedCents] = React.useState(0);
+  /** Excluir só sem movimentações; com histórico, resta Arquivar. */
+  const [movements, setMovements] = React.useState(true);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = React.useState(false);
+  const [deleteBlockReason, setDeleteBlockReason] = React.useState<string | null>(null);
 
   useDataEffect(async (svc) => {
-    const [row, list, used] = await Promise.all([
-      new CardRepo(svc.db).getDetailById(id),
+    const repo = new CardRepo(svc.db);
+    const [row, list, used, hasMovements] = await Promise.all([
+      repo.getDetailById(id),
       svc.invoices.listInvoicesByCard(id),
       svc.invoices.getCardLimitUsedCents(id),
+      repo.hasMovements(id),
     ]);
+    setMovements(hasMovements);
     setCard(row ? {
       name: row.name,
       limit_cents: row.limit_cents,
@@ -58,6 +74,37 @@ export default function CartaoDetalheScreen() {
     })));
     setUsedCents(used);
   }, [id], 'cartao-detalhe', 0);
+
+  const doArchive = async () => {
+    if (!card) return;
+    try {
+      await new CardRepo(services.db).setArchivedAt(id, card.archived ? null : nowIso());
+      bump();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  const doDelete = async () => {
+    if (!card) return;
+    try {
+      const blockers = await new CardRepo(services.db).getDeleteBlockers(id);
+      if (blockers.plans > 0) {
+        setDeleteBlockReason(`Este cartão tem ${blockers.plans} parcelamento(s) — apague ou arquive os parcelamentos antes.`);
+        return;
+      }
+      if (blockers.openInvoices > 0) {
+        setDeleteBlockReason(`Este cartão tem ${blockers.openInvoices} fatura(s) em aberto — quite-as antes de excluir o cartão.`);
+        return;
+      }
+      await new CardRepo(services.db).deleteById(id);
+      setDeleteConfirmOpen(false);
+      bump();
+      router.back();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
 
   // Destaque = próxima fatura em aberto (mais antiga não quitada); a lista
   // abaixo mostra só as outras, sem repetir a do card preto.
@@ -138,6 +185,40 @@ export default function CartaoDetalheScreen() {
               </Text>
             </Card>
           ) : null}
+
+          {/* Ciclo de vida do cartão: Alterar (fechamento, vencimento,
+              limite, conta de pagamento) · Arquivar · Excluir (só sem
+              movimentações). */}
+          <View className="flex-row gap-2">
+            <Pressable
+              onPress={() => router.push({ pathname: '/cartao-novo', params: { edit: id } })}
+              accessibilityRole="button"
+              accessibilityLabel="Alterar cartão"
+              className="flex-1 bg-emerald-50 active:bg-emerald-100 rounded-xl px-3 py-2.5 items-center"
+            >
+              <Text className="text-emerald-700 font-semibold text-sm">{ICONS.editar} Alterar</Text>
+            </Pressable>
+            <Pressable
+              onPress={doArchive}
+              accessibilityRole="button"
+              accessibilityLabel={card.archived ? 'Desarquivar cartão' : 'Arquivar cartão'}
+              className="flex-1 bg-slate-100 active:bg-slate-200 rounded-xl px-3 py-2.5 items-center"
+            >
+              <Text className="text-slate-600 font-semibold text-sm">
+                {ICONS.arquivar} {card.archived ? 'Desarquivar' : 'Arquivar'}
+              </Text>
+            </Pressable>
+            {!movements ? (
+              <Pressable
+                onPress={() => setDeleteConfirmOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Excluir cartão"
+                className="flex-1 bg-rose-50 active:bg-rose-100 rounded-xl px-3 py-2.5 items-center"
+              >
+                <Text className="text-rose-600 font-semibold text-sm">{ICONS.excluir} Excluir</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </>
       ) : null}
 
@@ -165,6 +246,35 @@ export default function CartaoDetalheScreen() {
           </Pressable>
         ))
       )}
+
+      <ConfirmDialog
+        visible={deleteConfirmOpen || deleteBlockReason != null}
+        title={deleteBlockReason ? 'Não é possível excluir' : 'Excluir cartão?'}
+        message={
+          deleteBlockReason
+            ? deleteBlockReason
+            : card
+              ? `"${card.name}" sai definitivamente do app (só é possível sem movimentações).`
+              : undefined
+        }
+        buttons={[
+          ...(deleteBlockReason
+            ? []
+            : [{ label: 'Excluir cartão', color: 'red' as const, onPress: doDelete }]),
+          {
+            label: 'Fechar',
+            color: 'gray' as const,
+            onPress: () => {
+              setDeleteBlockReason(null);
+              setDeleteConfirmOpen(false);
+            },
+          },
+        ]}
+        onClose={() => {
+          setDeleteBlockReason(null);
+          setDeleteConfirmOpen(false);
+        }}
+      />
     </Screen>
   );
 }
