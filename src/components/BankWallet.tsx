@@ -109,8 +109,11 @@ export function BankBand({ code, title, subtitle, onPress }: {
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={`Banco: ${bank?.name ?? 'nenhum'}. Trocar`}
-      style={({ pressed }) => ({ backgroundColor: bg, opacity: pressed ? 0.85 : 1 })}
-      className="rounded-2xl px-4 py-3.5 flex-row items-center gap-3"
+      // Cor de fundo em estilo comum, nunca na função do toque: com
+      // className junto, a cor da função não chegava na tela e a faixa
+      // ficava branca com logo/título brancos invisíveis (2026-12-24).
+      style={{ backgroundColor: bg }}
+      className="rounded-2xl px-4 py-3.5 flex-row items-center gap-3 active:opacity-85"
     >
       {hasBankLogo(code) ? (
         <Image
@@ -154,13 +157,13 @@ export function BankWalletModal({ visible, selectedCode, onSelect, onClose }: {
                   onPress={() => { onSelect(code); onClose(); }}
                   accessibilityRole="button"
                   accessibilityLabel={bank.name}
-                  style={({ pressed }) => ({
-                    opacity: pressed ? 0.7 : 1,
+                  // Mesmo cuidado da faixa: cor/borda em estilo comum.
+                  style={{
                     backgroundColor: isBB ? '#FFEF00' : '#ffffff',
                     borderColor: active ? '#064E3B' : '#e2e8f0',
                     borderWidth: active ? 2.5 : 1,
-                  })}
-                  className="rounded-2xl items-center justify-center px-2 py-3"
+                  }}
+                  className="rounded-2xl items-center justify-center px-2 py-3 active:opacity-70"
                 >
                   <View style={{ width: 132, height: 56 }} className="items-center justify-center">
                     {code === '000' ? (
