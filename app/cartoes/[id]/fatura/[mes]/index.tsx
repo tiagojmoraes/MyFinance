@@ -27,7 +27,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, TextInput, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, StyleSheet, TextInput, useWindowDimensions, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Extrapolation, interpolate, useAnimatedScrollHandler,
@@ -80,26 +80,19 @@ function dayLabel(ymd: string | null): string {
 }
 
 /** v157 — itens agrupados por data (ordem original preservada). */
-function groupItemsByDate(items: Detail['items'], sortDir: 'asc' | 'desc'): Array<{ key: string; label: string; items: Detail['items']; totalCents: number }> {
-  const groups: Array<{ key: string; label: string; items: Detail['items']; totalCents: number }> = [];
-  const byKey = new Map<string, (typeof groups)[number]>();
+function groupItemsByDate(items: Detail['items']): Array<{ key: string; label: string; items: Detail['items'] }> {
+  const groups: Array<{ key: string; label: string; items: Detail['items'] }> = [];
+  const byKey = new Map<string, Detail['items']>();
   for (const item of items) {
     const key = item.occurred_on ?? 'sem-data';
     const found = byKey.get(key);
-    if (found) { found.items.push(item); found.totalCents += item.amount_cents; }
+    if (found) found.push(item);
     else {
-      const g = { key, label: dayLabel(item.occurred_on), items: [item], totalCents: item.amount_cents };
-      byKey.set(key, g);
-      groups.push(g);
+      const arr = [item];
+      byKey.set(key, arr);
+      groups.push({ key, label: dayLabel(item.occurred_on), items: arr });
     }
   }
-  // Só a ordem dos DIAS muda (filtro de data aprovado 2026-12-24);
-  // dentro do dia, a ordem original fica. "Sem data" sempre por último.
-  groups.sort((a, b) => {
-    if (a.key === 'sem-data') return 1;
-    if (b.key === 'sem-data') return -1;
-    return sortDir === 'asc' ? (a.key < b.key ? -1 : 1) : (a.key > b.key ? -1 : 1);
-  });
   return groups;
 }
 
@@ -116,18 +109,9 @@ const DAY_CARD_STYLE = {
   shadowOffset: { width: 0, height: 2 }, elevation: 2,
 } as const;
 const DAY_HEAD_STYLE = {
-  flexDirection: 'row' as const, alignItems: 'center' as const,
-  justifyContent: 'space-between' as const, gap: 10,
   paddingTop: 8, paddingBottom: 7, paddingLeft: 12, paddingRight: 12,
   backgroundColor: '#F8FAFC', borderBottomWidth: 1, borderBottomColor: '#E8EEF4',
 } as const;
-/** Pílula do acumulado do dia (aprovado 2026-12-24): só o valor, sem
- *  "No dia" — a data já está do lado. Vermelha no gasto, verde se o
- *  dia fechar em crédito, cinza na fatura paga (efetivado é cinza). */
-const DAY_TOTAL_PILL_STYLE = {
-  borderRadius: 999, paddingHorizontal: 9, paddingVertical: 2.5, flexShrink: 0,
-} as const;
-const DAY_TOTAL_TEXT_STYLE = { fontSize: 12, lineHeight: 15, fontWeight: '800' as const, color: '#FFFFFF' } as const;
 const DAY_HEAD_TEXT_STYLE = { fontSize: 14.5, lineHeight: 17, letterSpacing: -0.2 } as const;
 const DAY_ITEM_STYLE = {
   flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10,
@@ -412,12 +396,11 @@ const InvoiceItemCard = React.memo(function InvoiceItemCard({
  *  agrupar + formatBRL + closures por item a cada estado da tela —
  *  auditoria de desperdício 2026-12-22). Só detail/query/locked mudam. */
 const InvoiceItemsList = React.memo(function InvoiceItemsList({
-  detail, query, locked, sortDir, showNameBalloon, onRefund, onConfirmTx, onConfirmParcela,
+  detail, query, locked, showNameBalloon, onRefund, onConfirmTx, onConfirmParcela,
 }: {
   detail: Detail;
   query: string;
   locked: boolean;
-  sortDir: 'asc' | 'desc';
   showNameBalloon: (title: string, rect: NameRect) => void;
   onRefund: (item: InvoiceItem) => void;
   onConfirmTx: (txId: string, label: string) => void;
@@ -438,10 +421,10 @@ const refundBlockedSet = React.useMemo(
   () => new Set(detail.refundBlockedInstallmentIds),
   [detail.refundBlockedInstallmentIds]
 );
-const groups = React.useMemo(() => groupItemsByDate(filteredItems, sortDir), [filteredItems, sortDir]);
+const groups = React.useMemo(() => groupItemsByDate(filteredItems), [filteredItems]);
 
 /** Itens: conteúdo da lista que rola por baixo do
- *  conjunto sobreposto. */
+ *  conjunto sobreposto e do ITENS travado. */
 return (
   <View style={{ marginHorizontal: -8 }}>
     {filteredItems.length === 0 ? (
@@ -453,12 +436,6 @@ return (
             <Text className="font-extrabold text-slate-800" style={DAY_HEAD_TEXT_STYLE}>
               {g.label}
             </Text>
-            <View style={[DAY_TOTAL_PILL_STYLE, {
-              backgroundColor: locked || g.totalCents === 0 ? '#64748B'
-                : g.totalCents < 0 ? '#059669' : '#E11D48',
-            }]}>
-              <Text style={DAY_TOTAL_TEXT_STYLE}>{formatBRL(g.totalCents)}</Text>
-            </View>
           </View>
           {g.items.map((item, idx) => {
         const refundKey = item.transaction_id
@@ -523,9 +500,6 @@ export default function FaturaScreen() {
   // sem fim (todo mês futuro tem fatura, sem teto).
   const [maxMonth, setMaxMonth] = React.useState<string | null | undefined>(undefined);
   const [query, setQuery] = React.useState('');
-  /** Ordenar itens só por data (aprovado 2026-12-24): menor→maior
-   *  (como sempre foi) ou maior→menor. Só a ordem dos dias muda. */
-  const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('asc');
   /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
   const [paymentsOpen, setPaymentsOpen] = React.useState(false);
@@ -568,7 +542,7 @@ export default function FaturaScreen() {
     if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
   }, []);
   /** Recolhimento do conjunto resumo+pagamento ao rolar: expandido
-   *  no topo, barra de uma linha rolando; ITENS some junto. O desenho
+   *  no topo, barra de uma linha + ITENS travados rolando. O desenho
    *  atual (sem animar altura nem top) está detalhado junto dos
    *  estilos animados, abaixo do scrollerProgress. Sem snap/encaixe
    *  e sem ponte JS por evento de rolagem: o handler só grava a
@@ -618,26 +592,25 @@ export default function FaturaScreen() {
    *  que a barra, ITENS deslocado, tudo só destravando quando um
    *  toque num item forçava o redesenho. Agora:
    *  · o conjunto expandido mora DENTRO da lista e sai de cena
-   *    rolando junto com o conteúdo, inteiro e sólido;
-   *  · a barra recolhida mora em posição FIXA final (logo
-   *    abaixo do scroller fininho) e só anima o translate
-   *    dentro do recorte dela — nenhuma altura, nenhum top,
-   *    nenhuma opacidade (fantasma no meio da rolagem);
-   *  · a linha do ITENS mora DENTRO da lista, encostada embaixo
-   *    do conjunto expandido, e some rolando junto com o
-   *    conteúdo (Tiago, 2026-12-24: quem já escolheu a ordem da
-   *    data não volta nela scrollando) — sem faixa fixa vazia
-   *    entre a barra recolhida e os itens (o vão do vídeo).
+   *    rolando junto com o conteúdo (só a opacidade dele anima);
+   *  · barra recolhida e ITENS moram em posição FIXA final
+   *    (logo abaixo do scroller fininho) e só animam
+   *    opacidade/translate — nenhuma altura, nenhum top;
+   *  · o ITENS desce por translateY até encostar embaixo do
+   *    conjunto expandido em repouso e sobe 1px por px rolado
+   *    até travar na posição final: é a mesma peça nos dois
+   *    estados, sem duplicar rótulo.
    *  Geometria (somas conferidas): repouso = 12 + scroller 104
    *  + 8 + conjunto + 2 + ITENS 36, primeiro item 12 abaixo;
-   *  recolhido = scroller fininho até 65, barra 73–123,
-   *  primeiro item em 135 (12 abaixo da barra). O encolhimento
-   *  total do topo é conjunto + 2 + 36 + 1, então a faixa de
-   *  rolagem do recolhimento é essa — item encosta embaixo da
-   *  barra sem vão e sem salto. */
+   *  recolhido = scroller fininho até 65, barra 73–123, ITENS
+   *  125–161, primeiro item em 173. O encolhimento total do
+   *  topo é conjunto + 1, então a faixa de rolagem do
+   *  recolhimento é essa — item encosta embaixo do ITENS sem
+   *  vão e sem salto (a faixa antiga era só conjunto − barra,
+   *  menor que o encolhimento total: sobrava vão). */
   const headRange = () => {
     'worklet';
-    return Math.max(headH.value + HEAD_GAP + ITENS_H + 1, 1);
+    return Math.max(headH.value + 1, 1);
   };
   /** Fatura paga recolhe em cinza do efetivado (#64748B), igual ao
    *  limite histórico e ao pagamento (print aprovado 2026-12-23);
@@ -648,31 +621,45 @@ export default function FaturaScreen() {
   const lastPaidOn = detail?.payments.reduce<string | null>(
     (acc, pay) => (pay.paid_on && (!acc || pay.paid_on > acc) ? pay.paid_on : acc), null
   ) ?? null;
-  /** Sem esmaecer nada (vídeo 2026-12-24 à noite: "scrollando
-   *  devagar não ficou legal a transição... que coisa mais feia"):
-   *  o conjunto expandido sai rolando INTEIRO e sólido, como
-   *  conteúdo normal — parar no meio mostra o card de verdade,
-   *  não um fantasma translúcido ocupando espaço. A barra
-   *  recolhida entra sólida deslizando de cima para baixo dentro
-   *  do recorte dela, só nos últimos BAR_H da faixa, cobrindo a
-   *  cauda do conjunto. Nenhuma opacidade na transição. */
+  const headExpandedStyle = useAnimatedStyle(() => {
+    const r = headRange();
+    return {
+      opacity: interpolate(scrollY.value, [0, r * 0.75], [1, 0], Extrapolation.CLAMP),
+    };
+  });
   const headBarStyle = useAnimatedStyle(() => {
     const r = headRange();
     return {
+      opacity: interpolate(scrollY.value, [r * 0.55, r], [0, 1], Extrapolation.CLAMP),
       transform: [{
-        translateY: interpolate(scrollY.value, [r - BAR_H, r], [-BAR_H, 0], Extrapolation.CLAMP),
+        translateY: interpolate(scrollY.value, [r * 0.55, r], [8, 0], Extrapolation.CLAMP),
       }],
     };
   });
-  /** A faixa sólida do scroller encolhe junto com ele (116 → 70,
-   *  igual ao overlay do Fluxo): fixa em 116, sobrava uma tira
-   *  vazia entre o scroller fininho e o conjunto rolando por
-   *  baixo. Encolhendo, o conjunto fica encostado nela. */
-  const topFaixaStyle = useAnimatedStyle(() => ({
-    height: interpolate(
-      scrollY.value, [0, MONTH_SCROLLER_COLLAPSE_RANGE], [116, 70], Extrapolation.CLAMP
-    ),
-  }));
+  /** ITENS: posição fixa final (top 123, respiro de 2 dentro) e
+   *  translateY que o mantém encostado embaixo do conjunto
+   *  expandido enquanto rola, travando no fim. O texto ainda
+   *  centraliza devagar conforme recolhe (visão curta
+   *  centralizada) e volta à esquerda ao expandir. */
+  const { width: windowWidth } = useWindowDimensions();
+  const itensTextW = useSharedValue(52);
+  const itensWrapStyle = useAnimatedStyle(() => {
+    const r = headRange();
+    return {
+      transform: [{
+        translateY: interpolate(scrollY.value, [0, r], [r, 0], Extrapolation.CLAMP),
+      }],
+    };
+  });
+  const itensStyle = useAnimatedStyle(() => {
+    const r = headRange();
+    const target = Math.max((windowWidth - itensTextW.value) / 2 - 16, 0);
+    return {
+      transform: [{
+        translateX: interpolate(scrollY.value, [0, r], [0, target], Extrapolation.CLAMP),
+      }],
+    };
+  });
   /** Troca de mês: volta ao topo (lista nova, conjunto expandido).
    *  Recarga do MESMO mês não mexe na rolagem — a lista não desmonta,
    *  a posição fica onde o usuário deixou (sem restaurar com salto). */
@@ -985,7 +972,6 @@ export default function FaturaScreen() {
       detail={detail}
       query={query}
       locked={locked}
-      sortDir={sortDir}
       showNameBalloon={showNameBalloon}
       onRefund={openRefundStable}
       onConfirmTx={confirmTxStable}
@@ -1002,9 +988,8 @@ export default function FaturaScreen() {
               cena rolando junto com o conteúdo, sem recorte de
               altura animada segurando a geometria (o congelamento
               dos vídeos). Respiro inicial fixo só para o scroller
-              expandido (12 + 104 + 8); barra recolhida mora no
-              overlay em posição fixa final e a linha do ITENS,
-              dentro da lista, some rolando. */}
+              expandido (12 + 104 + 8); barra recolhida e ITENS
+              moram no overlay em posição fixa final. */}
           <Animated.ScrollView
             ref={scrollRef as never}
             onScroll={scrollHandler as never}
@@ -1019,19 +1004,19 @@ export default function FaturaScreen() {
               // Poucos itens (ex.: jan, 2 itens): a lista natural é curta
               // demais e a rolagem acabava antes do fim do recolhimento.
               // Altura mínima = tela + faixa do recolhimento (conjunto
-              // + linha do ITENS + 1) garante rolagem completa até a
-              // barra recolhida;
+              // + 1) garante rolagem completa até a barra recolhida;
               // com muitos itens a altura natural já passa disso e nada
               // muda. Voltar ao topo expande igual.
               minHeight: listViewportH > 0
-                ? listViewportH + headHeightPx + HEAD_GAP + ITENS_H + 1
+                ? listViewportH + headHeightPx + 1
                 : undefined,
             }}
           >
-            {/* Conjunto expandido dentro da lista: rola junto,
-                inteiro e sólido. A medida dele alimenta a faixa
+            {/* Conjunto expandido dentro da lista: rola junto e só
+                a opacidade anima. A medida dele alimenta a faixa
                 do recolhimento e a altura mínima rolável. */}
-            <View
+            <Animated.View
+              style={headExpandedStyle}
               onLayout={(e) => {
                 const h = e.nativeEvent.layout.height;
                 if (h > 0 && Math.abs(h - headH.value) > 1) {
@@ -1160,53 +1145,34 @@ export default function FaturaScreen() {
                 </View>
               ) : null}
               </View>
-            </View>
-            {/* Linha do ITENS + botão de ordenar por data, dentro
-                da lista: encostada no conjunto em repouso e some
-                rolando junto (sem faixa fixa vazia). */}
-            <View style={{
-              marginTop: HEAD_GAP, height: ITENS_H,
-              flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-            }}>
-              <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">Itens</Text>
-              <Pressable
-                onPress={() => setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'))}
-                accessibilityRole="button"
-                accessibilityLabel="Ordenar por data. Toque para inverter a ordem."
-                style={({ pressed }) => ({
-                  flexDirection: 'row', alignItems: 'center', gap: 5,
-                  backgroundColor: '#F5EAD2', borderWidth: 1, borderColor: '#E7D3A8',
-                  borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5,
-                  opacity: pressed ? 0.6 : 1,
-                })}
-              >
-                <Text style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#8A6414' }}>
-                  {'⇅ Data'}
-                </Text>
-              </Pressable>
-            </View>
-            <View style={{ marginTop: 12 }}>
+                </Animated.View>
+            {/* Respiro do ITENS em repouso (2 + 36) + 12 até o
+                primeiro item: o rótulo mora no overlay, descendo
+                por translateY até encostar aqui. */}
+            <View style={{ marginTop: HEAD_GAP + ITENS_H + 12 }}>
               {itemsContent}
             </View>
           </Animated.ScrollView>
-          {/* Topo fixo sobre a lista: faixa sólida do scroller
-              encolhendo junto com ele e barra recolhida em
-              posição fixa final, só o translate animado dentro
-              do recorte dela. O container
-              não captura toque (box-none): quem recebe é o
-              scroller; a barra é só leitura. */}
+          {/* Topo fixo sobre a lista, sem animar altura nem top:
+              faixa sólida do scroller (altura fixa, a peça afina
+              dentro dela), barra recolhida e ITENS em posição
+              fixa final, só opacidade/translate animados. O
+              container não captura toque (box-none): quem recebe
+              é o scroller; barra e ITENS são só leitura. */}
           <View
             pointerEvents="box-none"
             style={{
-              // Tela toda (box-none), sem capturar toque da lista.
+              // Tela toda (box-none): o ITENS deslocado por
+              // translateY em repouso fica abaixo dos 161 finais e
+              // não pode nascer cortado pelos limites do pai.
               position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 2,
             }}
           >
-            <Animated.View
-              style={[{
-                position: 'absolute', top: 0, left: 0, right: 0,
+            <View
+              style={{
+                position: 'absolute', top: 0, left: 0, right: 0, height: 116,
                 backgroundColor: '#f1f5f9', paddingTop: 12, paddingHorizontal: 16,
-              }, topFaixaStyle]}
+              }}
             >
               <MonthScroller
                 value={mes}
@@ -1215,32 +1181,22 @@ export default function FaturaScreen() {
                 maxMonth={maxMonth ?? undefined}
                 collapseProgress={scrollerProgress}
               />
-            </Animated.View>
+            </View>
           {/* Linha recolhida em UMA linha (modelo 1 aprovado
               2026-12-24): status e vencimento à esquerda, valor
               grande à direita, alinhado com os valores dos itens
               abaixo. O mês não repete — já está no scroller
               fininho logo acima. Posição fixa final (top 73), fundo
-              sólido estático, deslizando dentro do recorte dela —
-              sem top animado e sem esmaecer (o fantasma do vídeo
-              de scroll devagar).
+              sólido estático, só opacidade/translate animados —
+              sem top animado e sem recorte (o vão dos vídeos).
               Paga em cinza com a data da quitação e o total;
               parcial mostra o que falta (dueCents), que é o número
               acionável. */}
-          {/* Recorte da barra: ela desliza de cima para baixo
-              dentro dele, sólida o tempo todo — fora do recorte
-              não aparece sobre o scroller nem sobre os itens. */}
-          <View
-            pointerEvents="none"
-            style={{
-              position: 'absolute', top: 73, left: 16, right: 16, height: BAR_H,
-              borderRadius: 16, overflow: 'hidden',
-            }}
-          >
           <Animated.View
+            pointerEvents="none"
             collapsable={false}
             style={[{
-              height: BAR_H,
+              position: 'absolute', top: 73, left: 16, right: 16, height: BAR_H,
               borderRadius: 16,
               backgroundColor: invoicePaid ? '#64748B' : colors.brand800,
               paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center',
@@ -1270,7 +1226,27 @@ export default function FaturaScreen() {
                 : detail.dueCents)}
             </Text>
           </Animated.View>
-          </View>
+          {/* ITENS em posição fixa final (top 123 = barra 73–123,
+              respiro de 2 dentro dos 38), fundo sólido: o
+              translateY o mantém encostado embaixo do conjunto
+              expandido em repouso e sobe com a rolagem até travar
+              aqui; os itens passam por baixo dele. */}
+          <Animated.View
+            pointerEvents="none"
+            collapsable={false}
+            style={[{
+              position: 'absolute', top: 123, left: 16, right: 16,
+              height: HEAD_GAP + ITENS_H, paddingTop: HEAD_GAP,
+              backgroundColor: '#f1f5f9', justifyContent: 'center',
+            }, itensWrapStyle]}
+          >
+            <Animated.View
+              style={[{ alignSelf: 'flex-start' }, itensStyle]}
+              onLayout={(e) => { itensTextW.value = e.nativeEvent.layout.width; }}
+            >
+              <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">Itens</Text>
+            </Animated.View>
+          </Animated.View>
           </View>
           {nameBalloon ? (
             <View
