@@ -24,7 +24,7 @@ import { View, Text, Pressable, Animated, PanResponder } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '../../src/components/icons';
 import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, RollingAmount, Skeleton, HeaderAction } from '../../src/components/ui';
-import { CreditCardDeck, CreditCardFace } from '../../src/components/CreditCardDeck';
+import { CreditCardRow, bankCardGradient } from '../../src/components/CreditCardRow';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { formatBRL } from '../../src/lib/money';
@@ -138,6 +138,13 @@ export default function HomeScreen() {
   // Olho do hero (esboço): mostra/oculta o saldo geral e o previsto.
   // v201.1: começa escondido — o usuário toca no olho para mostrar.
   const [showBalance, setShowBalance] = React.useState(false);
+  // Atalhos reduzidos a bolinha no verde (aprovado 2026-12-24): a grade
+  // nao ocupa mais a pagina; tocar na bolinha abre, tocar de novo fecha.
+  // Sem recolher sozinho — quem manda e o toque.
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
+  // Cartoes aglutinados (aprovado 2026-12-24): grupo com selo da
+  // quantidade e total a pagar; tocar expande quais sao os cartoes.
+  const [cardsOpen, setCardsOpen] = React.useState(false);
 
   // v173 — sincronização automática (syncAll unificado da v170), em segundo
   // plano: atualiza o saldo guardado dos investimentos e conta os pendentes.
@@ -380,10 +387,8 @@ export default function HomeScreen() {
   const openInvoice = React.useCallback((cardId: string) => {
     router.push(`/cartoes/${cardId}/fatura/${todaySP().slice(0, 7)}`);
   }, []);
-  const singleCardId = cardsSummary.length === 1 ? cardsSummary[0].cardId : null;
-  const openSingleInvoice = React.useCallback(() => {
-    if (singleCardId) openInvoice(singleCardId);
-  }, [singleCardId, openInvoice]);
+  const toggleShortcuts = React.useCallback(() => setShortcutsOpen((v) => !v), []);
+  const toggleCards = React.useCallback(() => setCardsOpen((v) => !v), []);
 
   // Hero no formato do esboço: título + botão de sincronizar com a bolinha
   // dos pendentes, "Saldo geral" com olho e valor grande.
@@ -391,19 +396,28 @@ export default function HomeScreen() {
     <View className="gap-1">
       <View className="flex-row items-center justify-between">
         <Text className="text-2xl font-bold text-white">Visão Geral</Text>
-        {showSincronizarBanco ? (
-          <View className="relative">
-            <HeaderAction onPress={() => router.push('/pluggy-revisao')} accessibilityLabel="Sincronizar banco">
-              <Ionicons name="refresh" size={22} color="#ffffff" />
-            </HeaderAction>
-            {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}
-            {pendingCount + undecidedCount > 0 ? (
-              <View className="absolute -top-1.5 -right-1.5 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
-                <Text className="text-white text-xs font-bold">{pendingCount + undecidedCount > 99 ? '99+' : String(pendingCount + undecidedCount)}</Text>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
+        <View className="flex-row items-center gap-2.5">
+          {anyQuickAction && !loading ? (
+            <ShortcutsBubble
+              count={visibleShortcuts.length}
+              open={shortcutsOpen}
+              onPress={toggleShortcuts}
+            />
+          ) : null}
+          {showSincronizarBanco ? (
+            <View className="relative">
+              <HeaderAction onPress={() => router.push('/pluggy-revisao')} accessibilityLabel="Sincronizar banco">
+                <Ionicons name="refresh" size={22} color="#ffffff" />
+              </HeaderAction>
+              {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}
+              {pendingCount + undecidedCount > 0 ? (
+                <View className="absolute -top-1.5 -right-1.5 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
+                  <Text className="text-white text-xs font-bold">{pendingCount + undecidedCount > 99 ? '99+' : String(pendingCount + undecidedCount)}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
       </View>
       <View className="flex-row items-center gap-2 mt-2">
         <Text className="text-sm font-semibold text-brand-200">Saldo geral</Text>
@@ -443,8 +457,14 @@ export default function HomeScreen() {
         </View>
       ) : (
         <>
-      {/* Atalhos do esboço — cartão branco logo abaixo do hero. */}
-      {anyQuickAction ? <ShortcutsRow items={visibleShortcuts} onReorder={commitShortcutOrder} /> : null}
+      {/* Atalhos na bolinha do verde (aprovado 2026-12-24): fechados,
+          ocupam zero na pagina; abertos, a grade atual volta inteira
+          logo abaixo do hero, com arrastar para reordenar igual. */}
+      {anyQuickAction && shortcutsOpen ? (
+        <Reveal>
+          <ShortcutsRow items={visibleShortcuts} onReorder={commitShortcutOrder} />
+        </Reveal>
+      ) : null}
 
       <SectionTitle large>Contas</SectionTitle>
       {accounts.length === 0 ? (
@@ -496,22 +516,20 @@ export default function HomeScreen() {
         </ListGroup>
       )}
 
-      {/* v9: seção CARTÕES — fatura do mês vigente de cada cartão.
-          1 cartão: sozinho, como hoje (só a cor virou a do banco).
-          2+: baralho — arrastar para o lado troca o cartão da frente. */}
-      <SectionTitle large>Cartões de Crédito</SectionTitle>
+      {/* Cartoes aglutinados (aprovado 2026-12-24): grupo igual as
+          contas — selo com a quantidade, total a pagar da fatura do
+          mes; tocar expande quais sao os cartoes, cada um na cor do
+          seu banco, e tocar num cartao abre a fatura dele. Sem
+          flechinha e sem titulo de secao repetindo o nome do grupo. */}
       {cardsSummary.length === 0 ? (
         <EmptyState icon={ICONS.cartoes} title="Nenhum cartão de crédito" hint="Toque em Cadastro (rodapé) › Cartões de Crédito para cadastrar o primeiro." />
-      ) : cardsSummary.length === 1 ? (
-        <CreditCardFace
-          card={cardsSummary[0]}
-          showBalance={showBalance}
-          onPress={openSingleInvoice}
-        />
       ) : (
-        <CreditCardDeck
+        <CardsGroup
           cards={cardsSummary}
+          totalDueCents={totalCardsDue}
+          open={cardsOpen}
           showBalance={showBalance}
+          onToggle={toggleCards}
           onOpenInvoice={openInvoice}
         />
       )}
@@ -522,6 +540,131 @@ export default function HomeScreen() {
   );
 }
 
+
+/** Bolinha dos atalhos no verde do hero (aprovado 2026-12-24): grade
+ *  de 4 quadradinhos desenhada com Views (a fonte subset nao tem o
+ *  glifo) e selo ambar com quantos atalhos estao ativos. Aberta, a
+ *  bolinha acende branca com a grade verde-escura — o sinal de aberto. */
+const ShortcutsBubble = React.memo(function ShortcutsBubble({ count, open, onPress }: {
+  count: number;
+  open: boolean;
+  onPress: () => void;
+}) {
+  const square = open ? '#065f46' : '#ffffff';
+  return (
+    <View className="relative">
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={open ? 'Recolher atalhos' : `Abrir atalhos (${count} ativos)`}
+        hitSlop={8}
+        className={`min-w-[44px] min-h-[44px] rounded-full items-center justify-center active:opacity-70 ${open ? 'bg-white' : 'bg-white/15'}`}
+      >
+        <View className="flex-row flex-wrap" style={{ width: 19, gap: 3 }}>
+          {[0, 1, 2, 3].map((i) => (
+            <View key={i} style={{ width: 8, height: 8, borderRadius: 2.5, backgroundColor: square }} />
+          ))}
+        </View>
+      </Pressable>
+      <View
+        className="absolute items-center justify-center rounded-full"
+        style={{ right: -3, bottom: -3, minWidth: 20, height: 20, paddingHorizontal: 4, backgroundColor: '#f59e0b', borderWidth: 2.5, borderColor: '#064e3b' }}
+        pointerEvents="none"
+      >
+        <Text className="text-white font-extrabold" style={{ fontSize: 11, lineHeight: 13 }}>{count}</Text>
+      </View>
+    </View>
+  );
+});
+
+/** Revelacao suave ao abrir (atalhos/cartões): opacidade + subida curta
+ *  no driver nativo, uma vez ao montar — sem animar altura. */
+function Reveal({ children }: { children: React.ReactNode }) {
+  const anim = React.useRef(new Animated.Value(0)).current;
+  React.useEffect(() => {
+    Animated.timing(anim, { toValue: 1, duration: 220, useNativeDriver: true }).start();
+  }, [anim]);
+  return (
+    <Animated.View
+      style={{
+        opacity: anim,
+        transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }],
+      }}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+/** Cartoes de Credito aglutinados (aprovado 2026-12-24): mesma peca
+ *  das contas — icone com selo da quantidade, total a pagar da fatura
+ *  do mes a direita; tocar no cabecalho expande quais sao os cartoes
+ *  (cada um na cor do seu banco) e tocar de novo recolhe. O icone do
+ *  grupo veste a cor do primeiro cartao, suave. */
+const CardsGroup = React.memo(function CardsGroup({
+  cards, totalDueCents, open, showBalance, onToggle, onOpenInvoice,
+}: {
+  cards: CardInvoiceSummary[];
+  totalDueCents: number;
+  open: boolean;
+  showBalance: boolean;
+  onToggle: () => void;
+  onOpenInvoice: (cardId: string) => void;
+}) {
+  const [tint, ink] = bankCardGradient(cards[0].cardName);
+  return (
+    <ListGroup>
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} cartões de crédito`}
+        className="flex-row items-center gap-3 px-4 py-3 min-h-[56px] active:opacity-70"
+      >
+        <View className="relative shrink-0">
+          <View
+            className="items-center justify-center rounded-2xl"
+            style={{ width: 48, height: 48, backgroundColor: `${tint}1a` }}
+          >
+            <MaterialCommunityIcons name="credit-card-outline" size={24} color={ink} />
+          </View>
+          <View
+            className="absolute items-center justify-center rounded-full bg-emerald-800"
+            style={{ right: -3, bottom: -3, width: 20, height: 20, borderWidth: 2.5, borderColor: '#fff' }}
+          >
+            <Text className="text-white font-extrabold" style={{ fontSize: 11, lineHeight: 13 }}>{cards.length}</Text>
+          </View>
+        </View>
+        <View className="flex-1 min-w-0">
+          <Text className="font-semibold text-ink text-base" numberOfLines={1}>Cartões de Crédito</Text>
+          <Text className="text-xs text-muted mt-0.5" numberOfLines={1}>fatura do mês</Text>
+        </View>
+        <View className="items-end shrink-0">
+          <Text className="text-xs text-muted font-semibold">A pagar</Text>
+          {showBalance ? (
+            <RollingAmount cents={totalDueCents} active={showBalance} className="text-base shrink-0" />
+          ) : (
+            <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>
+          )}
+        </View>
+      </Pressable>
+      {open ? (
+        <Reveal>
+          <View className="px-3.5 pb-3.5 gap-2.5">
+            <View className="border-t border-dashed" style={{ borderColor: '#d7e3dc' }} />
+            {cards.map((card) => (
+              <CreditCardRow
+                key={card.cardId}
+                card={card}
+                showBalance={showBalance}
+                onOpenInvoice={onOpenInvoice}
+              />
+            ))}
+          </View>
+        </Reveal>
+      ) : null}
+    </ListGroup>
+  );
+});
 
 /** Linha de conta memoizada: abrir uma fechinha/olho/bolinha não
  *  repinta as outras contas (avatar/valor nascem aqui dentro). */
