@@ -246,6 +246,12 @@ export class ProductService {
     const dest = await this.products.getById(destId);
     if (!origin || !dest) throw new Error('Produto não encontrado');
     if ((dest.status ?? 'ATIVO') !== 'ATIVO') throw new Error('O produto de destino está inativo');
+    // Estoque só soma na mesma unidade: mesclar Kilos em Unidade (ou o
+    // contrário) misturaria quantidades sem conversão. Alinhar a unidade
+    // na tela do produto antes, se for o caso.
+    if (origin.base_unit && dest.base_unit && origin.base_unit !== dest.base_unit) {
+      throw new Error('Os produtos têm unidades diferentes — deixe os dois na mesma unidade antes de mesclar');
+    }
     let aliases = 0, nfceItems = 0, listItems = 0, ledger = 0, stockMoved = 0;
     const docKeys = (await this.db.getAllAsync<{ access_key: string }>(
       'SELECT DISTINCT access_key FROM nfce_items WHERE product_id IN (?, ?)', [originId, destId]
@@ -320,18 +326,25 @@ export class ProductService {
     return { aliases, nfceItems, listItems, ledger, stockMoved };
   }
 
-  /** Candidatos a mescla: mesmo nome (chave) + mesma unidade, ATIVOS, exceto
-   *  ele mesmo. São os duplicados de verdade — outro nome ou outra unidade
-   *  é outro produto, não entra aqui. */
+  /** Candidatos a mescla (2026-12-24): quem escolhe o destino é o usuário —
+   *  o duplicado de verdade costuma ter nome DIFERENTE (ex.: "PANETTONE"
+   *  com dois T querendo ir para "PANETONE • FRUTAS"), e exigir nome igual
+   *  deixava o botão sem nada para escolher. Entram os ATIVOS de mesma
+   *  unidade (estoque só soma na mesma unidade), exceto ele mesmo,
+   *  ordenados do mais parecido para o menos — o certo aparece primeiro
+   *  e a tela filtra pelo nome digitado. */
   async findMergeCandidates(productId: string): Promise<ProductRow[]> {
     const row = await this.products.getById(productId);
     if (!row) return [];
-    const key = productKey(row.name);
     const catalog = await this.products.getAll(1000);
-    return catalog.filter(
-      (p) => p.id !== productId && (p.status ?? 'ATIVO') === 'ATIVO'
-        && productKey(p.name) === key && (p.base_unit ?? null) === (row.base_unit ?? null)
-    );
+    return catalog
+      .filter(
+        (p) => p.id !== productId && (p.status ?? 'ATIVO') === 'ATIVO'
+          && (p.base_unit ?? null) === (row.base_unit ?? null)
+      )
+      .map((p) => ({ p, score: productSimilarity(row.name, p.name) }))
+      .sort((a, b) => b.score - a.score || a.p.name.localeCompare(b.p.name))
+      .map((x) => x.p);
   }
 
   // ---------------------- CATÁLOGO FORM — SUGESTÕES (top-3) ----------------

@@ -90,8 +90,10 @@ export default function ProdutoEditScreen() {
   const [linkedProductName, setLinkedProductName] = React.useState('');
   // v122 — duplicado achado pela trava na criação (oferece vincular a ele).
   const [duplicate, setDuplicate] = React.useState<{ id: string; name: string } | null>(null);
-  // v122 — mescla: candidatos com o mesmo nome + unidade.
+  // Mescla: o usuário escolhe o destino (ativos, mesma unidade, mais
+  // parecidos primeiro); a busca filtra a lista já carregada.
   const [mergeCandidates, setMergeCandidates] = React.useState<Array<{ id: string; name: string }> | null>(null);
+  const [mergeSearch, setMergeSearch] = React.useState('');
   const [mergeTarget, setMergeTarget] = React.useState<{ id: string; name: string } | null>(null);
 
   // Carrega categorias
@@ -420,16 +422,31 @@ export default function ProdutoEditScreen() {
     }
   };
 
-  /** v122 — mescla: lista os produtos com o mesmo nome + unidade. */
+  /** Mescla: abre a escolha do destino (tocar de novo fecha). */
   const loadMergeCandidates = async () => {
+    if (mergeCandidates !== null) {
+      setMergeCandidates(null);
+      setMergeSearch('');
+      return;
+    }
     try {
       const rows = await services.products.findMergeCandidates(params.id!);
       setMergeCandidates(rows.map((r) => ({ id: r.id, name: r.name })));
-      if (rows.length === 0) showToast('Nenhum outro produto com o mesmo nome e unidade');
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
   };
+
+  // Sem busca: os 8 mais parecidos. Buscando: até 20 que contêm as
+  // palavras digitadas (a lista já veio inteira, filtrar é local).
+  const mergeShown = React.useMemo(() => {
+    if (!mergeCandidates) return [];
+    const tokens = productKey(mergeSearch).split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return mergeCandidates.slice(0, 8);
+    return mergeCandidates
+      .filter((c) => tokens.every((t) => productKey(c.name).includes(t)))
+      .slice(0, 20);
+  }, [mergeCandidates, mergeSearch]);
 
   /** v122 — executa a mescla no produto escolhido e abre ele. */
   const doMerge = async () => {
@@ -439,6 +456,7 @@ export default function ProdutoEditScreen() {
       showToast(`"${productName}" mesclado em "${displayProductName(mergeTarget.name)}"`);
       setMergeTarget(null);
       setMergeCandidates(null);
+      setMergeSearch('');
       bump();
       router.replace(`/produtos/${mergeTarget.id}`);
     } catch (err) {
@@ -705,16 +723,26 @@ export default function ProdutoEditScreen() {
             <Button label="Mesclar com outro produto" variant="outline" onPress={loadMergeCandidates} />
             {mergeCandidates !== null ? (
               mergeCandidates.length === 0 ? (
-                <Text className="text-xs text-slate-500">Nenhum outro produto com o mesmo nome e unidade — nada para mesclar.</Text>
+                <Text className="text-xs text-slate-500">Nenhum outro produto ativo com a mesma unidade para mesclar.</Text>
               ) : (
-                <View className="gap-1">
-                  <Text className="text-xs text-slate-500">Toque no produto certo para mesclar este nele (vínculos, itens das notas, lista de compra e estoque passam para ele):</Text>
-                  {mergeCandidates.map((c) => (
-                    <Pressable key={c.id} onPress={() => setMergeTarget(c)} accessibilityRole="button"
-                      accessibilityLabel={`Mesclar em ${c.name}`} className="bg-emerald-50 px-3 py-2 rounded-lg">
-                      <Text className="text-emerald-900 font-medium">{displayProductName(c.name)}</Text>
-                    </Pressable>
-                  ))}
+                <View className="gap-2">
+                  <Text className="text-xs text-slate-500">Escolha o produto certo para mesclar este nele (vínculos, itens das notas, lista de compra e estoque passam para ele):</Text>
+                  <TextField label="Buscar produto" value={mergeSearch} onChangeText={setMergeSearch} placeholder="Ex.: panetone" />
+                  {mergeShown.length === 0 ? (
+                    <Text className="text-xs text-slate-500">Nenhum produto encontrado com esse nome.</Text>
+                  ) : (
+                    <View className="gap-1">
+                      {mergeShown.map((c) => (
+                        <Pressable key={c.id} onPress={() => setMergeTarget(c)} accessibilityRole="button"
+                          accessibilityLabel={`Mesclar em ${c.name}`} className="bg-emerald-50 px-3 py-2 rounded-lg">
+                          <Text className="text-emerald-900 font-medium">{displayProductName(c.name)}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  )}
+                  {!mergeSearch.trim() && mergeCandidates.length > mergeShown.length ? (
+                    <Text className="text-xs text-slate-500">Mostrando os mais parecidos — busque pelo nome para achar outro.</Text>
+                  ) : null}
                 </View>
               )
             ) : null}
