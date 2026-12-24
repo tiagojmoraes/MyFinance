@@ -2762,6 +2762,56 @@ WHERE parent_id IS NULL AND name = 'Produto de Limpeza' AND archived_at IS NULL
         );
       },
     },
+    // Reparo do sinal do crédito no cartão (auditoria 2026-12-24): estorno
+    // nasce item NEGATIVO (abate a fatura), mas editar o lançamento regravava
+    // o valor positivo e o estorno passava a SOMAR como compra (Estorno de
+    // Calça +R$ 100,81 inflando a fatura de jan/2027 em R$ 201,62). A edição
+    // foi corrigida no TransactionService; aqui o dado já gravado é reparado:
+    // item de transação INCOME no cartão volta a negativo e o total/status
+    // das faturas atingidas é recalculado pela mesma regra do rebuildTotals.
+    // O gatilho de invoice_items suja o livro desde o mês da fatura.
+    {
+      version: 100,
+      name: 'v100_sinal_credito_cartao',
+      sql: '',
+      fn: async (driver) => {
+        const affected = await driver.getAllAsync<{ invoice_id: string }>(
+          `SELECT DISTINCT ii.invoice_id AS invoice_id
+             FROM invoice_items ii
+             JOIN transactions t ON t.id = ii.transaction_id
+            WHERE t.type = 'INCOME' AND t.card_id IS NOT NULL AND ii.amount_cents > 0`
+        );
+        if (affected.length === 0) return;
+        await driver.execAsync(
+          `UPDATE invoice_items SET amount_cents = -ABS(amount_cents)
+            WHERE amount_cents > 0
+              AND transaction_id IN (
+                SELECT id FROM transactions WHERE type = 'INCOME' AND card_id IS NOT NULL
+              );`
+        );
+        for (const { invoice_id } of affected) {
+          const inv = await driver.getFirstAsync<{
+            status: string; paid_cents: number; credit_from_prev_cents: number;
+          }>('SELECT status, paid_cents, credit_from_prev_cents FROM invoices WHERE id = ?', [invoice_id]);
+          if (!inv) continue;
+          const sum = await driver.getFirstAsync<{ total: number }>(
+            'SELECT COALESCE(SUM(amount_cents), 0) AS total FROM invoice_items WHERE invoice_id = ?',
+            [invoice_id]
+          );
+          const total = sum?.total ?? 0;
+          const due = total - inv.credit_from_prev_cents - inv.paid_cents;
+          let status = inv.status;
+          if (total <= 0 && inv.paid_cents <= 0) status = inv.status === 'CLOSED' ? 'CLOSED' : 'OPEN';
+          else if (due <= 0) status = 'PAID';
+          else if (inv.paid_cents > 0) status = 'PARTIALLY_PAID';
+          else if (inv.status === 'PAID' || inv.status === 'PARTIALLY_PAID') status = 'OPEN';
+          await driver.runAsync(
+            'UPDATE invoices SET total_cents = ?, status = ? WHERE id = ?',
+            [total, status, invoice_id]
+          );
+        }
+      },
+    },
 ];
 
 /**

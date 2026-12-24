@@ -1210,13 +1210,17 @@ export class TransactionService {
       }
 
       if (tx.card_id && !tx.account_id) {
-        // 3. Compra no cartão: reavalia o item da fatura (possível migração de fatura)
+        // 3. Item do cartão: reavalia o item da fatura (possível migração de
+        // fatura). Crédito no cartão (estorno/receita fixa) é item NEGATIVO —
+        // editar regravando o valor positivo fazia o estorno SOMAR na fatura
+        // em vez de abater (auditoria 2026-12-24, Estorno de Calça).
+        const signedAmount = tx.type === 'INCOME' ? -newAmount : newAmount;
         const item = await this.invoiceItems.getByTransaction(transactionId);
         const occurredAt = noonUtcIsoOf(newDate);
         await this.db.runAsync('UPDATE transactions SET occurred_at = ? WHERE id = ?', [occurredAt, transactionId]);
         if (!item) {
           if (this.onCardPurchase) {
-            await this.onCardPurchase(tx.card_id, transactionId, newAmount, occurredAt, patch.referenceMonth ?? undefined);
+            await this.onCardPurchase(tx.card_id, transactionId, signedAmount, occurredAt, patch.referenceMonth ?? undefined);
           }
           return;
         }
@@ -1239,10 +1243,10 @@ export class TransactionService {
           await this.invoiceItems.deleteByTransaction(transactionId);
           if (oldInvoice) await this.rebuildInvoiceTotal(oldInvoice.id);
           if (this.onCardPurchase) {
-            await this.onCardPurchase(tx.card_id, transactionId, newAmount, occurredAt, targetMonth);
+            await this.onCardPurchase(tx.card_id, transactionId, signedAmount, occurredAt, targetMonth);
           }
         } else {
-          await this.invoiceItems.updateAmountByTransaction(transactionId, newAmount);
+          await this.invoiceItems.updateAmountByTransaction(transactionId, signedAmount);
           if (item.invoice_id) await this.rebuildInvoiceTotal(item.invoice_id);
         }
         return;
