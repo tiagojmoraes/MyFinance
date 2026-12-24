@@ -42,6 +42,7 @@ const materialCommunityIconsGlyphMap = {
   'chart-pie': 983339,
   'credit-card-outline': 983451,
   'piggy-bank-outline': 988793,
+  'tag-outline': 984316,
 } as const;
 
 export const MaterialCommunityIcons = createIconSet<keyof typeof materialCommunityIconsGlyphMap, 'material-community'>(

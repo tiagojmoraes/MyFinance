@@ -41,33 +41,37 @@ export function hasBankLogo(code: string | null | undefined): boolean {
  * clarinho da marca, logo na cor dele — linha expandida da Visão Geral.
  * Sem plaquinha: só o logo, na cor dele (carteira). Sem logo = iniciais.
  */
-export function BankLogo({ code, width = 92, plaque = true, soft = false }: {
+export function BankLogo({ code, width = 92, plaque = true, soft = false, onBrand = false }: {
   code: string | null;
   width?: number;
   plaque?: boolean;
   soft?: boolean;
+  /** Só o logo em branco (azul no BB), para pôr sobre a cor cheia da
+   *  marca já desenhada por quem chama — chip/mini-cartão do Cadastro. */
+  onBrand?: boolean;
 }) {
   const logo = code ? LOGOS[code] : undefined;
   const bank = bankByCode(code);
   const brand = bank && code !== '000' ? bank.color : '#64748B';
   // Sobre a cor cheia o logo vai em branco (tint = silhueta do original);
   // BB amarelo pede o azul da marca.
-  const onBrand = bank?.textColor ?? '#ffffff';
+  const fgOnBrand = bank?.textColor ?? '#ffffff';
+  const tinted = (plaque && !soft) || onBrand;
   const inner = logo ? (
     <Image
       source={logo}
-      style={{ width, height: soft ? 20 : width * 0.42, tintColor: plaque && !soft && !(code && LOGO_BLOCO.has(code)) ? onBrand : undefined }}
+      style={{ width, height: soft ? 20 : width * 0.42, tintColor: tinted && !(code && LOGO_BLOCO.has(code)) ? fgOnBrand : undefined }}
       resizeMode="contain"
     />
   ) : (
     <Text
       className="font-bold"
-      style={{ fontSize: Math.max(13, width * 0.2), color: plaque && !soft ? onBrand : '#475569' }}
+      style={{ fontSize: Math.max(13, width * 0.2), color: tinted ? fgOnBrand : '#475569' }}
     >
       {bank?.short ?? '••'}
     </Text>
   );
-  if (!plaque) return inner;
+  if (!plaque || onBrand) return inner;
   if (soft) {
     return (
       <View

@@ -60,6 +60,7 @@ USADOS = {
         "chart-pie",
         "credit-card-outline",
         "piggy-bank-outline",
+        "tag-outline",
     )),
     "Feather": ("feather", (
         "download",
