@@ -204,11 +204,10 @@ function roundedCents(c: number): number {
   return Math.round(c * 100) / 100;
 }
 
-/** Conveniência: rótulo de unidade (não expor 'ML' na entrada do app; só em
- *  produtos legados já cadastrados). */
+/** Rótulo curto da unidade na tela: Kilos → kg, Litros → L, Unidade → un. */
 export function unitLabel(u: 'G' | 'ML' | 'UN' | null | undefined): string {
   if (u === 'G') return 'kg';
-  if (u === 'ML') return 'ml';
+  if (u === 'ML') return 'L';
   return 'un';
 }
 

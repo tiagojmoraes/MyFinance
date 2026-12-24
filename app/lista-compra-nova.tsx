@@ -15,7 +15,7 @@ import { ICONS } from '../src/theme/icons';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
-import { formatStockQty, parseKgToGrams } from '../src/lib/money';
+import { formatStockQty, parseDecimalToMilli } from '../src/lib/money';
 import { displayProductName } from '../src/lib/productName';
 
 interface ClassifiedItem {
@@ -30,9 +30,9 @@ interface ClassifiedItem {
 /** Calcula a quantidade em BASE (g / un / ml) a partir do texto digitado.
  *  Retorna 0 quando vazio ou inválido; > 0 quando válido. */
 function parseBaseQty(item: ClassifiedItem, text: string): number {
-  if (item.base_unit === 'G') {
-    const g = parseKgToGrams(text);
-    return Number.isFinite(g) && g > 0 ? g : 0;
+  if (item.base_unit === 'G' || item.base_unit === 'ML') {
+    const base = parseDecimalToMilli(text);
+    return Number.isFinite(base) && base > 0 ? base : 0;
   }
   const n = parseInt(text, 10);
   return Number.isInteger(n) && n > 0 ? n : 0;
@@ -67,7 +67,7 @@ const ClassifiedRow = React.memo(function ClassifiedRow({
   // neutro; texto lixo fica com borda vermelha.
   const na = trimmed !== '' && isValidQty(item, text);
   const invalid = trimmed !== '' && !isValidQty(item, text);
-  const kb = item.base_unit === 'G' ? 'decimal-pad' as const : 'numeric' as const;
+  const kb = item.base_unit === 'UN' || item.base_unit == null ? 'numeric' as const : 'decimal-pad' as const;
   const nameColor = na ? 'text-emerald-800' : 'text-slate-700';
   const borderClass = invalid
     ? 'border-red-400'
@@ -128,13 +128,9 @@ export default function ListaCompraNovaScreen() {
     [classified],
   );
 
-  // v107 — qtd padrão do botão "Abaixo do mínimo": UN → 1, KG → 0,1 kg,
-  // ML → 100. Mantido centralizado para reuso futuro.
-  const defaultTextFor = (item: ClassifiedItem): string => {
-    if (item.base_unit === 'G') return '0,1';
-    if (item.base_unit === 'ML') return '100';
-    return '1';
-  };
+  // Qtd padrão do botão "Abaixo do mínimo": Unidade → 1; Kilos/Litros → 0,1.
+  const defaultTextFor = (item: ClassifiedItem): string =>
+    item.base_unit === 'UN' || item.base_unit == null ? '1' : '0,1';
 
   const addBelowMinimum = () => {
     const baixos = classified.filter((i) => i.isLow);

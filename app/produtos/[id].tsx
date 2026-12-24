@@ -27,7 +27,7 @@ import { displayProductName, productKey, normalizeForSave } from '../../src/lib/
 import { DuplicateProductError } from '../../src/services/ProductService';
 import { isValidEan } from '../../src/parsers/nfce';
 import { normalizeUnitToken } from '../../src/parsers/nfceText';
-import { parseKgToGrams, gramsToKgText } from '../../src/lib/money';
+import { parseDecimalToMilli, milliToDecimalText } from '../../src/lib/money';
 import type { LinkedItem } from '../../src/services/ProductService';
 
 type StockControl = 0 | 1;
@@ -84,9 +84,6 @@ export default function ProdutoEditScreen() {
   // v103: EAN só vem da NF quando o form nasceu de um pendente (o usuário NÃO digita EAN).
   // Pré-preenchido UMA vez na abertura; permanece durante a edição da tela.
   const [pendingEan, setPendingEan] = React.useState<string | null>(null);
-  // v103: unidade ORIGINAL do produto (edição) — base_unit 'ML' (legado) só aparece
-  // como opção se o produto carregado já tinha 'ML'. Serve para a lista de opções.
-  const [originalBaseUnit, setOriginalBaseUnit] = React.useState<BaseUnit | null>(null);
   // Vínculos do produto (tabela da verdade): cada loja/código ligado a ele,
   // com o EAN do item da NF — só na edição (produto novo ainda não tem vínculo).
   const [linked, setLinked] = React.useState<LinkedItem[]>([]);
@@ -135,13 +132,10 @@ export default function ProdutoEditScreen() {
       setBaseUnit((row.base_unit as BaseUnit) ?? 'UN');
       setStockControl(((row.stock_control ?? 1) as StockControl));
       setStatus((row.status as Status) ?? 'ATIVO');
-      // v103: guarda a unidade ORIGINAL do produto — ML só aparece como opção se o
-      // carregado já era ML (produto legado).
-      setOriginalBaseUnit((row.base_unit as BaseUnit) ?? null);
       const lowThreshold = await svc.pantry.getLowThreshold(row.id);
-      // v103: edição — converte GRAMAS→kg para preencher o campo se a unidade é KG.
-      if (row.base_unit === 'G') {
-        setThreshold(gramsToKgText(lowThreshold));
+      // Kilos/Litros: o mínimo guardado em milésimos volta decimal no campo.
+      if (row.base_unit === 'G' || row.base_unit === 'ML') {
+        setThreshold(milliToDecimalText(lowThreshold));
       } else {
         setThreshold(lowThreshold != null ? String(lowThreshold) : '');
       }
@@ -309,8 +303,8 @@ export default function ProdutoEditScreen() {
       setBaseUnit((row.base_unit as BaseUnit) ?? 'UN');
       setStockControl(((row.stock_control ?? 1) as StockControl));
       const lowThreshold = await services.pantry.getLowThreshold(row.id);
-      if (row.base_unit === 'G') {
-        setThreshold(gramsToKgText(lowThreshold));
+      if (row.base_unit === 'G' || row.base_unit === 'ML') {
+        setThreshold(milliToDecimalText(lowThreshold));
       } else {
         setThreshold(lowThreshold != null ? String(lowThreshold) : '');
       }
@@ -328,9 +322,9 @@ export default function ProdutoEditScreen() {
     setSaving(true);
     try {
       const finalCategoryId = subcategoryId ?? categoryId;
-      // v103: mínimo em KG quando unidade = Kilos; senão inteiro na unidade.
-      const th = baseUnit === 'G' ? parseKgToGrams(threshold) : parseInt(threshold, 10);
-      const thValid = baseUnit === 'G' ? Number.isFinite(th) : Number.isInteger(th);
+      // Mínimo decimal em Kilos/Litros (base em milésimos); Unidade, inteiro.
+      const th = baseUnit === 'UN' ? parseInt(threshold, 10) : parseDecimalToMilli(threshold);
+      const thValid = baseUnit === 'UN' ? Number.isInteger(th) : Number.isFinite(th);
       let productId: string;
       if (isNew && linkedProductId) {
         // v122: o pendente já foi vinculado por um toque num parecido.
@@ -516,7 +510,7 @@ export default function ProdutoEditScreen() {
   // subcategoria e rótulo da unidade, a partir do estado atual do formulário.
   const categoryName = categoryId ? (categories.find((c) => c.id === categoryId)?.name ?? 'Sem categoria') : 'Sem categoria';
   const subcategoryName = subcategoryId ? (categories.find((c) => c.id === subcategoryId)?.name ?? null) : null;
-  const unitLabel = baseUnit === 'G' ? 'Kilos' : baseUnit === 'ML' ? 'Mililitros' : 'Unidade';
+  const unitLabel = baseUnit === 'G' ? 'Kilos' : baseUnit === 'ML' ? 'Litros' : 'Unidade';
   // Origem × master numa linha só (desenho aprovado): "PC → Unidade" —
   // a sigla como veio na nota e a unidade do catálogo, sem texto extra.
   const nfUnits = [...new Set(linked.map((l) => normalizeUnitToken(l.nfUnit)).filter(Boolean))];
@@ -681,17 +675,11 @@ export default function ProdutoEditScreen() {
         <Card className="gap-3">
           <Text className={`font-bold ${theme.primaryText}`}>Unidade e estoque</Text>
           <Text className={`text-sm font-medium ${theme.textMuted}`}>Unidade Medida</Text>
-          <Segmented<BaseUnit> options={(() => {
-            const opts: Array<{ value: BaseUnit; label: string }> = [
-              { value: 'UN', label: 'Unidade' },
-              { value: 'G', label: 'Kilos' },
-            ];
-            // v103: ML só aparece para edições de produtos legados (criação nunca).
-            if (!isNew && originalBaseUnit === 'ML') {
-              opts.push({ value: 'ML', label: 'Mililitros' });
-            }
-            return opts;
-          })()} value={baseUnit} onChange={setBaseUnit} />
+          <Segmented<BaseUnit> options={[
+            { value: 'UN', label: 'Unidade' },
+            { value: 'G', label: 'Kilos' },
+            { value: 'ML', label: 'Litros' },
+          ]} value={baseUnit} onChange={setBaseUnit} />
           <Text className={`text-sm font-medium ${theme.textMuted}`}>Controle de estoque</Text>
           <Segmented<'YES' | 'NO'> options={[
             { value: 'YES', label: 'Com controle' },
@@ -701,13 +689,13 @@ export default function ProdutoEditScreen() {
             <TextField
               label={
                 baseUnit === 'G' ? 'Estoque mínimo (kg)'
-                : baseUnit === 'UN' ? 'Estoque mínimo (un)'
-                : 'Estoque mínimo (na unidade de medida)'
+                : baseUnit === 'ML' ? 'Estoque mínimo (litros)'
+                : 'Estoque mínimo (un)'
               }
               value={threshold}
               onChangeText={setThreshold}
-              keyboardType={(baseUnit === 'G' ? 'decimal-pad' : 'numeric') as 'decimal-pad' | 'numeric'}
-              placeholder={baseUnit === 'G' ? 'Ex.: 0,5' : 'Ex.: 500'}
+              keyboardType={(baseUnit === 'UN' ? 'numeric' : 'decimal-pad') as 'decimal-pad' | 'numeric'}
+              placeholder={baseUnit === 'UN' ? 'Ex.: 2' : 'Ex.: 0,5'}
             />
           ) : null}
 

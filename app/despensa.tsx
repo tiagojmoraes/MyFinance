@@ -21,7 +21,7 @@ import { Screen, Card, EmptyState } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
-import { formatBRL, formatStockQty, parseKgToGrams, gramsToKgText } from '../src/lib/money';
+import { formatBRL, formatStockQty, parseDecimalToMilli, milliToDecimalText } from '../src/lib/money';
 import { displayProductName, productKey } from '../src/lib/productName';
 import { ymdToBr } from '../src/lib/dates';
 import type { ListaCompraProduct, ListaCompraOffer } from '../src/services/PantryService';
@@ -243,11 +243,11 @@ export default function DespensaScreen() {
 
   // v68: handler por id (estável) — as linhas memoizadas não mudam de callbacks.
   // v104: o `deltaUi` aqui é na ESCALA DA UI (±1 = 1 passo visível). Para
-  // produtos em Kilos a base é grama, então o passo de "1" = 0,1 kg = 100 g na
-  // base (delta em GRAMA). Para UN/ML, o passo = a própria unidade.
+  // Kilos/Litros: base em milésimos, passo de "1" = 0,1 (100 na base).
+  // Unidade: passo = 1.
   const moveById = React.useCallback(async (productId: string, deltaUi: number, reason: 'CONSUMPTION' | 'WASTE' | 'CORRECTION', baseUnit: PantryItem['base_unit']) => {
     try {
-      const step = baseUnit === 'G' ? 100 : 1; // KG → 100 g; UN/ML → 1 un/ml
+      const step = baseUnit === 'UN' || baseUnit == null ? 1 : 100;
       await services.pantry.registerManualMovement({ productId, deltaBase: deltaUi * step, reason });
       bump();
     } catch (err) {
@@ -569,14 +569,9 @@ export default function DespensaScreen() {
 // COMPONENTES
 // ----------------------------------------------------------------------------
 
-/** v104 — formata quantidade da lista para o PDF (KG, UN, ML). */
+/** Quantidade da lista para o PDF — mesmo formato único do estoque. */
 function formatQtyForPdf(p: ListaCompraProduct): string {
-  if ((p.baseUnit ?? p.dim) === 'G') {
-    const kg = p.qtyBase / 1000;
-    return `${kg.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} KG`;
-  }
-  if ((p.baseUnit ?? p.dim) === 'ML') return `${p.qtyBase} ML`;
-  return `${p.qtyBase} UN`;
+  return formatStockQty(p.baseUnit ?? p.dim, p.qtyBase);
 }
 
 /** v68 — linha MEMOIZADA da despensa (props primitivas + callback estável).
@@ -590,16 +585,16 @@ const PantryRow = React.memo(function PantryRow({ item, onMove, onSetQty }: {
   onSetQty: (productId: string, targetBase: number, currentBase: number) => void;
 }) {
   const editable = (item.stock_control ?? 0) === 1;
-  const isKg = item.base_unit === 'G';
+  const isDecimal = item.base_unit === 'G' || item.base_unit === 'ML';
   const [editing, setEditing] = React.useState(false);
   const [text, setText] = React.useState('');
   /** Trava o commit (onBlur + onSubmitEditing disparam juntos — sem ela o
    *  ajuste seria registrado duas vezes). */
   const committedRef = React.useRef(false);
-  // Texto inicial da edição: quantidade atual na unidade da UI (kg / un / ml).
+  // Texto inicial da edição: quantidade atual na unidade da tela (kg/L/un).
   const startEditing = () => {
     if (!editable) return;
-    setText(isKg ? gramsToKgText(item.quantity_base) : String(item.quantity_base));
+    setText(isDecimal ? milliToDecimalText(item.quantity_base) : String(item.quantity_base));
     committedRef.current = false;
     setEditing(true);
   };
@@ -607,7 +602,7 @@ const PantryRow = React.memo(function PantryRow({ item, onMove, onSetQty }: {
     if (committedRef.current) return;
     committedRef.current = true;
     setEditing(false);
-    const target = isKg ? parseKgToGrams(text) : Number.parseInt(text.replace(',', '.'), 10);
+    const target = isDecimal ? parseDecimalToMilli(text) : Number.parseInt(text.replace(',', '.'), 10);
     if (!Number.isFinite(target) || target < 0) return;
     onSetQty(item.product_id, Math.round(target), item.quantity_base);
   };
@@ -626,12 +621,12 @@ const PantryRow = React.memo(function PantryRow({ item, onMove, onSetQty }: {
             <TextInput
               value={text}
               onChangeText={setText}
-              keyboardType={isKg ? 'decimal-pad' : 'numeric'}
+              keyboardType={isDecimal ? 'decimal-pad' : 'numeric'}
               returnKeyType="done"
               autoFocus
               onBlur={commit}
               onSubmitEditing={commit}
-              placeholder={isKg ? 'Ex.: 0,5 KG' : 'Ex.: 2'}
+              placeholder={isDecimal ? 'Ex.: 0,5' : 'Ex.: 2'}
               placeholderTextColor="#94a3b8"
               accessibilityLabel="Quantidade em estoque"
               style={{ fontSize: 14, fontWeight: '700', color: '#065f46', paddingVertical: 2, minWidth: 80 }}
@@ -921,16 +916,16 @@ const PreviewItemCard = React.memo(function PreviewItemCard(props: {
   onSetQty: (productId: string, qtyBase: number) => void | Promise<void>;
 }) {
   const baseUnit = props.p.baseUnit ?? props.p.dim;
-  const isKg = baseUnit === 'G';
-  const step = isKg ? 100 : 1;
-  const [qtyText, setQtyText] = React.useState(toQtyText(props.p.qtyBase, isKg));
-  React.useEffect(() => { setQtyText(toQtyText(props.p.qtyBase, isKg)); }, [props.p.qtyBase, isKg]);
+  const isDecimal = baseUnit === 'G' || baseUnit === 'ML';
+  const step = isDecimal ? 100 : 1;
+  const [qtyText, setQtyText] = React.useState(toQtyText(props.p.qtyBase, isDecimal));
+  React.useEffect(() => { setQtyText(toQtyText(props.p.qtyBase, isDecimal)); }, [props.p.qtyBase, isDecimal]);
   // v133 (item 27) — quantidade digitável: tocar no número abre o campo.
   const [editing, setEditing] = React.useState(false);
   const [editText, setEditText] = React.useState('');
   const committedRef = React.useRef(false);
   const startEditing = () => {
-    setEditText(toQtyText(props.p.qtyBase, isKg));
+    setEditText(toQtyText(props.p.qtyBase, isDecimal));
     committedRef.current = false;
     setEditing(true);
   };
@@ -938,7 +933,7 @@ const PreviewItemCard = React.memo(function PreviewItemCard(props: {
     if (committedRef.current) return;
     committedRef.current = true;
     setEditing(false);
-    const target = isKg ? parseKgToGrams(editText) : Number.parseInt(editText.replace(',', '.'), 10);
+    const target = isDecimal ? parseDecimalToMilli(editText) : Number.parseInt(editText.replace(',', '.'), 10);
     if (!Number.isFinite(target) || target <= 0) return;
     props.onSetQty(props.p.productId, Math.round(target));
   };
@@ -973,12 +968,12 @@ const PreviewItemCard = React.memo(function PreviewItemCard(props: {
             <TextInput
               value={editText}
               onChangeText={setEditText}
-              keyboardType={isKg ? 'decimal-pad' : 'numeric'}
+              keyboardType={isDecimal ? 'decimal-pad' : 'numeric'}
               returnKeyType="done"
               autoFocus
               onBlur={commitQty}
               onSubmitEditing={commitQty}
-              placeholder={isKg ? 'Ex.: 0,5' : 'Ex.: 2'}
+              placeholder={isDecimal ? 'Ex.: 0,5' : 'Ex.: 2'}
               placeholderTextColor="#94a3b8"
               accessibilityLabel="Quantidade na lista"
               style={{ minWidth: 64, fontSize: 14, fontWeight: '600', color: '#0f172a', paddingVertical: 4, textAlign: 'center' }}
@@ -991,7 +986,7 @@ const PreviewItemCard = React.memo(function PreviewItemCard(props: {
               className="bg-white border border-slate-200 rounded-md px-2 py-1"
             >
               <Text className="text-sm font-semibold text-slate-800">
-                {qtyText}{isKg ? ' KG' : baseUnit === 'ML' ? ' ML' : ' UN'}
+                {qtyText}{baseUnit === 'G' ? ' KG' : baseUnit === 'ML' ? ' L' : ' UN'}
               </Text>
             </Pressable>
           )}
@@ -1017,11 +1012,6 @@ const PreviewItemCard = React.memo(function PreviewItemCard(props: {
   );
 });
 
-function toQtyText(qtyBase: number, isKg: boolean): string {
-  if (isKg) {
-    const kg = qtyBase / 1000;
-    if (Number.isInteger(kg)) return String(kg);
-    return kg.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
-  }
-  return String(qtyBase);
+function toQtyText(qtyBase: number, isDecimal: boolean): string {
+  return isDecimal ? milliToDecimalText(qtyBase) : String(qtyBase);
 }

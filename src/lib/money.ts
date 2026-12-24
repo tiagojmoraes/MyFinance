@@ -73,27 +73,27 @@ export function divideCents(totalCents: number, n: number): number[] {
 }
 
 /**
- * Estoque em KILOS — formato único para o usuário (v103).
- *  · 'G' (base interna continua em GRAMAS) → kg em pt-BR com até 3 casas, sem
- *    zeros à direita ("1,5 kg", "0,25 kg", "12 kg");
- *  · 'UN' → "N un";
- *  · 'ML' (legado) → "N ml";
- *  · null/qualquer outra → "N un" (compat).
+ * Estoque — formato único para o usuário: a base interna é milésimo
+ * (grama/mililitro) e a tela lê na unidade do produto.
+ *  · 'G' (Kilos) → "1,5 KG", "0,25 KG", "12 KG";
+ *  · 'ML' (Litros) → "20,5 L", "0,25 L", "12 L";
+ *  · 'UN'/null/outra → "N UN" (compat).
  */
 export function formatStockQty(baseUnit: string | null | undefined, qBase: number): string {
   const q = Math.round(Number(qBase) || 0);
-  if (baseUnit === 'G') {
-    const kg = q / 1000;
-    if (Number.isInteger(kg)) return `${kg} KG`;
-    return `${kg.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} KG`;
+  if (baseUnit === 'G' || baseUnit === 'ML') {
+    const v = q / 1000;
+    const suffix = baseUnit === 'G' ? 'KG' : 'L';
+    if (Number.isInteger(v)) return `${v} ${suffix}`;
+    return `${v.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} ${suffix}`;
   }
-  if (baseUnit === 'ML') return `${q} ML`;
   return `${q} UN`;
 }
 
-/** Aceita texto pt-BR ("0,5", "1.250", "1.250,5") e devolve GRAMAS (inteiro).
+/** Aceita texto pt-BR ("0,5", "1.250", "1.250,5") na unidade da tela
+ *  (kg ou litros) e devolve a base em milésimos (gramas ou mililitros).
  *  Inválido → NaN (a UI testa `Number.isFinite`). */
-export function parseKgToGrams(text: string): number {
+export function parseDecimalToMilli(text: string): number {
   const cleaned = String(text ?? '').replace(/[^\d,.\-]/g, '').trim();
   if (!cleaned) return NaN;
   const normalized = cleaned.includes(',')
@@ -104,10 +104,10 @@ export function parseKgToGrams(text: string): number {
   return Math.round(v * 1000);
 }
 
-/** Inverso: preenche campos de edição a partir de GRAMAS ("250" → "0,25"). */
-export function gramsToKgText(g: number | null | undefined): string {
-  if (g == null) return '';
-  const kg = Number(g) / 1000;
-  if (Number.isInteger(kg)) return String(kg);
-  return kg.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+/** Inverso: preenche campos de edição a partir da base ("250" → "0,25"). */
+export function milliToDecimalText(base: number | null | undefined): string {
+  if (base == null) return '';
+  const v = Number(base) / 1000;
+  if (Number.isInteger(v)) return String(v);
+  return v.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 }
