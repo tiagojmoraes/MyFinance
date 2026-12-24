@@ -36,13 +36,32 @@ export interface RestoreResult {
 export class BackupService {
   constructor(private db: DbDriver, private deps: BackupServiceDeps) {}
 
-  /** Cria backup físico consistente (VACUUM INTO grava cópia limpa e compactada). */
+  /** Cria backup físico consistente (VACUUM INTO grava cópia limpa e compactada).
+   *  2026-12-24 (Tiago): um backup só no aparelho — criar um novo apaga os
+   *  anteriores (ele já exclui o anterior na mão; acumular dezenas não faz
+   *  sentido). A cópia de segurança pré-restauração NÃO é apagada aqui. */
   async createBackup(filename?: string): Promise<string> {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const name = filename ?? `myfinance-backup-${stamp}.db`;
     if (this.deps.ensureDir) await this.deps.ensureDir(this.deps.backupsDir);
     const target = `${this.deps.backupsDir}${name}`;
     await this.deps.vacuumInto(target.replace('file://', ''));
+    if (this.deps.listFiles && this.deps.deleteFile) {
+      try {
+        const old = (await this.deps.listFiles(this.deps.backupsDir)).filter(
+          (f) => f.startsWith('myfinance-backup-') && f.endsWith('.db') && f !== name
+        );
+        for (const f of old) {
+          try {
+            await this.deps.deleteFile(`${this.deps.backupsDir}${f}`);
+          } catch {
+            // best effort: backup novo já está criado, não falha por limpeza
+          }
+        }
+      } catch {
+        // best effort
+      }
+    }
     return target;
   }
 

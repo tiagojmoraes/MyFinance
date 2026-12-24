@@ -67,7 +67,7 @@ function latestBackupName(backups: string[]): string | null {
 /** Ajustes "melhor 3" aprovado por Tiago em 2026-12-24 (a opção 3 de
  *  cabeçalho bege ficou feia no aparelho): card branco por grupo, areia só
  *  no quadradinho do ícone de linha e na pílula da quantidade à direita
- *  ("9 de 10", "50", versão) — sem faixa bege, sem pontilhada âmbar e sem
+ *  ("9 de 10", versão) — sem faixa bege, sem pontilhada âmbar e sem
  *  selo sobre o ícone. Recolher/expandir igual ao de antes. */
 function Group({ icon, title, summary, pill, children }: {
   icon: React.ReactNode;
@@ -517,30 +517,30 @@ export default function AjustesScreen() {
         </Text>
       </Group>
 
-      {/* v68/v69 — BACKUP: seta antes, resumo com a quantidade de backups.
-          v70 (MELHORIA 2.7): lembrete SUCCINTO e claro abaixo do botão. */}
+      {/* BACKUP (2026-12-24, Tiago): sem pílula de quantidade — o "50" não
+          dizia nada e acumular backup no aparelho não faz sentido (criar um
+          novo apaga o anterior, ver BackupService). O resumo mostra só o
+          que importa: quando foi o último. Dentro: explicação curta,
+          botões de uma linha só e o aviso do restaurar embaixo. */}
       <Group
-        icon={<Feather name="save" size={21} color="#92600A" />}
+        icon={<Feather name="download" size={21} color="#92600A" />}
         title="Backup"
-        pill={backups.length > 0 ? String(backups.length) : undefined}
-        summary={backups.length > 0 ? 'No dispositivo' : 'Nenhum backup ainda'}
+        summary={lastBackup ? `Último em ${formatBackupName(lastBackup)}` : 'Nenhum backup ainda'}
       >
+        <Text className="text-[12.5px] text-slate-600 leading-[18px] mt-3">
+          Uma cópia dos seus dados, guardada no aparelho. Criar um novo apaga o anterior.
+        </Text>
         <View className="flex-row gap-[9px] mt-3">
           <View className="flex-1">
-            <Button label="Criar Backup agora" onPress={backupNow} />
+            <Button label="Criar backup" onPress={backupNow} />
           </View>
           <View className="flex-1">
-            <Button label="Restaurar Dados" variant="outline" onPress={restore} />
+            <Button label="Restaurar" variant="outline" onPress={restore} />
           </View>
         </View>
         <Text className="text-[11.5px] text-slate-500 leading-4 mt-[9px]">
-          Restaurar substitui o banco atual: depois, feche e reabra o app.
+          Restaurar troca os dados atuais pelos do arquivo escolhido. Depois, feche e reabra o app.
         </Text>
-        {lastBackup ? (
-          <View className="border-t border-slate-100 pt-2 mt-2">
-            <KeyValue k="Último backup" v={formatBackupName(lastBackup)} bold />
-          </View>
-        ) : null}
       </Group>
 
       {/* v68/v69 — DADOS: limpeza com confirmação.
