@@ -40,7 +40,7 @@ import { Ionicons } from '../../../../../src/components/icons';
 import { Screen, Card, Badge, Button, InstallmentPill, HeaderAction, DottedVerticalDivider, CardLimitAvailable } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { FlowSwipeRow, type SwipeAction } from '../../../../../src/components/FlowSwipeRow';
-import { MonthScroller, shortMonthName, MONTH_SCROLLER_COLLAPSE_DELTA, MONTH_SCROLLER_COLLAPSE_RANGE } from '../../../../../src/components/MonthScroller';
+import { MonthScroller, shortMonthName, MONTH_SCROLLER_COLLAPSE_RANGE } from '../../../../../src/components/MonthScroller';
 import { useDataEffect, type IsCurrent, useServices } from '../../../../../src/components/useDataEffect';
 import type { Services } from '../../../../../src/services';
 import { useAppStore } from '../../../../../src/store/appStore';
@@ -541,36 +541,16 @@ export default function FaturaScreen() {
   React.useEffect(() => () => {
     if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
   }, []);
-  /** Recolhimento do conjunto resumo+pagamento — collapsing header
-   *  clássico, refeito após o vídeo frame a frame (2026-12-15): o card
-   *  ficava inteiro enquanto os itens rolavam por baixo e sumia de
-   *  repente para a linha verde, com um vazio enorme abaixo do ITENS.
-   *
-   *  Causa: a faixa de recolhimento era 96px, mas a altura que some é
-   *  ~220px (expandido − linha). O card terminava de sumir muito antes
-   *  de o primeiro item chegar embaixo do ITENS (vazio), e rolando
-   *  rápido os 96px passavam num frame só (sem gradual nenhum).
-   *
-   *  Desenho atual — UM container animado nativo só:
-   *  · faixa = expandido − linha (delta): a altura do container encolhe
-   *    1px por px rolado, do topo até o primeiro item encostar embaixo
-   *    do ITENS — sem vazio, sem salto, acompanhando dedo rápido e
-   *    lento, porque tudo é função contínua da posição da rolagem;
-   *  · opacidade contínua: o expandido some aos poucos (0→75% do
-   *    caminho), a superfície verde emerge por baixo dele e o texto da
-   *    linha aparece no fim (60→100%) — metamorfose, sem fantasma de
-   *    dois textos legíveis sobrepostos;
-   *  · ITENS dentro do container, ancorado embaixo: desce junto com o
-   *    fundo do container e trava na linha; fundo sólido contínuo do
-   *    topo até o fim do ITENS, nenhum item vaza por vão/lateral;
-   *  · lista com respiro inicial FIXO (= expandido + ITENS): não muda
-   *    durante a rolagem, então a lista não pula nem duplica;
-   *  · sem snap/encaixe e sem ponte JS por evento de rolagem: o
-   *    handler só grava a posição num shared value (thread nativa). */
+  /** Recolhimento do conjunto resumo+pagamento ao rolar: expandido
+   *  no topo, barra de uma linha + ITENS travados rolando. O desenho
+   *  atual (sem animar altura nem top) está detalhado junto dos
+   *  estilos animados, abaixo do scrollerProgress. Sem snap/encaixe
+   *  e sem ponte JS por evento de rolagem: o handler só grava a
+   *  posição num shared value (thread nativa). */
   const scrollRef = React.useRef<ScrollViewInstance | null>(null);
   const scrollY = useSharedValue(0);
   /** Altura natural do conjunto expandido (medida no layout). O estado
-   *  JS alimenta o respiro fixo da lista; o SV alimenta a animação. */
+   *  JS alimenta a altura mínima rolável; o SV, a faixa da animação. */
   const headH = useSharedValue(264);
   const [headHeightPx, setHeadHeightPx] = React.useState(264);
   /** Lista só aparece depois da primeira medida: o respiro inicial já
@@ -600,48 +580,38 @@ export default function FaturaScreen() {
   // mesma peça do Fluxo): a lista da Fatura nasce no topo, então
   // o progresso é função direta da posição — recolhe gradual no
   // começo da rolagem e abre de volta voltando ao topo. A peça
-  // mora em overlay sobre a lista com reserva fixa, igual ao
-  // conjunto do card preto; o conjunto sobe junto conforme ela
-  // afina, e os itens ganham o espaço por baixo.
+  // mora numa faixa fixa sobre a lista e afina dentro dela; o
+  // conjunto expandido rola junto com o conteúdo, por baixo.
   const scrollerProgress = useDerivedValue(() =>
     Math.min(1, Math.max(0, scrollY.value / MONTH_SCROLLER_COLLAPSE_RANGE))
   );
-  /** Fundo do scroller visível: 12 do hero + peça. O respiro de
-   *  8 até o card preto é o CARD_TOP_GAP dentro do container do
-   *  conjunto — geometria de repouso igual à de antes. */
-  const scrollerBottom = () => {
+  /** Recolhimento SEM animar altura nem top (correção dos vídeos
+   *  2026-12-24, terceira tentativa): as duas anteriores mantinham
+   *  recorte com altura animada / barra com top animado sobre a
+   *  lista, e o conjunto congelava no meio da rolagem — vão maior
+   *  que a barra, ITENS deslocado, tudo só destravando quando um
+   *  toque num item forçava o redesenho. Agora:
+   *  · o conjunto expandido mora DENTRO da lista e sai de cena
+   *    rolando junto com o conteúdo (só a opacidade dele anima);
+   *  · barra recolhida e ITENS moram em posição FIXA final
+   *    (logo abaixo do scroller fininho) e só animam
+   *    opacidade/translate — nenhuma altura, nenhum top;
+   *  · o ITENS desce por translateY até encostar embaixo do
+   *    conjunto expandido em repouso e sobe 1px por px rolado
+   *    até travar na posição final: é a mesma peça nos dois
+   *    estados, sem duplicar rótulo.
+   *  Geometria (somas conferidas): repouso = 12 + scroller 104
+   *  + 8 + conjunto + 2 + ITENS 36, primeiro item 12 abaixo;
+   *  recolhido = scroller fininho até 65, barra 73–123, ITENS
+   *  125–161, primeiro item em 173. O encolhimento total do
+   *  topo é conjunto + 1, então a faixa de rolagem do
+   *  recolhimento é essa — item encosta embaixo do ITENS sem
+   *  vão e sem salto (a faixa antiga era só conjunto − barra,
+   *  menor que o encolhimento total: sobrava vão). */
+  const headRange = () => {
     'worklet';
-    return 12 + (104 - MONTH_SCROLLER_COLLAPSE_DELTA * scrollerProgress.value);
+    return Math.max(headH.value + 1, 1);
   };
-  /** Delta do recolhimento e progresso 0→1, na thread nativa. */
-  const headDelta = () => {
-    'worklet';
-    return Math.max(headH.value - BAR_H, 1);
-  };
-  /** Topo da barra recolhida: nasce logo abaixo do scroller e sobe
-   *  junto conforme ele afina. */
-  const headClipTopStyle = useAnimatedStyle(() => ({
-    top: scrollerBottom() + CARD_TOP_GAP,
-  }), [scrollerProgress]);
-  /** Recorte do conjunto expandido: só a altura encolhe 1px por px
-   *  rolado, raio fixo do card. A barra recolhida NÃO mora aqui
-   *  dentro (correção do vão, vídeos 2026-12-24): com a barra e a
-   *  superfície de trás dentro deste recorte animado (altura +
-   *  raio + overflow), a subárvore parava de repintar ao rolar —
-   *  container, scroller e ITENS atualizavam, mas sobrava um vão
-   *  do tamanho da barra entre o scroller fininho e o ITENS, e a
-   *  barra só nascia quando um toque num item forçava o redesenho
-   *  via render JS. Juntar tudo num container só (dbe4790) não
-   *  bastou porque a barra continuou dentro do recorte. Agora ela
-   *  é irmã do recorte, com fundo sólido estático e só a opacidade
-   *  animada, e o container do topo é uma View comum, igual ao
-   *  Fluxo — cada peça anima a própria altura/opacidade. */
-  const headClipStyle = useAnimatedStyle(() => {
-    const d = headDelta();
-    return {
-      height: interpolate(scrollY.value, [0, d], [headH.value, BAR_H], Extrapolation.CLAMP),
-    };
-  });
   /** Fatura paga recolhe em cinza do efetivado (#64748B), igual ao
    *  limite histórico e ao pagamento (print aprovado 2026-12-23);
    *  em aberto, parcial, fechada devendo e vencida seguem verdes —
@@ -652,31 +622,41 @@ export default function FaturaScreen() {
     (acc, pay) => (pay.paid_on && (!acc || pay.paid_on > acc) ? pay.paid_on : acc), null
   ) ?? null;
   const headExpandedStyle = useAnimatedStyle(() => {
-    const d = headDelta();
+    const r = headRange();
     return {
-      opacity: interpolate(scrollY.value, [0, d * 0.75], [1, 0], Extrapolation.CLAMP),
-      transform: [{
-        translateY: interpolate(scrollY.value, [0, d], [0, -24], Extrapolation.CLAMP),
-      }],
+      opacity: interpolate(scrollY.value, [0, r * 0.75], [1, 0], Extrapolation.CLAMP),
     };
   });
   const headBarStyle = useAnimatedStyle(() => {
-    const d = headDelta();
+    const r = headRange();
     return {
-      opacity: interpolate(scrollY.value, [d * 0.6, d], [0, 1], Extrapolation.CLAMP),
+      opacity: interpolate(scrollY.value, [r * 0.55, r], [0, 1], Extrapolation.CLAMP),
+      transform: [{
+        translateY: interpolate(scrollY.value, [r * 0.55, r], [8, 0], Extrapolation.CLAMP),
+      }],
     };
   });
-  /** ITENS centraliza devagar conforme o conjunto recolhe (visão curta
-   *  centralizada) e volta à esquerda ao expandir — gradual, ligado à
-   *  rolagem, sem salto. */
+  /** ITENS: posição fixa final (top 123, respiro de 2 dentro) e
+   *  translateY que o mantém encostado embaixo do conjunto
+   *  expandido enquanto rola, travando no fim. O texto ainda
+   *  centraliza devagar conforme recolhe (visão curta
+   *  centralizada) e volta à esquerda ao expandir. */
   const { width: windowWidth } = useWindowDimensions();
   const itensTextW = useSharedValue(52);
+  const itensWrapStyle = useAnimatedStyle(() => {
+    const r = headRange();
+    return {
+      transform: [{
+        translateY: interpolate(scrollY.value, [0, r], [r, 0], Extrapolation.CLAMP),
+      }],
+    };
+  });
   const itensStyle = useAnimatedStyle(() => {
-    const d = headDelta();
+    const r = headRange();
     const target = Math.max((windowWidth - itensTextW.value) / 2 - 16, 0);
     return {
       transform: [{
-        translateX: interpolate(scrollY.value, [0, d], [0, target], Extrapolation.CLAMP),
+        translateX: interpolate(scrollY.value, [0, r], [0, target], Extrapolation.CLAMP),
       }],
     };
   });
@@ -1004,10 +984,12 @@ export default function FaturaScreen() {
       hero={hero}
       body={(
         <View ref={bodyWrapRef} collapsable={false} style={{ flex: 1, overflow: 'hidden' }}>
-          {/* Lista por baixo do container: respiro inicial FIXO
-              (expandido + ITENS) — não muda durante a rolagem, então a
-              lista não pula; ao fim do recolhimento o primeiro item
-              encosta embaixo do ITENS, sem vazio. */}
+          {/* Lista com o conjunto expandido DENTRO dela: ele sai de
+              cena rolando junto com o conteúdo, sem recorte de
+              altura animada segurando a geometria (o congelamento
+              dos vídeos). Respiro inicial fixo só para o scroller
+              expandido (12 + 104 + 8); barra recolhida e ITENS
+              moram no overlay em posição fixa final. */}
           <Animated.ScrollView
             ref={scrollRef as never}
             onScroll={scrollHandler as never}
@@ -1017,55 +999,24 @@ export default function FaturaScreen() {
             onLayout={(e) => setListViewportH(e.nativeEvent.layout.height)}
             contentContainerStyle={{
               paddingHorizontal: 16,
-              paddingTop: 12 + 104 + 8 + CARD_TOP_GAP + headHeightPx + HEAD_GAP + ITENS_H + 12,
+              paddingTop: 12 + 104 + 8,
               paddingBottom: 32,
-              gap: 12,
               // Poucos itens (ex.: jan, 2 itens): a lista natural é curta
-              // demais e a rolagem acabava antes do fim da metamorfose —
-              // painel não fechava e ITENS não chegava ao meio. Altura
-              // mínima = tela + delta do recolhimento garante rolagem
-              // completa até a linha de status, sem exigir altura da
-              // lista; com muitos itens a altura natural já passa disso
-              // e nada muda. Voltar ao topo expande igual.
+              // demais e a rolagem acabava antes do fim do recolhimento.
+              // Altura mínima = tela + faixa do recolhimento (conjunto
+              // + 1) garante rolagem completa até a barra recolhida;
+              // com muitos itens a altura natural já passa disso e nada
+              // muda. Voltar ao topo expande igual.
               minHeight: listViewportH > 0
-                ? listViewportH + Math.max(headHeightPx - BAR_H, 1)
+                ? listViewportH + headHeightPx + 1
                 : undefined,
             }}
           >
-            {itemsContent}
-          </Animated.ScrollView>
-          {/* Topo sobre a lista, View comum igual ao Fluxo: scroller,
-              conjunto e ITENS em fluxo, cada peça animando a própria
-              altura/opacidade — fundo sólido contínuo do topo até o
-              fim do ITENS, itens passando por baixo. A barra
-              recolhida é irmã do recorte, fora dele (ver headClipStyle:
-              dentro do recorte ela parava de repintar e sobrava o vão). */}
-          <View
-            style={{
-              position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2,
-              backgroundColor: '#f1f5f9', paddingTop: 12, paddingHorizontal: 16,
-            }}
-          >
-            <MonthScroller
-              value={mes}
-              onChange={changeMonth}
-              minMonth={minMonth}
-              maxMonth={maxMonth ?? undefined}
-              collapseProgress={scrollerProgress}
-            />
-            {/* Recorte do conjunto expandido: altura encolhe 1px por
-                px rolado, borda de baixo curva desde o primeiro
-                arrasto, sem corte reto. */}
+            {/* Conjunto expandido dentro da lista: rola junto e só
+                a opacidade anima. A medida dele alimenta a faixa
+                do recolhimento e a altura mínima rolável. */}
             <Animated.View
-              style={[{
-                marginTop: CARD_TOP_GAP, borderRadius: 20,
-                overflow: 'hidden',
-              }, headClipStyle]}
-            >
-            <Animated.View
-              style={[headExpandedStyle, {
-                position: 'absolute', top: 0, left: 0, right: 0,
-              }]}
+              style={headExpandedStyle}
               onLayout={(e) => {
                 const h = e.nativeEvent.layout.height;
                 if (h > 0 && Math.abs(h - headH.value) > 1) {
@@ -1075,134 +1026,169 @@ export default function FaturaScreen() {
                 if (h > 0 && !headMeasured) setHeadMeasured(true);
               }}
             >
-          <View className="gap-3">
-        {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
-            colunas no cartão escuro (mesmo gradiente do cartão da Início,
-            v197); valor à esquerda, Vence e Período à direita. */}
-        {/* Altura fixa e enxuta (prints aprovados 2026-12-23): trocar
-            de fatura no carrossel não faz o card preto pular — período
-            sempre numa linha só e bloco do limite ancorado embaixo,
-            sem a faixa preta vazia dos 282 anteriores. 244 é a altura
-            natural do conteúdo (título + colunas + limite). */}
-        <View
-          className="rounded-card px-4 py-3.5 overflow-hidden"
-          style={detail.card?.limit_cents ? { minHeight: 244 } : undefined}
-        >
-          <LinearGradient
-            colors={['#1E293B', colors.ink]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
-          <Text className="text-lg font-bold text-white" numberOfLines={1}>Fatura de {monthLabel(detail.invoice.reference_month)}</Text>
-          <View className="flex-row mt-3" style={{ height: 86 }}>
-            <View style={{ flex: 1.4 }}>
-              <Text className="text-xs font-medium text-slate-400" style={{ lineHeight: 16 }} numberOfLines={1}>
-                {detail.dueCents > 0 ? 'Devido' : 'Quitado'}
-              </Text>
-              <Text className="text-[28px] font-bold text-white" style={{ lineHeight: 34 }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
-                {formatBRL(detail.dueCents)}
-              </Text>
-            </View>
-            <DottedVerticalDivider style={{ marginHorizontal: 12 }} />
-            <View style={{ flex: 1 }} className="items-end">
-              <Text className="text-xs font-medium text-slate-400" style={{ lineHeight: 16 }} numberOfLines={1}>Vence</Text>
-              <Text className="text-[15px] font-bold text-white" style={{ lineHeight: 20 }} numberOfLines={1}>
-                {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date).slice(0, 5) : '—'}
-              </Text>
-              <Text className="text-xs font-medium text-slate-400 mt-2.5" style={{ lineHeight: 16 }} numberOfLines={1}>Período</Text>
-              <Text className="text-[14px] font-bold text-white" style={{ lineHeight: 20 }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
-                {`${detail.invoice.period_start ? shortDate(detail.invoice.period_start) : '—'} até ${detail.invoice.period_end ? shortDate(detail.invoice.period_end) : '—'}`}
-              </Text>
-            </View>
-          </View>
-          {/* Crédito anterior só aparece quando tem valor. O total pago
-              fica só no card verde de pagamento logo abaixo — sem repetir
-              a mesma informação no resumo. */}
-          {detail.invoice.credit_from_prev_cents !== 0 ? (
-            <>
-              <View className="h-px my-3" style={{ backgroundColor: 'rgba(255,255,255,0.12)' }} />
-              <View className="flex-row justify-between py-1">
-                <Text className="text-sm text-slate-400">Crédito anterior</Text>
-                <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.credit_from_prev_cents)}</Text>
+              <View className="gap-3">
+            {/* Cartão-resumo — MODELO B aprovado por Tiago (2026-12-08): duas
+                colunas no cartão escuro (mesmo gradiente do cartão da Início,
+                v197); valor à esquerda, Vence e Período à direita. */}
+            {/* Altura fixa e enxuta (prints aprovados 2026-12-23): trocar
+                de fatura no carrossel não faz o card preto pular — período
+                sempre numa linha só e bloco do limite ancorado embaixo,
+                sem a faixa preta vazia dos 282 anteriores. 244 é a altura
+                natural do conteúdo (título + colunas + limite). */}
+            <View
+              className="rounded-card px-4 py-3.5 overflow-hidden"
+              style={detail.card?.limit_cents ? { minHeight: 244 } : undefined}
+            >
+              <LinearGradient
+                colors={['#1E293B', colors.ink]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+                pointerEvents="none"
+              />
+              <Text className="text-lg font-bold text-white" numberOfLines={1}>Fatura de {monthLabel(detail.invoice.reference_month)}</Text>
+              <View className="flex-row mt-3" style={{ height: 86 }}>
+                <View style={{ flex: 1.4 }}>
+                  <Text className="text-xs font-medium text-slate-400" style={{ lineHeight: 16 }} numberOfLines={1}>
+                    {detail.dueCents > 0 ? 'Devido' : 'Quitado'}
+                  </Text>
+                  <Text className="text-[28px] font-bold text-white" style={{ lineHeight: 34 }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                    {formatBRL(detail.dueCents)}
+                  </Text>
+                </View>
+                <DottedVerticalDivider style={{ marginHorizontal: 12 }} />
+                <View style={{ flex: 1 }} className="items-end">
+                  <Text className="text-xs font-medium text-slate-400" style={{ lineHeight: 16 }} numberOfLines={1}>Vence</Text>
+                  <Text className="text-[15px] font-bold text-white" style={{ lineHeight: 20 }} numberOfLines={1}>
+                    {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date).slice(0, 5) : '—'}
+                  </Text>
+                  <Text className="text-xs font-medium text-slate-400 mt-2.5" style={{ lineHeight: 16 }} numberOfLines={1}>Período</Text>
+                  <Text className="text-[14px] font-bold text-white" style={{ lineHeight: 20 }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                    {`${detail.invoice.period_start ? shortDate(detail.invoice.period_start) : '—'} até ${detail.invoice.period_end ? shortDate(detail.invoice.period_end) : '—'}`}
+                  </Text>
+                </View>
               </View>
-            </>
-          ) : null}
-          {/* Limite disponível + barra Disponível × Utilizado (componente
-              único): fatura em aberto colorida, com o consumo de hoje;
-              quitada em cinza, com o retrato do fechamento dela. */}
-          <CardLimitAvailable
-            limitCents={detail.card?.limit_cents}
-            usedCents={detail.limitUsedCents}
-            grey={detail.limitSettled}
-            anchored
-            suffix={detail.limitSettled && detail.invoice.period_end && detail.invoice.period_end < todaySP()
-              ? `· ${ymdToBr(detail.invoice.period_end).slice(0, 5)}`
-              : '· hoje'}
-          />
-        </View>
-
-          {/* Botão só quando ainda falta pagar. */}
-          {detail.dueCents > 0 ? (
-            <Button
-              compact
-              label="Pagar fatura"
-              onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
-            />
-          ) : null}
-
-          {/* Pagamento logo abaixo do resumo/botão — informação de primeiro.
-              Card branco igual ao dos itens, tudo cinza (print aprovado
-              2026-12-23); 1 pagamento inteiro, 2+ sintetizado. Segurar
-              enche a barrinha âmbar e libera excluir com estorno. */}
-          {detail.payments.length === 1 ? (
-            <View style={PAY_CARD_STYLE}>
-              <PaymentHoldRow
-                pay={detail.payments[0]}
-                divider={false}
-                onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
+              {/* Crédito anterior só aparece quando tem valor. O total pago
+                  fica só no card verde de pagamento logo abaixo — sem repetir
+                  a mesma informação no resumo. */}
+              {detail.invoice.credit_from_prev_cents !== 0 ? (
+                <>
+                  <View className="h-px my-3" style={{ backgroundColor: 'rgba(255,255,255,0.12)' }} />
+                  <View className="flex-row justify-between py-1">
+                    <Text className="text-sm text-slate-400">Crédito anterior</Text>
+                    <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.credit_from_prev_cents)}</Text>
+                  </View>
+                </>
+              ) : null}
+              {/* Limite disponível + barra Disponível × Utilizado (componente
+                  único): fatura em aberto colorida, com o consumo de hoje;
+                  quitada em cinza, com o retrato do fechamento dela. */}
+              <CardLimitAvailable
+                limitCents={detail.card?.limit_cents}
+                usedCents={detail.limitUsedCents}
+                grey={detail.limitSettled}
+                anchored
+                suffix={detail.limitSettled && detail.invoice.period_end && detail.invoice.period_end < todaySP()
+                  ? `· ${ymdToBr(detail.invoice.period_end).slice(0, 5)}`
+                  : '· hoje'}
               />
             </View>
-          ) : detail.payments.length > 1 ? (
-            <View style={PAY_CARD_STYLE}>
-              <Pressable
-                onPress={() => setPaymentsOpen((v) => !v)}
-                accessibilityRole="button"
-                accessibilityLabel={`${detail.payments.length} pagamentos. Toque para ${paymentsOpen ? 'recolher' : 'abrir um a um'}.`}
-                style={PAY_ROW_STYLE}
-              >
-                <View style={PAY_CHECK_STYLE}>
-                  <Text className="text-white font-bold" style={{ fontSize: 16, lineHeight: 20 }}>{ICONS.check}</Text>
-                </View>
-                <Text style={{ ...PAY_TITLE_STYLE, flex: 1 }} numberOfLines={1}>
-                  {detail.payments.length} pagamentos
-                </Text>
-                <Text style={PAY_AMOUNT_STYLE}>
-                  − {formatBRL(detail.payments.reduce((a, pay) => a + pay.amount_cents, 0))}
-                </Text>
-                <Text style={{ ...PAY_AMOUNT_STYLE, color: '#94A3B8' }}>{paymentsOpen ? '▾' : '▸'}</Text>
-              </Pressable>
-              {paymentsOpen ? detail.payments.map((pay) => (
-                <PaymentHoldRow
-                  key={pay.id}
-                  pay={pay}
-                  divider
-                  onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
+
+              {/* Botão só quando ainda falta pagar. */}
+              {detail.dueCents > 0 ? (
+                <Button
+                  compact
+                  label="Pagar fatura"
+                  onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
                 />
-              )) : null}
+              ) : null}
+
+              {/* Pagamento logo abaixo do resumo/botão — informação de primeiro.
+                  Card branco igual ao dos itens, tudo cinza (print aprovado
+                  2026-12-23); 1 pagamento inteiro, 2+ sintetizado. Segurar
+                  enche a barrinha âmbar e libera excluir com estorno. */}
+              {detail.payments.length === 1 ? (
+                <View style={PAY_CARD_STYLE}>
+                  <PaymentHoldRow
+                    pay={detail.payments[0]}
+                    divider={false}
+                    onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
+                  />
+                </View>
+              ) : detail.payments.length > 1 ? (
+                <View style={PAY_CARD_STYLE}>
+                  <Pressable
+                    onPress={() => setPaymentsOpen((v) => !v)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${detail.payments.length} pagamentos. Toque para ${paymentsOpen ? 'recolher' : 'abrir um a um'}.`}
+                    style={PAY_ROW_STYLE}
+                  >
+                    <View style={PAY_CHECK_STYLE}>
+                      <Text className="text-white font-bold" style={{ fontSize: 16, lineHeight: 20 }}>{ICONS.check}</Text>
+                    </View>
+                    <Text style={{ ...PAY_TITLE_STYLE, flex: 1 }} numberOfLines={1}>
+                      {detail.payments.length} pagamentos
+                    </Text>
+                    <Text style={PAY_AMOUNT_STYLE}>
+                      − {formatBRL(detail.payments.reduce((a, pay) => a + pay.amount_cents, 0))}
+                    </Text>
+                    <Text style={{ ...PAY_AMOUNT_STYLE, color: '#94A3B8' }}>{paymentsOpen ? '▾' : '▸'}</Text>
+                  </Pressable>
+                  {paymentsOpen ? detail.payments.map((pay) => (
+                    <PaymentHoldRow
+                      key={pay.id}
+                      pay={pay}
+                      divider
+                      onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
+                    />
+                  )) : null}
+                </View>
+              ) : null}
+              </View>
+                </Animated.View>
+            {/* Respiro do ITENS em repouso (2 + 36) + 12 até o
+                primeiro item: o rótulo mora no overlay, descendo
+                por translateY até encostar aqui. */}
+            <View style={{ marginTop: HEAD_GAP + ITENS_H + 12 }}>
+              {itemsContent}
             </View>
-          ) : null}
-          </View>
-            </Animated.View>
-            </Animated.View>
+          </Animated.ScrollView>
+          {/* Topo fixo sobre a lista, sem animar altura nem top:
+              faixa sólida do scroller (altura fixa, a peça afina
+              dentro dela), barra recolhida e ITENS em posição
+              fixa final, só opacidade/translate animados. O
+              container não captura toque (box-none): quem recebe
+              é o scroller; barra e ITENS são só leitura. */}
+          <View
+            pointerEvents="box-none"
+            style={{
+              // Tela toda (box-none): o ITENS deslocado por
+              // translateY em repouso fica abaixo dos 161 finais e
+              // não pode nascer cortado pelos limites do pai.
+              position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 2,
+            }}
+          >
+            <View
+              style={{
+                position: 'absolute', top: 0, left: 0, right: 0, height: 116,
+                backgroundColor: '#f1f5f9', paddingTop: 12, paddingHorizontal: 16,
+              }}
+            >
+              <MonthScroller
+                value={mes}
+                onChange={changeMonth}
+                minMonth={minMonth}
+                maxMonth={maxMonth ?? undefined}
+                collapseProgress={scrollerProgress}
+              />
+            </View>
           {/* Linha recolhida em UMA linha (modelo 1 aprovado
               2026-12-24): status e vencimento à esquerda, valor
               grande à direita, alinhado com os valores dos itens
               abaixo. O mês não repete — já está no scroller
-              fininho logo acima. Irmã do recorte, fora dele, fundo
-              sólido estático e só a opacidade animada (dentro do
-              recorte ela parava de repintar — o vão dos vídeos).
+              fininho logo acima. Posição fixa final (top 73), fundo
+              sólido estático, só opacidade/translate animados —
+              sem top animado e sem recorte (o vão dos vídeos).
               Paga em cinza com a data da quitação e o total;
               parcial mostra o que falta (dueCents), que é o número
               acionável. */}
@@ -1210,11 +1196,11 @@ export default function FaturaScreen() {
             pointerEvents="none"
             collapsable={false}
             style={[{
-              position: 'absolute', left: 16, right: 16, height: BAR_H,
+              position: 'absolute', top: 73, left: 16, right: 16, height: BAR_H,
               borderRadius: 16,
               backgroundColor: invoicePaid ? '#64748B' : colors.brand800,
               paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center',
-            }, headClipTopStyle, headBarStyle]}
+            }, headBarStyle]}
           >
             <Text
               numberOfLines={1}
@@ -1240,15 +1226,19 @@ export default function FaturaScreen() {
                 : detail.dueCents)}
             </Text>
           </Animated.View>
-          {/* ITENS em fluxo logo abaixo do conjunto, fundo sólido:
-              sobe junto conforme o conjunto recolhe e trava; os
-              itens passam por baixo dele. */}
-          <View
+          {/* ITENS em posição fixa final (top 123 = barra 73–123,
+              respiro de 2 dentro dos 38), fundo sólido: o
+              translateY o mantém encostado embaixo do conjunto
+              expandido em repouso e sobe com a rolagem até travar
+              aqui; os itens passam por baixo dele. */}
+          <Animated.View
             pointerEvents="none"
-            style={{
-              height: ITENS_H, marginTop: HEAD_GAP,
+            collapsable={false}
+            style={[{
+              position: 'absolute', top: 123, left: 16, right: 16,
+              height: HEAD_GAP + ITENS_H, paddingTop: HEAD_GAP,
               backgroundColor: '#f1f5f9', justifyContent: 'center',
-            }}
+            }, itensWrapStyle]}
           >
             <Animated.View
               style={[{ alignSelf: 'flex-start' }, itensStyle]}
@@ -1256,7 +1246,7 @@ export default function FaturaScreen() {
             >
               <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">Itens</Text>
             </Animated.View>
-          </View>
+          </Animated.View>
           </View>
           {nameBalloon ? (
             <View
