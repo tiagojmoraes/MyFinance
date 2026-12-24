@@ -457,21 +457,7 @@ export function Footer() {
               borderColor: '#f8fbf9',
               overflow: 'hidden',
             }}
-          >
-            {/* Brilho de vidro no topo da bolinha */}
-            <View
-              style={{
-                position: 'absolute',
-                left: 9,
-                top: 5,
-                width: 18,
-                height: 10,
-                borderRadius: 9,
-                backgroundColor: 'rgba(255,255,255,0.30)',
-                transform: [{ rotate: '-24deg' }],
-              }}
-            />
-          </LinearGradient>
+          />
         </Animated.View>
 
         {/* Abas + "+" : símbolos parados e centrados; quem viaja é a bolinha */}
