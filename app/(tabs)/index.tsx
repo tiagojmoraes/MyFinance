@@ -20,7 +20,10 @@
  */
 
 import React from 'react'; // v48 #2 — useMemo para totais da Home
-import { View, Text, Pressable, Animated, Easing, PanResponder } from 'react-native';
+import { View, Text, Pressable, Animated, PanResponder } from 'react-native';
+import Reanimated, {
+  Easing as ReanimatedEasing, runOnJS, useAnimatedStyle, useSharedValue, withTiming,
+} from 'react-native-reanimated';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '../../src/components/icons';
 import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, RollingAmount, Skeleton, HeaderAction } from '../../src/components/ui';
@@ -594,77 +597,64 @@ const ShortcutsBubble = React.memo(function ShortcutsBubble({ count, open, onPre
 
 /** Abrir/recolher devagarzinho (pedido 2026-12-24: "recolhendo muito
  *  abruptamente, tinha que ser mais devagarzinho"): a altura desliza
- *  nos dois sentidos — antes abrir pulava a altura e fechar desmontava
- *  de uma vez. Mede o conteudo uma vez, anima altura + opacidade com
- *  easing macio (abrir 400ms, recolher 480ms) e so desmonta no fim do
- *  recolhimento. `gap` compensa o respiro do pai (gap da tela/da
- *  fechinha) para nao sobrar salto quando desmonta. Conteudo que muda
- *  de altura ja aberto (fechinha interna abrindo) e acompanhado na
- *  hora, sem brigar com a animacao de dentro. */
+ *  nos dois sentidos. A primeira versao animava a altura pelo driver
+ *  JS do Animated e no aparelho continuou saltando (2026-12-24:
+ *  "nao esta funcionando porcaria nenhuma") — agora quem anima e o
+ *  Reanimated na thread nativa, a mesma peca do scroller fininho que
+ *  ele ja confirmou no dedo: um progresso 0..1, altura derivada da
+ *  medida do conteudo, opacidade e subida curta junto (abrir 450ms,
+ *  recolher 550ms, easing macio), desmontando so no fim do
+ *  recolhimento. `gap` compensa o respiro do pai para nao sobrar
+ *  salto quando desmonta. Conteudo que muda de altura ja aberto
+ *  (fechinha interna abrindo) e acompanhado sozinho, porque a altura
+ *  deriva da medida; recolhendo, a medida guardada fica a do aberto
+ *  para reabrir nao cortar conteudo. */
 function Collapsible({ open, gap = 0, children }: {
   open: boolean;
   gap?: number;
   children: React.ReactNode;
 }) {
   const [rendered, setRendered] = React.useState(open);
-  const height = React.useRef(new Animated.Value(0)).current;
-  const progress = React.useRef(new Animated.Value(0)).current;
-  const measuredRef = React.useRef(0);
-  const fullyOpenRef = React.useRef(false);
-  const animRef = React.useRef<Animated.CompositeAnimation | null>(null);
+  const progress = useSharedValue(0);
+  const measured = useSharedValue(0);
+  const targetRef = React.useRef<boolean | null>(null);
 
   const animateTo = React.useCallback((toOpen: boolean) => {
-    animRef.current?.stop();
-    const duration = toOpen ? 400 : 480;
-    const easing = Easing.inOut(Easing.cubic);
-    const anim = Animated.parallel([
-      Animated.timing(height, {
-        toValue: toOpen ? measuredRef.current : 0,
-        duration, easing, useNativeDriver: false,
-      }),
-      Animated.timing(progress, {
-        toValue: toOpen ? 1 : 0,
-        duration, easing, useNativeDriver: false,
-      }),
-    ]);
-    animRef.current = anim;
-    anim.start(({ finished }) => {
-      if (!finished) return;
-      fullyOpenRef.current = toOpen;
-      if (!toOpen) setRendered(false);
-    });
-  }, [height, progress]);
+    targetRef.current = toOpen;
+    progress.value = withTiming(
+      toOpen ? 1 : 0,
+      { duration: toOpen ? 450 : 550, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic) },
+      (finished) => {
+        if (finished && !toOpen) runOnJS(setRendered)(false);
+      }
+    );
+  }, [progress]);
 
   React.useEffect(() => {
     if (open) {
-      fullyOpenRef.current = false;
       setRendered(true);
       // Conteudo ja medido (reabrir no meio do recolhimento): desliza
       // de onde esta. Na primeira abertura, quem dispara e o onLayout.
-      if (measuredRef.current > 0) animateTo(true);
+      if (measured.value > 0) animateTo(true);
     } else if (rendered) {
-      fullyOpenRef.current = false;
       animateTo(false);
     }
     // rendered fora das deps: so interessa a virada do open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, animateTo]);
 
-  React.useEffect(() => () => animRef.current?.stop(), []);
+  const style = useAnimatedStyle(() => ({
+    height: progress.value * measured.value,
+    opacity: progress.value,
+    marginBottom: -gap * (1 - progress.value),
+    transform: [{ translateY: -6 * (1 - progress.value) }],
+  }));
 
   if (!rendered) return null;
   return (
-    <Animated.View
+    <Reanimated.View
       pointerEvents={open ? 'auto' : 'none'}
-      style={{
-        height,
-        overflow: 'hidden',
-        opacity: progress,
-        marginBottom: gap
-          ? progress.interpolate({ inputRange: [0, 1], outputRange: [-gap, 0] })
-          : undefined,
-        transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-6, 0] }) }],
-      }}
+      style={[{ overflow: 'hidden' }, style]}
     >
       <View
         onLayout={(e) => {
@@ -673,18 +663,17 @@ function Collapsible({ open, gap = 0, children }: {
           // referencia, senao reabrir cortava o conteudo.
           if (!open) return;
           const h = e.nativeEvent.layout.height;
-          if (h <= 0 || Math.abs(h - measuredRef.current) < 0.5) return;
-          measuredRef.current = h;
-          // Ja aberto: acompanha a nova altura na hora. Abrindo (ou
-          // reabrindo com conteudo de outro tamanho): mira na medida
-          // certa, deslizando de onde esta.
-          if (fullyOpenRef.current) height.setValue(h);
-          else animateTo(true);
+          if (h <= 0) return;
+          measured.value = h;
+          // Primeira abertura (ou reabertura com conteudo novo): a
+          // medida chegou agora, comeca a deslizar. Ja aberto ou ja
+          // abrindo, a altura derivada acompanha sozinha.
+          if (targetRef.current !== true) animateTo(true);
         }}
       >
         {children}
       </View>
-    </Animated.View>
+    </Reanimated.View>
   );
 }
 
