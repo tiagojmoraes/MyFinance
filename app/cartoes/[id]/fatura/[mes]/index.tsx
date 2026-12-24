@@ -30,7 +30,7 @@ import React from 'react';
 import { View, Text, Pressable, StyleSheet, TextInput, useWindowDimensions, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
-  Extrapolation, interpolate, interpolateColor, useAnimatedScrollHandler,
+  Extrapolation, interpolate, useAnimatedScrollHandler,
   useAnimatedStyle, useDerivedValue, useSharedValue,
 } from 'react-native-reanimated';
 import { colors } from '../../../../../src/theme';
@@ -618,41 +618,31 @@ export default function FaturaScreen() {
     'worklet';
     return Math.max(headH.value - BAR_H, 1);
   };
-  /** UM container só (correção do vão, vídeo 2026-12-24): scroller,
-   *  card preto, barra recolhida e ITENS moram na mesma peça animada,
-   *  igual ao Fluxo. Antes o scroller era um overlay opaco separado
-   *  por cima do conjunto e a barra verde ficava escondida/sem
-   *  repintar até um toque forçar o redesenho — vão do tamanho da
-   *  barra entre o scroller fininho e o ITENS. Altura total é a
-   *  mesma geometria de antes: topo + scroller (afina) + respiro +
-   *  conjunto (recolhe 1px por px) + ITENS ancorado embaixo. */
-  const headContainerStyle = useAnimatedStyle(() => ({
-    height: scrollerBottom() + CARD_TOP_GAP + interpolate(
-      scrollY.value, [0, headDelta()],
-      [headH.value, BAR_H],
-      Extrapolation.CLAMP
-    ) + HEAD_GAP + ITENS_H,
-  }), [scrollerProgress]);
-  /** O recorte do conjunto nasce logo abaixo do scroller e sobe
-   *  junto conforme ele afina — dentro do mesmo container. */
+  /** Topo da barra recolhida: nasce logo abaixo do scroller e sobe
+   *  junto conforme ele afina. */
   const headClipTopStyle = useAnimatedStyle(() => ({
     top: scrollerBottom() + CARD_TOP_GAP,
   }), [scrollerProgress]);
-  /** Recorte da metamorfose: UM formato só para card, superfície de
-   *  trás e linha verde. A borda de baixo já nasce curva ao arrastar
-   *  (nunca corte reto) e o raio acompanha o card (20) até a linha
-   *  verde (16) em cima e embaixo, durante todo o caminho. */
+  /** Recorte do conjunto expandido: só a altura encolhe 1px por px
+   *  rolado, raio fixo do card. A barra recolhida NÃO mora aqui
+   *  dentro (correção do vão, vídeos 2026-12-24): com a barra e a
+   *  superfície de trás dentro deste recorte animado (altura +
+   *  raio + overflow), a subárvore parava de repintar ao rolar —
+   *  container, scroller e ITENS atualizavam, mas sobrava um vão
+   *  do tamanho da barra entre o scroller fininho e o ITENS, e a
+   *  barra só nascia quando um toque num item forçava o redesenho
+   *  via render JS. Juntar tudo num container só (dbe4790) não
+   *  bastou porque a barra continuou dentro do recorte. Agora ela
+   *  é irmã do recorte, com fundo sólido estático e só a opacidade
+   *  animada, e o container do topo é uma View comum, igual ao
+   *  Fluxo — cada peça anima a própria altura/opacidade. */
   const headClipStyle = useAnimatedStyle(() => {
     const d = headDelta();
     return {
       height: interpolate(scrollY.value, [0, d], [headH.value, BAR_H], Extrapolation.CLAMP),
-      borderRadius: interpolate(scrollY.value, [0, d], [20, 16], Extrapolation.CLAMP),
     };
   });
-  /** Superfície que vira a linha recolhida: transparente no repouso
-   *  (os cards separados aparecem), sólida no fim do caminho.
-   *  Preenche o recorte inteiro — a forma de trás é a forma do card.
-   *  Fatura paga recolhe em cinza do efetivado (#64748B), igual ao
+  /** Fatura paga recolhe em cinza do efetivado (#64748B), igual ao
    *  limite histórico e ao pagamento (print aprovado 2026-12-23);
    *  em aberto, parcial, fechada devendo e vencida seguem verdes —
    *  o saldo continua consumido. */
@@ -661,18 +651,6 @@ export default function FaturaScreen() {
   const lastPaidOn = detail?.payments.reduce<string | null>(
     (acc, pay) => (pay.paid_on && (!acc || pay.paid_on > acc) ? pay.paid_on : acc), null
   ) ?? null;
-  const headMorphStyle = useAnimatedStyle(() => {
-    const d = headDelta();
-    return {
-      backgroundColor: interpolateColor(
-        interpolate(scrollY.value, [0, d], [0, 1], Extrapolation.CLAMP),
-        [0, 0.45, 1],
-        invoicePaid
-          ? ['rgba(100,116,139,0)', 'rgba(100,116,139,0.55)', '#64748B']
-          : ['rgba(6,95,70,0)', 'rgba(6,95,70,0.55)', colors.brand800]
-      ),
-    };
-  }, [invoicePaid]);
   const headExpandedStyle = useAnimatedStyle(() => {
     const d = headDelta();
     return {
@@ -1056,41 +1034,34 @@ export default function FaturaScreen() {
           >
             {itemsContent}
           </Animated.ScrollView>
-          {/* UM container animado nativo: fundo sólido contínuo do topo
-              até o fim do ITENS; altura encolhe 1px por px rolado até a
-              linha verde + ITENS travado embaixo dele. */}
-          {/* UM container só sobre a lista: scroller + conjunto +
-              ITENS na mesma peça animada (sem overlay opaco por
-              cima da barra — era o vão do vídeo de 2026-12-24). */}
-          <Animated.View
-            style={[{
+          {/* Topo sobre a lista, View comum igual ao Fluxo: scroller,
+              conjunto e ITENS em fluxo, cada peça animando a própria
+              altura/opacidade — fundo sólido contínuo do topo até o
+              fim do ITENS, itens passando por baixo. A barra
+              recolhida é irmã do recorte, fora dele (ver headClipStyle:
+              dentro do recorte ela parava de repintar e sobrava o vão). */}
+          <View
+            style={{
               position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2,
-              overflow: 'hidden', backgroundColor: '#f1f5f9',
-            }, headContainerStyle]}
+              backgroundColor: '#f1f5f9', paddingTop: 12, paddingHorizontal: 16,
+            }}
           >
-            <View style={{ paddingTop: 12, paddingHorizontal: 16 }}>
-              <MonthScroller
-                value={mes}
-                onChange={changeMonth}
-                minMonth={minMonth}
-                maxMonth={maxMonth ?? undefined}
-                collapseProgress={scrollerProgress}
-              />
-            </View>
-            {/* Recorte arredondado da metamorfose: card, superfície de
-                trás e linha verde dividem o mesmo formato — borda de
-                baixo curva desde o primeiro arrasto, sem corte reto, e
-                o verde atrás segue as bordas do card em cima e embaixo. */}
+            <MonthScroller
+              value={mes}
+              onChange={changeMonth}
+              minMonth={minMonth}
+              maxMonth={maxMonth ?? undefined}
+              collapseProgress={scrollerProgress}
+            />
+            {/* Recorte do conjunto expandido: altura encolhe 1px por
+                px rolado, borda de baixo curva desde o primeiro
+                arrasto, sem corte reto. */}
             <Animated.View
               style={[{
-                position: 'absolute', left: 16, right: 16,
+                marginTop: CARD_TOP_GAP, borderRadius: 20,
                 overflow: 'hidden',
-              }, headClipTopStyle, headClipStyle]}
+              }, headClipStyle]}
             >
-            <Animated.View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, headMorphStyle]}
-            />
             <Animated.View
               style={[headExpandedStyle, {
                 position: 'absolute', top: 0, left: 0, right: 0,
@@ -1223,21 +1194,27 @@ export default function FaturaScreen() {
             </View>
           ) : null}
           </View>
-          </Animated.View>
+            </Animated.View>
+            </Animated.View>
           {/* Linha recolhida em UMA linha (modelo 1 aprovado
               2026-12-24): status e vencimento à esquerda, valor
               grande à direita, alinhado com os valores dos itens
               abaixo. O mês não repete — já está no scroller
-              fininho logo acima. Aparece no fim do caminho, sobre
-              a superfície já sólida. Paga em cinza com a data da
-              quitação e o total; parcial mostra o que falta
-              (dueCents), que é o número acionável. */}
+              fininho logo acima. Irmã do recorte, fora dele, fundo
+              sólido estático e só a opacidade animada (dentro do
+              recorte ela parava de repintar — o vão dos vídeos).
+              Paga em cinza com a data da quitação e o total;
+              parcial mostra o que falta (dueCents), que é o número
+              acionável. */}
           <Animated.View
             pointerEvents="none"
+            collapsable={false}
             style={[{
-              position: 'absolute', left: 0, right: 0, top: 0, height: BAR_H,
+              position: 'absolute', left: 16, right: 16, height: BAR_H,
+              borderRadius: 16,
+              backgroundColor: invoicePaid ? '#64748B' : colors.brand800,
               paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center',
-            }, headBarStyle]}
+            }, headClipTopStyle, headBarStyle]}
           >
             <Text
               numberOfLines={1}
@@ -1263,15 +1240,14 @@ export default function FaturaScreen() {
                 : detail.dueCents)}
             </Text>
           </Animated.View>
-            </Animated.View>
-          {/* ITENS ancorado embaixo do container, fundo sólido: sobe
-              junto com o fundo do container e trava; os itens passam
-              por baixo dele. */}
+          {/* ITENS em fluxo logo abaixo do conjunto, fundo sólido:
+              sobe junto conforme o conjunto recolhe e trava; os
+              itens passam por baixo dele. */}
           <View
             pointerEvents="none"
             style={{
-              position: 'absolute', left: 0, right: 0, bottom: 0, height: ITENS_H,
-              backgroundColor: '#f1f5f9', paddingHorizontal: 16, justifyContent: 'center',
+              height: ITENS_H, marginTop: HEAD_GAP,
+              backgroundColor: '#f1f5f9', justifyContent: 'center',
             }}
           >
             <Animated.View
@@ -1281,7 +1257,7 @@ export default function FaturaScreen() {
               <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">Itens</Text>
             </Animated.View>
           </View>
-          </Animated.View>
+          </View>
           {nameBalloon ? (
             <View
               pointerEvents="none"
