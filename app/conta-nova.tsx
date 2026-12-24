@@ -15,13 +15,14 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Button, DateField, ToggleRow } from '../src/components/ui';
+import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { BankBand, BankLogo, BankWalletModal } from '../src/components/BankWallet';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { genId } from '../src/lib/id';
-import { todaySP, ymdToBr } from '../src/lib/dates';
+import { todaySP, ymdToBr, addDays, nowIso } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';
 import { BANKS_BY_CODE, bankByName } from '../src/lib/banks';
 import { AccountRepo, CardRepo, type CardRow } from '../src/repos/accounts';
@@ -55,6 +56,12 @@ export default function ContaNovaScreen() {
   const [targetCents, setTargetCents] = React.useState(0);
   // v20: data âncora do saldo inicial — nova conta nasce com HOJE
   const [initialDate, setInitialDate] = React.useState<string>(todaySP());
+  // Ciclo de vida mora no alterar (lista compacta, 2026-12-24): saldo
+  // geral, arquivar e excluir — excluir só sem movimentações/saldo/vínculo.
+  const [include, setInclude] = React.useState(true);
+  const [archived, setArchived] = React.useState(false);
+  const [canDelete, setCanDelete] = React.useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
 
@@ -68,8 +75,16 @@ export default function ContaNovaScreen() {
     if (editId) {
       setPayCardIds(new Set(activeCards.filter((c) => c.linked_account_id === editId).map((c) => c.id)));
       // v96: o carregar e o salvar moram no AccountRepo.
-      const acc = await new AccountRepo(svc.db).getById(editId);
+      const repo = new AccountRepo(svc.db);
+      const acc = await repo.getById(editId);
       if (acc) {
+        setInclude(acc.include_in_general_balance === 1);
+        setArchived(!!(acc as { archived_at?: string | null }).archived_at);
+        const stats = await repo.getScreenStats([editId], addDays(todaySP(), 1));
+        const st = stats.get(editId) ?? { moves: 0, linkedCard: 0, credits: 0, debits: 0 };
+        const anchored = !acc.initial_balance_date || todaySP() >= acc.initial_balance_date;
+        const balance = anchored ? acc.initial_balance_cents + st.credits - st.debits : 0;
+        setCanDelete(st.moves === 0 && acc.initial_balance_cents === 0 && balance === 0 && st.linkedCard === 0);
         setName(acc.name);
         setBankCode(acc.bank_code ?? bankByName(acc.name)?.code ?? null);
         setType(acc.type);
@@ -97,7 +112,7 @@ export default function ContaNovaScreen() {
     // v94: conta POUPANÇA jamais soma no saldo do Fluxo (é destino de
     // transferência, não parte do escopo). Forçamos include=0 em criar/editar
     // para alinhar com a regra (a migração 58 já normaliza bancos antigos).
-    const includeFlag = type === 'SAVINGS' ? 0 : 1;
+    const includeFlag = type === 'SAVINGS' ? 0 : include ? 1 : 0;
     // v179: a meta só vale para poupança; em branco/zero = sem meta.
     const target = type === 'SAVINGS' && targetCents > 0 ? targetCents : null;
     const bank = bankCode && bankCode !== '000' ? bankCode : null;
@@ -148,6 +163,29 @@ export default function ContaNovaScreen() {
     }
   };
 
+  const doArchive = async () => {
+    if (!editId) return;
+    try {
+      await new AccountRepo(services.db).setArchivedAt(editId, archived ? null : nowIso());
+      bump();
+      router.back();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  const doDelete = async () => {
+    if (!editId) return;
+    try {
+      await new AccountRepo(services.db).deleteById(editId);
+      setDeleteConfirmOpen(false);
+      bump();
+      router.back();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
   return (
     <Screen hero={(
       <View className="flex-row items-center gap-3">
@@ -168,7 +206,7 @@ export default function ContaNovaScreen() {
         <BankBand
           code={bankCode}
           title={type === 'SAVINGS' ? 'Poupança' : type === 'CASH' ? 'Dinheiro' : 'Conta corrente'}
-          subtitle={type === 'SAVINGS' ? 'Fora do saldo geral' : 'Entra no saldo geral'}
+          subtitle={type === 'SAVINGS' || !include ? 'Fora do saldo geral' : 'Entra no saldo geral'}
           onPress={() => setWalletOpen(true)}
         />
         <BankWalletModal visible={walletOpen} selectedCode={bankCode} onSelect={onSelectBank} onClose={() => setWalletOpen(false)} />
@@ -192,6 +230,14 @@ export default function ContaNovaScreen() {
             </Pressable>
           ))}
         </View>
+        {type !== 'SAVINGS' ? (
+          <ToggleRow
+            label="Aparece no saldo do Fluxo"
+            description={include ? 'Esta conta soma no saldo geral da tela Início.' : 'Esta conta NÃO soma no saldo geral.'}
+            value={include}
+            onChange={setInclude}
+          />
+        ) : null}
         {type === 'CHECKING' && cards.length > 0 ? (
           <View className="rounded-2xl border border-emerald-100 bg-emerald-50/60 px-3 py-2 gap-1">
             <Text className="text-sm font-medium text-slate-500">Fatura de cartão</Text>
@@ -256,6 +302,40 @@ export default function ContaNovaScreen() {
           </View>
         </View>
       </Card>
+      {editId ? (
+        <Card className="gap-1 mt-3">
+          <Pressable
+            onPress={doArchive}
+            accessibilityRole="button"
+            accessibilityLabel={archived ? 'Desarquivar conta' : 'Arquivar conta'}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+            className="flex-row items-center gap-2 py-2.5"
+          >
+            <Text className="text-slate-700 font-semibold">{ICONS.arquivar} {archived ? 'Desarquivar conta' : 'Arquivar conta'}</Text>
+          </Pressable>
+          <View className="h-px bg-slate-100" />
+          <Pressable
+            onPress={() => { if (canDelete) setDeleteConfirmOpen(true); }}
+            accessibilityRole="button"
+            accessibilityLabel="Excluir conta"
+            style={({ pressed }) => ({ opacity: !canDelete ? 0.45 : pressed ? 0.6 : 1 })}
+            className="flex-row items-center justify-between py-2.5"
+          >
+            <Text className={`font-semibold ${canDelete ? 'text-rose-600' : 'text-slate-400'}`}>{ICONS.excluir} Excluir conta</Text>
+            {!canDelete ? <Text className="text-xs text-slate-400 text-right">só sem movimentações</Text> : null}
+          </Pressable>
+        </Card>
+      ) : null}
+      <ConfirmDialog
+        visible={deleteConfirmOpen}
+        title="Excluir conta?"
+        message={`"${name}" sai definitivamente do app (só é possível com conta sem movimentações e saldo zerado).`}
+        buttons={[
+          { label: 'Excluir conta', color: 'red', onPress: doDelete },
+          { label: 'Cancelar', color: 'gray', onPress: () => setDeleteConfirmOpen(false) },
+        ]}
+        onClose={() => setDeleteConfirmOpen(false)}
+      />
     </Screen>
   );
 }

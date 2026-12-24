@@ -23,12 +23,13 @@ import React from 'react';
 import { View, Text,  Pressable } from 'react-native';
 import { router } from 'expo-router';
 import { showToast } from '../lib/toast';
-import { Screen, Card, EmptyState, ToggleRow } from '../src/components/ui';
-import { ConfirmDialog } from '../src/components/ConfirmDialog';
+import { Screen, Card, EmptyState } from '../src/components/ui';
+import { BankLogo } from '../src/components/BankWallet';
+import { bankByName } from '../src/lib/banks';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
-import { nowIso, todaySP, ymdToBr, addDays } from '../src/lib/dates';
+import { todaySP, addDays } from '../src/lib/dates';
 import { AccountRepo } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
 
@@ -36,21 +37,10 @@ interface AccountItem {
   id: string;
   name: string;
   type: string;
-  initial: number;
-  initialDate: string | null;
+  bankCode: string | null;
   include: boolean;
   archived: boolean;
   balance: number;
-  moves: number;
-  /** v87: cartão vinculado a esta conta (não pode excluir a conta). */
-  linkedCard: number;
-  /** v168: poupança vinculada a um investimento — o saldo exibido é o
-   *  saldo da Pluggy, não o saldo dos lançamentos. */
-  investmentLinked: boolean;
-  /** v169: investido e lucro guardados pela v168 (em centavos; null se a
-   *  Pluggy não devolveu o valor) — aparecem na setinha ▸/▾. */
-  investedCents: number | null;
-  profitCents: number | null;
 }
 
 const TYPE_LABELS: Record<string, string> = {
@@ -92,8 +82,7 @@ export default function ContasScreen() {
         id: r.id,
         name: r.name,
         type: r.type,
-        initial: r.initial_balance_cents,
-        initialDate: r.initial_balance_date,
+        bankCode: r.bank_code ?? bankByName(r.name)?.code ?? null,
         include: r.include_in_general_balance === 1,
         archived: !!r.archived_at,
         balance: investmentLinked
@@ -101,11 +90,6 @@ export default function ContasScreen() {
           : anchored
             ? r.initial_balance_cents + st.credits - st.debits
             : 0,
-        moves: st.moves,
-        linkedCard: st.linkedCard,
-        investmentLinked,
-        investedCents: investmentLinked ? (inv?.investedCents ?? null) : null,
-        profitCents: investmentLinked ? (inv?.profitCents ?? null) : null,
       });
     }
     setAccounts(items);
@@ -115,48 +99,16 @@ export default function ContasScreen() {
     await load(svc);
   });
 
-  /** Exclusão liberada só sem histórico e sem saldo (regra v8).
-   *  v87: conta com CARTÃO vinculado também não pode ser excluída. */
-  const canDelete = (a: AccountItem) =>
-    a.moves === 0 && a.initial === 0 && a.balance === 0 && a.linkedCard === 0;
+  const [archivedOpen, setArchivedOpen] = React.useState(false);
 
   const openEdit = (a: AccountItem) => {
-    // v70 (MELHORIA 2.3): edição na TELA PRÓPRIA (mesma tela do cadastro)
     router.push({ pathname: '/conta-nova', params: { edit: a.id } });
   };
 
-  const toggleInclude = async (a: AccountItem, value: boolean) => {
-    // v87: sem try/catch, um erro virava unhandled rejection (sem aviso)
+  /** Desarquivar direto da lista recolhida (arquivar/excluir moram no alterar). */
+  const doUnarchive = async (acc: AccountItem) => {
     try {
-      await new AccountRepo(services.db).update(a.id, { include_in_general_balance: value ? 1 : 0 });
-      bump();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
-  /** v21 (bug 4): exclusão de conta com CONFIRMAÇÃO (modal) — o botão só
-   *  existe para conta sem movimentações nem saldo; o banco reabre se precisar. */
-  const [deleteConfirm, setDeleteConfirm] = React.useState<AccountItem | null>(null);
-
-  const openDeleteConfirm = (acc: AccountItem) => {
-    setDeleteConfirm(acc);
-  };
-
-  const doDelete = async (acc: AccountItem) => {
-    try {
-      await new AccountRepo(services.db).deleteById(acc.id);
-      setDeleteConfirm(null);
-      bump();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
-  /** v19: arquivar/desarquivar direto (sem diálogo). */
-  const doArchive = async (acc: AccountItem) => {
-    try {
-      await new AccountRepo(services.db).setArchivedAt(acc.id, acc.archived ? null : nowIso());
+      await new AccountRepo(services.db).setArchivedAt(acc.id, null);
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
@@ -193,111 +145,81 @@ export default function ContasScreen() {
   );
   return (
     <Screen hero={hero}>
-      {active.length === 0 ? (
+      {active.length === 0 && archived.length === 0 ? (
         <EmptyState icon={ICONS.contas} title="Nenhuma conta cadastrada" hint="Toque no ＋ para cadastrar a primeira." />
-      ) : (
-        active.map((acc) => (
-          <Card key={acc.id} className="!py-3 gap-2">
-            <View className="flex-row justify-between items-center">
-              <Pressable onPress={() => openEdit(acc)} accessibilityLabel={`Editar ${acc.name}`} className="flex-1 min-w-0">
-                <View className="flex-row items-center gap-1.5">
-                  <Text className="font-semibold text-slate-900">{acc.name}</Text>
-                  <Text className="text-slate-300">{ICONS.editar}</Text>
-                </View>
-                <Text className="text-xs text-slate-500">
-                  {TYPE_LABELS[acc.type] ?? acc.type} · inicial {formatBRL(acc.initial)}{' '}
-                  {acc.initialDate ? `em ${ymdToBr(acc.initialDate)}` : '(desde sempre)'}
+      ) : null}
+
+      {active.length > 0 ? (
+        <Card className="!p-0 overflow-hidden">
+          {active.map((acc, i) => (
+            <Pressable
+              key={acc.id}
+              onPress={() => openEdit(acc)}
+              accessibilityRole="button"
+              accessibilityLabel={`Editar ${acc.name}`}
+              style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+              className={`flex-row items-center gap-3 px-4 py-3.5 ${i > 0 ? 'border-t border-slate-100' : ''}`}
+            >
+              <View className="border border-slate-100 rounded-xl overflow-hidden">
+                <BankLogo code={acc.bankCode} width={58} />
+              </View>
+              <View className="flex-1 min-w-0">
+                <Text className="font-bold text-slate-900 text-[15px]" numberOfLines={1}>{acc.name}</Text>
+                <Text className="text-[13px] text-slate-500" numberOfLines={1}>
+                  {TYPE_LABELS[acc.type] ?? acc.type} · {acc.type !== 'SAVINGS' && acc.include ? 'no saldo geral' : 'fora do saldo'}
                 </Text>
-                {/* v184: sem os textos verdes da poupança — o aviso
-                    "Saldo da sincronização" e a setinha "Depósito e
-                    juros" saíram; o saldo continua vindo da
-                    sincronização quando vinculada, e o detalhe de
-                    Depósito/Rendimento fica na Início (v183). */}
-              </Pressable>
+              </View>
               <Text className={`font-bold shrink-0 ${acc.balance < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
                 {formatBRL(acc.balance)}
               </Text>
-            </View>
-
-            <ToggleRow
-              label="Aparece no saldo do Fluxo"
-              description={acc.include ? 'Esta conta soma no saldo geral da tela Início.' : 'Esta conta NÃO soma no saldo geral.'}
-              value={acc.include}
-              onChange={(v) => toggleInclude(acc, v)}
-              // v94: conta poupança é destino de transferência — não pode entrar
-              // no saldo geral; a migração 58 + /conta-nova já fixam em 0.
-              hidden={acc.type === 'SAVINGS'}
-            />
-
-            <View className="flex-row gap-2 items-center">
-              {canDelete(acc) ? (
-                <Pressable
-                  onPress={() => { void openDeleteConfirm(acc); }}
-                  className="flex-1 bg-rose-50 rounded-xl px-3 py-2 items-center"
-                  accessibilityRole="button"
-                  accessibilityLabel={`Excluir ${acc.name}`}
-                >
-                  <Text className="text-rose-600 font-semibold text-sm">{ICONS.excluir} Excluir</Text>
-                </Pressable>
-              ) : (
-                <Text className="flex-1 text-xs text-slate-400 leading-4">
-                  Possui {'movimentações ou saldo'} — exclusão bloqueada; use ARQUIVAR.
-                </Text>
-              )}
-              <Pressable
-                onPress={() => doArchive(acc)}
-                className="flex-1 bg-slate-100 rounded-xl px-3 py-2 items-center"
-                accessibilityRole="button"
-                accessibilityLabel={`Arquivar ${acc.name}`}
-              >
-                <Text className="text-slate-600 font-semibold text-sm">{ICONS.arquivar} Arquivar</Text>
-              </Pressable>
-            </View>
-          </Card>
-        ))
-      )}
-
-      {archived.length > 0 ? (
-        <>
-          <View className="mt-2">
-            <Text className="text-sm font-semibold uppercase tracking-wide text-slate-400">Arquivadas</Text>
-          </View>
-          {archived.map((acc) => (
-            <Card key={acc.id} className="!py-3 gap-2 opacity-80">
-              <View className="flex-row justify-between items-center">
-                <View>
-                  <Text className="font-semibold text-slate-500">{acc.name}</Text>
-                  <Text className="text-xs text-slate-400">{TYPE_LABELS[acc.type] ?? acc.type} · fora das escolhas e do saldo</Text>
-                </View>
-                <Pressable
-                  onPress={() => doArchive(acc)}
-                  className="bg-emerald-50 rounded-xl px-3 py-2"
-                  accessibilityRole="button"
-                  accessibilityLabel={`Desarquivar ${acc.name}`}
-                >
-                  <Text className="text-emerald-700 font-semibold text-sm">{ICONS.check} Desarquivar</Text>
-                </Pressable>
-              </View>
-            </Card>
+            </Pressable>
           ))}
-        </>
+        </Card>
       ) : null}
 
-      {/* v21 (bug 4): confirmação da exclusão de conta */}
-      <ConfirmDialog
-        visible={!!deleteConfirm}
-        title="Excluir conta?"
-        message={
-          deleteConfirm
-            ? `"${deleteConfirm.name}" sai definitivamente do app (só é possível com conta sem movimentações e saldo zerado).`
-            : undefined
-        }
-        buttons={[
-          { label: 'Excluir conta', color: 'red', onPress: () => { if (deleteConfirm) doDelete(deleteConfirm); } },
-          { label: 'Cancelar', color: 'gray', onPress: () => setDeleteConfirm(null) },
-        ]}
-        onClose={() => setDeleteConfirm(null)}
-      />
+      {archived.length > 0 ? (
+        <Card className="!p-0 overflow-hidden">
+          <Pressable
+            onPress={() => setArchivedOpen((v) => !v)}
+            accessibilityRole="button"
+            accessibilityLabel={`Arquivadas, ${archived.length} contas`}
+            style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+            className="flex-row items-center gap-3 px-4 py-3.5"
+          >
+            <View className="relative">
+              <View className="w-[52px] h-[52px] rounded-full bg-[#E6F2EC] items-center justify-center">
+                <Text className="text-[22px]">{ICONS.arquivar}</Text>
+              </View>
+              <View className="absolute -top-1 -right-1 bg-[#D97706] rounded-full min-w-[22px] h-[22px] px-1 items-center justify-center">
+                <Text className="text-white text-xs font-bold">{archived.length}</Text>
+              </View>
+            </View>
+            <View className="flex-1 min-w-0">
+              <Text className="font-bold text-slate-900 text-[15px]">Arquivadas</Text>
+              <Text className="text-[13px] text-slate-500">Fora das escolhas e do saldo</Text>
+            </View>
+          </Pressable>
+          {archivedOpen
+            ? archived.map((acc) => (
+                <View key={acc.id} className="flex-row items-center gap-3 px-4 py-3 border-t border-slate-100">
+                  <View className="flex-1 min-w-0">
+                    <Text className="font-semibold text-slate-500" numberOfLines={1}>{acc.name}</Text>
+                    <Text className="text-xs text-slate-400">{TYPE_LABELS[acc.type] ?? acc.type}</Text>
+                  </View>
+                  <Pressable
+                    onPress={() => doUnarchive(acc)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Desarquivar ${acc.name}`}
+                    style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+                    className="bg-emerald-50 rounded-full px-3 py-1.5"
+                  >
+                    <Text className="text-emerald-700 font-semibold text-[13px]">{ICONS.check} Desarquivar</Text>
+                  </Pressable>
+                </View>
+              ))
+            : null}
+        </Card>
+      ) : null}
 
     </Screen>
   );

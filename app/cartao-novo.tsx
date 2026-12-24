@@ -81,6 +81,7 @@ export default function CartaoNovoScreen() {
   }, [], 'cartao-novo', 0);
 
   const save = async () => {
+    setSaving(true);
     try {
       const closing = parseInt(closingDay, 10);
       const due = parseInt(dueDay, 10);
@@ -112,6 +113,8 @@ export default function CartaoNovoScreen() {
       router.back();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setSaving(false);
     }
   };
 

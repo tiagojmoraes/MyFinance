@@ -15,6 +15,8 @@ import { Screen, Card, EmptyState } from '../src/components/ui';
 import { BankLogo } from '../src/components/BankWallet';
 import { bankByName } from '../src/lib/banks';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
+import { useAppStore } from '../src/store/appStore';
+import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
 import { CardRepo } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
@@ -32,7 +34,9 @@ interface CardItem {
 
 export default function CartoesScreen() {
   const services = useServices();
+  const bump = useAppStore((st) => st.bump);
   const [cards, setCards] = React.useState<CardItem[]>([]);
+  const [archivedOpen, setArchivedOpen] = React.useState(false);
 
   useDataEffect(async (svc) => {
     // v94: a lista mora no CardRepo.
@@ -53,30 +57,36 @@ export default function CartoesScreen() {
   const active = cards.filter((c) => !c.archived);
   const archived = cards.filter((c) => c.archived);
 
-  const renderCard = (card: CardItem) => (
-    <Pressable key={card.id} onPress={() => router.push({ pathname: '/cartao-novo', params: { edit: card.id } })}>
-      <Card className={`!py-3 mb-1 ${card.archived ? 'opacity-70' : ''}`}>
-        <View className="flex-row items-center gap-3">
-          <BankLogo code={card.bank_code} width={72} />
-          <View className="flex-1">
-            <View className="flex-row items-center gap-1.5">
-              <Text className="font-semibold text-slate-900">
-                {card.name}{card.last_four_digits ? ` ••${card.last_four_digits}` : ''}
-              </Text>
-              {card.archived ? (
-                <Text className="text-xs font-semibold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">
-                  {ICONS.arquivar} ARQUIVADO
-                </Text>
-              ) : null}
-            </View>
-            <Text className="text-xs text-slate-500">
-              Fecha dia {card.closing_day} · vence dia {card.due_day}
-              {card.limit_cents != null ? ` · limite ${formatBRL(card.limit_cents)}` : ''}
-            </Text>
-          </View>
-          <Text className="text-[22px] text-slate-300">›</Text>
-        </View>
-      </Card>
+  const doUnarchive = async (card: CardItem) => {
+    try {
+      await new CardRepo(services.db).setArchivedAt(card.id, null);
+      bump();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  const renderRow = (card: CardItem, i: number) => (
+    <Pressable
+      key={card.id}
+      onPress={() => router.push({ pathname: '/cartao-novo', params: { edit: card.id } })}
+      accessibilityRole="button"
+      accessibilityLabel={`Editar cartão ${card.name}`}
+      style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+      className={`flex-row items-center gap-3 px-4 py-3.5 ${i > 0 ? 'border-t border-slate-100' : ''}`}
+    >
+      <View className="border border-slate-100 rounded-xl overflow-hidden">
+        <BankLogo code={card.bank_code} width={58} />
+      </View>
+      <View className="flex-1 min-w-0">
+        <Text className={`font-bold text-[15px] ${card.archived ? 'text-slate-500' : 'text-slate-900'}`} numberOfLines={1}>
+          {card.name}{card.last_four_digits ? ` ••${card.last_four_digits}` : ''}
+        </Text>
+        <Text className="text-[13px] text-slate-500" numberOfLines={1}>
+          Fecha dia {card.closing_day} · vence dia {card.due_day}
+          {card.limit_cents != null ? ` · limite ${formatBRL(card.limit_cents)}` : ''}
+        </Text>
+      </View>
     </Pressable>
   );
 
@@ -107,20 +117,55 @@ export default function CartoesScreen() {
   );
   return (
     <Screen hero={hero}>
-      {active.length === 0 ? (
+      {active.length === 0 && archived.length === 0 ? (
         <EmptyState icon={ICONS.cartoes} title="Nenhum cartão de crédito" hint="Toque no ＋ para cadastrar o primeiro." />
-      ) : (
-        active.map(renderCard)
-      )}
+      ) : null}
+
+      {active.length > 0 ? (
+        <Card className="!p-0 overflow-hidden">{active.map(renderRow)}</Card>
+      ) : null}
 
       {archived.length > 0 ? (
-        <>
-          <View className="mt-2">
-            <Text className="text-sm font-semibold uppercase tracking-wide text-slate-400">Arquivados</Text>
-          </View>
-          {archived.map(renderCard)}
-        </>
+        <Card className="!p-0 overflow-hidden">
+          <Pressable
+            onPress={() => setArchivedOpen((v) => !v)}
+            accessibilityRole="button"
+            accessibilityLabel={`Arquivados, ${archived.length} cartões`}
+            style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+            className="flex-row items-center gap-3 px-4 py-3.5"
+          >
+            <View className="relative">
+              <View className="w-[52px] h-[52px] rounded-full bg-[#E6F2EC] items-center justify-center">
+                <Text className="text-[22px]">{ICONS.arquivar}</Text>
+              </View>
+              <View className="absolute -top-1 -right-1 bg-[#D97706] rounded-full min-w-[22px] h-[22px] px-1 items-center justify-center">
+                <Text className="text-white text-xs font-bold">{archived.length}</Text>
+              </View>
+            </View>
+            <View className="flex-1 min-w-0">
+              <Text className="font-bold text-slate-900 text-[15px]">Arquivados</Text>
+              <Text className="text-[13px] text-slate-500">Fora das escolhas</Text>
+            </View>
+          </Pressable>
+          {archivedOpen
+            ? archived.map((card) => (
+                <View key={card.id} className="flex-row items-center border-t border-slate-100 pr-4">
+                  <View className="flex-1">{renderRow(card, 0)}</View>
+                  <Pressable
+                    onPress={() => doUnarchive(card)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Desarquivar cartão ${card.name}`}
+                    style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+                    className="bg-emerald-50 rounded-full px-3 py-1.5"
+                  >
+                    <Text className="text-emerald-700 font-semibold text-[13px]">{ICONS.check} Desarquivar</Text>
+                  </Pressable>
+                </View>
+              ))
+            : null}
+        </Card>
       ) : null}
+
     </Screen>
   );
 }
