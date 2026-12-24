@@ -33,6 +33,16 @@
  *    2027, senão perde a referência de onde está).
  *  - Vale Fluxo e Fatura, mesma peça sem divergir (parte é
  *    parte, sem fundir com o cabeçalho/card preto).
+ *  - Rolando a lista, o card recolhe FININHO (vídeo v48
+ *    aprovado 2026-12-24): vizinhos e divisória somem, título
+ *    e setas encolhem um fio e sobra "Dezembro 2026" + setas;
+ *    voltando, abre de novo pelo mesmo caminho. Quem manda o
+ *    progresso (0 = inteiro, 1 = fininho) é a tela, num shared
+ *    value da rolagem dela — a peça mora em overlay sobre a
+ *    lista com reserva fixa, igual ao Resumo/card da Fatura,
+ *    então a lista ganha o espaço sem mudar de geometria.
+ *    No fininho as setas continuam mudando mês/ano e o título
+ *    mantém segurar/dois toques/arrastar.
  *
  * Eficiência: sem barra rolável nem janela de chips — são só
  * os rótulos do centro e dos vizinhos (duas camadas, mês e
@@ -46,7 +56,10 @@
 import React from 'react';
 import { View, Text, Pressable, Animated, Easing } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { runOnJS } from 'react-native-reanimated';
+import Reanimated, {
+  runOnJS, interpolate, Extrapolation, useAnimatedStyle, useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
 
@@ -74,6 +87,16 @@ const COMMIT_DELAY_SINGLE_MS = 70;
 const COMMIT_DELAY_MS = 140;
 const COMMIT_DELAY_BURST_MS = 210;
 const BURST_WINDOW_MS = 450;
+
+/** Altura total da peça inteira (respiro 3 + card 101) — a
+ *  reserva fixa da lista nas telas usa este valor. */
+export const MONTH_SCROLLER_FULL_HEIGHT = 104;
+/** Quanto o card afina rolando (101 → 50): é o espaço que a
+ *  lista ganha com a peça fininha. */
+export const MONTH_SCROLLER_COLLAPSE_DELTA = 51;
+/** Rolagem (px) até ficar fininho de vez: gradual, acompanhando
+ *  o dedo, já no começo da rolagem (vídeo v48). */
+export const MONTH_SCROLLER_COLLAPSE_RANGE = 56;
 
 const MONTH_NAMES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const MONTH_FULL = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -159,9 +182,13 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
   );
 });
 
-function MonthScrollerBase({ value, onChange, minMonth, maxMonth }: {
+function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgress }: {
   value: Ym;
   onChange: (ym: Ym) => void;
+  /** Progresso do recolhimento ao rolar a lista da tela
+   *  (0 = card inteiro, 1 = fininho), na thread nativa.
+   *  Sem ele, a peça fica inteira (ex.: mês sem fatura). */
+  collapseProgress?: SharedValue<number>;
   /** Mês mais antigo navegável: primeiro mês com dado no Fluxo,
    *  primeira fatura na Fatura. A peça PARA nele. */
   minMonth?: Ym;
@@ -614,6 +641,30 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth }: {
     inputRange: [0, 0.08, 0.85, 1], outputRange: [0, 1, 1, 0], extrapolate: 'clamp',
   });
 
+  // Recolhimento ao rolar (v48): só altura/opacidade/escala na
+  // thread nativa — nenhum layout da lista, nenhum estado novo.
+  const fallbackCollapse = useSharedValue(0);
+  const collapse = collapseProgress ?? fallbackCollapse;
+  const cardCollapseStyle = useAnimatedStyle(() => ({
+    height: interpolate(collapse.value, [0, 1], [101, 101 - MONTH_SCROLLER_COLLAPSE_DELTA], Extrapolation.CLAMP),
+    paddingTop: interpolate(collapse.value, [0, 1], [12, 7], Extrapolation.CLAMP),
+    borderRadius: interpolate(collapse.value, [0, 1], [16, 14], Extrapolation.CLAMP),
+  }), [collapse]);
+  const titleCollapseStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: interpolate(collapse.value, [0, 1], [1, 0.82], Extrapolation.CLAMP) }],
+  }), [collapse]);
+  const arrowsCollapseStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: interpolate(collapse.value, [0, 1], [1, 0.8], Extrapolation.CLAMP) }],
+  }), [collapse]);
+  const dividerCollapseStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(collapse.value, [0, 0.7], [1, 0], Extrapolation.CLAMP),
+    marginTop: interpolate(collapse.value, [0, 1], [11, 4], Extrapolation.CLAMP),
+  }), [collapse]);
+  const bottomCollapseStyle = useAnimatedStyle(() => ({
+    height: interpolate(collapse.value, [0, 1], [36, 0], Extrapolation.CLAMP),
+    opacity: interpolate(collapse.value, [0, 0.7], [1, 0], Extrapolation.CLAMP),
+  }), [collapse]);
+
   const localYear = parseInt(localMonth.slice(0, 4), 10);
   const prevMonth = monthAdd(localMonth, -1);
   const nextMonth = monthAdd(localMonth, 1);
@@ -674,21 +725,18 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth }: {
 
   return (
     <View style={{ paddingTop: 3 }}>
-      <View
-        style={{
-          height: 101,
-          borderRadius: 16,
+      <Reanimated.View
+        style={[{
           borderWidth: 1,
           borderColor: '#d7e0ea',
           paddingHorizontal: 13,
-          paddingTop: 12,
           overflow: 'hidden',
           elevation: 2,
           shadowColor: '#0f172a',
           shadowOpacity: 0.07,
           shadowRadius: 10,
           shadowOffset: { width: 0, height: 3 },
-        }}
+        }, cardCollapseStyle]}
       >
         <LinearGradient
           pointerEvents="none"
@@ -701,6 +749,13 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth }: {
             Sem "Hoje" — dois toques no título voltam ao atual. */}
         <View style={{ height: 29, flexDirection: 'row', alignItems: 'center' }}>
           <View style={{ flex: 1, height: 29, marginRight: 8 }}>
+            <Reanimated.View
+              pointerEvents="none"
+              style={[{
+                position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
+                transformOrigin: 'left center',
+              }, titleCollapseStyle]}
+            >
             <Animated.View
               pointerEvents="none"
               style={{
@@ -745,6 +800,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth }: {
                 />
               </Animated.View>
             ) : null}
+            </Reanimated.View>
             {/* Dona do toque no título: segurar vira ano, dois
                 toques voltam ao mês atual, toque no ano entra
                 em janeiro, arrastar passa mês/ano. */}
@@ -768,23 +824,25 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth }: {
               />
             </GestureDetector>
           </View>
-          <ScrollerArrow
-            dir={-1}
-            label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
-            dimmed={prevDimmed}
-            onNudge={nudge}
-          />
-          <ScrollerArrow
-            dir={1}
-            label={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
-            dimmed={nextDimmed}
-            onNudge={nudge}
-          />
+          <Reanimated.View style={[{ flexDirection: 'row' }, arrowsCollapseStyle]}>
+            <ScrollerArrow
+              dir={-1}
+              label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
+              dimmed={prevDimmed}
+              onNudge={nudge}
+            />
+            <ScrollerArrow
+              dir={1}
+              label={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
+              dimmed={nextDimmed}
+              onNudge={nudge}
+            />
+          </Reanimated.View>
         </View>
-        <View style={{ height: 1, backgroundColor: '#e6edf3', marginTop: 11, marginHorizontal: -13 }} />
+        <Reanimated.View style={[{ height: 1, backgroundColor: '#e6edf3', marginHorizontal: -13 }, dividerCollapseStyle]} />
         {/* Vizinhos por extenso + alcinha de arrastar no meio. */}
-        <View
-          style={{ height: 36, position: 'relative' }}
+        <Reanimated.View
+          style={[{ position: 'relative', overflow: 'hidden' }, bottomCollapseStyle]}
           onLayout={(e) => { bottomWRef.current = e.nativeEvent.layout.width; }}
         >
           <Animated.View
@@ -835,8 +893,8 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth }: {
               style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 36, zIndex: 3 }}
             />
           </GestureDetector>
-        </View>
-      </View>
+        </Reanimated.View>
+      </Reanimated.View>
     </View>
   );
 }

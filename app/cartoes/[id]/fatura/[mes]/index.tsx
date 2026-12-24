@@ -31,7 +31,7 @@ import { View, Text, Pressable, StyleSheet, TextInput, useWindowDimensions, Anim
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Extrapolation, interpolate, interpolateColor, useAnimatedScrollHandler,
-  useAnimatedStyle, useSharedValue,
+  useAnimatedStyle, useDerivedValue, useSharedValue,
 } from 'react-native-reanimated';
 import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
@@ -40,7 +40,7 @@ import { Ionicons } from '../../../../../src/components/icons';
 import { Screen, Card, Badge, Button, InstallmentPill, HeaderAction, DottedVerticalDivider, CardLimitAvailable } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { FlowSwipeRow, type SwipeAction } from '../../../../../src/components/FlowSwipeRow';
-import { MonthScroller, shortMonthName } from '../../../../../src/components/MonthScroller';
+import { MonthScroller, shortMonthName, MONTH_SCROLLER_COLLAPSE_DELTA, MONTH_SCROLLER_COLLAPSE_RANGE } from '../../../../../src/components/MonthScroller';
 import { useDataEffect, type IsCurrent, useServices } from '../../../../../src/components/useDataEffect';
 import type { Services } from '../../../../../src/services';
 import { useAppStore } from '../../../../../src/store/appStore';
@@ -596,18 +596,39 @@ export default function FaturaScreen() {
   const scrollHandler = useAnimatedScrollHandler({
     onScroll: (e) => { scrollY.value = e.contentOffset.y; },
   });
+  // Scroller fininho ao rolar (vídeo v48 aprovado 2026-12-24,
+  // mesma peça do Fluxo): a lista da Fatura nasce no topo, então
+  // o progresso é função direta da posição — recolhe gradual no
+  // começo da rolagem e abre de volta voltando ao topo. A peça
+  // mora em overlay sobre a lista com reserva fixa, igual ao
+  // conjunto do card preto; o conjunto sobe junto conforme ela
+  // afina, e os itens ganham o espaço por baixo.
+  const scrollerProgress = useDerivedValue(() =>
+    Math.min(1, Math.max(0, scrollY.value / MONTH_SCROLLER_COLLAPSE_RANGE))
+  );
+  /** Fundo do scroller visível: 12 do hero + peça. O respiro de
+   *  8 até o card preto é o CARD_TOP_GAP dentro do container do
+   *  conjunto — geometria de repouso igual à de antes. */
+  const scrollerBottom = () => {
+    'worklet';
+    return 12 + (104 - MONTH_SCROLLER_COLLAPSE_DELTA * scrollerProgress.value);
+  };
+  const scrollerWrapStyle = useAnimatedStyle(() => ({
+    height: scrollerBottom() + 8,
+  }), [scrollerProgress]);
   /** Delta do recolhimento e progresso 0→1, na thread nativa. */
   const headDelta = () => {
     'worklet';
     return Math.max(headH.value - BAR_H, 1);
   };
   const headContainerStyle = useAnimatedStyle(() => ({
+    top: scrollerBottom(),
     height: interpolate(
       scrollY.value, [0, headDelta()],
       [CARD_TOP_GAP + headH.value + HEAD_GAP + ITENS_H, CARD_TOP_GAP + BAR_H + HEAD_GAP + ITENS_H],
       Extrapolation.CLAMP
     ),
-  }));
+  }), [scrollerProgress]);
   /** Recorte da metamorfose: UM formato só para card, superfície de
    *  trás e linha verde. A borda de baixo já nasce curva ao arrastar
    *  (nunca corte reto) e o raio acompanha o card (20) até a linha
@@ -990,14 +1011,6 @@ export default function FaturaScreen() {
   return (
     <Screen
       hero={hero}
-      headerArea={(
-        <MonthScroller
-          value={mes}
-          onChange={changeMonth}
-          minMonth={minMonth}
-            maxMonth={maxMonth ?? undefined}
-        />
-      )}
       body={(
         <View ref={bodyWrapRef} collapsable={false} style={{ flex: 1, overflow: 'hidden' }}>
           {/* Lista por baixo do container: respiro inicial FIXO
@@ -1013,7 +1026,7 @@ export default function FaturaScreen() {
             onLayout={(e) => setListViewportH(e.nativeEvent.layout.height)}
             contentContainerStyle={{
               paddingHorizontal: 16,
-              paddingTop: CARD_TOP_GAP + headHeightPx + HEAD_GAP + ITENS_H + 12,
+              paddingTop: 12 + 104 + 8 + CARD_TOP_GAP + headHeightPx + HEAD_GAP + ITENS_H + 12,
               paddingBottom: 32,
               gap: 12,
               // Poucos itens (ex.: jan, 2 itens): a lista natural é curta
@@ -1033,9 +1046,26 @@ export default function FaturaScreen() {
           {/* UM container animado nativo: fundo sólido contínuo do topo
               até o fim do ITENS; altura encolhe 1px por px rolado até a
               linha verde + ITENS travado embaixo dele. */}
+          {/* Scroller em overlay sobre a lista: afina ao rolar e
+              o conjunto abaixo sobe junto (top animado). */}
           <Animated.View
             style={[{
-              position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2,
+              position: 'absolute', top: 0, left: 0, right: 0, zIndex: 3,
+              overflow: 'hidden', backgroundColor: '#f1f5f9',
+              paddingTop: 12, paddingHorizontal: 16,
+            }, scrollerWrapStyle]}
+          >
+            <MonthScroller
+              value={mes}
+              onChange={changeMonth}
+              minMonth={minMonth}
+              maxMonth={maxMonth ?? undefined}
+              collapseProgress={scrollerProgress}
+            />
+          </Animated.View>
+          <Animated.View
+            style={[{
+              position: 'absolute', left: 0, right: 0, zIndex: 2,
               overflow: 'hidden', backgroundColor: '#f1f5f9',
             }, headContainerStyle]}
           >

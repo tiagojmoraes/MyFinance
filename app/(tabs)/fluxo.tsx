@@ -130,7 +130,7 @@ import { budgetCategoryGroups } from '../../src/lib/budgetSummaryView';
 import { FlowSwipeRow, type SwipeAction } from '../../src/components/FlowSwipeRow'; // v68: swipe das linhas
 import { showToast } from '../../lib/toast';
 import { startLoad } from '../../src/lib/perf';
-import { MonthScroller } from '../../src/components/MonthScroller';
+import { MonthScroller, MONTH_SCROLLER_COLLAPSE_DELTA, MONTH_SCROLLER_COLLAPSE_RANGE } from '../../src/components/MonthScroller';
 import {
   resumoMesInitial, resumoMesPress, resumoMesResetScroll,
   resumoMesHeight, resumoMesCap, type ResumoMesState,
@@ -1126,6 +1126,8 @@ export default function FluxoScreen() {
   // crescendo por cima da linha do dia (cobre/descobre = piscar).
   const resumoPagerHAnim = useSharedValue(76);
   const [resumoReservaH, setResumoReservaH] = React.useState(76);
+  // Altura medida do módulo único no overlay (reserva da lista).
+  const [singleResumoH, setSingleResumoH] = React.useState(0);
   const resumoPagerRef = React.useRef<ScrollViewInstance | null>(null);
   // Autoridade única da seleção na troca por toque: o pictograma
   // grava a página-alvo aqui e o onScroll do carrossel NÃO
@@ -1159,6 +1161,22 @@ export default function FluxoScreen() {
   const resumoOpenSV = useSharedValue(0);
   const resumoIgnoreSV = useSharedValue(1);
   const resumoRecolhidoSV = useSharedValue(0);
+  // Scroller fininho ao rolar (vídeo v48 aprovado 2026-12-24):
+  // mesma máquina do Resumo — progresso função contínua da
+  // posição a partir da âncora onde o dedo pegou a lista, na
+  // thread nativa; a peça mora em overlay sobre a lista com
+  // reserva FIXA (junto do Resumo), então recolher não muda a
+  // geometria da FlashList nem briga com o dedo. Rolagem
+  // programática (âncora do hoje, troca de mês, busca) não
+  // recolhe: ignore até o dedo assumir, igual ao Resumo.
+  const scrollerProgress = useSharedValue(0);
+  const scrollerAnchorY = useSharedValue(-1);
+  const scrollerIgnoreSV = useSharedValue(1);
+  const resetScroller = React.useCallback(() => {
+    scrollerProgress.value = 0;
+    scrollerAnchorY.value = -1;
+    scrollerIgnoreSV.value = 1;
+  }, [scrollerProgress, scrollerAnchorY, scrollerIgnoreSV]);
   /** Faixa do recolhimento = altura dos módulos (1:1 com o dedo,
    *  igual ao delta da Fatura); atualizada quando a página mede. */
   const resumoCollapsePx = useSharedValue(160);
@@ -1183,6 +1201,10 @@ export default function FluxoScreen() {
   const resumoScrollHandler = useAnimatedScrollHandler({
     onBeginDrag: (e) => {
       resumoIgnoreSV.value = 0;
+      scrollerIgnoreSV.value = 0;
+      if (scrollerProgress.value === 0) {
+        scrollerAnchorY.value = e.contentOffset.y;
+      }
       if (resumoOpenSV.value && resumoProgress.value === 0) {
         resumoAnchorY.value = e.contentOffset.y;
       }
@@ -1190,6 +1212,18 @@ export default function FluxoScreen() {
     onScroll: (e) => {
       const y = e.contentOffset.y;
       resumoScrollY.value = y;
+      // Scroller fininho: recolhe gradual a partir da âncora e
+      // abre de volta pelo mesmo caminho ao voltar para ela.
+      if (!scrollerIgnoreSV.value) {
+        if (scrollerAnchorY.value < 0 || y <= scrollerAnchorY.value) {
+          scrollerAnchorY.value = y;
+          scrollerProgress.value = 0;
+        } else {
+          scrollerProgress.value = Math.min(
+            1, (y - scrollerAnchorY.value) / MONTH_SCROLLER_COLLAPSE_RANGE
+          );
+        }
+      }
       if (!resumoOpenSV.value) {
         resumoProgress.value = 0;
         return;
@@ -1221,7 +1255,9 @@ export default function FluxoScreen() {
   // esse reposicionamento não pode recolher o Resumo aberto.
   React.useEffect(() => {
     applyResumoState(resumoMesResetScroll(resumoStateRef.current, Date.now()));
-  }, [month, applyResumoState]);
+    // Mês novo nasce com o scroller inteiro na posição padrão.
+    resetScroller();
+  }, [month, applyResumoState, resetScroller]);
   // Teto da área dos módulos: expandidos no cabeçalho fixo, sem
   // teto tomavam a tela inteira e a lista sumia (vídeo 2026-12-18).
   // Com teto, os módulos rolam por dentro e a lista sobra embaixo.
@@ -1353,7 +1389,7 @@ export default function FluxoScreen() {
   // do Resumo (pedido de Tiago, 2026-12-22): refs para o toque ler
   // linhas/geometria atuais sem recriar handler nem redesenhar nada.
   const flowRowsRef = React.useRef<FlowRow[]>([]);
-  const resumoOverlayRef = React.useRef({ visible: false, open: false, reservaH: 76 });
+  const resumoOverlayRef = React.useRef({ visible: false, open: false, reservaH: 76, singleVisible: false, singleH: 0 });
   const expandScrollTokenRef = React.useRef(0);
 
   // v86 (DESEMPENHO): a manutenção roda uma vez por mês (ver maintenanceRef).
@@ -2188,6 +2224,7 @@ export default function FluxoScreen() {
     if (searchOpen) return;
     if (month !== monthOf(todaySP())) return;
     if (loading) { todayScrolledRef.current = null; return; }
+    resetScroller();
     userDraggedRef.current = false;
     const token = ++anchorTokenRef.current;
     const ancorar = () => {
@@ -2214,6 +2251,7 @@ export default function FluxoScreen() {
     setSearchOpen(true);
   };
   const closeSearch = () => {
+    resetScroller();
     setSearchOpen(false);
     setQuery('');
     Keyboard.dismiss();
@@ -2384,9 +2422,16 @@ export default function FluxoScreen() {
     hideNameBalloon(); // balão medido na posição antiga não acompanha a rolagem
     const topoResumo = () => {
       const o = resumoOverlayRef.current;
-      return o.visible
-        ? 68 + (o.open ? (o.reservaH + 12) * (1 - resumoProgress.value) : 0)
-        : 8;
+      // Fundo do scroller visível + respiro até o que vem abaixo
+      // (12 do topo + peça inteira/fininha + 8 de respiro).
+      const scrollerBottom = 12
+        + (104 - MONTH_SCROLLER_COLLAPSE_DELTA * scrollerProgress.value) + 8;
+      if (o.visible) {
+        return scrollerBottom + 44
+          + (o.open ? (o.reservaH + 12) * (1 - resumoProgress.value) : 0) + 16;
+      }
+      if (o.singleVisible) return scrollerBottom + o.singleH + 8;
+      return scrollerBottom;
     };
     // Desenho aprovado enxergando o botão INTEIRO (Tiago,
     // 2026-12-22): o "+" tem Ø 66 e o topo dele sobe 17 acima do
@@ -2471,7 +2516,7 @@ export default function FluxoScreen() {
       };
       corrigir(0);
     }));
-  }, [resumoProgress, resumoScrollY, hideNameBalloon]);
+  }, [resumoProgress, resumoScrollY, scrollerProgress, hideNameBalloon]);
   const toggleGroup = (grp: GroupMonth) => {
     const tx = grp.header;
     const willOpen = !expanded[tx.id];
@@ -3873,32 +3918,63 @@ const budgetSheetSelected = React.useMemo(
   //  "Saldo Efetivado"/"Saldo Previsto" — fica só o seletor de Mês/Ano ----------
   // v127 — Resumo do mês FIXO no topo, abaixo do seletor de mês: não some
   // quando a lista rola para hoje (antes era o cabeçalho da lista e sumia).
-  const headerArea = (
-    // Margem bem perto da borda (desenho aprovado 2026-12-18):
-    // a Screen recua o headerArea 16; -10 aqui deixa carrossel e
-    // Resumo de módulo único alinhados a 6 da borda, mesma régua
-    // do Resumo sobre a lista e dos cards. Só o Fluxo.
-    <View className="gap-2" style={{ marginHorizontal: -10 }}>
-      {/* Seletor de Mês/Ano FIXO no layout (não rola com a lista) —
-          tocar em um mês ANIMA o chip até o CENTRO da barra */}
-      <MonthScroller value={month} onChange={setMonth} minMonth={minMonth} />
-      {/* Na troca de mês, resumo some até os estágios do mês novo chegarem
-          (lista já pintou; nunca número do mês anterior). */}
-      {searchOpen || loading || modulosMes.length >= 2 ? null : resumoMes}
+  // Scroller + Resumo num container só sobre a lista (fundo
+  // sólido contínuo, igual à Fatura): rolando, o scroller afina
+  // e o Resumo recolhe por cima, os itens sobem por baixo e a
+  // lista ganha o espaço — sem mudar a geometria da FlashList.
+  // Margem bem perto da borda (desenho aprovado 2026-12-18):
+  // 6 da borda, mesma régua dos cards. Em repouso a geometria é
+  // a de antes: 12 do hero ao scroller, 8 até o Resumo.
+  const singleResumoVisivel = !searchOpen && !loading && modulosMes.length < 2;
+  const topoOverlay = (
+    <View
+      style={{
+        position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2,
+        backgroundColor: '#f1f5f9',
+        paddingTop: 12, paddingHorizontal: 6, paddingBottom: 8,
+      }}
+    >
+      <MonthScroller
+        value={month}
+        onChange={setMonth}
+        minMonth={minMonth}
+        collapseProgress={scrollerProgress}
+      />
+      {/* Na troca de mês, resumo some até os estágios do mês novo
+          chegarem (lista já pintou; nunca número do mês anterior). */}
+      {resumoOverlayVisivel ? (
+        <View style={{ marginTop: 8 }}>{resumoMes}</View>
+      ) : singleResumoVisivel ? (
+        <View
+          style={{ marginTop: 8 }}
+          onLayout={(e) => {
+            const h = e.nativeEvent.layout.height;
+            if (Math.abs(h - singleResumoH) > 1) setSingleResumoH(h);
+          }}
+        >
+          {resumoMes}
+        </View>
+      ) : null}
     </View>
   );
 
-  // Reserva FIXA da lista sob o container do Resumo (igual ao
-  // respiro fixo da Fatura): título 44 + módulos quando aberto.
-  // Não muda durante a rolagem — o card recolhe por cima, com
-  // fundo sólido, e os itens sobem por baixo sem vazio nem salto.
+  // Reserva FIXA da lista sob o container do topo (igual ao
+  // respiro fixo da Fatura): 12 + scroller inteiro (104) + 8 +
+  // Resumo (título 44 + módulos quando aberto) + respiro 16.
+  // Não muda durante a rolagem — scroller e Resumo recolhem por
+  // cima, com fundo sólido, e os itens sobem por baixo sem
+  // vazio nem salto.
   const resumoReserva = resumoOverlayVisivel
-    ? 8 + 44 + (resumoOpen ? resumoReservaH + 12 : 0) + 16
-    : 16;
+    ? 12 + 104 + 8 + 44 + (resumoOpen ? resumoReservaH + 12 : 0) + 16
+    : singleResumoVisivel
+      ? 12 + 104 + 8 + singleResumoH + 16
+      : 12 + 104 + 16;
   resumoReservaRef.current = resumoReserva;
   resumoOverlayRef.current.visible = resumoOverlayVisivel;
   resumoOverlayRef.current.open = resumoOpen;
   resumoOverlayRef.current.reservaH = resumoReservaH;
+  resumoOverlayRef.current.singleVisible = singleResumoVisivel;
+  resumoOverlayRef.current.singleH = singleResumoH;
 
   const searchField = (
     <View className="flex-row items-center bg-slate-100 rounded-xl px-3 min-h-[44px]">
@@ -3986,7 +4062,6 @@ const budgetSheetSelected = React.useMemo(
   return (
     <Screen
       hero={hero}
-      headerArea={headerArea}
       // v86 (DESEMPENHO): LISTA VIRTUALIZADA — antes o mês inteiro (dias +
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
       body={
@@ -4057,17 +4132,7 @@ const budgetSheetSelected = React.useMemo(
             <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700' }}>Calculando…</Text>
           </View>
         ) : null}
-        {resumoOverlayVisivel ? (
-          <View
-            style={{
-              position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2,
-              backgroundColor: '#f1f5f9',
-              paddingTop: 8, paddingHorizontal: 6, paddingBottom: 8,
-            }}
-          >
-            {resumoMes}
-          </View>
-        ) : null}
+        {topoOverlay}
         {nameBalloon ? (
           <View
             pointerEvents="none"
