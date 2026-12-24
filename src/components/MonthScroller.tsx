@@ -2,15 +2,19 @@
  * MonthScroller — seletor horizontal de Mês/Ano para o Fluxo.
  *  - Mês mostra o NOME por extenso ("Novembro", "Dezembro",
  *    "Janeiro") e o ANO de referência pequenino embaixo do nome
- *    só no vizinho de ano DIFERENTE do centro (Tiago,
- *    2026-12-23 à noite, vídeo: "janeiro de 27 tem, novembro
- *    de 26 não precisaria" — mesmo ano do centro é redundância;
- *    cruzando dez→jan, "Dezembro · Janeiro 2027" mantém a
- *    referência sem repetir o ano corrente).
+ *    do vizinho — ele só some quando vizinho E centro estão no
+ *    ano CORRENTE (Tiago, 2026-12-23 à noite, vídeos: em
+ *    dezembro/2026 "janeiro de 27 tem, novembro de 26 não
+ *    precisaria"; já em janeiro/2027, "fevereiro tinha que
+ *    aparecer aqui, ó, 27" — fora do ano corrente os DOIS
+ *    vizinhos marcam o ano, senão perde a referência de onde
+ *    está: "Dez 2026 · Janeiro · Fev 2027").
  *    Vizinhos ALINHADOS na mesma linha do centro (v32: sem
  *    arco, sem giro, sem desvanecer). Trilho cinza-azulado em
  *    pílula, mês do centro em pílula branca e setas medalhão
- *    brancas com haste. Limpo: nada atrás dos meses — o
+ *    verde-suave com haste verde-escura (a branca com seta
+ *    grafite ele achou "muito simples", vídeo 2026-12-23).
+ *    Limpo: nada atrás dos meses — o
  *    círculo/tambor da v31 saiu no mesmo dia ("coisa feia").
  *    Segurar o centro (v36): a transição ACOMPANHA o tempo do
  *    segurar — durante os 1,2s os meses sobem e somem aos
@@ -262,9 +266,9 @@ type ChipProps = {
   /** Rótulo do vizinho (mês abreviado); sem ele, usa `label`.
    *  O centro sempre mostra `label` por extenso. */
   farLabel?: string;
-  /** Ano pequenino embaixo do nome, só no vizinho de ano
-   *  diferente do centro: mesmo ano não precisa (redundância),
-   *  cruzando dez→jan ele mantém a referência. */
+  /** Ano pequenino embaixo do nome do vizinho: só some quando
+   *  vizinho e centro estão no ano corrente; fora dele os dois
+   *  lados marcam o ano (referência de onde está). */
   subLabel?: string;
   /** Ano grande que entra durante o segurar (v36), só nos
    *  chips a ±1 do centro: centro = ano dele, vizinhos =
@@ -430,8 +434,9 @@ const ScrollerChip = React.memo(function ScrollerChip({
             desalinhar número nenhum. includeFontPadding false
             tira o respiro extra que o Android soma em cima da
             fonte e empurrava o ano (fonte maior) para baixo.
-            Vizinho de ano diferente do centro traz nome + ano
-            pequenino embaixo; mesmo ano e centro, só o nome — ao arrastar,
+            Vizinho fora do ano corrente (ou centro fora dele)
+            traz nome + ano pequenino embaixo; os dois no ano
+            corrente, só o nome — ao arrastar,
             o ano pequeno acende/apaga no cruzamento junto com
             a pílula. Segurando, os rótulos de mês sobem e somem
             no ritmo do dedo (monthTranslateY/monthOpacity) e os
@@ -624,10 +629,14 @@ type ArrowProps = {
   onNudge: (dir: -1 | 1) => void;
 };
 
-/** Seta medalhão branco (v31, modelo 4) com estado próprio de
- *  toque: apertar não repinta a barra e a seta cresce um fio no
- *  sentido do movimento, como no vídeo. Sem separador: o trilho
- *  dos meses é peça própria entre as duas setas. */
+/** Seta medalhão verde-suave com estado próprio de toque:
+ *  apertar não repinta a barra, a seta cresce um fio e o
+ *  medalhão acende verde-escuro com seta branca. A versão
+ *  branca com seta grafite fina ele achou "muito simples"
+ *  (vídeo, 2026-12-23 à noite): agora anel interno, haste
+ *  grossa verde-escura, cabeça maior e ponto na cauda — meio-
+ *  termo trabalhado, sem poluir. Sem separador: o trilho dos
+ *  meses é peça própria entre as duas setas. */
 const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, onNudge }: ArrowProps) {
   const [pressed, setPressed] = React.useState(false);
   // A seta responde no pressIn (dedo pousou = já anda, sem esperar
@@ -655,7 +664,7 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
       }}
     >
       <LinearGradient
-        colors={['#ffffff', '#eef2f6']}
+        colors={pressed ? ['#047857', '#065f46'] : ['#f2fbf6', '#d9efe2']}
         start={{ x: 0, y: 0 }}
         end={{ x: 0, y: 1 }}
         style={{
@@ -663,32 +672,45 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
           height: 44,
           borderRadius: 22,
           borderWidth: 1.25,
-          borderColor: '#d7e0ea',
+          borderColor: pressed ? '#065f46' : '#a7d7bc',
           alignItems: 'center',
           justifyContent: 'center',
           elevation: 3,
-          shadowColor: '#0f172a',
-          shadowOpacity: 0.12,
+          shadowColor: '#065f46',
+          shadowOpacity: 0.18,
           shadowRadius: 5,
           shadowOffset: { width: 0, height: 3 },
         }}
       >
+        {/* Anel interno: o medalhão ganha corpo sem enfeite. */}
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor: pressed ? 'rgba(255,255,255,0.35)' : 'rgba(6,95,70,0.18)',
+          }}
+        />
         {/* Seta com haste desenhada (glifo novo exigiria regenerar
-            a fonte subset): haste + cabeça em chevron grosso,
-            espelhada para a esquerda. */}
-        <View style={{ width: 20, height: 20, transform: [{ scaleX: dir }] }}>
-          <View style={{ position: 'absolute', left: 1, top: 8.6, width: 14, height: 2.8, borderRadius: 2, backgroundColor: '#334155' }} />
+            a fonte subset): ponto na cauda + haste grossa + cabeça
+            em chevron maior, espelhada para a esquerda. */}
+        <View style={{ width: 22, height: 20, transform: [{ scaleX: dir }] }}>
+          <View style={{ position: 'absolute', left: 0, top: 7.2, width: 5.6, height: 5.6, borderRadius: 3, backgroundColor: pressed ? '#ffffff' : '#047857' }} />
+          <View style={{ position: 'absolute', left: 3, top: 8.3, width: 14, height: 3.4, borderRadius: 2, backgroundColor: pressed ? '#ffffff' : '#065f46' }} />
           <View
             style={{
               position: 'absolute',
               right: 1,
-              top: 4.5,
-              width: 11,
-              height: 11,
-              borderTopWidth: 2.8,
-              borderRightWidth: 2.8,
-              borderColor: '#334155',
-              borderTopRightRadius: 2,
+              top: 4,
+              width: 12,
+              height: 12,
+              borderTopWidth: 3.4,
+              borderRightWidth: 3.4,
+              borderColor: pressed ? '#ffffff' : '#065f46',
+              borderTopRightRadius: 3,
               transform: [{ rotate: '45deg' }],
             }}
           />
@@ -1653,13 +1675,22 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, enableYearMode
             const holdYear = mode === 'month' && Math.abs(delta) <= 1
               ? String(parseInt(localMonth.slice(0, 4), 10) + delta)
               : undefined;
+            // Ano de referência do vizinho: só some quando o
+            // vizinho E o centro estão no ano corrente (dez/2026:
+            // Nov sem ano, Jan 2027 com). Fora do ano corrente os
+            // dois lados marcam (jan/2027: Dez 2026 e Fev 2027),
+            // senão perde a referência de onde está.
+            const itemYear = item.slice(0, 4);
+            const subLabel = mode === 'year' || (itemYear === currentYear && localMonth.slice(0, 4) === currentYear)
+              ? undefined
+              : itemYear;
             return (
               <ScrollerChip
                 key={item}
                 item={item}
                 label={mode === 'year' ? item : fullMonthLabel(item as Ym)}
                 farLabel={mode === 'year' ? undefined : shortMonthLabel(item as Ym)}
-                subLabel={mode === 'year' || item.slice(0, 4) === localMonth.slice(0, 4) ? undefined : item.slice(0, 4)}
+                subLabel={subLabel}
                 holdYearLabel={holdYear}
                 holdYearIsCurrent={holdYear === currentYear}
                 active={item === activeItem}
