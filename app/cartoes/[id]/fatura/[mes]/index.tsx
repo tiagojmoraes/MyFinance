@@ -27,7 +27,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, TextInput, Modal, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, StyleSheet, TextInput, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Extrapolation, interpolate, useAnimatedScrollHandler,
@@ -526,7 +526,6 @@ export default function FaturaScreen() {
   /** Ordenar itens só por data (aprovado 2026-12-24): menor→maior
    *  (como sempre foi) ou maior→menor. Só a ordem dos dias muda. */
   const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('asc');
-  const [sortOpen, setSortOpen] = React.useState(false);
   /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
   const [paymentsOpen, setPaymentsOpen] = React.useState(false);
@@ -1161,9 +1160,9 @@ export default function FaturaScreen() {
             }}>
               <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">Itens</Text>
               <Pressable
-                onPress={() => setSortOpen(true)}
+                onPress={() => setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'))}
                 accessibilityRole="button"
-                accessibilityLabel={`Ordenar por data: ${sortDir === 'asc' ? 'menor para maior' : 'maior para menor'}. Toque para trocar.`}
+                accessibilityLabel="Ordenar por data. Toque para inverter a ordem."
                 style={({ pressed }) => ({
                   flexDirection: 'row', alignItems: 'center', gap: 5,
                   backgroundColor: '#F5EAD2', borderWidth: 1, borderColor: '#E7D3A8',
@@ -1172,7 +1171,7 @@ export default function FaturaScreen() {
                 })}
               >
                 <Text style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#8A6414' }}>
-                  {'⇅ Data · '}{sortDir === 'asc' ? 'menor → maior' : 'maior → menor'}
+                  {'⇅ Data'}
                 </Text>
               </Pressable>
             </View>
@@ -1268,64 +1267,6 @@ export default function FaturaScreen() {
         </View>
       )}
     >
-      {/* Folha de ordenar por data (print aprovado 2026-12-24):
-          só duas opções, sem valor. */}
-      {sortOpen ? (
-        <Modal visible transparent animationType="fade" onRequestClose={() => setSortOpen(false)}>
-          <Pressable
-            style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' }}
-            onPress={() => setSortOpen(false)}
-          >
-            <Pressable
-              onPress={() => {}}
-              style={{
-                backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24,
-                paddingHorizontal: 20, paddingTop: 10, paddingBottom: 36,
-              }}
-            >
-              <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: '#CBD5E1', marginBottom: 14 }} />
-              <Text style={{ fontSize: 19, lineHeight: 23, fontWeight: '800', color: '#0F172A' }}>Ordenar por data</Text>
-              <Text style={{ fontSize: 13.5, lineHeight: 18, color: '#64748B', marginTop: 3, marginBottom: 14 }}>
-                Só a ordem dos dias muda. Nenhum lançamento muda.
-              </Text>
-              {([
-                { dir: 'asc' as const, title: 'Data · menor → maior', sub: 'Do dia mais antigo para o mais novo, como hoje' },
-                { dir: 'desc' as const, title: 'Data · maior → menor', sub: 'Do dia mais novo para o mais antigo' },
-              ]).map((opt) => {
-                const active = sortDir === opt.dir;
-                return (
-                  <Pressable
-                    key={opt.dir}
-                    onPress={() => { setSortDir(opt.dir); setSortOpen(false); }}
-                    accessibilityRole="button"
-                    accessibilityLabel={opt.title}
-                    style={({ pressed }) => ({
-                      flexDirection: 'row', alignItems: 'center', gap: 12,
-                      borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 13,
-                      marginBottom: 10, opacity: pressed ? 0.7 : 1,
-                      backgroundColor: active ? '#FBF3DF' : '#FFFFFF',
-                      borderColor: active ? '#E7D3A8' : '#E2E8F0',
-                    })}
-                  >
-                    <View style={{
-                      width: 26, height: 26, borderRadius: 13, flexShrink: 0,
-                      alignItems: 'center', justifyContent: 'center',
-                      backgroundColor: active ? '#B45309' : 'transparent',
-                      borderWidth: active ? 0 : 2, borderColor: '#CBD5E1',
-                    }}>
-                      {active ? <Text style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 17, fontWeight: '800' }}>✓</Text> : null}
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontSize: 15.5, lineHeight: 19, fontWeight: '800', color: '#0F172A' }}>{opt.title}</Text>
-                      <Text style={{ fontSize: 13, lineHeight: 17, color: '#64748B' }}>{opt.sub}</Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </Pressable>
-          </Pressable>
-        </Modal>
-      ) : null}
       {/* v21 (bug 4): modais de confirmação — exclusões só acontecem após confirmar */}
       <ConfirmDialog
         visible={confirm?.kind === 'tx'}
