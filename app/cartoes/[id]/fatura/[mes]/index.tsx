@@ -618,10 +618,11 @@ export default function FaturaScreen() {
    *  que a barra, ITENS deslocado, tudo só destravando quando um
    *  toque num item forçava o redesenho. Agora:
    *  · o conjunto expandido mora DENTRO da lista e sai de cena
-   *    rolando junto com o conteúdo (só a opacidade dele anima);
+   *    rolando junto com o conteúdo, inteiro e sólido;
    *  · a barra recolhida mora em posição FIXA final (logo
-   *    abaixo do scroller fininho) e só anima
-   *    opacidade/translate — nenhuma altura, nenhum top;
+   *    abaixo do scroller fininho) e só anima o translate
+   *    dentro do recorte dela — nenhuma altura, nenhum top,
+   *    nenhuma opacidade (fantasma no meio da rolagem);
    *  · a linha do ITENS mora DENTRO da lista, encostada embaixo
    *    do conjunto expandido, e some rolando junto com o
    *    conteúdo (Tiago, 2026-12-24: quem já escolheu a ordem da
@@ -647,21 +648,31 @@ export default function FaturaScreen() {
   const lastPaidOn = detail?.payments.reduce<string | null>(
     (acc, pay) => (pay.paid_on && (!acc || pay.paid_on > acc) ? pay.paid_on : acc), null
   ) ?? null;
-  const headExpandedStyle = useAnimatedStyle(() => {
-    const r = headRange();
-    return {
-      opacity: interpolate(scrollY.value, [0, r * 0.75], [1, 0], Extrapolation.CLAMP),
-    };
-  });
+  /** Sem esmaecer nada (vídeo 2026-12-24 à noite: "scrollando
+   *  devagar não ficou legal a transição... que coisa mais feia"):
+   *  o conjunto expandido sai rolando INTEIRO e sólido, como
+   *  conteúdo normal — parar no meio mostra o card de verdade,
+   *  não um fantasma translúcido ocupando espaço. A barra
+   *  recolhida entra sólida deslizando de cima para baixo dentro
+   *  do recorte dela, só nos últimos BAR_H da faixa, cobrindo a
+   *  cauda do conjunto. Nenhuma opacidade na transição. */
   const headBarStyle = useAnimatedStyle(() => {
     const r = headRange();
     return {
-      opacity: interpolate(scrollY.value, [r * 0.55, r], [0, 1], Extrapolation.CLAMP),
       transform: [{
-        translateY: interpolate(scrollY.value, [r * 0.55, r], [8, 0], Extrapolation.CLAMP),
+        translateY: interpolate(scrollY.value, [r - BAR_H, r], [-BAR_H, 0], Extrapolation.CLAMP),
       }],
     };
   });
+  /** A faixa sólida do scroller encolhe junto com ele (116 → 70,
+   *  igual ao overlay do Fluxo): fixa em 116, sobrava uma tira
+   *  vazia entre o scroller fininho e o conjunto rolando por
+   *  baixo. Encolhendo, o conjunto fica encostado nela. */
+  const topFaixaStyle = useAnimatedStyle(() => ({
+    height: interpolate(
+      scrollY.value, [0, MONTH_SCROLLER_COLLAPSE_RANGE], [116, 70], Extrapolation.CLAMP
+    ),
+  }));
   /** Troca de mês: volta ao topo (lista nova, conjunto expandido).
    *  Recarga do MESMO mês não mexe na rolagem — a lista não desmonta,
    *  a posição fica onde o usuário deixou (sem restaurar com salto). */
@@ -1017,11 +1028,10 @@ export default function FaturaScreen() {
                 : undefined,
             }}
           >
-            {/* Conjunto expandido dentro da lista: rola junto e só
-                a opacidade anima. A medida dele alimenta a faixa
+            {/* Conjunto expandido dentro da lista: rola junto,
+                inteiro e sólido. A medida dele alimenta a faixa
                 do recolhimento e a altura mínima rolável. */}
-            <Animated.View
-              style={headExpandedStyle}
+            <View
               onLayout={(e) => {
                 const h = e.nativeEvent.layout.height;
                 if (h > 0 && Math.abs(h - headH.value) > 1) {
@@ -1150,7 +1160,7 @@ export default function FaturaScreen() {
                 </View>
               ) : null}
               </View>
-                </Animated.View>
+            </View>
             {/* Linha do ITENS + botão de ordenar por data, dentro
                 da lista: encostada no conjunto em repouso e some
                 rolando junto (sem faixa fixa vazia). */}
@@ -1179,10 +1189,10 @@ export default function FaturaScreen() {
               {itemsContent}
             </View>
           </Animated.ScrollView>
-          {/* Topo fixo sobre a lista, sem animar altura nem top:
-              faixa sólida do scroller (altura fixa, a peça afina
-              dentro dela) e barra recolhida em posição fixa
-              final, só opacidade/translate animados. O container
+          {/* Topo fixo sobre a lista: faixa sólida do scroller
+              encolhendo junto com ele e barra recolhida em
+              posição fixa final, só o translate animado dentro
+              do recorte dela. O container
               não captura toque (box-none): quem recebe é o
               scroller; a barra é só leitura. */}
           <View
@@ -1192,11 +1202,11 @@ export default function FaturaScreen() {
               position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 2,
             }}
           >
-            <View
-              style={{
-                position: 'absolute', top: 0, left: 0, right: 0, height: 116,
+            <Animated.View
+              style={[{
+                position: 'absolute', top: 0, left: 0, right: 0,
                 backgroundColor: '#f1f5f9', paddingTop: 12, paddingHorizontal: 16,
-              }}
+              }, topFaixaStyle]}
             >
               <MonthScroller
                 value={mes}
@@ -1205,22 +1215,32 @@ export default function FaturaScreen() {
                 maxMonth={maxMonth ?? undefined}
                 collapseProgress={scrollerProgress}
               />
-            </View>
+            </Animated.View>
           {/* Linha recolhida em UMA linha (modelo 1 aprovado
               2026-12-24): status e vencimento à esquerda, valor
               grande à direita, alinhado com os valores dos itens
               abaixo. O mês não repete — já está no scroller
               fininho logo acima. Posição fixa final (top 73), fundo
-              sólido estático, só opacidade/translate animados —
-              sem top animado e sem recorte (o vão dos vídeos).
+              sólido estático, deslizando dentro do recorte dela —
+              sem top animado e sem esmaecer (o fantasma do vídeo
+              de scroll devagar).
               Paga em cinza com a data da quitação e o total;
               parcial mostra o que falta (dueCents), que é o número
               acionável. */}
-          <Animated.View
+          {/* Recorte da barra: ela desliza de cima para baixo
+              dentro dele, sólida o tempo todo — fora do recorte
+              não aparece sobre o scroller nem sobre os itens. */}
+          <View
             pointerEvents="none"
+            style={{
+              position: 'absolute', top: 73, left: 16, right: 16, height: BAR_H,
+              borderRadius: 16, overflow: 'hidden',
+            }}
+          >
+          <Animated.View
             collapsable={false}
             style={[{
-              position: 'absolute', top: 73, left: 16, right: 16, height: BAR_H,
+              height: BAR_H,
               borderRadius: 16,
               backgroundColor: invoicePaid ? '#64748B' : colors.brand800,
               paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center',
@@ -1250,6 +1270,7 @@ export default function FaturaScreen() {
                 : detail.dueCents)}
             </Text>
           </Animated.View>
+          </View>
           </View>
           {nameBalloon ? (
             <View
