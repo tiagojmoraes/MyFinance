@@ -3,7 +3,7 @@
 import React from 'react';
 import {
   View, Text, TextInput, Pressable, ActivityIndicator, ScrollView, Modal, Switch,
-  type ScrollViewInstance, type ViewStyle,
+  type ScrollViewInstance, type TextInputInstance, type ViewStyle,
 } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -251,21 +251,46 @@ export function TextField({ label, value, onChangeText, placeholder, keyboardTyp
   /** v68: foco automático (ex.: campo da subcategoria inline). */
   autoFocus?: boolean;
 }) {
+  const inputRef = React.useRef<TextInputInstance>(null);
+  // Campo de texto com conteúdo ganha o ✕ de limpar de uma vez
+  // (aprovado 2026-12-24): descrição vinda da fatura é longa e apagar
+  // letra por letra atrapalha classificar. Numérico fica fora.
+  const showClear = value.length > 0 && (!keyboardType || keyboardType === 'default');
   return (
     <View className="gap-1">
       <Text className={`text-sm font-medium ${theme.textMuted}`}>{label}</Text>
-      <TextInput
-        className={`${theme.surface} ${theme.border} border rounded-xl px-3 py-2.5 ${theme.text} text-base`}
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor="#94a3b8"
-        keyboardType={keyboardType}
-        multiline={multiline}
-        autoCapitalize={autoCapitalize}
-        autoCorrect={autoCorrect}
-        autoFocus={autoFocus}
-      />
+      <View
+        className={`${theme.surface} ${theme.border} border rounded-xl flex-row ${multiline ? 'items-start' : 'items-center'} ${showClear ? 'pr-2' : ''}`}
+      >
+        <TextInput
+          ref={inputRef}
+          className={`flex-1 px-3 py-2.5 ${theme.text} text-base`}
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor="#94a3b8"
+          keyboardType={keyboardType}
+          multiline={multiline}
+          autoCapitalize={autoCapitalize}
+          autoCorrect={autoCorrect}
+          autoFocus={autoFocus}
+        />
+        {showClear ? (
+          <Pressable
+            onPress={() => {
+              onChangeText('');
+              inputRef.current?.focus();
+            }}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`Limpar ${label}`}
+            className={`w-8 h-8 rounded-full items-center justify-center ${multiline ? 'mt-2' : ''}`}
+            style={{ backgroundColor: '#FDF3DF', borderWidth: 1, borderColor: '#ECD9AE' }}
+          >
+            <Text style={{ color: '#92400E', fontSize: 16, fontWeight: '800', lineHeight: 18 }}>✕</Text>
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
