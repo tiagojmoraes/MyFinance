@@ -139,19 +139,27 @@ export default function HomeScreen() {
   // v201.1: começa escondido — o usuário toca no olho para mostrar.
   const [showBalance, setShowBalance] = React.useState(false);
   // Atalhos reduzidos a bolinha no verde (aprovado 2026-12-24): a grade
-  // nao ocupa mais a pagina; tocar na bolinha abre e, sem toque, ela
-  // recolhe sozinha em 1,2s — espaco nobre so com o que ele quer na hora.
-  // Segurando/arrastando um atalho, o recolhimento espera soltar.
+  // nao ocupa mais a pagina; tocar na bolinha abre.
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const [shortcutsHeld, setShortcutsHeld] = React.useState(false);
-  React.useEffect(() => {
-    if (!shortcutsOpen || shortcutsHeld) return;
-    const timer = setTimeout(() => setShortcutsOpen(false), 1200);
-    return () => clearTimeout(timer);
-  }, [shortcutsOpen, shortcutsHeld]);
   // Cartoes aglutinados (aprovado 2026-12-24): grupo com selo da
   // quantidade e total a pagar; tocar expande quais sao os cartoes.
   const [cardsOpen, setCardsOpen] = React.useState(false);
+  // Todos recolhem sozinhos em 1,5s (pedido 2026-12-24): atalhos, Conta
+  // Corrente, Poupanca, Cartoes e as fechinhas internas (reserva/meta) —
+  // espaco nobre so com o que ele quer na hora. Um timer so: qualquer
+  // abrir/fechar rearma a contagem; segurando/arrastando um atalho, o
+  // recolhimento espera soltar e so entao conta de novo.
+  React.useEffect(() => {
+    const anyOpen = shortcutsOpen || cardsOpen || Object.values(accountOpen).some(Boolean);
+    if (!anyOpen || shortcutsHeld) return;
+    const timer = setTimeout(() => {
+      setShortcutsOpen(false);
+      setCardsOpen(false);
+      setAccountOpen((cur) => (Object.values(cur).some(Boolean) ? {} : cur));
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [shortcutsOpen, shortcutsHeld, cardsOpen, accountOpen]);
 
   // v173 — sincronização automática (syncAll unificado da v170), em segundo
   // plano: atualiza o saldo guardado dos investimentos e conta os pendentes.
