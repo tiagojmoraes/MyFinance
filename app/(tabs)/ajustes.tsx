@@ -18,14 +18,14 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, Switch } from 'react-native';
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import * as SQLite from 'expo-sqlite';
 import { router } from 'expo-router';
-import { Screen, Card, Button, KeyValue, ToggleRow } from '../../src/components/ui';
+import { Screen, Button, KeyValue } from '../../src/components/ui';
 import { MaterialCommunityIcons } from '../../src/components/icons';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
@@ -65,53 +65,92 @@ function latestBackupName(backups: string[]): string | null {
   return best;
 }
 
-/** v69 — GRUPO EXPANSÍVEL (esboço aprovado): cartão com quadrado de ícone,
- *  título, resumo e setinha à direita (› fechado / ⌄ aberto). */
-function Group({ icon, title, summary, children, defaultOpen = false }: {
+/** Ajustes no padrão do app (opção 3 aprovada por Tiago em 2026-12-24):
+ *  um card só por grupo, cabeçalho bege suave (como o Resumo do mês) com
+ *  ícone em círculo branco, selo âmbar com a quantidade (o número mora só
+ *  no selo, sem repetir no resumo) e o conteúdo dentro do mesmo card,
+ *  separado por pontilhada âmbar. Recolher/expandir igual ao de antes. */
+function Group({ icon, title, summary, badge, children, defaultOpen = false }: {
   icon: string;
   title: string;
-  /** Resumo curto mostrado no cabeçalho (some quando expandido). */
   summary?: string;
+  /** Quantidade no selo âmbar sobre o ícone (ex.: opções ativadas, backups). */
+  badge?: number;
   children: React.ReactNode;
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = React.useState(defaultOpen);
   return (
-    <View className="mt-3">
+    <View className="mt-3 bg-white border border-slate-200 rounded-[20px] overflow-hidden">
       <Pressable
         onPress={() => setOpen((v) => !v)}
         accessibilityRole="button"
         accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} ${title}`}
-        className="flex-row items-center gap-3 bg-white border border-slate-200 rounded-2xl px-3 py-3"
+        className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-70"
+        style={{ backgroundColor: '#FBF7EE' }}
       >
-        <View className="w-12 h-12 rounded-xl bg-emerald-50 items-center justify-center">
-          <Text className="text-2xl">{icon}</Text>
-        </View>
-        <View className="flex-1">
-          <Text className="text-sm font-bold uppercase tracking-wide text-slate-800">{title}</Text>
-          {!open && summary ? (
-            <Text className="text-xs text-slate-500 mt-0.5" numberOfLines={1}>{summary}</Text>
+        <View>
+          <View
+            className="w-[52px] h-[52px] rounded-full bg-white border items-center justify-center"
+            style={{ borderColor: '#EAD9AE' }}
+          >
+            <Text className="text-2xl">{icon}</Text>
+          </View>
+          {badge != null ? (
+            <View
+              className="absolute -top-1 -right-2 min-w-[22px] h-[22px] px-1 rounded-full items-center justify-center border-2 border-white"
+              style={{ backgroundColor: '#D97706' }}
+            >
+              <Text className="text-[11px] font-extrabold text-white">{badge}</Text>
+            </View>
           ) : null}
         </View>
-        <Text className="text-slate-400 text-lg">{open ? '⌄' : '›'}</Text>
+        <View className="flex-1">
+          <Text className="text-[17px] font-bold text-slate-900">{title}</Text>
+          {summary ? (
+            <Text className="text-[13px] text-slate-500 mt-0.5" numberOfLines={1}>{summary}</Text>
+          ) : null}
+        </View>
+        <Text className="text-slate-400 text-base">{open ? '⌄' : '›'}</Text>
       </Pressable>
-      {open ? <Card className="gap-2 mt-1.5">{children}</Card> : null}
+      {open ? (
+        <View
+          className="px-4 py-3.5 gap-2 border-t border-dashed"
+          style={{ borderColor: '#E3CF9F' }}
+        >
+          {children}
+        </View>
+      ) : null}
     </View>
   );
 }
 
-/** v69 — bloco SOBRE SEMPRE ABERTO (mesmo padrão visual do Group). */
-function AboutBlock({ children }: { children: React.ReactNode }) {
+/** Linha de preferência do print aprovado: nome em negrito, interruptor à
+ *  direita e divisória fina embaixo (a última da seção fica sem). */
+function PrefToggle({ label, icon, description, value, onChange, last = false }: {
+  label: string;
+  icon?: React.ReactNode;
+  description?: string;
+  value: boolean;
+  onChange: (v: boolean) => void;
+  last?: boolean;
+}) {
   return (
-    <View className="mt-3">
-      <View className="flex-row items-center gap-3 bg-white border border-slate-200 rounded-2xl px-3 py-3">
-        <View className="w-12 h-12 rounded-xl bg-emerald-50 items-center justify-center">
-          <Text className="text-2xl">ℹ️</Text>
+    <View className={`flex-row items-center justify-between gap-3 py-2 ${last ? '' : 'border-b border-slate-100'}`}>
+      <View className="flex-1">
+        <View className="flex-row items-center gap-1.5">
+          {icon}
+          <Text className="text-[15px] font-bold text-slate-800">{label}</Text>
         </View>
-        <Text className="text-sm font-bold uppercase tracking-wide text-slate-800 flex-1">Sobre</Text>
-        <Text className="text-slate-400 text-lg">✓</Text>
+        {description ? <Text className="text-xs text-slate-500 leading-4 mt-0.5">{description}</Text> : null}
       </View>
-      <Card className="gap-1 mt-1.5">{children}</Card>
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        trackColor={{ false: '#e2e8f0', true: '#059669' }}
+        thumbColor="#ffffff"
+        accessibilityLabel={label}
+      />
     </View>
   );
 }
@@ -407,7 +446,7 @@ export default function AjustesScreen() {
     }
   };
 
-  const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn].filter(Boolean).length;
+  const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, relatoriosOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn].filter(Boolean).length;
   const lastBackup = latestBackupName(backups);
 
   // Hero verde-escuro do esboço aprovado (mesmo do Catálogo/Cadastro).
@@ -431,99 +470,40 @@ export default function AjustesScreen() {
       <Group
         icon={ICONS.ajustes}
         title="Preferências"
-        summary={`${totalToggles} de 9 opções ativadas`}
+        badge={totalToggles}
+        summary="de 10 opções ativadas"
       >
-        {/* 1) ATALHOS NA TELA INICIAL — seção AÇÕES RÁPIDAS da tela inicial. */}
         <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400">
           Atalhos na tela inicial
         </Text>
-        <Text className="text-xs text-slate-500 -mt-1">
-          Escolha o que aparece na seção AÇÕES RÁPIDAS da tela inicial:
-        </Text>
-        {/* v72: o toggle NFC-e SAIU — ler nota é só pelo Novo Lançamento (botão QR).
-            v88: o padrão dos atalhos é DESLIGADO (exceto o Sincronizar banco,
-            v158, ligado por padrão a pedido do usuário). v90: nesta seção ficam
-            só os atalhos que a tela inicial expõe REALMENTE. */}
-        <ToggleRow
-          label="🧾 Importar extrato (OFX)"
-          description="Importar o extrato do banco e conciliar por data + valor."
-          value={ofxOn}
-          onChange={setOfxOnPref}
-        />
-        <ToggleRow
-          label="🧺 Despensa"
-          description="Estoque de produtos comprados nas NFC-e."
-          value={despensaOn}
-          onChange={setDespensaOnPref}
-        />
-        <ToggleRow
+        <PrefToggle label="🧾 Importar extrato (OFX)" value={ofxOn} onChange={setOfxOnPref} />
+        <PrefToggle label="🧺 Despensa" value={despensaOn} onChange={setDespensaOnPref} />
+        <PrefToggle
           label="Relatórios"
           icon={<MaterialCommunityIcons name="chart-pie" size={18} color="#047857" />}
-          description="Visão gerencial: período, pizza por categoria e onde atacar."
           value={relatoriosOn}
           onChange={setRelatoriosOnPref}
         />
-        <ToggleRow
-          label="🔔 Notificações do banco"
-          description="Captura as notificações do banco: você decide Lançar ou Excluir."
-          value={mensagensOn}
-          onChange={setMensagensOnPref}
-        />
-        <ToggleRow
-          label="🏦 Sincronizar banco"
-          description="Abre a Revisão para classificar os lançamentos novos do banco."
-          value={sincronizarBancoOn}
-          onChange={setSincronizarBancoOnPref}
-        />
+        <PrefToggle label="🔔 Notificações do banco" value={mensagensOn} onChange={setMensagensOnPref} />
+        <PrefToggle label="🏦 Sincronizar banco" value={sincronizarBancoOn} onChange={setSincronizarBancoOnPref} last />
 
-        <View className="border-t border-dashed border-slate-100" />
-
-        {/* 2) TELA DE FLUXO — cards que aparecem no topo do Fluxo.
-            v90 (MELHORIA): antes essa seção vinha misturada com os atalhos,
-            dando a impressão (errada) de que todos os toggles controlavam a
-            tela inicial. Agora a separação é clara. */}
-        <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400 -mt-0">
+        <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400 mt-2">
           Tela de Fluxo
         </Text>
-        <Text className="text-xs text-slate-500 -mt-1">
-          Escolha o que aparece como card na tela do Fluxo:
-        </Text>
-        <ToggleRow
-          label="Exibir Saldo do dia"
-          description="Mostra o saldo acumulado das contas incluídas no fim de cada dia, dentro de cada agrupamento de datas do Fluxo."
-          value={showDaily}
-          onChange={setShowDailyPref}
-        />
-        <ToggleRow
-          label="Orçamento"
-          description="Mostra o card de orçamento no Fluxo."
-          value={budgetsOn}
-          onChange={setBudgetsOnPref}
-        />
-        <ToggleRow
-          label="Poupança"
-          description="Mostra o card de poupança no Fluxo."
-          value={savingsOn}
-          onChange={setSavingsOnPref}
-        />
-        <ToggleRow
-          label="Programação de Compra"
-          description="Itens para comprar por Prioridade, Necessário e Desejo."
-          value={wishlistOn}
-          onChange={setWishlistOnPref}
-        />
+        <PrefToggle label="Exibir Saldo do dia" value={showDaily} onChange={setShowDailyPref} />
+        <PrefToggle label="Orçamento" value={budgetsOn} onChange={setBudgetsOnPref} />
+        <PrefToggle label="Poupança" value={savingsOn} onChange={setSavingsOnPref} />
+        <PrefToggle label="Programação de Compra" value={wishlistOn} onChange={setWishlistOnPref} last />
 
-        <View className="border-t border-dashed border-slate-100" />
-
-        {/* 3) SEGURANÇA — bloqueio por digital na abertura do app. */}
-        <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400 -mt-0">
+        <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400 mt-2">
           Segurança
         </Text>
-        <ToggleRow
+        <PrefToggle
           label="Pedir digital para entrar"
-          description="O app só abre com a sua digital (ou o PIN do aparelho, se a digital falhar)."
+          description="Digital ou PIN do aparelho"
           value={biometricOn}
           onChange={setBiometricOnPref}
+          last
         />
       </Group>
 
@@ -536,8 +516,8 @@ export default function AjustesScreen() {
         summary="Sincronizar contas e cartão com o banco"
       >
         <Button label="Conectar bancos" onPress={() => router.push('/bancos-conectar')} />
-        <Text className="text-xs text-slate-500">
-          Gratuito para você, pela sincronização (até 5 bancos). Os bancos são conectados fora do app; aqui você cola os códigos e liga cada conta ao MyFinance.
+        <Text className="text-[13px] text-slate-500 leading-5">
+          Sincronização gratuita, até 5 bancos. Aqui você liga cada conta ao MyFinance.
         </Text>
       </Group>
 
@@ -546,26 +526,23 @@ export default function AjustesScreen() {
       <Group
         icon="💾"
         title="Backup"
-        summary={backups.length > 0 ? `${backups.length} backup(s) no dispositivo` : 'Nenhum backup ainda'}
+        badge={backups.length > 0 ? backups.length : undefined}
+        summary={backups.length > 0 ? 'backup(s) no dispositivo' : 'Nenhum backup ainda'}
       >
-        <Button label="Criar Backup agora" onPress={backupNow} />
-        <Text className="text-xs text-slate-500">
-          Copia todos os dados do app para um arquivo seguro que você pode guardar ou levar para outro aparelho.
+        <View className="flex-row gap-2.5">
+          <View className="flex-1">
+            <Button label="Criar Backup agora" onPress={backupNow} />
+          </View>
+          <View className="flex-1">
+            <Button label="Restaurar Dados" variant="outline" onPress={restore} />
+          </View>
+        </View>
+        <Text className="text-[13px] text-slate-500 leading-5">
+          Restaurar substitui o banco atual: depois, feche e reabra o app.
         </Text>
-        <View className="border-t border-dashed border-slate-100" />
-        {/* v139 (item 55): "Restaurar Dados" deixa de ser vermelho — é neutro
-            (outline); vermelho é só para ação destrutiva. */}
-        <Button label="Restaurar Dados" variant="outline" onPress={restore} />
-        <Text className="text-xs text-slate-500">
-          A restauração substitui o banco atual: depois de concluir, feche e reabra o app.
-        </Text>
-        {/* Só o ÚLTIMO backup (pedido do usuário): a lista completa era feia
-            e não servia para restaurar — o restaurar usa o seletor de arquivo.
-            Os arquivos continuam todos no aparelho; nada é apagado. */}
         {lastBackup ? (
-          <View className="gap-0.5 border-t border-dashed border-slate-100 pt-1.5">
+          <View className="border-t border-dashed border-slate-100 pt-2">
             <KeyValue k="Último backup" v={formatBackupName(lastBackup)} bold />
-            <Text className="text-xs text-slate-400">{backups.length} backup(s) guardados no dispositivo</Text>
           </View>
         ) : null}
       </Group>
@@ -577,23 +554,23 @@ export default function AjustesScreen() {
         title="Dados"
         summary="Limpar lançamentos · começar do zero"
       >
-        <Button label={`${ICONS.excluir} Limpar lançamento e movimentações`} variant="outline" onPress={() => setClearConfirmOpen(true)} loading={resetting} />
-        <Text className="text-xs text-slate-500">
-          Apaga TODOS os lançamentos e movimentações (inclusive as NFC-e salvas). Cartões, Contas e Categorias continuam guardados. Não dá para desfazer — crie um backup antes.
-        </Text>
-
-        {/* v86: "começar do zero" virou BOTÃO — antes o app apagava tudo sozinho
-            em toda abertura e não guardava histórico nenhum.
-            v88: o toggle "a cada abertura" foi REMOVIDO (confuso); os dados
-            NUNCA são apagados sozinhos — só pelo botão abaixo. */}
-        <Button
-          label="🗑️ Começar do zero agora"
-          variant="danger"
-          onPress={() => setResetConfirmOpen(true)}
-          loading={resetting}
-        />
-        <Text className="text-xs text-slate-500">
-          Apaga TUDO na hora (lançamentos, contas, cartões, NFC-e, despensa). As categorias que você cadastrou continuam — o app não cria categoria nenhuma sozinho. Não dá para desfazer.
+        <View className="flex-row gap-2.5">
+          <View className="flex-1">
+            <Button label="Limpar lançamentos" variant="outline" onPress={() => setClearConfirmOpen(true)} loading={resetting} />
+          </View>
+          <View className="flex-1">
+            <Button
+              label="Começar do zero"
+              variant="outline"
+              outlineClass="bg-white border border-red-200"
+              outlineTextClass="text-red-700"
+              onPress={() => setResetConfirmOpen(true)}
+              loading={resetting}
+            />
+          </View>
+        </View>
+        <Text className="text-[13px] text-slate-500 leading-5">
+          Não dá para desfazer — crie um backup antes.
         </Text>
       </Group>
 
@@ -635,17 +612,14 @@ export default function AjustesScreen() {
         onClose={() => setResetConfirmOpen(false)}
       />
 
-      {/* v69 — SOBRE: SEMPRE ABERTO, SEM SETA */}
-      <AboutBlock>
-        {/* Opção A sem o logo (escolhida pelo usuário): nome centralizado e
-            versão em pílula verde. */}
+      <Group icon="ℹ️" title="Sobre" defaultOpen>
         <View className="items-center py-2">
           <Text className="text-xl font-extrabold text-slate-900">MyFinance</Text>
           <View className="bg-emerald-100 rounded-full px-3 py-1 mt-2">
             <Text className="text-sm font-bold text-emerald-800">Versão {APP_VERSION}</Text>
           </View>
         </View>
-      </AboutBlock>
+      </Group>
     </Screen>
   );
 }
