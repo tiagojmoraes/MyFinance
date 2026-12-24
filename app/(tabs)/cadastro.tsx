@@ -6,7 +6,10 @@
  *  logo/nome/dígitos/limite/pictograma/produto de um item) — só
  *  quantidade e informação genérica agregada. A lista completa mora
  *  dentro.
- *  Uma consulta em lote por tabela, sem migração. */
+ *  Uma consulta em lote por tabela, sem migração.
+ *  Vídeo dele em 2026-12-24: tela boa, mas tinha que subir para ver o
+ *  Catálogo — cards redimensionados (ícone, respiros e caixinhas
+ *  menores) para os quatro caberem sem rolar, desenho intacto. */
 
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
@@ -48,11 +51,11 @@ function Head({ icon, title, subtitle, pill }: {
 }) {
   return (
     <View className="flex-row items-center gap-[11px]">
-      <View className="w-[42px] h-[42px] rounded-[13px] items-center justify-center" style={{ backgroundColor: AREIA_BG }}>
+      <View className="w-[36px] h-[36px] rounded-[11px] items-center justify-center" style={{ backgroundColor: AREIA_BG }}>
         {icon}
       </View>
       <View className="flex-1 min-w-0">
-        <Text className="text-[15.5px] font-bold text-slate-900" numberOfLines={1}>{title}</Text>
+        <Text className="text-[15px] font-bold text-slate-900" numberOfLines={1}>{title}</Text>
         <Text className="text-[11.5px] font-semibold text-slate-500 mt-px" numberOfLines={1}>{subtitle}</Text>
       </View>
       <View className="rounded-full px-[9px] py-[5px]" style={{ backgroundColor: AREIA_BG }}>
@@ -72,7 +75,7 @@ function PainelCard({ href, label, children }: {
       onPress={() => router.push(href as never)}
       accessibilityRole="button"
       accessibilityLabel={label}
-      className="mt-2.5 bg-white border rounded-[19px] px-[14px] py-[13px] active:opacity-70"
+      className="mt-2 bg-white border rounded-[17px] px-[12px] py-[9px] active:opacity-70"
       style={{ borderColor: AREIA_BORDA }}
     >
       {children}
@@ -83,7 +86,7 @@ function PainelCard({ href, label, children }: {
 /** Quantidade genérica agregada (sem individualizar conta/cartão). */
 function Quantidade({ valor, rotulo }: { valor: number; rotulo: string }) {
   return (
-    <View className="flex-1 min-w-0 rounded-xl bg-slate-50 border border-slate-100 px-2 py-2 items-center">
+    <View className="flex-1 min-w-0 rounded-[10px] bg-slate-50 border border-slate-100 px-2 py-[5px] items-center">
       <Text className="text-[15px] font-extrabold text-slate-900">{valor}</Text>
       <Text className="text-[10px] font-bold text-slate-500 text-center" numberOfLines={1}>{rotulo}</Text>
     </View>
@@ -170,12 +173,12 @@ export default function CadastroScreen() {
     <Screen hero={hero}>
       <PainelCard href="/contas" label="Contas">
         <Head
-          icon={<MaterialCommunityIcons name="bank" size={22} color={AREIA_FG} />}
+          icon={<MaterialCommunityIcons name="bank" size={20} color={AREIA_FG} />}
           title="Contas"
           subtitle="Corrente e poupança"
           pill={`${contasAtivas} ${contasAtivas === 1 ? 'ativa' : 'ativas'}`}
         />
-        <View className="flex-row gap-2 mt-[11px]">
+        <View className="flex-row gap-2 mt-[8px]">
           <Quantidade valor={painel?.contasCorrente ?? 0} rotulo="Corrente" />
           <Quantidade valor={painel?.contasPoupanca ?? 0} rotulo="Poupança" />
           {(painel?.contasDinheiro ?? 0) > 0 ? (
@@ -187,12 +190,12 @@ export default function CadastroScreen() {
 
       <PainelCard href="/cartoes" label="Cartões de Crédito">
         <Head
-          icon={<MaterialCommunityIcons name="credit-card-outline" size={22} color={AREIA_FG} />}
+          icon={<MaterialCommunityIcons name="credit-card-outline" size={20} color={AREIA_FG} />}
           title="Cartões de Crédito"
           subtitle="Emissor, fechamento e limite"
           pill={`${cartoesAtivos} ${cartoesAtivos === 1 ? 'ativo' : 'ativos'}`}
         />
-        <View className="flex-row gap-2 mt-[11px]">
+        <View className="flex-row gap-2 mt-[8px]">
           <Quantidade valor={painel?.cartoesArquivados ?? 0} rotulo="Arquivados" />
           <Quantidade valor={painel?.cartoesComContaPagadora ?? 0} rotulo="Conta pagadora" />
           <Quantidade valor={painel?.cartoesComLimite ?? 0} rotulo="Limite definido" />
@@ -201,12 +204,12 @@ export default function CadastroScreen() {
 
       <PainelCard href="/categorias" label="Categorias">
         <Head
-          icon={<MaterialCommunityIcons name="chart-pie" size={22} color={AREIA_FG} />}
+          icon={<MaterialCommunityIcons name="chart-pie" size={20} color={AREIA_FG} />}
           title="Categorias"
           subtitle="Débito e crédito, com pictograma"
           pill={`${(painel?.catMains ?? 0) + (painel?.catSubs ?? 0)}`}
         />
-        <View className="flex-row gap-2 mt-[11px]">
+        <View className="flex-row gap-2 mt-[8px]">
           <Quantidade valor={painel?.catMains ?? 0} rotulo="Categorias" />
           <Quantidade valor={painel?.catSubs ?? 0} rotulo="Subcategorias" />
           <Quantidade valor={painel?.catArquivadas ?? 0} rotulo="Arquivadas" />
@@ -215,12 +218,12 @@ export default function CadastroScreen() {
 
       <PainelCard href="/produtos" label="Catálogo de Produtos">
         <Head
-          icon={<MaterialCommunityIcons name="basket-outline" size={22} color={AREIA_FG} />}
+          icon={<MaterialCommunityIcons name="basket-outline" size={20} color={AREIA_FG} />}
           title="Catálogo de Produtos"
           subtitle="Produtos vindos das NFC-e"
           pill={`${painel?.prodAtivos ?? 0} ${(painel?.prodAtivos ?? 0) === 1 ? 'ativo' : 'ativos'}`}
         />
-        <View className="flex-row gap-2 mt-[11px]">
+        <View className="flex-row gap-2 mt-[8px]">
           <Quantidade valor={painel?.prodClassificados ?? 0} rotulo="Classificados" />
           <Quantidade valor={painel?.prodAClassificar ?? 0} rotulo="A classificar" />
           <Quantidade valor={painel?.prodInativos ?? 0} rotulo="Inativos" />
