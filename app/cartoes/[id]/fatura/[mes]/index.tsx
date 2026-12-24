@@ -702,10 +702,19 @@ export default function FaturaScreen() {
   const lastPaidOn = detail?.payments.reduce<string | null>(
     (acc, pay) => (pay.paid_on && (!acc || pay.paid_on > acc) ? pay.paid_on : acc), null
   ) ?? null;
+  /** Vídeo 2026-12-24 19:40: o conjunto esmaecendo desde o começo
+   *  virava fantasma no meio da tela e deixava faixa vazia ("sumiu
+   *  de uma vez", "cards passando lá no fundo"). Agora ele rola
+   *  SÓLIDO e vai sendo coberto pela tela sólida de cima (faixa do
+   *  scroller até 123 + ITENS de largura total subindo encostado
+   *  nele): a janela visível do conjunto encolhe até fechar, e só
+   *  no trecho final (últimos 15%) a fatia que resta esmaece
+   *  enquanto a barra de uma linha termina de nascer — a
+   *  transformação continua, sem fantasma nem faixa vazia. */
   const headExpandedStyle = useAnimatedStyle(() => {
     const r = headRange();
     return {
-      opacity: interpolate(scrollY.value, [0, r * 0.75], [1, 0], Extrapolation.CLAMP),
+      opacity: interpolate(scrollY.value, [r * 0.85, r], [1, 0], Extrapolation.CLAMP),
     };
   });
   const headBarStyle = useAnimatedStyle(() => {
@@ -1240,9 +1249,14 @@ export default function FaturaScreen() {
               position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 2,
             }}
           >
+            {/* Faixa sólida até 123 (encosta no ITENS recolhido):
+                do ITENS para cima é tela sólida de largura total,
+                nada da lista passa atrás (vídeo 2026-12-24 19:40).
+                Em repouso o conjunto nasce em 124, então os 7 a
+                mais são só fundo da página, sem cobrir nada. */}
             <View
               style={{
-                position: 'absolute', top: 0, left: 0, right: 0, height: 116,
+                position: 'absolute', top: 0, left: 0, right: 0, height: 123,
                 backgroundColor: '#f1f5f9', paddingTop: 12, paddingHorizontal: 16,
               }}
             >
@@ -1299,16 +1313,21 @@ export default function FaturaScreen() {
             </Text>
           </Animated.View>
           {/* ITENS em posição fixa final (top 123 = barra 73–123,
-              respiro de 2 dentro dos 38), fundo sólido: o
+              respiro de 2 dentro dos 38), fundo sólido de LARGURA
+              TOTAL (vídeo 2026-12-24 19:40: "Item e data parecem
+              ficar numa faixa contida, tem que ser como se fosse a
+              tela dali para cima" — com left/right 16 os cards
+              apareciam passando nas laterais da faixa). O
               translateY o mantém encostado embaixo do conjunto
               expandido em repouso e sobe com a rolagem até travar
-              aqui; os itens passam por baixo dele. */}
+              aqui; os itens somem atrás dele, sem passar no fundo. */}
           <Animated.View
             pointerEvents="box-none"
             collapsable={false}
             style={[{
-              position: 'absolute', top: 123, left: 16, right: 16,
+              position: 'absolute', top: 123, left: 0, right: 0,
               height: HEAD_GAP + ITENS_H, paddingTop: HEAD_GAP,
+              paddingHorizontal: 16,
               backgroundColor: '#f1f5f9',
               flexDirection: 'row', alignItems: 'center',
               justifyContent: 'space-between',
