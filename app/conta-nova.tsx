@@ -14,7 +14,8 @@
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, TextField, Select, Button, DateField } from '../src/components/ui';
+import { Screen, Card, TextField, Button, DateField, ToggleRow } from '../src/components/ui';
+import { BankBand, BankLogo, BankWalletModal } from '../src/components/BankWallet';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
@@ -23,7 +24,7 @@ import { genId } from '../src/lib/id';
 import { todaySP, ymdToBr } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';
 import { BANKS_BY_CODE, bankByName } from '../src/lib/banks';
-import { AccountRepo } from '../src/repos/accounts';
+import { AccountRepo, CardRepo, type CardRow } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
 
 export default function ContaNovaScreen() {
@@ -33,9 +34,14 @@ export default function ContaNovaScreen() {
   const editId = params.edit ? String(params.edit) : null;
 
   const [name, setName] = React.useState('');
-  // v87: banco escolhido no catálogo (BANK_CATALOG) — só sugere o nome;
-  // a tabela accounts não tem coluna de banco, então nada é persistido.
+  // Carteira de bancos (2026-12-24): o banco da conta persiste em
+  // accounts.bank_code e aparece com o logo original na faixa.
   const [bankCode, setBankCode] = React.useState<string | null>(null);
+  const [walletOpen, setWalletOpen] = React.useState(false);
+  // Vínculo da fatura nasce AQUI (conta corrente): cartões que esta conta
+  // paga — grava cards.linked_account_id ao salvar.
+  const [cards, setCards] = React.useState<CardRow[]>([]);
+  const [payCardIds, setPayCardIds] = React.useState<Set<string>>(new Set());
   const onSelectBank = (code: string | null) => {
     setBankCode(code);
     if (code && code !== '000') {
@@ -54,14 +60,18 @@ export default function ContaNovaScreen() {
 
   // Sem edição não há nada para carregar: fn undefined = nada entra
   // na fila de cargas (useDataEffect pula fn ausente).
-  useDataEffect(editId ? async (svc) => {
+  useDataEffect(async (svc) => {
     if (loaded) return;
+    const allCards = await new CardRepo(svc.db).listWithArchived();
+    const activeCards = allCards.filter((c) => !c.archived_at);
+    setCards(activeCards);
     if (editId) {
+      setPayCardIds(new Set(activeCards.filter((c) => c.linked_account_id === editId).map((c) => c.id)));
       // v96: o carregar e o salvar moram no AccountRepo.
       const acc = await new AccountRepo(svc.db).getById(editId);
       if (acc) {
         setName(acc.name);
-        setBankCode(bankByName(acc.name)?.code ?? null);
+        setBankCode(acc.bank_code ?? bankByName(acc.name)?.code ?? null);
         setType(acc.type);
         setInitialCents(acc.initial_balance_cents);
         setInitialDate(acc.initial_balance_date ?? '');
@@ -73,7 +83,7 @@ export default function ContaNovaScreen() {
       }
     }
     setLoaded(true);
-  } : undefined, [], 'conta-nova', 0);
+  }, [], 'conta-nova', 0);
 
   const save = async () => {
     if (!name.trim()) {
@@ -90,8 +100,11 @@ export default function ContaNovaScreen() {
     const includeFlag = type === 'SAVINGS' ? 0 : 1;
     // v179: a meta só vale para poupança; em branco/zero = sem meta.
     const target = type === 'SAVINGS' && targetCents > 0 ? targetCents : null;
+    const bank = bankCode && bankCode !== '000' ? bankCode : null;
     setSaving(true);
     try {
+      const newId = genId();
+      const accountId = editId ?? newId;
       const repo = new AccountRepo(services.db);
       if (editId) {
         await repo.update(editId, {
@@ -101,17 +114,30 @@ export default function ContaNovaScreen() {
           initial_balance_date: initialDate || null,
           include_in_general_balance: includeFlag,
           target_cents: target,
+          bank_code: bank,
         });
       } else {
         await repo.insert({
-          id: genId(),
+          id: newId,
           name: name.trim(),
           type: type as 'CHECKING' | 'SAVINGS' | 'CASH',
           initial_balance_cents: initialCents,
           initial_balance_date: initialDate || null,
           include_in_general_balance: includeFlag,
           target_cents: target,
+          bank_code: bank,
         });
+      }
+      // O vínculo da fatura mora na conta corrente: liga/desliga os cartões
+      // marcados aqui (poupança/dinheiro não pagam fatura).
+      if (type === 'CHECKING') {
+        const cardRepo = new CardRepo(services.db);
+        for (const card of cards) {
+          const shouldPay = payCardIds.has(card.id);
+          const paysNow = card.linked_account_id === accountId;
+          if (shouldPay && !paysNow) await cardRepo.update(card.id, { linked_account_id: accountId });
+          else if (!shouldPay && paysNow) await cardRepo.update(card.id, { linked_account_id: null });
+        }
       }
       bump();
       router.back();
@@ -138,25 +164,73 @@ export default function ContaNovaScreen() {
       </View>
     )}>
       <Card className="gap-3">
-        <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Banco Principal" />
-        <Select
-          label="Banco (opcional)"
-          items={[...BANKS_BY_CODE.values()].map((b) => ({ id: b.code, label: b.name }))}
-          selectedId={bankCode}
-          onSelect={onSelectBank}
-          allowEmpty
-          emptyLabel="Selecione o banco"
+        <Text className="text-sm font-medium text-slate-500">{type === 'SAVINGS' ? 'Banco da poupança' : 'Banco da conta'}</Text>
+        <BankBand
+          code={bankCode}
+          title={type === 'SAVINGS' ? 'Poupança' : type === 'CASH' ? 'Dinheiro' : 'Conta corrente'}
+          subtitle={type === 'SAVINGS' ? 'Fora do saldo geral' : 'Entra no saldo geral'}
+          onPress={() => setWalletOpen(true)}
         />
-        <Select
-          label="Tipo"
-          items={[
+        <BankWalletModal visible={walletOpen} selectedCode={bankCode} onSelect={onSelectBank} onClose={() => setWalletOpen(false)} />
+        <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Banco Principal" />
+        <Text className="text-sm font-medium text-slate-500">Tipo</Text>
+        <View className="flex-row gap-2">
+          {([
             { id: 'CHECKING', label: 'Conta corrente' },
             { id: 'SAVINGS', label: 'Poupança' },
             { id: 'CASH', label: 'Dinheiro' },
-          ]}
-          selectedId={type}
-          onSelect={(v) => setType(v)}
-        />
+          ] as const).map((opt) => (
+            <Pressable
+              key={opt.id}
+              onPress={() => setType(opt.id)}
+              accessibilityRole="button"
+              accessibilityLabel={opt.label}
+              style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+              className={`flex-1 rounded-xl border px-2 py-2.5 items-center justify-center min-h-[48px] ${type === opt.id ? 'bg-[#064E3B] border-[#064E3B]' : 'bg-white border-slate-200'}`}
+            >
+              <Text className={`text-sm font-semibold text-center ${type === opt.id ? 'text-white' : 'text-slate-500'}`}>{opt.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {type === 'CHECKING' && cards.length > 0 ? (
+          <View className="rounded-2xl border border-emerald-100 bg-emerald-50/60 px-3 py-2 gap-1">
+            <Text className="text-sm font-medium text-slate-500">Fatura de cartão</Text>
+            <ToggleRow
+              label="Esta conta paga a fatura"
+              description="É aqui que o vínculo nasce"
+              value={payCardIds.size > 0}
+              onChange={(v) => setPayCardIds(v ? new Set(cards.map((c) => c.id)) : new Set())}
+            />
+            {cards.map((card) => {
+              const linked = payCardIds.has(card.id);
+              return (
+                <Pressable
+                  key={card.id}
+                  onPress={() => setPayCardIds((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(card.id)) next.delete(card.id); else next.add(card.id);
+                    return next;
+                  })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Cartão ${card.name}${card.last_four_digits ? ` final ${card.last_four_digits}` : ''} ${linked ? 'vinculado' : 'não vinculado'}`}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+                  className="flex-row items-center gap-3 bg-white rounded-xl border border-slate-100 px-3 py-2"
+                >
+                  <BankLogo code={card.bank_code ?? bankByName(card.name)?.code ?? null} width={64} />
+                  <View className="flex-1">
+                    <Text className="font-semibold text-slate-900">{card.last_four_digits ? `••${card.last_four_digits}` : card.name}</Text>
+                    <Text className="text-xs text-slate-500">{linked ? 'Cartão vinculado' : 'Toque para vincular'}</Text>
+                  </View>
+                  {linked ? (
+                    <View className="bg-[#064E3B] rounded-full w-6 h-6 items-center justify-center">
+                      <Text className="text-white text-xs font-bold">✓</Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
         {type === 'SAVINGS' ? (
           <MoneyInput label="Meta (R$)" cents={targetCents} onChangeCents={setTargetCents} />
         ) : null}

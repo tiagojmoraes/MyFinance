@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS cards (
   closing_day INTEGER NOT NULL CHECK (closing_day BETWEEN 1 AND 31),
   due_day INTEGER NOT NULL CHECK (due_day BETWEEN 1 AND 31),
   linked_account_id TEXT REFERENCES accounts(id),
+  -- v99: banco emissor do cartão (FEBRABAN), separado da conta que paga.
+  bank_code TEXT,
   archived_at TEXT,
   limit_cents INTEGER
 );

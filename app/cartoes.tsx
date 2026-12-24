@@ -11,7 +11,9 @@
 import React from 'react';
 import { View, Text,  Pressable } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, EmptyState, Badge } from '../src/components/ui';
+import { Screen, Card, EmptyState } from '../src/components/ui';
+import { BankLogo } from '../src/components/BankWallet';
+import { bankByName } from '../src/lib/banks';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { CardRepo } from '../src/repos/accounts';
@@ -24,8 +26,8 @@ interface CardItem {
   closing_day: number;
   due_day: number;
   limit_cents: number | null;
+  bank_code: string | null;
   archived: boolean;
-  openInvoice: { id: string; dueCents: number; liveStatus: string } | null;
 }
 
 export default function CartoesScreen() {
@@ -34,26 +36,17 @@ export default function CartoesScreen() {
 
   useDataEffect(async (svc) => {
     // v94: a lista mora no CardRepo.
-    const [rows, nextByCard] = await Promise.all([
-      new CardRepo(svc.db).listWithArchived(),
-      // v67 (BUG 6): topo de cada cartão = a PRÓXIMA fatura em aberto (a mais
-      // antiga ainda em aberto — a próxima a pagar), NÃO a mais nova.
-      // Uma consulta para todos os cartões (antes: 1 por cartão, em sequência).
-      svc.invoices.listNextOpenInvoiceByCard(),
-    ]);
-    const items: CardItem[] = rows.map((card) => {
-      const next = nextByCard.get(card.id) ?? null;
-      return {
-        id: card.id,
-        name: card.name,
-        last_four_digits: card.last_four_digits,
-        closing_day: card.closing_day,
-        due_day: card.due_day,
-        limit_cents: card.limit_cents,
-        archived: !!card.archived_at,
-        openInvoice: next ? { id: next.invoice.id, dueCents: next.dueCents, liveStatus: next.liveStatus } : null,
-      };
-    });
+    const rows = await new CardRepo(svc.db).listWithArchived();
+    const items: CardItem[] = rows.map((card) => ({
+      id: card.id,
+      name: card.name,
+      last_four_digits: card.last_four_digits,
+      closing_day: card.closing_day,
+      due_day: card.due_day,
+      limit_cents: card.limit_cents,
+      bank_code: card.bank_code ?? bankByName(card.name)?.code ?? null,
+      archived: !!card.archived_at,
+    }));
     setCards(items);
   }, [], 'cartoes', 0);
 
@@ -61,9 +54,10 @@ export default function CartoesScreen() {
   const archived = cards.filter((c) => c.archived);
 
   const renderCard = (card: CardItem) => (
-    <Pressable key={card.id} onPress={() => router.push(`/cartoes/${card.id}`)}>
+    <Pressable key={card.id} onPress={() => router.push({ pathname: '/cartao-novo', params: { edit: card.id } })}>
       <Card className={`!py-3 mb-1 ${card.archived ? 'opacity-70' : ''}`}>
-        <View className="flex-row justify-between items-center">
+        <View className="flex-row items-center gap-3">
+          <BankLogo code={card.bank_code} width={72} />
           <View className="flex-1">
             <View className="flex-row items-center gap-1.5">
               <Text className="font-semibold text-slate-900">
@@ -80,18 +74,7 @@ export default function CartoesScreen() {
               {card.limit_cents != null ? ` · limite ${formatBRL(card.limit_cents)}` : ''}
             </Text>
           </View>
-          {card.openInvoice ? (
-            <View className="items-end gap-1">
-              <Text className="font-bold text-slate-900">{formatBRL(card.openInvoice.dueCents)}</Text>
-              <Badge status={card.openInvoice.liveStatus} />
-            </View>
-          ) : (
-            // v67 (BUG 6): sem fatura em aberto = R$ 0,00 explícito (não some com o valor)
-            <View className="items-end gap-1">
-              <Text className="font-bold text-slate-400">{formatBRL(0)}</Text>
-              <Text className="text-xs font-semibold text-slate-400">Sem fatura em aberto</Text>
-            </View>
-          )}
+          <Text className="text-[22px] text-slate-300">›</Text>
         </View>
       </Card>
     </Pressable>

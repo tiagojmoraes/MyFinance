@@ -2727,6 +2727,41 @@ WHERE parent_id IS NULL AND name = 'Produto de Limpeza' AND archived_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE category_id = categories.id);
 `,
     },
+    // Carteira de bancos (prints aprovados 2026-12-24): o cartão guarda o
+    // banco EMISSOR (bank_code, FEBRABAN) separado da conta que paga a
+    // fatura (linked_account_id, definido no cadastro da conta corrente).
+    // Preenche pelo nome onde ele já é o nome do banco — conta e cartão —
+    // sem pisar em bank_code já gravado. Números/lançamentos intocados.
+    {
+      version: 99,
+      name: 'v99_banco_emissor_cartao',
+      sql: '',
+      fn: async (driver) => {
+        const cols = (await driver.getAllAsync<{ name: string }>("PRAGMA table_info('cards')")).map((c) => c.name);
+        if (!cols.includes('bank_code')) await driver.execAsync('ALTER TABLE cards ADD COLUMN bank_code TEXT;');
+        const byName: Array<[string, string]> = [
+          ['inter', '077'], ['banco inter', '077'],
+          ['itaú', '341'], ['itau', '341'],
+          ['nubank', '260'],
+          ['caixa', '104'], ['caixa econômica federal', '104'],
+          ['bradesco', '237'],
+          ['banco do brasil', '001'],
+        ];
+        for (const [name, code] of byName) {
+          await driver.execAsync(
+            `UPDATE accounts SET bank_code = '${code}' WHERE bank_code IS NULL AND lower(trim(name)) = '${name}';`
+          );
+          await driver.execAsync(
+            `UPDATE cards SET bank_code = '${code}' WHERE bank_code IS NULL AND lower(trim(name)) = '${name}';`
+          );
+        }
+        // Cartão sem nome de banco herda o banco da conta que paga a fatura.
+        await driver.execAsync(
+          `UPDATE cards SET bank_code = (SELECT a.bank_code FROM accounts a WHERE a.id = cards.linked_account_id)
+           WHERE bank_code IS NULL AND linked_account_id IS NOT NULL;`
+        );
+      },
+    },
 ];
 
 /**

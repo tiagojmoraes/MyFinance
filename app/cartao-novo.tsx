@@ -10,12 +10,15 @@
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, TextField, Select, Button } from '../src/components/ui';
+import { Screen, Card, TextField, Button } from '../src/components/ui';
+import { BankBand, BankLogo, BankWalletModal } from '../src/components/BankWallet';
+import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
-import { loadAccounts } from '../src/lib/formOptions';
-import { CardRepo } from '../src/repos/accounts';
+import { AccountRepo, CardRepo } from '../src/repos/accounts';
+import { bankByName, BANKS_BY_CODE } from '../src/lib/banks';
+import { nowIso } from '../src/lib/dates';
 import { showToast } from '../lib/toast';
 import { genId } from '../src/lib/id';
 import { ICONS } from '../src/theme/icons';
@@ -29,26 +32,46 @@ export default function CartaoNovoScreen() {
   const [last4, setLast4] = React.useState('');
   const [closingDay, setClosingDay] = React.useState('15');
   const [dueDay, setDueDay] = React.useState('10');
-  const [linkedId, setLinkedId] = React.useState<string | null>(null);
+  // Banco EMISSOR do cartão (carteira de logos) — separado de quem paga.
+  const [bankCode, setBankCode] = React.useState<string | null>(null);
+  const [walletOpen, setWalletOpen] = React.useState(false);
+  const onSelectBank = (code: string) => {
+    setBankCode(code);
+    if (code !== '000' && !name.trim()) {
+      const bank = BANKS_BY_CODE.get(code);
+      if (bank) setName(bank.name);
+    }
+  };
+  // Quem paga a fatura: só informativo aqui — o vínculo nasce no cadastro
+  // da conta corrente; tocar abre lá.
+  const [payer, setPayer] = React.useState<{ id: string; name: string; bank_code: string | null } | null>(null);
   const [limitCents, setLimitCents] = React.useState(0);
-  const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
+  const [archived, setArchived] = React.useState(false);
+  /** Excluir só sem movimentações; com histórico, resta Arquivar. */
+  const [movements, setMovements] = React.useState(true);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = React.useState(false);
+  const [deleteBlockReason, setDeleteBlockReason] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
 
   useDataEffect(async (svc) => {
     if (loaded) return;
-    const accs = await loadAccounts(svc.db);
-    setAccounts(accs);
     if (editId) {
-      // v97: o carregar e o salvar moram no CardRepo.
-      const row = await new CardRepo(svc.db).getById(editId);
+      const repo = new CardRepo(svc.db);
+      const [row, hasMovements] = await Promise.all([repo.getDetailById(editId), repo.hasMovements(editId)]);
+      setMovements(hasMovements);
       if (row) {
         setName(row.name);
         setLast4(row.last_four_digits ?? '');
         setClosingDay(String(row.closing_day));
         setDueDay(String(row.due_day));
-        setLinkedId(row.linked_account_id);
+        setBankCode(row.bank_code ?? bankByName(row.name)?.code ?? null);
         setLimitCents(row.limit_cents ?? 0);
+        setArchived(!!row.archived_at);
+        if (row.linked_account_id) {
+          const acc = await new AccountRepo(svc.db).getById(row.linked_account_id);
+          if (acc) setPayer({ id: acc.id, name: acc.name, bank_code: acc.bank_code ?? bankByName(acc.name)?.code ?? null });
+        }
       } else {
         showToast('Cartão não encontrado', 'err');
         router.back();
@@ -70,7 +93,7 @@ export default function CartaoNovoScreen() {
           last_four_digits: last4.trim() || null,
           closing_day: closing,
           due_day: due,
-          linked_account_id: linkedId,
+          bank_code: bankCode && bankCode !== '000' ? bankCode : null,
           limit_cents: limitCents > 0 ? limitCents : null,
         });
       } else {
@@ -80,10 +103,43 @@ export default function CartaoNovoScreen() {
           last_four_digits: last4.trim() || null,
           closing_day: closing,
           due_day: due,
-          linked_account_id: linkedId,
+          linked_account_id: null,
+          bank_code: bankCode && bankCode !== '000' ? bankCode : null,
           limit_cents: limitCents > 0 ? limitCents : null,
         });
       }
+      bump();
+      router.back();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  const doArchive = async () => {
+    if (!editId) return;
+    try {
+      await new CardRepo(services.db).setArchivedAt(editId, archived ? null : nowIso());
+      bump();
+      router.back();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  const doDelete = async () => {
+    if (!editId) return;
+    try {
+      const blockers = await new CardRepo(services.db).getDeleteBlockers(editId);
+      if (blockers.plans > 0) {
+        setDeleteBlockReason(`Este cartão tem ${blockers.plans} parcelamento(s) — apague ou arquive os parcelamentos antes.`);
+        return;
+      }
+      if (blockers.openInvoices > 0) {
+        setDeleteBlockReason(`Este cartão tem ${blockers.openInvoices} fatura(s) em aberto — quite-as antes de excluir o cartão.`);
+        return;
+      }
+      await new CardRepo(services.db).deleteById(editId);
+      setDeleteConfirmOpen(false);
       bump();
       router.back();
     } catch (err) {
@@ -107,8 +163,22 @@ export default function CartaoNovoScreen() {
       </View>
     )}>
       <Card className="gap-3">
-        <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Nubank" />
-        <TextField label="Últimos 4 dígitos (opcional)" value={last4} onChangeText={setLast4} placeholder="1234" keyboardType="numeric" />
+        <Text className="text-sm font-medium text-slate-500">Banco do cartão</Text>
+        <BankBand
+          code={bankCode}
+          title={last4.trim() ? `••${last4.trim()}` : 'Cartão de crédito'}
+          subtitle="Banco emissor do cartão"
+          onPress={() => setWalletOpen(true)}
+        />
+        <BankWalletModal visible={walletOpen} selectedCode={bankCode} onSelect={onSelectBank} onClose={() => setWalletOpen(false)} />
+        <View className="flex-row gap-2">
+          <View className="flex-[1.4]">
+            <TextField label="Nome do cartão" value={name} onChangeText={setName} placeholder="Ex.: Nubank" />
+          </View>
+          <View className="flex-1">
+            <TextField label="Últimos 4 dígitos" value={last4} onChangeText={setLast4} placeholder="1234" keyboardType="numeric" />
+          </View>
+        </View>
         <View className="flex-row gap-2">
           <View className="flex-1">
             <TextField label="Dia do fechamento" value={closingDay} onChangeText={setClosingDay} keyboardType="numeric" />
@@ -117,8 +187,28 @@ export default function CartaoNovoScreen() {
             <TextField label="Dia do vencimento" value={dueDay} onChangeText={setDueDay} keyboardType="numeric" />
           </View>
         </View>
-        <Select label="Conta de pagamento (opcional)" items={accounts} selectedId={linkedId} onSelect={setLinkedId} allowEmpty />
         <MoneyInput label={`${ICONS.limite} Limite do cartão (opcional)`} cents={limitCents} onChangeCents={setLimitCents} />
+        <Text className="text-sm font-medium text-slate-500">Quem paga a fatura</Text>
+        {payer ? (
+          <Pressable
+            onPress={() => router.push({ pathname: '/conta-nova', params: { edit: payer.id } })}
+            accessibilityRole="button"
+            accessibilityLabel={`Conta que paga a fatura: ${payer.name}. Definido no cadastro da conta`}
+            style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+            className="flex-row items-center gap-3 rounded-2xl border border-emerald-100 bg-emerald-50/60 px-3 py-2.5"
+          >
+            <BankLogo code={payer.bank_code} width={64} />
+            <View className="flex-1">
+              <Text className="font-semibold text-slate-900">Conta corrente</Text>
+              <Text className="text-xs text-slate-500">Definido no cadastro da conta — tocar abre lá</Text>
+            </View>
+            <Text className="text-slate-400 font-bold">›</Text>
+          </Pressable>
+        ) : (
+          <View className="rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5">
+            <Text className="text-sm text-slate-500">Nenhuma conta vinculada — ligue “Esta conta paga a fatura” no cadastro da conta corrente.</Text>
+          </View>
+        )}
         <View className="flex-row gap-2 mt-1">
           <View className="flex-1">
             <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
@@ -128,6 +218,40 @@ export default function CartaoNovoScreen() {
           </View>
         </View>
       </Card>
+      {editId ? (
+        <Card className="gap-1 mt-3">
+          <Pressable
+            onPress={doArchive}
+            accessibilityRole="button"
+            accessibilityLabel={archived ? 'Desarquivar cartão' : 'Arquivar cartão'}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+            className="flex-row items-center gap-2 py-2.5"
+          >
+            <Text className="text-slate-700 font-semibold">{ICONS.arquivar} {archived ? 'Desarquivar cartão' : 'Arquivar cartão'}</Text>
+          </Pressable>
+          <View className="h-px bg-slate-100" />
+          <Pressable
+            onPress={() => { if (!movements) setDeleteConfirmOpen(true); }}
+            accessibilityRole="button"
+            accessibilityLabel="Excluir cartão"
+            style={({ pressed }) => ({ opacity: movements ? 0.45 : pressed ? 0.6 : 1 })}
+            className="flex-row items-center justify-between py-2.5"
+          >
+            <Text className={`font-semibold ${movements ? 'text-slate-400' : 'text-rose-600'}`}>{ICONS.excluir} Excluir cartão</Text>
+            {movements ? <Text className="text-xs text-slate-400 text-right">só sem movimentações</Text> : null}
+          </Pressable>
+        </Card>
+      ) : null}
+      <ConfirmDialog
+        visible={deleteConfirmOpen || deleteBlockReason != null}
+        title={deleteBlockReason ? 'Não é possível excluir' : 'Excluir cartão?'}
+        message={deleteBlockReason ?? `"${name}" sai definitivamente do app (só é possível sem movimentações).`}
+        buttons={[
+          ...(deleteBlockReason ? [] : [{ label: 'Excluir cartão', color: 'red' as const, onPress: doDelete }]),
+          { label: 'Fechar', color: 'gray' as const, onPress: () => { setDeleteBlockReason(null); setDeleteConfirmOpen(false); } },
+        ]}
+        onClose={() => { setDeleteBlockReason(null); setDeleteConfirmOpen(false); }}
+      />
     </Screen>
   );
 }

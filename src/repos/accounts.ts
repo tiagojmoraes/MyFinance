@@ -12,6 +12,8 @@ export interface AccountRow {
   include_in_general_balance: number;
   /** v179: meta da poupança em centavos (NULL = sem meta, sem barrinha). */
   target_cents: number | null;
+  /** v99: banco da conta (FEBRABAN) — carteira de bancos no cadastro. */
+  bank_code?: string | null;
 }
 
 export interface CardRow {
@@ -22,6 +24,8 @@ export interface CardRow {
   due_day: number;
   linked_account_id: string | null;
   limit_cents: number | null;
+  /** v99: banco emissor do cartão (FEBRABAN). */
+  bank_code?: string | null;
 }
 
 export class AccountRepo {
@@ -117,8 +121,8 @@ export class AccountRepo {
 
   insert(row: AccountRow): Promise<unknown> {
     return this.db.runAsync(
-      'INSERT INTO accounts (id, name, type, initial_balance_cents, initial_balance_date, include_in_general_balance, target_cents) VALUES (?,?,?,?,?,?,?)',
-      [row.id, row.name, row.type, row.initial_balance_cents, row.initial_balance_date, row.include_in_general_balance, row.target_cents]
+      'INSERT INTO accounts (id, name, type, initial_balance_cents, initial_balance_date, include_in_general_balance, target_cents, bank_code) VALUES (?,?,?,?,?,?,?,?)',
+      [row.id, row.name, row.type, row.initial_balance_cents, row.initial_balance_date, row.include_in_general_balance, row.target_cents, row.bank_code ?? null]
     );
   }
 
@@ -131,6 +135,7 @@ export class AccountRepo {
     if (patch.initial_balance_date !== undefined) { sets.push('initial_balance_date = ?'); params.push(patch.initial_balance_date); }
     if (patch.include_in_general_balance !== undefined) { sets.push('include_in_general_balance = ?'); params.push(patch.include_in_general_balance); }
     if (patch.target_cents !== undefined) { sets.push('target_cents = ?'); params.push(patch.target_cents); }
+    if (patch.bank_code !== undefined) { sets.push('bank_code = ?'); params.push(patch.bank_code); }
     if (!sets.length) return Promise.resolve({ changes: 0 });
     params.push(id);
     return this.db.runAsync(`UPDATE accounts SET ${sets.join(', ')} WHERE id = ?`, params as never);
@@ -210,8 +215,8 @@ export class CardRepo {
 
   insert(row: CardRow): Promise<unknown> {
     return this.db.runAsync(
-      'INSERT INTO cards (id, name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents) VALUES (?,?,?,?,?,?,?)',
-      [row.id, row.name, row.last_four_digits, row.closing_day, row.due_day, row.linked_account_id, row.limit_cents]
+      'INSERT INTO cards (id, name, last_four_digits, closing_day, due_day, linked_account_id, limit_cents, bank_code) VALUES (?,?,?,?,?,?,?,?)',
+      [row.id, row.name, row.last_four_digits, row.closing_day, row.due_day, row.linked_account_id, row.limit_cents, row.bank_code ?? null]
     );
   }
 
@@ -224,6 +229,7 @@ export class CardRepo {
     if (patch.due_day !== undefined) { sets.push('due_day = ?'); params.push(patch.due_day); }
     if (patch.linked_account_id !== undefined) { sets.push('linked_account_id = ?'); params.push(patch.linked_account_id); }
     if (patch.limit_cents !== undefined) { sets.push('limit_cents = ?'); params.push(patch.limit_cents); }
+    if (patch.bank_code !== undefined) { sets.push('bank_code = ?'); params.push(patch.bank_code); }
     if (!sets.length) return Promise.resolve({ changes: 0 });
     params.push(id);
     return this.db.runAsync(`UPDATE cards SET ${sets.join(', ')} WHERE id = ?`, params as never);
