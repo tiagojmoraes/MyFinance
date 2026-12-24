@@ -27,7 +27,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, TextInput, useWindowDimensions, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, StyleSheet, TextInput, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Extrapolation, interpolate, useAnimatedScrollHandler,
@@ -80,19 +80,26 @@ function dayLabel(ymd: string | null): string {
 }
 
 /** v157 — itens agrupados por data (ordem original preservada). */
-function groupItemsByDate(items: Detail['items']): Array<{ key: string; label: string; items: Detail['items'] }> {
-  const groups: Array<{ key: string; label: string; items: Detail['items'] }> = [];
-  const byKey = new Map<string, Detail['items']>();
+function groupItemsByDate(items: Detail['items'], sortDir: 'asc' | 'desc'): Array<{ key: string; label: string; items: Detail['items']; totalCents: number }> {
+  const groups: Array<{ key: string; label: string; items: Detail['items']; totalCents: number }> = [];
+  const byKey = new Map<string, (typeof groups)[number]>();
   for (const item of items) {
     const key = item.occurred_on ?? 'sem-data';
     const found = byKey.get(key);
-    if (found) found.push(item);
+    if (found) { found.items.push(item); found.totalCents += item.amount_cents; }
     else {
-      const arr = [item];
-      byKey.set(key, arr);
-      groups.push({ key, label: dayLabel(item.occurred_on), items: arr });
+      const g = { key, label: dayLabel(item.occurred_on), items: [item], totalCents: item.amount_cents };
+      byKey.set(key, g);
+      groups.push(g);
     }
   }
+  // Só a ordem dos DIAS muda (filtro de data aprovado 2026-12-24);
+  // dentro do dia, a ordem original fica. "Sem data" sempre por último.
+  groups.sort((a, b) => {
+    if (a.key === 'sem-data') return 1;
+    if (b.key === 'sem-data') return -1;
+    return sortDir === 'asc' ? (a.key < b.key ? -1 : 1) : (a.key > b.key ? -1 : 1);
+  });
   return groups;
 }
 
@@ -109,10 +116,19 @@ const DAY_CARD_STYLE = {
   shadowOffset: { width: 0, height: 2 }, elevation: 2,
 } as const;
 const DAY_HEAD_STYLE = {
+  flexDirection: 'row' as const, alignItems: 'center' as const,
+  justifyContent: 'space-between' as const, gap: 10,
   paddingTop: 8, paddingBottom: 7, paddingLeft: 12, paddingRight: 12,
   backgroundColor: '#F8FAFC', borderBottomWidth: 1, borderBottomColor: '#E8EEF4',
 } as const;
 const DAY_HEAD_TEXT_STYLE = { fontSize: 14.5, lineHeight: 17, letterSpacing: -0.2 } as const;
+/** Pílula do acumulado do dia (aprovado 2026-12-24): só o valor, sem
+ *  "No dia" — a data já está do lado. Vermelha no gasto, verde se o
+ *  dia fechar em crédito, cinza na fatura paga (efetivado é cinza). */
+const DAY_TOTAL_PILL_STYLE = {
+  borderRadius: 999, paddingHorizontal: 9, paddingVertical: 2.5, flexShrink: 0,
+} as const;
+const DAY_TOTAL_TEXT_STYLE = { fontSize: 12, lineHeight: 15, fontWeight: '800' as const, color: '#FFFFFF' } as const;
 const DAY_ITEM_STYLE = {
   flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10,
   minHeight: 48, paddingTop: 8, paddingBottom: 8, paddingLeft: 10, paddingRight: 12,
@@ -396,11 +412,12 @@ const InvoiceItemCard = React.memo(function InvoiceItemCard({
  *  agrupar + formatBRL + closures por item a cada estado da tela —
  *  auditoria de desperdício 2026-12-22). Só detail/query/locked mudam. */
 const InvoiceItemsList = React.memo(function InvoiceItemsList({
-  detail, query, locked, showNameBalloon, onRefund, onConfirmTx, onConfirmParcela,
+  detail, query, locked, sortDir, showNameBalloon, onRefund, onConfirmTx, onConfirmParcela,
 }: {
   detail: Detail;
   query: string;
   locked: boolean;
+  sortDir: 'asc' | 'desc';
   showNameBalloon: (title: string, rect: NameRect) => void;
   onRefund: (item: InvoiceItem) => void;
   onConfirmTx: (txId: string, label: string) => void;
@@ -421,7 +438,7 @@ const refundBlockedSet = React.useMemo(
   () => new Set(detail.refundBlockedInstallmentIds),
   [detail.refundBlockedInstallmentIds]
 );
-const groups = React.useMemo(() => groupItemsByDate(filteredItems), [filteredItems]);
+const groups = React.useMemo(() => groupItemsByDate(filteredItems, sortDir), [filteredItems, sortDir]);
 
 /** Itens: conteúdo da lista que rola por baixo do
  *  conjunto sobreposto e do ITENS travado. */
@@ -436,6 +453,12 @@ return (
             <Text className="font-extrabold text-slate-800" style={DAY_HEAD_TEXT_STYLE}>
               {g.label}
             </Text>
+            <View style={[DAY_TOTAL_PILL_STYLE, {
+              backgroundColor: locked || g.totalCents === 0 ? '#64748B'
+                : g.totalCents < 0 ? '#059669' : '#E11D48',
+            }]}>
+              <Text style={DAY_TOTAL_TEXT_STYLE}>{formatBRL(g.totalCents)}</Text>
+            </View>
           </View>
           {g.items.map((item, idx) => {
         const refundKey = item.transaction_id
@@ -500,6 +523,13 @@ export default function FaturaScreen() {
   // sem fim (todo mês futuro tem fatura, sem teto).
   const [maxMonth, setMaxMonth] = React.useState<string | null | undefined>(undefined);
   const [query, setQuery] = React.useState('');
+  /** Ordenar itens só por data (vídeo aprovado 2026-12-24): um toque
+   *  no botão Data inverte os dias na hora, sem folha nem mensagem;
+   *  o botão fica fixo junto ao ITENS, rolando ou recolhido. */
+  const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('asc');
+  const toggleSortDir = React.useCallback(
+    () => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc')), []
+  );
   /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
   const [paymentsOpen, setPaymentsOpen] = React.useState(false);
@@ -636,27 +666,17 @@ export default function FaturaScreen() {
       }],
     };
   });
-  /** ITENS: posição fixa final (top 123, respiro de 2 dentro) e
-   *  translateY que o mantém encostado embaixo do conjunto
-   *  expandido enquanto rola, travando no fim. O texto ainda
-   *  centraliza devagar conforme recolhe (visão curta
-   *  centralizada) e volta à esquerda ao expandir. */
-  const { width: windowWidth } = useWindowDimensions();
-  const itensTextW = useSharedValue(52);
+  /** ITENS + botão Data: posição fixa final (top 123, respiro de 2
+   *  dentro) e translateY que mantém a linha encostada embaixo do
+   *  conjunto expandido em repouso, subindo com a rolagem até travar
+   *  na posição final — a mesma peça nos dois estados, sem duplicar
+   *  rótulo, e o Data sempre à mão (vídeo aprovado 2026-12-24:
+   *  ITENS à esquerda, Data à direita, sem centralizar). */
   const itensWrapStyle = useAnimatedStyle(() => {
     const r = headRange();
     return {
       transform: [{
         translateY: interpolate(scrollY.value, [0, r], [r, 0], Extrapolation.CLAMP),
-      }],
-    };
-  });
-  const itensStyle = useAnimatedStyle(() => {
-    const r = headRange();
-    const target = Math.max((windowWidth - itensTextW.value) / 2 - 16, 0);
-    return {
-      transform: [{
-        translateX: interpolate(scrollY.value, [0, r], [0, target], Extrapolation.CLAMP),
       }],
     };
   });
@@ -972,6 +992,7 @@ export default function FaturaScreen() {
       detail={detail}
       query={query}
       locked={locked}
+      sortDir={sortDir}
       showNameBalloon={showNameBalloon}
       onRefund={openRefundStable}
       onConfirmTx={confirmTxStable}
@@ -1232,20 +1253,32 @@ export default function FaturaScreen() {
               expandido em repouso e sobe com a rolagem até travar
               aqui; os itens passam por baixo dele. */}
           <Animated.View
-            pointerEvents="none"
+            pointerEvents="box-none"
             collapsable={false}
             style={[{
               position: 'absolute', top: 123, left: 16, right: 16,
               height: HEAD_GAP + ITENS_H, paddingTop: HEAD_GAP,
-              backgroundColor: '#f1f5f9', justifyContent: 'center',
+              backgroundColor: '#f1f5f9',
+              flexDirection: 'row', alignItems: 'center',
+              justifyContent: 'space-between',
             }, itensWrapStyle]}
           >
-            <Animated.View
-              style={[{ alignSelf: 'flex-start' }, itensStyle]}
-              onLayout={(e) => { itensTextW.value = e.nativeEvent.layout.width; }}
+            <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">Itens</Text>
+            <Pressable
+              onPress={toggleSortDir}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Ordenar por data: ${sortDir === 'asc' ? 'menor para maior' : 'maior para menor'}. Toque para inverter.`}
+              style={({ pressed }) => ({
+                backgroundColor: '#F5EAD2', borderWidth: 1, borderColor: '#E7D3A8',
+                borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5,
+                opacity: pressed ? 0.6 : 1,
+              })}
             >
-              <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">Itens</Text>
-            </Animated.View>
+              <Text style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#8A6414' }}>
+                {'⇅ Data'}
+              </Text>
+            </Pressable>
           </Animated.View>
           </View>
           {nameBalloon ? (
