@@ -24,6 +24,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import * as SQLite from 'expo-sqlite';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { router } from 'expo-router';
 import { Screen, Button, KeyValue } from '../../src/components/ui';
 import { Feather, Ionicons, MaterialCommunityIcons } from '../../src/components/icons';
@@ -107,7 +108,6 @@ function Group({ icon, title, summary, pill, children }: {
             <Text className="text-[11.5px] font-extrabold" style={{ color: '#92600A' }}>{pill}</Text>
           </View>
         ) : null}
-        <Text className="text-slate-400 text-lg font-bold leading-none">{open ? '⌃' : '⌄'}</Text>
       </Pressable>
       {open ? (
         <View
@@ -413,10 +413,33 @@ export default function AjustesScreen() {
     await services.settings.setBool(SETTING_KEYS.biometricLock, value);
   };
 
+  /** 2026-12-24 (Tiago): excluir tudo e limpar lançamentos exigem digital
+   *  (ou PIN do aparelho) DEPOIS da confirmação — sem confirmar, nada apaga.
+   *  Sem trava no aparelho, bloqueia e avisa em vez de apagar direto. */
+  const confirmWithFingerprint = async (promptMessage: string): Promise<boolean> => {
+    try {
+      const res = await LocalAuthentication.authenticateAsync({
+        promptMessage,
+        fallbackLabel: 'Usar PIN do aparelho',
+        cancelLabel: 'Cancelar',
+        disableDeviceFallback: false,
+      });
+      if (!res.success) showToast('Digital não confirmada — nada foi apagado', 'err');
+      return res.success;
+    } catch {
+      showToast('Não foi possível pedir a digital — nada foi apagado', 'err');
+      return false;
+    }
+  };
+
   /** v86: "Começar do zero AGORA" — apaga os dados do usuário (sem esperar o
    *  próximo boot). v88: NÃO recria as categorias padrão (o app não cria mais
    *  categorias sozinho). Só executa após CONFIRMAÇÃO. */
   const resetAllNow = async () => {
+    if (!(await confirmWithFingerprint('Confirme sua digital para apagar tudo'))) {
+      setResetConfirmOpen(false);
+      return;
+    }
     setResetting(true);
     try {
       const { resetUserData } = require('../../src/db/seed') as typeof import('../../src/db/seed');
@@ -438,6 +461,10 @@ export default function AjustesScreen() {
    *  guardados no banco, inclusive o vínculo de estoque vindo delas).
    *  v21 (bug 4): só executa após CONFIRMAÇÃO (modal). */
   const clearMovements = async () => {
+    if (!(await confirmWithFingerprint('Confirme sua digital para limpar os lançamentos'))) {
+      setClearConfirmOpen(false);
+      return;
+    }
     setResetting(true);
     try {
       await clearLancamentos(services.db);
@@ -550,20 +577,18 @@ export default function AjustesScreen() {
         title="Dados"
         summary="Limpar lançamentos · começar do zero"
       >
-        <View className="flex-row gap-[9px] mt-3">
-          <View className="flex-1">
-            <Button label="Limpar lançamentos" variant="outline" onPress={() => setClearConfirmOpen(true)} loading={resetting} />
-          </View>
-          <View className="flex-1">
-            <Button
-              label="Começar do zero"
-              variant="outline"
-              outlineClass="bg-white border border-red-200"
-              outlineTextClass="text-red-700"
-              onPress={() => setResetConfirmOpen(true)}
-              loading={resetting}
-            />
-          </View>
+        {/* 2026-12-24 (Tiago): os dois botões lado a lado quebravam o texto
+            e ficavam desiguais — empilhados, largura cheia, uma linha só. */}
+        <View className="gap-[9px] mt-3">
+          <Button label="Limpar lançamentos" variant="outline" onPress={() => setClearConfirmOpen(true)} loading={resetting} />
+          <Button
+            label="Começar do zero"
+            variant="outline"
+            outlineClass="bg-white border border-red-200"
+            outlineTextClass="text-red-700"
+            onPress={() => setResetConfirmOpen(true)}
+            loading={resetting}
+          />
         </View>
         <Text className="text-[11.5px] text-slate-500 leading-4 mt-[9px]">
           Não dá para desfazer — crie um backup antes.
@@ -588,7 +613,7 @@ export default function AjustesScreen() {
       <ConfirmDialog
         visible={clearConfirmOpen}
         title="Limpar lançamentos e movimentações?"
-        message="TUDO será apagado de vez: transações, faturas, pagamentos, parcelas, recorrências, OFX e as NFC-e salvas. Cartões, Contas e Categorias permanecem. Recomendado: crie um backup antes."
+        message="TUDO será apagado de vez: transações, faturas, pagamentos, parcelas, recorrências, OFX e as NFC-e salvas. Cartões, Contas e Categorias permanecem. Recomendado: crie um backup antes. Será pedida sua digital."
         buttons={[
           { label: 'Limpar tudo', color: 'red', onPress: clearMovements },
           { label: 'Cancelar', color: 'gray', onPress: () => setClearConfirmOpen(false) },
@@ -600,7 +625,7 @@ export default function AjustesScreen() {
       <ConfirmDialog
         visible={resetConfirmOpen}
         title="Começar do zero agora?"
-        message="TUDO será apagado de vez: lançamentos, contas, cartões, NFC-e, despensa e produtos. As categorias que você cadastrou continuam — o app não cria categoria nenhuma sozinho. Recomendado: crie um backup antes."
+        message="TUDO será apagado de vez: lançamentos, contas, cartões, NFC-e, despensa e produtos. As categorias que você cadastrou continuam — o app não cria categoria nenhuma sozinho. Recomendado: crie um backup antes. Será pedida sua digital."
         buttons={[
           { label: 'Apagar tudo', color: 'red', onPress: resetAllNow },
           { label: 'Cancelar', color: 'gray', onPress: () => setResetConfirmOpen(false) },
