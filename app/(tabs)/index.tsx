@@ -20,7 +20,7 @@
  */
 
 import React from 'react'; // v48 #2 — useMemo para totais da Home
-import { View, Text, Pressable, Animated, PanResponder } from 'react-native';
+import { View, Text, Pressable, Animated, Easing, PanResponder } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '../../src/components/icons';
 import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, RollingAmount, Skeleton, HeaderAction } from '../../src/components/ui';
@@ -475,10 +475,10 @@ export default function HomeScreen() {
       {/* Atalhos na bolinha do verde (aprovado 2026-12-24): fechados,
           ocupam zero na pagina; abertos, a grade atual volta inteira
           logo abaixo do hero, com arrastar para reordenar igual. */}
-      {anyQuickAction && shortcutsOpen ? (
-        <Reveal>
+      {anyQuickAction ? (
+        <Collapsible open={shortcutsOpen} gap={12}>
           <ShortcutsRow items={visibleShortcuts} onReorder={commitShortcutOrder} onHoldChange={setShortcutsHeld} />
-        </Reveal>
+        </Collapsible>
       ) : null}
 
       <SectionTitle large>Contas</SectionTitle>
@@ -592,21 +592,98 @@ const ShortcutsBubble = React.memo(function ShortcutsBubble({ count, open, onPre
   );
 });
 
-/** Revelacao suave ao abrir (atalhos/cartões): opacidade + subida curta
- *  no driver nativo, uma vez ao montar — sem animar altura. */
-function Reveal({ children }: { children: React.ReactNode }) {
-  const anim = React.useRef(new Animated.Value(0)).current;
+/** Abrir/recolher devagarzinho (pedido 2026-12-24: "recolhendo muito
+ *  abruptamente, tinha que ser mais devagarzinho"): a altura desliza
+ *  nos dois sentidos — antes abrir pulava a altura e fechar desmontava
+ *  de uma vez. Mede o conteudo uma vez, anima altura + opacidade com
+ *  easing macio (abrir 400ms, recolher 480ms) e so desmonta no fim do
+ *  recolhimento. `gap` compensa o respiro do pai (gap da tela/da
+ *  fechinha) para nao sobrar salto quando desmonta. Conteudo que muda
+ *  de altura ja aberto (fechinha interna abrindo) e acompanhado na
+ *  hora, sem brigar com a animacao de dentro. */
+function Collapsible({ open, gap = 0, children }: {
+  open: boolean;
+  gap?: number;
+  children: React.ReactNode;
+}) {
+  const [rendered, setRendered] = React.useState(open);
+  const height = React.useRef(new Animated.Value(0)).current;
+  const progress = React.useRef(new Animated.Value(0)).current;
+  const measuredRef = React.useRef(0);
+  const fullyOpenRef = React.useRef(false);
+  const animRef = React.useRef<Animated.CompositeAnimation | null>(null);
+
+  const animateTo = React.useCallback((toOpen: boolean) => {
+    animRef.current?.stop();
+    const duration = toOpen ? 400 : 480;
+    const easing = Easing.inOut(Easing.cubic);
+    const anim = Animated.parallel([
+      Animated.timing(height, {
+        toValue: toOpen ? measuredRef.current : 0,
+        duration, easing, useNativeDriver: false,
+      }),
+      Animated.timing(progress, {
+        toValue: toOpen ? 1 : 0,
+        duration, easing, useNativeDriver: false,
+      }),
+    ]);
+    animRef.current = anim;
+    anim.start(({ finished }) => {
+      if (!finished) return;
+      fullyOpenRef.current = toOpen;
+      if (!toOpen) setRendered(false);
+    });
+  }, [height, progress]);
+
   React.useEffect(() => {
-    Animated.timing(anim, { toValue: 1, duration: 220, useNativeDriver: true }).start();
-  }, [anim]);
+    if (open) {
+      fullyOpenRef.current = false;
+      setRendered(true);
+      // Conteudo ja medido (reabrir no meio do recolhimento): desliza
+      // de onde esta. Na primeira abertura, quem dispara e o onLayout.
+      if (measuredRef.current > 0) animateTo(true);
+    } else if (rendered) {
+      fullyOpenRef.current = false;
+      animateTo(false);
+    }
+    // rendered fora das deps: so interessa a virada do open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, animateTo]);
+
+  React.useEffect(() => () => animRef.current?.stop(), []);
+
+  if (!rendered) return null;
   return (
     <Animated.View
+      pointerEvents={open ? 'auto' : 'none'}
       style={{
-        opacity: anim,
-        transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }],
+        height,
+        overflow: 'hidden',
+        opacity: progress,
+        marginBottom: gap
+          ? progress.interpolate({ inputRange: [0, 1], outputRange: [-gap, 0] })
+          : undefined,
+        transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-6, 0] }) }],
       }}
     >
-      {children}
+      <View
+        onLayout={(e) => {
+          // Recolhendo, a medida guardada fica a do conteudo aberto:
+          // a fechinha interna encolhendo junto nao pode encolher a
+          // referencia, senao reabrir cortava o conteudo.
+          if (!open) return;
+          const h = e.nativeEvent.layout.height;
+          if (h <= 0 || Math.abs(h - measuredRef.current) < 0.5) return;
+          measuredRef.current = h;
+          // Ja aberto: acompanha a nova altura na hora. Abrindo (ou
+          // reabrindo com conteudo de outro tamanho): mira na medida
+          // certa, deslizando de onde esta.
+          if (fullyOpenRef.current) height.setValue(h);
+          else animateTo(true);
+        }}
+      >
+        {children}
+      </View>
     </Animated.View>
   );
 }
@@ -662,8 +739,7 @@ const CardsGroup = React.memo(function CardsGroup({
           )}
         </View>
       </Pressable>
-      {open ? (
-        <Reveal>
+      <Collapsible open={open}>
           <View className="px-3.5 pb-3.5 gap-2.5">
             <View className="border-t border-dashed" style={{ borderColor: '#d7e3dc' }} />
             {cards.map((card) => (
@@ -675,8 +751,7 @@ const CardsGroup = React.memo(function CardsGroup({
               />
             ))}
           </View>
-        </Reveal>
-      ) : null}
+      </Collapsible>
     </ListGroup>
   );
 });
@@ -770,7 +845,7 @@ const CheckingAccountsRow = React.memo(function CheckingAccountsRow({
       onPress={handlePress}
       accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} contas correntes`}
     >
-      {open ? (
+      <Collapsible open={open}>
         <View className="pb-1" style={{ marginLeft: 76, marginRight: 16 }}>
           {accounts.map((acc) => (
             <View key={acc.accountId} className="border-t border-dashed pt-3 pb-3" style={{ borderColor: '#d7e3dc' }}>
@@ -799,7 +874,7 @@ const CheckingAccountsRow = React.memo(function CheckingAccountsRow({
             </View>
           ))}
         </View>
-      ) : null}
+      </Collapsible>
     </ListRow>
   );
 });
@@ -843,7 +918,7 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
       onPress={handlePress}
       accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} poupanças`}
     >
-      {open ? (
+      <Collapsible open={open}>
         <View className="pb-1" style={{ marginLeft: 76, marginRight: 16 }}>
           {accounts.map((acc) => {
             const det = invDetails[acc.accountId];
@@ -863,7 +938,7 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
             );
           })}
         </View>
-      ) : null}
+      </Collapsible>
     </ListRow>
   );
 });
@@ -1479,7 +1554,7 @@ const ReservaChevron = React.memo(function ReservaChevron({ accName, accBalance,
           {ICONS.reserva} Reserva Programação de Compra: {hidden ? 'R$ ••••••' : formatBRL(info.totalCents)}
         </Text>
       </Pressable>
-      {open ? (
+      <Collapsible open={open} gap={4}>
         <View className="gap-1.5">
           {!ehCaixinha ? (
             <View className="flex-row justify-between">
@@ -1506,7 +1581,7 @@ const ReservaChevron = React.memo(function ReservaChevron({ accName, accBalance,
             );
           })}
         </View>
-      ) : null}
+      </Collapsible>
     </View>
   );
 });
@@ -1540,11 +1615,11 @@ const MetaChevron = React.memo(function MetaChevron({ accName, accBalance, targe
           {hidden ? `Meta: R$ •••••• de ${formatBRL(targetCents)}` : `Meta: ${formatBRL(accBalance)} de ${formatBRL(targetCents)} (${pct}%)`}
         </Text>
       </Pressable>
-      {open && !hidden ? (
+      <Collapsible open={open && !hidden} gap={4}>
         <View className="gap-1.5">
           <ProgressBar pct={pct} />
         </View>
-      ) : null}
+      </Collapsible>
     </View>
   );
 });
