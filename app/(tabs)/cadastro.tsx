@@ -2,67 +2,38 @@
  *  2026-12-24): cada card mostra uma prévia real do conteúdo, no padrão
  *  dos Ajustes (card branco, borda areia, areia só no quadradinho do
  *  ícone de linha e na pílula da quantidade), sem flechinha.
- *  Volume robusto (dúvida dele: 7 contas, 10 cartões): a prévia é
- *  limitada a 3 e o resto vira resumo (+4/+7) — o card NÃO cresce com
- *  o volume; a lista completa mora dentro, rolando, com arquivadas
- *  recolhidas. Uma consulta em lote por tabela, sem migração. */
+ *  Correção dele em 2026-12-24: Contas e Cartões NÃO individualizam
+ *  (nada de logo/nome/dígitos/limite de um item) — só quantidade e
+ *  informação genérica agregada. A lista completa mora dentro.
+ *  Uma consulta em lote por tabela, sem migração. */
 
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router } from 'expo-router';
 import { Screen } from '../../src/components/ui';
 import { MaterialCommunityIcons } from '../../src/components/icons';
-import { BankLogo, hasBankLogo } from '../../src/components/BankWallet';
-import { bankByCode, bankByName } from '../../src/lib/banks';
-import { formatBRL } from '../../src/lib/money';
 import { useDataEffect } from '../../src/components/useDataEffect';
 
 const AREIA_BG = '#F7ECD4';
 const AREIA_FG = '#92600A';
 const AREIA_BORDA = '#E7E0CF';
 
-interface ContaPreview {
-  name: string;
-  type: string;
-  bank_code: string | null;
-  archived_at: string | null;
-}
-interface CartaoPreview {
-  name: string;
-  last_four_digits: string | null;
-  closing_day: number;
-  due_day: number;
-  limit_cents: number | null;
-  linked_account_id: string | null;
-  bank_code: string | null;
-  archived_at: string | null;
-}
 interface Painel {
-  contas: ContaPreview[];
-  cartoes: CartaoPreview[];
+  contasAtivas: number;
+  contasCorrente: number;
+  contasPoupanca: number;
+  contasDinheiro: number;
+  contasArquivadas: number;
+  cartoesAtivos: number;
+  cartoesArquivados: number;
+  cartoesComContaPagadora: number;
+  cartoesComLimite: number;
   catMains: number;
   catSubs: number;
   catIcons: string[];
   prodAtivos: number;
   prodInativos: number;
   prodPreview: Array<{ name: string; icon: string | null }>;
-}
-
-const TYPE_LABELS: Record<string, string> = {
-  CHECKING: 'Corrente',
-  SAVINGS: 'Poupança',
-  CASH: 'Dinheiro',
-};
-
-function bankCodeOf(name: string, code: string | null): string | null {
-  return code ?? bankByName(name)?.code ?? null;
-}
-function brandColor(code: string | null): string {
-  const bank = bankByCode(code);
-  return bank && code !== '000' ? bank.color : '#64748B';
-}
-function brandFg(code: string | null): string {
-  return bankByCode(code)?.textColor ?? '#ffffff';
 }
 
 /** Cabeçalho do card no padrão dos Ajustes: ícone de linha em
@@ -107,54 +78,12 @@ function PainelCard({ href, label, children }: {
   );
 }
 
-/** Chip de conta na cor cheia do banco: logo original em branco + tipo.
- *  Sem logo, o nome da conta identifica (não repetir banco escrito). */
-function ContaChip({ conta }: { conta: ContaPreview }) {
-  const code = bankCodeOf(conta.name, conta.bank_code);
-  const fg = brandFg(code);
+/** Quantidade genérica agregada (sem individualizar conta/cartão). */
+function Quantidade({ valor, rotulo }: { valor: number; rotulo: string }) {
   return (
-    <View
-      className="flex-1 min-w-0 flex-row items-center gap-2 rounded-xl px-2.5 py-2"
-      style={{ backgroundColor: brandColor(code) }}
-    >
-      {hasBankLogo(code) ? (
-        <BankLogo code={code} width={46} onBrand />
-      ) : (
-        <Text className="text-[11px] font-extrabold flex-shrink" style={{ color: fg }} numberOfLines={1}>
-          {conta.name}
-        </Text>
-      )}
-      <Text className="text-[10.5px] font-extrabold" style={{ color: fg, opacity: 0.92 }} numberOfLines={1}>
-        {TYPE_LABELS[conta.type] ?? conta.type}
-      </Text>
-    </View>
-  );
-}
-
-/** Mini-cartão na cor cheia do emissor: logo em branco e •• dígitos. */
-function MiniCartao({ cartao, width }: { cartao: CartaoPreview; width: number }) {
-  const code = bankCodeOf(cartao.name, cartao.bank_code);
-  const fg = brandFg(code);
-  return (
-    <View
-      className="rounded-[14px] px-3 py-[11px] overflow-hidden"
-      style={{ width, height: 62, backgroundColor: brandColor(code) }}
-    >
-      <View
-        className="absolute rounded-full"
-        style={{
-          width: 90, height: 90, right: -38, top: -48,
-          borderWidth: 18, borderColor: 'rgba(255,255,255,0.13)',
-        }}
-      />
-      {hasBankLogo(code) ? (
-        <BankLogo code={code} width={62} onBrand />
-      ) : (
-        <Text className="text-[13px] font-extrabold" style={{ color: fg }} numberOfLines={1}>{cartao.name}</Text>
-      )}
-      <Text className="text-[13px] font-extrabold mt-[7px]" style={{ color: fg, letterSpacing: 1 }}>
-        •• {cartao.last_four_digits ?? '••••'}
-      </Text>
+    <View className="flex-1 min-w-0 rounded-xl bg-slate-50 border border-slate-100 px-2 py-2 items-center">
+      <Text className="text-[15px] font-extrabold text-slate-900">{valor}</Text>
+      <Text className="text-[10px] font-bold text-slate-500 text-center" numberOfLines={1}>{rotulo}</Text>
     </View>
   );
 }
@@ -164,15 +93,26 @@ export default function CadastroScreen() {
 
   useDataEffect(async (svc) => {
     const [contas, cartoes, cats, prods] = await Promise.all([
-      svc.db.getAllAsync<ContaPreview>(
-        `SELECT name, type, bank_code, archived_at FROM accounts
-          ORDER BY archived_at IS NOT NULL,
-                   CASE type WHEN 'CHECKING' THEN 0 WHEN 'SAVINGS' THEN 1 ELSE 2 END, name`
+      svc.db.getFirstAsync<{
+        ativas: number; corrente: number; poupanca: number; dinheiro: number; arquivadas: number;
+      }>(
+        `SELECT
+           SUM(archived_at IS NULL) AS ativas,
+           SUM(archived_at IS NULL AND type = 'CHECKING') AS corrente,
+           SUM(archived_at IS NULL AND type = 'SAVINGS') AS poupanca,
+           SUM(archived_at IS NULL AND type = 'CASH') AS dinheiro,
+           SUM(archived_at IS NOT NULL) AS arquivadas
+         FROM accounts`
       ),
-      svc.db.getAllAsync<CartaoPreview>(
-        `SELECT name, last_four_digits, closing_day, due_day, limit_cents,
-                linked_account_id, bank_code, archived_at
-           FROM cards ORDER BY archived_at IS NOT NULL, name`
+      svc.db.getFirstAsync<{
+        ativos: number; arquivados: number; com_conta_pagadora: number; com_limite: number;
+      }>(
+        `SELECT
+           SUM(archived_at IS NULL) AS ativos,
+           SUM(archived_at IS NOT NULL) AS arquivados,
+           SUM(archived_at IS NULL AND linked_account_id IS NOT NULL) AS com_conta_pagadora,
+           SUM(archived_at IS NULL AND limit_cents IS NOT NULL) AS com_limite
+         FROM cards`
       ),
       svc.db.getAllAsync<{ parent_id: string | null; icon: string | null; archived_at: string | null }>(
         'SELECT parent_id, icon, archived_at FROM categories ORDER BY name'
@@ -192,8 +132,15 @@ export default function CadastroScreen() {
       if (icons.length >= 5) break;
     }
     setPainel({
-      contas,
-      cartoes,
+      contasAtivas: contas?.ativas ?? 0,
+      contasCorrente: contas?.corrente ?? 0,
+      contasPoupanca: contas?.poupanca ?? 0,
+      contasDinheiro: contas?.dinheiro ?? 0,
+      contasArquivadas: contas?.arquivadas ?? 0,
+      cartoesAtivos: cartoes?.ativos ?? 0,
+      cartoesArquivados: cartoes?.arquivados ?? 0,
+      cartoesComContaPagadora: cartoes?.com_conta_pagadora ?? 0,
+      cartoesComLimite: cartoes?.com_limite ?? 0,
       catMains: catAtivas.filter((c) => !c.parent_id).length,
       catSubs: catAtivas.filter((c) => !!c.parent_id).length,
       catIcons: icons,
@@ -206,11 +153,8 @@ export default function CadastroScreen() {
     });
   }, [], 'cadastro', 0);
 
-  const contasAtivas = painel?.contas.filter((c) => !c.archived_at) ?? [];
-  const contasArquivadas = (painel?.contas.length ?? 0) - contasAtivas.length;
-  const cartoesAtivos = painel?.cartoes.filter((c) => !c.archived_at) ?? [];
-  const cartoesArquivados = (painel?.cartoes.length ?? 0) - cartoesAtivos.length;
-  const primeiroCartao = cartoesAtivos[0];
+  const contasAtivas = painel?.contasAtivas ?? 0;
+  const cartoesAtivos = painel?.cartoesAtivos ?? 0;
 
   const hero = (
     <View>
@@ -226,28 +170,15 @@ export default function CadastroScreen() {
           icon={<MaterialCommunityIcons name="bank" size={22} color={AREIA_FG} />}
           title="Contas"
           subtitle="Corrente e poupança"
-          pill={`${contasAtivas.length} ${contasAtivas.length === 1 ? 'ativa' : 'ativas'}`}
+          pill={`${contasAtivas} ${contasAtivas === 1 ? 'ativa' : 'ativas'}`}
         />
-        <View className="flex-row items-center gap-2 mt-[11px]">
-          {contasAtivas.slice(0, 3).map((conta, i) => (
-            <ContaChip key={`${conta.name}-${i}`} conta={conta} />
-          ))}
-          {contasAtivas.length > 3 ? (
-            <View
-              className="rounded-xl px-2.5 py-2 items-center justify-center"
-              style={{ backgroundColor: AREIA_BG, borderWidth: 1, borderStyle: 'dashed', borderColor: '#D8BE8A', minWidth: 44 }}
-            >
-              <Text className="text-[12px] font-extrabold" style={{ color: AREIA_FG }}>
-                +{contasAtivas.length - 3}
-              </Text>
-            </View>
-          ) : contasArquivadas > 0 ? (
-            <Text className="text-[11px] font-bold text-slate-400">
-              {contasArquivadas} {contasArquivadas === 1 ? 'arquivada' : 'arquivadas'}
-            </Text>
-          ) : contasAtivas.length === 0 ? (
-            <Text className="text-[11px] font-bold text-slate-400">Nenhuma conta ativa</Text>
+        <View className="flex-row gap-2 mt-[11px]">
+          <Quantidade valor={painel?.contasCorrente ?? 0} rotulo="Corrente" />
+          <Quantidade valor={painel?.contasPoupanca ?? 0} rotulo="Poupança" />
+          {(painel?.contasDinheiro ?? 0) > 0 ? (
+            <Quantidade valor={painel?.contasDinheiro ?? 0} rotulo="Dinheiro" />
           ) : null}
+          <Quantidade valor={painel?.contasArquivadas ?? 0} rotulo="Arquivadas" />
         </View>
       </PainelCard>
 
@@ -256,64 +187,12 @@ export default function CadastroScreen() {
           icon={<MaterialCommunityIcons name="credit-card-outline" size={22} color={AREIA_FG} />}
           title="Cartões de Crédito"
           subtitle="Emissor, fechamento e limite"
-          pill={`${cartoesAtivos.length} ${cartoesAtivos.length === 1 ? 'ativo' : 'ativos'}`}
+          pill={`${cartoesAtivos} ${cartoesAtivos === 1 ? 'ativo' : 'ativos'}`}
         />
-        <View className="flex-row items-center gap-3 mt-[11px]">
-          {cartoesAtivos.length === 0 ? (
-            <Text className="text-[11px] font-bold text-slate-400">Nenhum cartão ativo</Text>
-          ) : cartoesAtivos.length === 1 && primeiroCartao ? (
-            <>
-              <MiniCartao cartao={primeiroCartao} width={154} />
-              <View className="flex-1 min-w-0 gap-[3px]">
-                <Text className="text-[11.5px] font-semibold text-slate-500">
-                  Fecha dia <Text className="font-extrabold text-slate-900">{primeiroCartao.closing_day}</Text>
-                  {' · vence dia '}
-                  <Text className="font-extrabold text-slate-900">{primeiroCartao.due_day}</Text>
-                </Text>
-                {primeiroCartao.limit_cents != null ? (
-                  <Text className="text-[11.5px] font-semibold text-slate-500">
-                    Limite <Text className="font-extrabold text-slate-900">{formatBRL(primeiroCartao.limit_cents)}</Text>
-                  </Text>
-                ) : null}
-                <Text className="text-[11.5px] font-semibold text-slate-500">
-                  {primeiroCartao.linked_account_id ? 'Paga pela conta corrente' : 'Conta de pagamento não definida'}
-                </Text>
-              </View>
-            </>
-          ) : (
-            <>
-              <View style={{ width: 178, height: 62 }}>
-                {cartoesAtivos.slice(0, 3).map((cartao, i) => (
-                  <View key={`${cartao.name}-${i}`} className="absolute" style={{ left: i * 30, top: 0, zIndex: 3 - i }}>
-                    <MiniCartao cartao={cartao} width={118} />
-                  </View>
-                ))}
-                {cartoesAtivos.length > 3 ? (
-                  <View
-                    className="absolute rounded-full px-2 py-[3px]"
-                    style={{ right: 0, bottom: -4, zIndex: 4, backgroundColor: '#92600A' }}
-                  >
-                    <Text className="text-[11px] font-extrabold text-white">+{cartoesAtivos.length - 3}</Text>
-                  </View>
-                ) : null}
-              </View>
-              <View className="flex-1 min-w-0 gap-[3px]">
-                <Text className="text-[11.5px] font-semibold text-slate-500">
-                  Prévia de <Text className="font-extrabold text-slate-900">{Math.min(3, cartoesAtivos.length)}</Text>
-                </Text>
-                <Text className="text-[11.5px] font-semibold text-slate-500">
-                  {cartoesAtivos.length > 3 ? (
-                    <>Os outros <Text className="font-extrabold text-slate-900">{cartoesAtivos.length - 3}</Text> dentro</>
-                  ) : (
-                    'Todos na prévia'
-                  )}
-                </Text>
-                {cartoesArquivados > 0 ? (
-                  <Text className="text-[11.5px] font-semibold text-slate-500">Arquivados recolhidos</Text>
-                ) : null}
-              </View>
-            </>
-          )}
+        <View className="flex-row gap-2 mt-[11px]">
+          <Quantidade valor={painel?.cartoesArquivados ?? 0} rotulo="Arquivados" />
+          <Quantidade valor={painel?.cartoesComContaPagadora ?? 0} rotulo="Conta pagadora" />
+          <Quantidade valor={painel?.cartoesComLimite ?? 0} rotulo="Limite definido" />
         </View>
       </PainelCard>
 
