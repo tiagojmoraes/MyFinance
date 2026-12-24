@@ -39,10 +39,9 @@ export default function ContaNovaScreen() {
   // accounts.bank_code e aparece com o logo original na faixa.
   const [bankCode, setBankCode] = React.useState<string | null>(null);
   const [walletOpen, setWalletOpen] = React.useState(false);
-  // Vínculo da fatura nasce AQUI (conta corrente): cartões que esta conta
-  // paga — grava cards.linked_account_id ao salvar.
-  const [cards, setCards] = React.useState<CardRow[]>([]);
-  const [payCardIds, setPayCardIds] = React.useState<Set<string>>(new Set());
+  // Lembrete apenas: cartões cuja fatura esta conta paga. O vínculo nasce
+  // no cadastro do cartão (ele escolhe a conta) — aqui não há ação.
+  const [linkedCards, setLinkedCards] = React.useState<CardRow[]>([]);
   const onSelectBank = (code: string | null) => {
     setBankCode(code);
     if (code && code !== '000') {
@@ -69,11 +68,9 @@ export default function ContaNovaScreen() {
   // na fila de cargas (useDataEffect pula fn ausente).
   useDataEffect(async (svc) => {
     if (loaded) return;
-    const allCards = await new CardRepo(svc.db).listWithArchived();
-    const activeCards = allCards.filter((c) => !c.archived_at);
-    setCards(activeCards);
     if (editId) {
-      setPayCardIds(new Set(activeCards.filter((c) => c.linked_account_id === editId).map((c) => c.id)));
+      const allCards = await new CardRepo(svc.db).listWithArchived();
+      setLinkedCards(allCards.filter((c) => !c.archived_at && c.linked_account_id === editId));
       // v96: o carregar e o salvar moram no AccountRepo.
       const repo = new AccountRepo(svc.db);
       const acc = await repo.getById(editId);
@@ -119,7 +116,6 @@ export default function ContaNovaScreen() {
     setSaving(true);
     try {
       const newId = genId();
-      const accountId = editId ?? newId;
       const repo = new AccountRepo(services.db);
       if (editId) {
         await repo.update(editId, {
@@ -142,17 +138,6 @@ export default function ContaNovaScreen() {
           target_cents: target,
           bank_code: bank,
         });
-      }
-      // O vínculo da fatura mora na conta corrente: liga/desliga os cartões
-      // marcados aqui (poupança/dinheiro não pagam fatura).
-      if (type === 'CHECKING') {
-        const cardRepo = new CardRepo(services.db);
-        for (const card of cards) {
-          const shouldPay = payCardIds.has(card.id);
-          const paysNow = card.linked_account_id === accountId;
-          if (shouldPay && !paysNow) await cardRepo.update(card.id, { linked_account_id: accountId });
-          else if (!shouldPay && paysNow) await cardRepo.update(card.id, { linked_account_id: null });
-        }
       }
       bump();
       router.back();
@@ -238,43 +223,19 @@ export default function ContaNovaScreen() {
             onChange={setInclude}
           />
         ) : null}
-        {type === 'CHECKING' && cards.length > 0 ? (
-          <View className="rounded-2xl border border-emerald-100 bg-emerald-50/60 px-3 py-2 gap-1">
+        {type === 'CHECKING' && linkedCards.length > 0 ? (
+          <View className="rounded-2xl border border-emerald-100 bg-emerald-50/60 px-3 py-2.5 gap-2">
             <Text className="text-sm font-medium text-slate-500">Fatura de cartão</Text>
-            <ToggleRow
-              label="Esta conta paga a fatura"
-              description="É aqui que o vínculo nasce"
-              value={payCardIds.size > 0}
-              onChange={(v) => setPayCardIds(v ? new Set(cards.map((c) => c.id)) : new Set())}
-            />
-            {cards.map((card) => {
-              const linked = payCardIds.has(card.id);
-              return (
-                <Pressable
-                  key={card.id}
-                  onPress={() => setPayCardIds((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(card.id)) next.delete(card.id); else next.add(card.id);
-                    return next;
-                  })}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Cartão ${card.name}${card.last_four_digits ? ` final ${card.last_four_digits}` : ''} ${linked ? 'vinculado' : 'não vinculado'}`}
-                  style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
-                  className="flex-row items-center gap-3 bg-white rounded-xl border border-slate-100 px-3 py-2"
-                >
-                  <BankLogo code={card.bank_code ?? bankByName(card.name)?.code ?? null} width={64} />
-                  <View className="flex-1">
-                    <Text className="font-semibold text-slate-900">{card.last_four_digits ? `••${card.last_four_digits}` : card.name}</Text>
-                    <Text className="text-xs text-slate-500">{linked ? 'Cartão vinculado' : 'Toque para vincular'}</Text>
-                  </View>
-                  {linked ? (
-                    <View className="bg-[#064E3B] rounded-full w-6 h-6 items-center justify-center">
-                      <Text className="text-white text-xs font-bold">✓</Text>
-                    </View>
-                  ) : null}
-                </Pressable>
-              );
-            })}
+            {linkedCards.map((card) => (
+              <View key={card.id} className="flex-row items-center gap-3 bg-white rounded-xl border border-slate-100 px-3 py-2">
+                <BankLogo code={card.bank_code ?? bankByName(card.name)?.code ?? null} width={64} />
+                <View className="flex-1">
+                  <Text className="font-semibold text-slate-900">{card.last_four_digits ? `••${card.last_four_digits}` : card.name}</Text>
+                  <Text className="text-xs text-slate-500">Esta conta paga a fatura deste cartão</Text>
+                </View>
+              </View>
+            ))}
+            <Text className="text-xs text-slate-500">Vínculo definido no cadastro do cartão.</Text>
           </View>
         ) : null}
         {type === 'SAVINGS' ? (

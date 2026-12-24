@@ -16,7 +16,7 @@ import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
-import { AccountRepo, CardRepo } from '../src/repos/accounts';
+import { AccountRepo, CardRepo, type AccountRow } from '../src/repos/accounts';
 import { bankByName, BANKS_BY_CODE } from '../src/lib/banks';
 import { nowIso } from '../src/lib/dates';
 import { showToast } from '../lib/toast';
@@ -42,9 +42,10 @@ export default function CartaoNovoScreen() {
       if (bank) setName(bank.name);
     }
   };
-  // Quem paga a fatura: só informativo aqui — o vínculo nasce no cadastro
-  // da conta corrente; tocar abre lá.
-  const [payer, setPayer] = React.useState<{ id: string; name: string; bank_code: string | null } | null>(null);
+  // Quem paga a fatura: o vínculo nasce AQUI — o cartão escolhe a conta
+  // corrente que paga (correção de Tiago, 2026-12-24). Na conta, só lembrete.
+  const [checkingAccounts, setCheckingAccounts] = React.useState<Array<AccountRow & { archived_at: string | null }>>([]);
+  const [payerId, setPayerId] = React.useState<string | null>(null);
   const [limitCents, setLimitCents] = React.useState(0);
   const [archived, setArchived] = React.useState(false);
   /** Excluir só sem movimentações; com histórico, resta Arquivar. */
@@ -56,6 +57,8 @@ export default function CartaoNovoScreen() {
 
   useDataEffect(async (svc) => {
     if (loaded) return;
+    const accounts = await new AccountRepo(svc.db).listWithArchived();
+    setCheckingAccounts(accounts.filter((a) => a.type === 'CHECKING' && !a.archived_at));
     if (editId) {
       const repo = new CardRepo(svc.db);
       const [row, hasMovements] = await Promise.all([repo.getDetailById(editId), repo.hasMovements(editId)]);
@@ -68,10 +71,7 @@ export default function CartaoNovoScreen() {
         setBankCode(row.bank_code ?? bankByName(row.name)?.code ?? null);
         setLimitCents(row.limit_cents ?? 0);
         setArchived(!!row.archived_at);
-        if (row.linked_account_id) {
-          const acc = await new AccountRepo(svc.db).getById(row.linked_account_id);
-          if (acc) setPayer({ id: acc.id, name: acc.name, bank_code: acc.bank_code ?? bankByName(acc.name)?.code ?? null });
-        }
+        setPayerId(row.linked_account_id);
       } else {
         showToast('Cartão não encontrado', 'err');
         router.back();
@@ -94,6 +94,7 @@ export default function CartaoNovoScreen() {
           last_four_digits: last4.trim() || null,
           closing_day: closing,
           due_day: due,
+          linked_account_id: payerId,
           bank_code: bankCode && bankCode !== '000' ? bankCode : null,
           limit_cents: limitCents > 0 ? limitCents : null,
         });
@@ -104,7 +105,7 @@ export default function CartaoNovoScreen() {
           last_four_digits: last4.trim() || null,
           closing_day: closing,
           due_day: due,
-          linked_account_id: null,
+          linked_account_id: payerId,
           bank_code: bankCode && bankCode !== '000' ? bankCode : null,
           limit_cents: limitCents > 0 ? limitCents : null,
         });
@@ -191,25 +192,33 @@ export default function CartaoNovoScreen() {
           </View>
         </View>
         <MoneyInput label={`${ICONS.limite} Limite do cartão (opcional)`} cents={limitCents} onChangeCents={setLimitCents} />
-        <Text className="text-sm font-medium text-slate-500">Quem paga a fatura</Text>
-        {payer ? (
-          <Pressable
-            onPress={() => router.push({ pathname: '/conta-nova', params: { edit: payer.id } })}
-            accessibilityRole="button"
-            accessibilityLabel={`Conta que paga a fatura: ${payer.name}. Definido no cadastro da conta`}
-            style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
-            className="flex-row items-center gap-3 rounded-2xl border border-emerald-100 bg-emerald-50/60 px-3 py-2.5"
-          >
-            <BankLogo code={payer.bank_code} width={64} />
-            <View className="flex-1">
-              <Text className="font-semibold text-slate-900">Conta corrente</Text>
-              <Text className="text-xs text-slate-500">Definido no cadastro da conta — tocar abre lá</Text>
-            </View>
-            <Text className="text-slate-400 font-bold">›</Text>
-          </Pressable>
-        ) : (
+        <Text className="text-sm font-medium text-slate-500">Conta corrente que paga a fatura</Text>
+        {checkingAccounts.length > 0 ? checkingAccounts.map((acc) => {
+          const selected = payerId === acc.id;
+          return (
+            <Pressable
+              key={acc.id}
+              onPress={() => setPayerId(selected ? null : acc.id)}
+              accessibilityRole="button"
+              accessibilityLabel={`Conta corrente ${acc.name}${selected ? ', paga a fatura deste cartão' : ''}`}
+              style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+              className={`flex-row items-center gap-3 rounded-2xl border px-3 py-2.5 ${selected ? 'border-emerald-600 bg-emerald-50/70' : 'border-slate-100 bg-slate-50'}`}
+            >
+              <BankLogo code={acc.bank_code ?? bankByName(acc.name)?.code ?? null} width={64} />
+              <View className="flex-1">
+                <Text className="font-semibold text-slate-900">{acc.name}</Text>
+                <Text className="text-xs text-slate-500">{selected ? 'Paga a fatura deste cartão' : 'Toque para vincular'}</Text>
+              </View>
+              {selected ? (
+                <View className="bg-[#064E3B] rounded-full w-6 h-6 items-center justify-center">
+                  <Text className="text-white text-xs font-bold">✓</Text>
+                </View>
+              ) : null}
+            </Pressable>
+          );
+        }) : (
           <View className="rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5">
-            <Text className="text-sm text-slate-500">Nenhuma conta vinculada — ligue “Esta conta paga a fatura” no cadastro da conta corrente.</Text>
+            <Text className="text-sm text-slate-500">Nenhuma conta corrente cadastrada.</Text>
           </View>
         )}
         <View className="flex-row gap-2 mt-1">
