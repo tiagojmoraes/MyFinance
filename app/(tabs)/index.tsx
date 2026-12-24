@@ -608,7 +608,13 @@ const ShortcutsBubble = React.memo(function ShortcutsBubble({ count, open, onPre
  *  salto quando desmonta. Conteudo que muda de altura ja aberto
  *  (fechinha interna abrindo) e acompanhado sozinho, porque a altura
  *  deriva da medida; recolhendo, a medida guardada fica a do aberto
- *  para reabrir nao cortar conteudo. */
+ *  para reabrir nao cortar conteudo.
+ *  Correcao 2026-12-24 ("nao esta expandindo nada"): o conteudo era
+ *  medido dentro do container ja com altura zero e recortado — a
+ *  medida nao chegava, a altura ficava zero e nenhum grupo abria.
+ *  Agora o conteudo mora absoluto (mede a altura natural, independente
+ *  do recorte) e a abertura comeca sem esperar a medida: a altura e
+ *  progresso x medida, entao acompanha assim que a medida chega. */
 function Collapsible({ open, gap = 0, children }: {
   open: boolean;
   gap?: number;
@@ -617,10 +623,8 @@ function Collapsible({ open, gap = 0, children }: {
   const [rendered, setRendered] = React.useState(open);
   const progress = useSharedValue(0);
   const measured = useSharedValue(0);
-  const targetRef = React.useRef<boolean | null>(null);
 
   const animateTo = React.useCallback((toOpen: boolean) => {
-    targetRef.current = toOpen;
     progress.value = withTiming(
       toOpen ? 1 : 0,
       { duration: toOpen ? 450 : 550, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic) },
@@ -633,9 +637,11 @@ function Collapsible({ open, gap = 0, children }: {
   React.useEffect(() => {
     if (open) {
       setRendered(true);
-      // Conteudo ja medido (reabrir no meio do recolhimento): desliza
-      // de onde esta. Na primeira abertura, quem dispara e o onLayout.
-      if (measured.value > 0) animateTo(true);
+      // Comeca ja, sem esperar a medida: altura = progresso x medida,
+      // entao quando a medida chega (primeira abertura) o deslize ja
+      // esta andando e a altura acompanha. Reabrir no meio do
+      // recolhimento desliza de onde esta.
+      animateTo(true);
     } else if (rendered) {
       animateTo(false);
     }
@@ -657,6 +663,9 @@ function Collapsible({ open, gap = 0, children }: {
       style={[{ overflow: 'hidden' }, style]}
     >
       <View
+        // Absoluto: mede a altura natural do conteudo sem depender da
+        // altura (zero, no comeco) do container recortado.
+        style={{ position: 'absolute', top: 0, left: 0, right: 0 }}
         onLayout={(e) => {
           // Recolhendo, a medida guardada fica a do conteudo aberto:
           // a fechinha interna encolhendo junto nao pode encolher a
@@ -665,10 +674,6 @@ function Collapsible({ open, gap = 0, children }: {
           const h = e.nativeEvent.layout.height;
           if (h <= 0) return;
           measured.value = h;
-          // Primeira abertura (ou reabertura com conteudo novo): a
-          // medida chegou agora, comeca a deslizar. Ja aberto ou ja
-          // abrindo, a altura derivada acompanha sozinha.
-          if (targetRef.current !== true) animateTo(true);
         }}
       >
         {children}
