@@ -28,6 +28,8 @@ import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '../../src/components/icons';
 import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, RollingAmount, Skeleton, HeaderAction } from '../../src/components/ui';
 import { CreditCardRow, bankCardGradient } from '../../src/components/CreditCardRow';
+import { BankLogo, hasBankLogo } from '../../src/components/BankWallet';
+import { bankByName } from '../../src/lib/banks';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { formatBRL } from '../../src/lib/money';
@@ -798,6 +800,14 @@ const AccountRow = React.memo(function AccountRow({
   );
 });
 
+/** Banco da conta para o logo sutil da linha expandida (print aprovado
+ *  2026-12-24): o logo já diz o banco, o nome escrito era redundância.
+ *  Sem logo original (outro banco/sem banco), volta null e o nome fica. */
+function accountLogoCode(acc: AccountBalance): string | null {
+  const code = acc.bankCode ?? bankByName(acc.name)?.code ?? null;
+  return hasBankLogo(code) ? code : null;
+}
+
 /** Conta Corrente agrupada memoizada (aprovado 2026-12-24): mesma peca
  *  da Poupanca — selo com a quantidade de contas vinculadas grudado no
  *  icone; apertando, abre o saldo de cada conta. Abrir fecha a Poupanca
@@ -846,9 +856,13 @@ const CheckingAccountsRow = React.memo(function CheckingAccountsRow({
             <View key={acc.accountId} className="border-t border-dashed pt-3 pb-3" style={{ borderColor: '#d7e3dc' }}>
               <View className="flex-row justify-between items-center gap-2">
                 <View className="flex-1 min-w-0">
-                  <Text className="font-bold text-slate-900" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
+                  {accountLogoCode(acc) ? (
+                    <BankLogo code={accountLogoCode(acc)} width={50} soft />
+                  ) : (
+                    <Text className="font-bold text-slate-900" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
+                  )}
                   {acc.includeInGeneral ? null : (
-                    <Text className="text-xs text-slate-500 font-semibold">fora do saldo geral</Text>
+                    <Text className="text-xs text-slate-500 font-semibold mt-1">fora do saldo geral</Text>
                   )}
                 </View>
                 <Text className={`font-extrabold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`} style={{ fontSize: 14 }}>
@@ -955,14 +969,24 @@ const SavingsAccountRow = React.memo(function SavingsAccountRow({
   const targetCents = acc.targetCents != null && acc.targetCents > 0 ? acc.targetCents : null;
   const pct = targetCents != null ? Math.round((acc.balanceCents / targetCents) * 100) : 0;
   const faltaCents = targetCents != null ? targetCents - acc.balanceCents : 0;
+  const logoCode = accountLogoCode(acc);
   return (
     <View className="border-t border-dashed pt-3 pb-3" style={{ borderColor: '#d7e3dc' }}>
       <View className="flex-row justify-between items-center gap-2">
-        <Text className="font-bold text-slate-900 flex-1 min-w-0" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
+        {logoCode ? (
+          <BankLogo code={logoCode} width={50} soft />
+        ) : (
+          <Text className="font-bold text-slate-900 flex-1 min-w-0" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
+        )}
         <Text className={`font-extrabold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`} style={{ fontSize: 14 }}>
           {showBalance ? formatBRL(acc.balanceCents) : 'R$ ••••••'}
         </Text>
       </View>
+      {/* Com logo, o nome fica embaixo: na poupança ele é a finalidade
+          da conta (ex.: Caução), não o banco repetido. */}
+      {logoCode ? (
+        <Text className="font-bold text-slate-900 mt-2.5" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
+      ) : null}
       {targetCents != null ? (
         <>
           {showBalance ? (

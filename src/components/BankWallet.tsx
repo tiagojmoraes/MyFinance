@@ -1,10 +1,12 @@
 /**
  * Carteira de bancos (2026-12-24, prints aprovados por Tiago): o banco da
- * conta (corrente/poupança) e o banco emissor do cartão aparecem numa faixa
- * na cor da marca com o LOGO ORIGINAL (assets/banks/*.png, renderizados dos
- * SVGs oficiais) numa plaquinha branca. "Trocar" abre a carteira: grade só
- * com os logos, sem nome repetido embaixo (o símbolo já diz o banco) —
- * Banco do Brasil no amarelo da marca. "Outro banco" continua, sem logo.
+ * conta (corrente/poupança) e o banco emissor do cartão aparecem com o
+ * LOGO ORIGINAL (assets/banks/*.png, renderizados dos SVGs oficiais).
+ * Listas e cadastros: plaquinha/faixa na COR CHEIA da marca, logo em
+ * branco (BB amarelo com logo azul). Visão Geral: plaquinha estreita e
+ * sutil, tom clarinho da marca com o logo na cor dele. "Trocar" abre a
+ * carteira: grade só com os logos, sem nome repetido embaixo (o símbolo
+ * já diz o banco). "Outro banco" continua, sem logo.
  * Peça única para conta e cartão, sem divergir.
  */
 import React from 'react';
@@ -23,29 +25,74 @@ const LOGOS: Record<string, ReturnType<typeof require>> = {
 /** Bancos da carteira, na ordem do print aprovado. */
 export const WALLET_BANK_CODES = ['077', '341', '260', '104', '237', '001', '000'] as const;
 
-/** Logo original do banco (plaquinha branca opcional). Sem logo = iniciais. */
-export function BankLogo({ code, width = 92, plaque = true }: { code: string | null; width?: number; plaque?: boolean }) {
+/** Logo que já é o bloco da marca (Itaú: quadrado laranja com o nome
+ *  branco dentro): tingir viraria um bloco branco, então vai o original
+ *  sobre a cor cheia, que é a mesma cor do bloco. */
+const LOGO_BLOCO = new Set(['341']);
+
+/** Tem arquivo de logo original para este banco? */
+export function hasBankLogo(code: string | null | undefined): boolean {
+  return !!code && code in LOGOS;
+}
+
+/**
+ * Logo original do banco. Plaquinha (padrão): cor cheia da marca com o
+ * logo em branco — listas e cadastros. `soft`: plaquinha estreita em tom
+ * clarinho da marca, logo na cor dele — linha expandida da Visão Geral.
+ * Sem plaquinha: só o logo, na cor dele (carteira). Sem logo = iniciais.
+ */
+export function BankLogo({ code, width = 92, plaque = true, soft = false }: {
+  code: string | null;
+  width?: number;
+  plaque?: boolean;
+  soft?: boolean;
+}) {
   const logo = code ? LOGOS[code] : undefined;
   const bank = bankByCode(code);
+  const brand = bank && code !== '000' ? bank.color : '#64748B';
+  // Sobre a cor cheia o logo vai em branco (tint = silhueta do original);
+  // BB amarelo pede o azul da marca.
+  const onBrand = bank?.textColor ?? '#ffffff';
   const inner = logo ? (
-    <Image source={logo} style={{ width, height: width * 0.42 }} resizeMode="contain" />
+    <Image
+      source={logo}
+      style={{ width, height: soft ? 20 : width * 0.42, tintColor: plaque && !soft && !(code && LOGO_BLOCO.has(code)) ? onBrand : undefined }}
+      resizeMode="contain"
+    />
   ) : (
-    <Text className="font-bold text-slate-600" style={{ fontSize: Math.max(13, width * 0.2) }}>
+    <Text
+      className="font-bold"
+      style={{ fontSize: Math.max(13, width * 0.2), color: plaque && !soft ? onBrand : '#475569' }}
+    >
       {bank?.short ?? '••'}
     </Text>
   );
   if (!plaque) return inner;
+  if (soft) {
+    return (
+      <View
+        className="rounded-[10px] px-[9px] items-center justify-center"
+        style={{ width: width + 18, height: 30, backgroundColor: `${brand}14`, borderWidth: 1, borderColor: `${brand}59` }}
+      >
+        {inner}
+      </View>
+    );
+  }
   return (
-    <View className="bg-white rounded-xl px-2.5 py-1.5 items-center justify-center" style={{ minWidth: width + 20, minHeight: width * 0.42 + 12 }}>
+    <View
+      className="rounded-[13px] px-2.5 items-center justify-center"
+      style={{ minWidth: width + 20, height: Math.max(46, width * 0.42 + 14), backgroundColor: brand, borderWidth: 1.5, borderColor: brand }}
+    >
       {inner}
     </View>
   );
 }
 
 /**
- * Faixa do banco: cor da marca, logo original à esquerda, título/subtítulo
- * no meio e "Trocar ›" à direita (abre a carteira). Sem banco escolhido,
- * faixa neutra convidando a escolher.
+ * Faixa do banco: cor cheia da marca, logo original em branco à esquerda
+ * (sem plaquinha por cima), título/subtítulo no meio e "Trocar ›" à
+ * direita (abre a carteira). Sem banco escolhido, faixa neutra
+ * convidando a escolher.
  */
 export function BankBand({ code, title, subtitle, onPress }: {
   code: string | null;
@@ -63,16 +110,22 @@ export function BankBand({ code, title, subtitle, onPress }: {
       accessibilityRole="button"
       accessibilityLabel={`Banco: ${bank?.name ?? 'nenhum'}. Trocar`}
       style={({ pressed }) => ({ backgroundColor: bg, opacity: pressed ? 0.85 : 1 })}
-      className="rounded-2xl px-3 py-3 flex-row items-center gap-3"
+      className="rounded-2xl px-4 py-3.5 flex-row items-center gap-3"
     >
-      <BankLogo code={code} />
+      {hasBankLogo(code) ? (
+        <Image
+          source={LOGOS[code!]}
+          style={{ width: 104, height: 34, tintColor: code && LOGO_BLOCO.has(code) ? undefined : fg }}
+          resizeMode="contain"
+        />
+      ) : (
+        <Text className="font-bold text-base" style={{ color: fg }}>{bank?.short ?? '••'}</Text>
+      )}
       <View className="flex-1">
         <Text className="font-bold text-base leading-5" style={{ color: fg }}>{title}</Text>
         <Text className="text-xs leading-4" style={{ color: fg, opacity: 0.9 }}>{subtitle}</Text>
       </View>
-      <View className="bg-white rounded-full px-3 py-1.5">
-        <Text className="text-xs font-bold text-slate-700">Trocar ›</Text>
-      </View>
+      <Text className="text-sm font-extrabold" style={{ color: fg }}>Trocar ›</Text>
     </Pressable>
   );
 }

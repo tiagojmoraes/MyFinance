@@ -38,6 +38,8 @@ export interface AccountBalance {
   balanceCents: number;
   /** v179: meta da poupança em centavos (NULL = sem meta, sem barrinha). */
   targetCents: number | null;
+  /** Banco da conta (FEBRABAN) para o logo na Visão Geral; NULL = sem banco. */
+  bankCode: string | null;
 }
 
 /** Conta do escopo do dual (quem já leu o escopo passa adiante e o
@@ -140,9 +142,10 @@ export class BalanceService {
       include: number;
       balance: number;
       target: number | null;
+      bank_code: string | null;
     }>(
       `SELECT a.id, a.name, a.type, a.include_in_general_balance AS include,
-              a.target_cents AS target,
+              a.target_cents AS target, a.bank_code,
               CASE
                 WHEN a.initial_balance_date IS NOT NULL AND ? < a.initial_balance_date THEN 0
                 ELSE a.initial_balance_cents + COALESCE(SUM(
@@ -167,6 +170,7 @@ export class BalanceService {
       includeInGeneral: row.include === 1,
       balanceCents: row.balance,
       targetCents: row.target ?? null,
+      bankCode: row.bank_code ?? null,
     }));
   }
 

@@ -75,9 +75,7 @@ export default function CartoesScreen() {
       style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
       className={`flex-row items-center gap-3 px-4 py-3.5 ${i > 0 ? 'border-t border-slate-100' : ''}`}
     >
-      <View className="border border-slate-100 rounded-xl overflow-hidden">
-        <BankLogo code={card.bank_code} width={58} />
-      </View>
+          <BankLogo code={card.bank_code} width={58} />
       <View className="flex-1 min-w-0">
         <Text className={`font-bold text-[15px] ${card.archived ? 'text-slate-500' : 'text-slate-900'}`} numberOfLines={1}>
           {card.name}{card.last_four_digits ? ` ••${card.last_four_digits}` : ''}

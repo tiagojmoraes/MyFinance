@@ -160,9 +160,7 @@ export default function ContasScreen() {
               style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
               className={`flex-row items-center gap-3 px-4 py-3.5 ${i > 0 ? 'border-t border-slate-100' : ''}`}
             >
-              <View className="border border-slate-100 rounded-xl overflow-hidden">
-                <BankLogo code={acc.bankCode} width={58} />
-              </View>
+              <BankLogo code={acc.bankCode} width={58} />
               <View className="flex-1 min-w-0">
                 <Text className="font-bold text-slate-900 text-[15px]" numberOfLines={1}>{acc.name}</Text>
                 <Text className="text-[13px] text-slate-500" numberOfLines={1}>
