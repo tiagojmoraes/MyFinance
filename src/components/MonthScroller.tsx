@@ -88,9 +88,6 @@ const COMMIT_DELAY_MS = 140;
 const COMMIT_DELAY_BURST_MS = 210;
 const BURST_WINDOW_MS = 450;
 
-/** Altura total da peça inteira (respiro 3 + card 101) — a
- *  reserva fixa da lista nas telas usa este valor. */
-export const MONTH_SCROLLER_FULL_HEIGHT = 104;
 /** Quanto o card afina rolando (101 → 50): é o espaço que a
  *  lista ganha com a peça fininha. */
 export const MONTH_SCROLLER_COLLAPSE_DELTA = 51;

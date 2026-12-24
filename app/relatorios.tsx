@@ -82,7 +82,6 @@ export default function RelatoriosScreen() {
   const [dados, setDados] = React.useState<DadosPeriodo | null>(null);
   const [compraSub, setCompraSub] = React.useState<Array<{ name: string; cents: number }> | null>(null);
 
-  const today = todaySP();
   const from = period === 'MES' ? `${selMonth}-01`
     : period === 'ANO' ? `${selMonth.slice(0, 4)}-01-01`
     : `${monthAdd(selMonth, -11)}-01`;

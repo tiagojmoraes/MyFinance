@@ -105,7 +105,6 @@ export class InstallmentService {
     this.invoiceItems = new InvoiceItemRepo(db);
   }
 
-
   /** Janela física da unificação: mês atual + 2. Fora dela só a regra. */
   static horizonMonth(today = todaySP()): string { return monthAdd(today.slice(0, 7), 2); }
 
@@ -1521,7 +1520,6 @@ export class InstallmentService {
     // nominal = soma dos valores REAIS das parcelas que saem (com reajuste, entra o valor real)
     const nominal = targets.reduce((a, b) => a + b.amount_cents, 0);
     const discount = nominal - input.paidCents; // negativo = acréscimo (juros/multa)
-    const targetIds = targets.map((i) => i.id);
 
     return this.db.transactionAsync(async () => {
       // despesa do pagamento (data futura segue a regra geral: nasce previsão)
@@ -1821,7 +1819,7 @@ export class InstallmentService {
         WHERE p.account_id IS NOT NULL AND p.card_id IS NULL
           AND ins.status != 'CANCELED' AND ins.due_date >= ? AND ins.due_date < ?
         ORDER BY ins.due_date`,
-      [monthRange(month).start, monthRange(month).end]
+      [dueRange.start, dueRange.end]
     );
   }
 }

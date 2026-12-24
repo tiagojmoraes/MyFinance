@@ -332,10 +332,6 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
       const valid = lines.filter((l) => l.cents > 0);
       fail(validateGroupEditLines(valid, groupDescription, accountId));
 
-      const groupCredit = valid.filter((l) => l.dir === 'CREDIT').reduce((sum, l) => sum + l.cents, 0);
-      const newAvistaTotal = valid
-        .filter((l) => !l.persistedId && l.modality === 'AVISTA')
-        .reduce((sum, l) => sum + l.cents, 0);
       await services.db.transactionAsync(async () => {
         // A tela traduz a data para o mês do cabeçalho (âncora) + dia novo.
         // A LINHA mora no mês visto: usar `date` nela jogava a ocorrência de

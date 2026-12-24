@@ -214,10 +214,8 @@ export class WishlistService {
   constructor(
     private db: DbDriver,
     private transactions: TransactionService,
-    private balance?: BalanceService
-  ) {
-    this.balance = balance ?? new BalanceService(db);
-  }
+    _balance?: BalanceService
+  ) {}
 
   /** v17 — late-binding (evita ciclo de construção). */
   setMonthLedger(ml: import('./MonthLedgerService').MonthLedgerService): void {
@@ -758,8 +756,3 @@ function toItemView(r: WishlistItemRow, lastReserveMonth: string | null = null):
   };
 }
 
-/** Último dia do mês ('YYYY-MM' → número do dia) — helpers locais simples. */
-function lastDayNumberOf(month: string): number {
-  const [ys, ms] = month.split('-').map((x) => parseInt(x, 10));
-  return new Date(Date.UTC(ys, ms, 0)).getUTCDate();
-}

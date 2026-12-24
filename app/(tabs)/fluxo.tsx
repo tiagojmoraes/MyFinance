@@ -113,7 +113,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput, Keyboard, ScrollView, useWindowDimensions, type ScrollViewInstance, type ViewStyle } from 'react-native';
+import { View, Text, Pressable, TextInput, Keyboard, ScrollView, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, {
@@ -937,7 +937,6 @@ const SavingsResumoCard = React.memo(function SavingsResumoCard({
     </View>
   );
 });
-
 
 export default function FluxoScreen() {
   const services = useServices(); // sem useFocusEffect dobrado só para pegar services
@@ -2349,7 +2348,6 @@ export default function FluxoScreen() {
       />
     );
   }, [stableRenderEntry]);
-
 
   // ---------- Exclusão FÍSICA (v10) — v21 (bug 4): exige CONFIRMAÇÃO ----------
   const doExcluirTx = async (tx: FlowTx) => {

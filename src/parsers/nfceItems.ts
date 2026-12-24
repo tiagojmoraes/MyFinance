@@ -72,8 +72,6 @@ export function isValidEan(code: string): boolean {
   return (10 - (sum % 10)) % 10 === code.charCodeAt(code.length - 1) - 48;
 }
 
-const CHAVE_RE = /\d{44}/;
-
 export function parseNfceItemsProdutosServicos(html: string): NfceRawItem[] {
   const tokens = htmlTextTokens(html);
   const start = tokens.findIndex((t) => /^Dados dos Produtos e Servi/i.test(t));

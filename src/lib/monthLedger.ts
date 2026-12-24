@@ -230,15 +230,6 @@ export function minDirty(a: DirtyFrom, b: DirtyFrom): DirtyFrom {
   return a < b ? a : b;
 }
 
-/** 'YYYY-MM-DD' do último dia do mês. */
-export function lastYmdOf(month: Ym): Ymd {
-  const [yStr, mStr] = month.split('-');
-  const y = Number(yStr);
-  const m = Number(mStr);
-  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return `${month}-${String(last).padStart(2, '0')}`;
-}
-
 /** Converte qualquer data em mês: usa substr(0,7) — só serve para valores 'YYYY-MM-DD'/'YYYY-MM'. */
 export function safeMonthOf(d: string | null | undefined): Ym | null {
   if (!d) return null;
@@ -246,17 +237,6 @@ export function safeMonthOf(d: string | null | undefined): Ym | null {
   const ym = d.slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(ym)) return null;
   return ym;
-}
-
-/** Próximo mês em relação a `dirty_from`. */
-export function nextMonthAfter(dirty: DirtyFrom): Ym | null {
-  if (dirty === DIRTY_ALL) return null;
-  return monthAdd(dirty, 1);
-}
-
-/** 'YYYY-MM' a partir de 'YYYY-MM-DD' aceitando entrada do mês de hoje. */
-export function currentMonthOf(today: string): Ym {
-  return monthOf(today);
 }
 
 /**

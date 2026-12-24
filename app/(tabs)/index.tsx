@@ -240,7 +240,6 @@ export default function HomeScreen() {
     return run;
   }, []);
   // v48 #2 — totais memoizados: recalcula só quando accounts/cards mudam, não a cada setState
-  const totalAccounts = React.useMemo(() => accounts.reduce((s, a) => s + a.balanceCents, 0), [accounts]);
   const totalCardsDue = React.useMemo(() => cardsSummary.reduce((s, c) => s + (c.dueCents || 0), 0), [cardsSummary]);
   // v181 — poupanças aglutinadas numa linha só na Início: as demais contas
   // continuam uma linha por conta; o total da poupança é a soma das poupanças.
@@ -560,7 +559,6 @@ export default function HomeScreen() {
     </Screen>
   );
 }
-
 
 /** Bolinha dos atalhos no verde do hero (aprovado 2026-12-24): grade
  *  de 4 quadradinhos desenhada com Views (a fonte subset nao tem o

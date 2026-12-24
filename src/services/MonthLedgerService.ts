@@ -177,7 +177,6 @@ export class MonthLedgerService {
    * já persistida do mês (null na primeira computação) — o Savings tem o
    * fallback legado exatamente para esse null.
    */
-  private recalcEmAndamento = false;
   /** Recálculo em voo: leitura concorrente ESPERA ele terminar em vez de
    *  receber a linha velha (estágios paralelos do Fluxo disputavam o
    *  recálculo e a tela congelava no livro anterior à compra). */
@@ -371,7 +370,6 @@ export class MonthLedgerService {
       const fromMonth = dirtyFrom === DIRTY_ALL
         ? m0
         : (dirtyFrom < m0 ? m0 : dirtyFrom);
-      this.recalcEmAndamento = true;
       let liberarRecalc!: () => void;
       this.recalcPromise = new Promise<void>((resolve) => { liberarRecalc = resolve; });
       let recalc: { row: MonthLedgerRow; dirtyFrom: string };
@@ -391,7 +389,6 @@ export class MonthLedgerService {
         // v19.1: a guarda NUNCA fica presa em true (recalcRange pode lançar —
         // leitura/escrita falha, transação abortada — e a próxima leitura
         // precisa poder recalcular de novo).
-        this.recalcEmAndamento = false;
         this.recalcPromise = null;
         liberarRecalc();
       }

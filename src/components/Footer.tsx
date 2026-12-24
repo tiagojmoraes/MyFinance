@@ -61,7 +61,6 @@ const TABS: (TabDef | null)[] = [
   { label: 'Ajustes', href: '/ajustes', set: 'feather', icon: 'settings', iconActive: 'settings' },
 ];
 const CENTER_HREF = '/lancamento';
-const CENTER_INDEX = 2;
 
 // Geometria do desenho aprovado (dp): barra de 62 com o topo a 16 do
 // contêiner; centro da bolinha 6 abaixo do topo da barra; símbolo inativo

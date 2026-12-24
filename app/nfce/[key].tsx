@@ -112,8 +112,6 @@ export default function NfceReviewScreen() {
   // · 'NOTEVER'  = Q3 — não entrar nunca mais / só nesta nota.
   type WizardStep = 'NONE' | 'CATALOG' | 'STOCK' | 'CATCAT' | 'NOTEVER';
   const [wizard, setWizard] = React.useState<{ itemId: string; step: WizardStep } | null>(null);
-  // contador de itens já decididos nesta sessão (UX: barra de progresso no topo)
-  const [decidedCount, setDecidedCount] = React.useState(0);
 
   /** v99: re-processamento AUTOMÁTICO (uma vez por tela) quando o documento
    *  está sem itens. Sem botões — a lista aparece sozinha. */
@@ -267,7 +265,6 @@ export default function NfceReviewScreen() {
     // (sem aviso na tela) — o usuário ficava sem saber por que nada mudou.
     try {
       await services.nfce.ignoreItem(item.id);
-      setDecidedCount((c) => c + 1);
       bump(); // useDataEffect recarrega (load manual dobrava a carga)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
@@ -294,7 +291,6 @@ export default function NfceReviewScreen() {
         categoryId: newCatId,
       });
       if (decision.catalog) pickerRef.current = null; // produto novo entra na próxima abertura
-      setDecidedCount((c) => c + 1);
       setWizard(null);
       setCreatingId(null);
       setNewCatId(null);

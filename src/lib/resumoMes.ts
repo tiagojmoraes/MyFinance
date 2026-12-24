@@ -38,7 +38,6 @@ export interface ResumoMesState {
   ignoreScrollUntil: number;
 }
 
-export const RESUMO_COLLAPSE_PX = 160;
 const IGNORE_AFTER_PRESS_MS = 400;
 const IGNORE_AFTER_RESET_MS = 800;
 
@@ -77,34 +76,6 @@ export function resumoMesResetScroll(s: ResumoMesState, now: number): ResumoMesS
     anchorY: null,
     ignoreScrollUntil: now + IGNORE_AFTER_RESET_MS,
   };
-}
-
-/** Evento de rolagem da lista. */
-export function resumoMesScroll(s: ResumoMesState, y: number, now: number): ResumoMesState {
-  if (!s.open) {
-    return s.progress === 0 && !s.recolhido ? s : { ...s, progress: 0, recolhido: false };
-  }
-  // Evento sintético logo após abrir/trocar de mês (a lista muda de
-  // tamanho e se reancora): só atualiza a âncora, nunca recolhe.
-  if (now < s.ignoreScrollUntil) {
-    return { ...s, anchorY: y, progress: 0, recolhido: false };
-  }
-  // Topo: sempre expandido.
-  if (y <= 4) {
-    return { ...s, anchorY: 0, progress: 0, recolhido: false };
-  }
-  // Sem âncora (abriu e a lista reposicionou): ancora aqui, expandido.
-  if (s.anchorY == null) {
-    return { ...s, anchorY: y, progress: 0, recolhido: false };
-  }
-  const delta = y - s.anchorY;
-  if (delta <= 0) {
-    // Rolando para cima, de volta à âncora ou além: expande e a
-    // âncora acompanha — rolar para baixo de novo recolhe daqui.
-    return { ...s, anchorY: y, progress: 0, recolhido: false };
-  }
-  const progress = Math.min(1, delta / RESUMO_COLLAPSE_PX);
-  return { ...s, progress, recolhido: progress > 0.5 };
 }
 
 /** Teto da área dos módulos expandidos (2026-12-18): os módulos

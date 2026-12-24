@@ -130,21 +130,3 @@ export const CATEGORY_ICON_OPTIONS: string[] = [
 /** Normaliza direção da categoria (coluna categories.direction — migração v3). */
 export type CategoryDirection = 'DEBIT' | 'CREDIT' | 'BOTH';
 
-export function categoryDirectionLabel(dir: string | null | undefined): string {
-  switch (dir) {
-    case 'DEBIT':
-      return 'Débito';
-    case 'CREDIT':
-      return 'Crédito';
-    default:
-      return 'Ambos';
-  }
-}
-
-/** Uma categoria pode ser oferecida para o tipo de lançamento informado? */
-export function categoryMatchesKind(direction: string | null | undefined, kind: 'EXPENSE' | 'INCOME' | 'TRANSFER' | 'CONSOLIDATED'): boolean {
-  if (kind === 'TRANSFER') return false;
-  if (!direction || direction === 'BOTH') return true;
-  if (kind === 'EXPENSE' || kind === 'CONSOLIDATED') return direction === 'DEBIT';
-  return direction === 'CREDIT';
-}

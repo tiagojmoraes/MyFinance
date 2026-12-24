@@ -37,15 +37,3 @@ export async function openAppDatabase(): Promise<DbDriver> {
   }
 }
 
-/** Injeta driver manualmente (usado por testes e bootstrap customizado). */
-export function setDatabase(driver: DbDriver | null): void {
-  instance = driver;
-  opening = null;
-}
-
-export function getDatabase(): DbDriver {
-  if (!instance) {
-    throw new Error('Banco não inicializado: chame openAppDatabase() antes de usar os services.');
-  }
-  return instance;
-}

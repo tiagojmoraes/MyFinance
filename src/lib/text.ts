@@ -184,25 +184,3 @@ export function truncateLabel(text: string | null | undefined, max = 20): string
   return `${t.slice(0, max).trimEnd()}…`;
 }
 
-/**
- * Rótulo pt-BR da origem do lançamento (regra: app 100% em português — v10).
- * Os valores brutos do banco (source_system) são técnicos; na tela sempre
- * aparece o rótulo traduzido.
- */
-export function sourceLabel(source: string | null | undefined): string {
-  switch (source) {
-    case 'MANUAL':
-      return 'Manual';
-    case 'RECURRENCE':
-      return 'Fixa';
-    case 'INSTALLMENT':
-      return 'Parcelado';
-    case 'OFX_BANK':
-    case 'OFX_CARD':
-      return 'OFX';
-    case 'NFCE':
-      return 'NFC-e';
-    default:
-      return source ?? '—';
-  }
-}

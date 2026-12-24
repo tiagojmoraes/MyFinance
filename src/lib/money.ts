@@ -40,11 +40,6 @@ export function formatCentsInput(cents: number): string {
   return _fmtInput.format(safe / 100);
 }
 
-/** Formata centavos sem símbolo (para inputs). */
-export function centsToDecimalString(cents: number): string {
-  return (cents / 100).toFixed(2);
-}
-
 /** Soma sempre em inteiros (evita float drift).
  *  v87 (BUG BAIXA): o `v | 0` truncava para int32 (valores acima de ~R$ 21
  *  milhões viravam lixo) e ainda descartava os centavos. Agora soma os

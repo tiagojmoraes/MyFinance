@@ -211,5 +211,3 @@ export function unitLabel(u: 'G' | 'ML' | 'UN' | null | undefined): string {
   return 'un';
 }
 
-/** Rótulo curto para o botão ＋ da Despensa. */
-export const DEFAULT_LIST_NAME_HINT = 'Lista de Compra';

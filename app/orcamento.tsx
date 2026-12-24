@@ -47,7 +47,6 @@ export default function OrcamentoScreen() {
   const [deleting, setDeleting] = React.useState<BudgetRow | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [showForm, setShowForm] = React.useState(false);
-  const [openRestante, setOpenRestante] = React.useState(false);
   /** v137 (57): ref da rolagem — "Alterar" rola até o formulário no topo. */
   const scrollRef = React.useRef<ScrollViewInstance | null>(null);
   /** v137 (61): campo com erro de validação ('category' | 'amount'). */
@@ -161,7 +160,7 @@ export default function OrcamentoScreen() {
   const removeWithSubitems = async () => {
     if (!deleting) return;
     try {
-      const n = await services.budgets.removeWithStrategy(deleting.id, 'WITH_SUBITEMS');
+      await services.budgets.removeWithStrategy(deleting.id, 'WITH_SUBITEMS');
       if (deleting.id === editingId) resetForm();
       setDeleting(null);
       bump(); // recarrega pelo useDataEffect, sem load dobrado
@@ -347,7 +346,7 @@ export default function OrcamentoScreen() {
                     <Pressable onPress={() => router.push({ pathname: '/orcamento-detalhe', params: { categoryId: b.category_id, month, title: it.label } })} className="mt-1">
                       <Text className="text-xs font-semibold text-emerald-800">▸ lista completa dos itens</Text>
                     </Pressable>
-                    {(b.category_name !== 'Restante' || openRestante) ? it.subBreakdown?.map((sub) => (
+                    {b.category_name !== 'Restante' ? it.subBreakdown?.map((sub) => (
                       <Text key={sub.categoryId} className="text-xs text-slate-500 mt-0.5 ml-3">
                         {sub.name}: {formatBRL(sub.spentCents)}
                         {sub.budgetCents ? ` de ${formatBRL(sub.budgetCents)}` : ''}

@@ -1,10 +1,3 @@
-export function availableForWishlistAtMonthEnd(
-  balanceCents: number,
-  budgetRemainingCents: number
-): number {
-  return Math.max(0, balanceCents - Math.max(0, budgetRemainingCents));
-}
-
 export function removeClosingMonthOpening(
   balanceByDay: Record<string, number>,
   openingBalanceCents: number,

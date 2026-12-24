@@ -9,7 +9,6 @@
  * já diz o banco). "Outro banco" continua, sem logo.
  * Peça única para conta e cartão, sem divergir.
  */
-import React from 'react';
 import { View, Text, Pressable, Modal, Image } from 'react-native';
 import { bankByCode } from '../lib/banks';
 

@@ -34,15 +34,6 @@ type StockControl = 0 | 1;
 type Status = 'ATIVO' | 'INATIVO';
 type BaseUnit = 'G' | 'ML' | 'UN';
 
-interface ProductRow {
-  id: string;
-  ean: string | null;
-  name: string;
-  category_id: string | null;
-  base_unit: BaseUnit | null;
-  stock_control: number | null;
-  status: string | null;
-}
 interface CategoryRow { id: string; name: string; parent_id: string | null; archived_at: string | null; }
 interface PendingInput {
   description?: string; cnpj?: string | null; storeName?: string | null;
@@ -102,7 +93,6 @@ export default function ProdutoEditScreen() {
   // v122 — mescla: candidatos com o mesmo nome + unidade.
   const [mergeCandidates, setMergeCandidates] = React.useState<Array<{ id: string; name: string }> | null>(null);
   const [mergeTarget, setMergeTarget] = React.useState<{ id: string; name: string } | null>(null);
-  const [merging, setMerging] = React.useState(false);
 
   // Carrega categorias
   React.useEffect(() => {
@@ -444,7 +434,6 @@ export default function ProdutoEditScreen() {
   /** v122 — executa a mescla no produto escolhido e abre ele. */
   const doMerge = async () => {
     if (!mergeTarget) return;
-    setMerging(true);
     try {
       await services.products.mergeProducts(params.id!, mergeTarget.id);
       showToast(`"${productName}" mesclado em "${displayProductName(mergeTarget.name)}"`);
@@ -454,8 +443,6 @@ export default function ProdutoEditScreen() {
       router.replace(`/produtos/${mergeTarget.id}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
-    } finally {
-      setMerging(false);
     }
   };
 

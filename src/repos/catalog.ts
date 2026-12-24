@@ -2,13 +2,6 @@
 
 import type { DbDriver } from '../db/types';
 
-export interface CategoryRow {
-  id: string;
-  name: string;
-  parent_id: string | null;
-  color_hex: string | null;
-}
-
 export interface ProductRow {
   id: string;
   ean: string | null;
@@ -38,16 +31,6 @@ export interface ProductAliasRow {
   cnpj: string | null;
   match_count: number;
   last_matched_at: string | null;
-}
-
-export class CategoryRepo {
-  constructor(private db: DbDriver) {}
-  getAll(): Promise<CategoryRow[]> {
-    return this.db.getAllAsync<CategoryRow>('SELECT * FROM categories ORDER BY name');
-  }
-  getById(id: string): Promise<CategoryRow | null> {
-    return this.db.getFirstAsync<CategoryRow>('SELECT * FROM categories WHERE id = ?', [id]);
-  }
 }
 
 export class ProductRepo {

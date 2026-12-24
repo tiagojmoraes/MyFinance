@@ -516,11 +516,6 @@ export const InstallmentPill = React.memo(function InstallmentPill({ current, to
  * pct 0-100+ (o excesso não passa da barra); tom por situação:
  *  ok (verde, até 75%) · warn (âmbar, 75-100%) · over (vermelho, estourou).
  */
-/** Selo X/N + barrinha + quantas faltam (modelo 2 de Tiago, 2026-12-12). */
-export function InstallmentProgress({ current, total, settled = false }: { current: number; total: number; settled?: boolean }) {
-  return <InstallmentPill current={current} total={total} settled={settled} />;
-}
-
 export const ProgressBar = React.memo(function ProgressBar({ pct, className = '', barClass }: { pct: number; className?: string; barClass?: string }) {
   const w = Math.max(0, Math.min(100, pct));
   const tone = barClass ?? (pct > 100 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500');

@@ -61,12 +61,6 @@ export function htmlTextTokens(html: string): string[] {
 
 /** Valor monetário tolerante ("23,800", "11,9000000000", "R$ 1.234,56"). */
 const MONEY_ANY_RE = /^(?:R\$\s*)?\d{1,3}(?:\.\d{3})*,\d{2,10}$/;
-/** Quantidade da nota ("2,0000", "0.456", "3"). */
-const QTY_ANY_RE = /^\d{1,5}(?:[.,]\d{1,4})?$/;
-/** Unidade com o dígito de nota de rodapé colado ("BDJ9", "UND7", "PCT9"). */
-const UNIT_ANY_RE = /^[A-Za-zÇÃÉÊÓÚ]{1,8}\d{0,2}$/;
-/** EAN/GTIN válido. */
-const EAN_ONLY_RE = /^(?:\d{8}|\d{12,14})$/;
 
 /** Normaliza a unidade da nota: "BDJ9" → "BDJ", "UND7" → "UND", "un." → "UN". */
 
@@ -75,10 +69,6 @@ export function normalizeUnitToken(unit: string | null | undefined): string | nu
   const clean = unit.trim().toUpperCase().replace(/[.\s]+$/, '').replace(/\d+$/, '');
   return clean || null;
 }
-
-/** Rótulos do bloco de detalhes — nunca são descrição de produto. */
-const DETAIL_LABEL_RE =
-  /^(?:c[oó]digo|unidade|quantidade|valor|indicador|origem|tributa|cfop|ncm|cest|cst|cclass|al[ií]quota|percentual|cnpj|n[úu]mero|item\s+do\s+pedido|chave|opera|ibs|cbs|pis|cofins|referenciamento|icms|outras|data)\b/i;
 
 /** v33 — itens do layout "Visualizar em Abas" › aba "Produto/Serviços". */
 
@@ -219,29 +209,6 @@ export function convertToBaseUnit(qty: number, unitOriginal: string | null): { d
   if (!entry) return null;
   return { deltaBase: Math.round(qty * entry.factor), baseUnit: entry.base };
 }
-
-/** Rótulos de metadados (nunca são descrição de produto). */
-const LABEL_RE =
-  /^(c[oó]digo|c[oó]digo\s*(\(\s*gtin\/ean\s*\))?|c[oó]digo\s+do\s+produto\s*(\(\s*gtin\/ean\s*\))?|qtde|qtde\.\s*total|quantidade|qtde\s+total\s+de\s+itens|unidade|unidade\s+comercial|un\.?\s*medida|valor|valor\s+total|valor\s+total\s+do\s+item|r\$|ncm|cfop|csosn|cst|item\s*\d*|descri[çc][aã]o|descri[çc][aã]o\s+do\s+(produto|item)|gtin\/ean|eaut|eann)\s*$/i;
-
-/** Rótulos do CABEÇALHO da nota (nunca são itens). */
-const HEADER_LABEL_RE =
-  /^(nome|nome\s+de\s+fantasia|raz[aã]o\s+social|endere[çc]o|bairro|município|cep|tele?fone|data|data\s+e\s+hora|emiss[aã]o|cnpj|ie|inscri[çc][aã]o|n[úu]mero|s[ée]rie|protocolo|ambiente|chave(\s+de\s+acesso)?|conting[êe]ncia|consumidor|total\s+de\s+itens|valor\s+total|valor\s+pago|valor\s+a\s+pagar|forma\s+de\s+pagamento|dinheiro|cart[aã]o|desconto|troco|tributos\s+totais)/i;
-
-/** Número de quantidade no formato da SEFAZ (ex.: "2,0000 UN"). */
-const QTY_TOKEN_RE = /^(\d{1,6}(?:[.,]\d{1,4})?)\s*([A-Za-zÇÇÃÊÓ]{1,6})?$/;
-/** Valor monetário "R$ 1.234,56". */
-const MONEY_TOKEN_RE = /^(?:r\$|rs)?\s*\d{1,3}(?:\.\d{3})*,\d{2}$/i;
-
-/**
- * v25: linha de CABEÇALHO da nota (nome do estabelecimento, CNPJ, emissão,
- * protocolo, chave, valor TOTAL da nota) — nunca é um item. Antes, no layout
- * em que o cabeçalho vinha numa <tr> (legado), a linha virava um ITEM FANTASMA
- * com a descrição da loja e o VALOR TOTAL da nota como preço (o usuário via um
- * "produto" com o valor da compra inteira na revisão).
- */
-const HEADER_ROW_RE =
-  /(Nome\s+Empresarial|Nome\s+de\s+Fantasia|Raz[aã]o\s+Social|CNPJ|Data\s+e\s+Hora\s+da\s+Emiss[aã]o|Data\s+de\s+Emiss[aã]o|Protocolo\s+de\s+Autoriza|Chave\s+de\s+Acesso|Dados\s+da\s+NFC-?e|Informa[çc][õo]es?\s+da\s+Nota|Valor\s+Total\s+da\s+Nota)/i;
 
 /**
  * v26: a página JÁ traz a lista de itens renderizada? Usado pelo navegador
