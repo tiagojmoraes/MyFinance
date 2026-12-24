@@ -559,15 +559,28 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
   return (
     <ListRow
       last
-      avatar={<Avatar tile size={48}><MaterialCommunityIcons name="piggy-bank-outline" size={26} color="#047857" /></Avatar>}
-      title={`${open ? ICONS.recolher : ICONS.expandir} Poupança`}
-      subtitle={`fora do saldo geral · ${accounts.length === 1 ? '1 poupança' : `${accounts.length} poupanças`}`}
+      avatar={(
+        <View className="relative shrink-0">
+          <Avatar tile size={48}><MaterialCommunityIcons name="piggy-bank-outline" size={26} color="#047857" /></Avatar>
+          {/* Modelo 2 aprovado (2026-12-24): selo com a quantidade de
+              contas vinculadas grudado no porquinho, no lugar da
+              flechinha solta e do "1 poupança" do subtítulo. */}
+          <View
+            className="absolute items-center justify-center rounded-full bg-emerald-800"
+            style={{ right: -3, bottom: -3, width: 20, height: 20, borderWidth: 2.5, borderColor: '#fff' }}
+          >
+            <Text className="text-white font-extrabold" style={{ fontSize: 11, lineHeight: 13 }}>{accounts.length}</Text>
+          </View>
+        </View>
+      )}
+      title="Poupança"
+      subtitle="fora do saldo geral"
       value={showBalance ? <Amount cents={totalCents} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
       onPress={handlePress}
       accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} poupanças`}
     >
       {open ? (
-        <View className="gap-3 px-4 pb-3">
+        <View className="pb-1" style={{ marginLeft: 76, marginRight: 16 }}>
           {accounts.map((acc) => {
             const det = invDetails[acc.accountId];
             const investedCents = det?.investedCents ?? null;
@@ -581,7 +594,6 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
                 profitCents={profitCents}
                 reserva={reservas[acc.accountId]}
                 reservaOpen={!!accountOpen[acc.accountId]}
-                metaOpen={!!accountOpen[`meta:${acc.accountId}`]}
                 onToggle={onToggle}
               />
             );
@@ -593,7 +605,7 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
 });
 
 const SavingsAccountRow = React.memo(function SavingsAccountRow({
-  acc, showBalance, investedCents, profitCents, reserva, reservaOpen, metaOpen, onToggle,
+  acc, showBalance, investedCents, profitCents, reserva, reservaOpen, onToggle,
 }: {
   acc: AccountBalance;
   showBalance: boolean;
@@ -601,21 +613,44 @@ const SavingsAccountRow = React.memo(function SavingsAccountRow({
   profitCents: number | null;
   reserva?: ReservaAccountInfo;
   reservaOpen: boolean;
-  metaOpen: boolean;
   onToggle: (key: string) => void;
 }) {
+  // Modelo 2 aprovado (2026-12-24): expandido sintetizado — nome e saldo
+  // da conta, barrinha e meta com % e quanto falta, tudo de uma vez, sem
+  // uma segunda flechinha para abrir a meta.
+  const targetCents = acc.targetCents != null && acc.targetCents > 0 ? acc.targetCents : null;
+  const pct = targetCents != null ? Math.round((acc.balanceCents / targetCents) * 100) : 0;
+  const faltaCents = targetCents != null ? targetCents - acc.balanceCents : 0;
   return (
-    <View className="border-t border-dashed border-line pt-3 gap-1">
-      <View className="flex-row justify-between items-center">
-        <Text className="font-semibold text-slate-900 flex-1 min-w-0" numberOfLines={1}>{acc.name}</Text>
-        <Text className={`font-bold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+    <View className="border-t border-dashed pt-3 pb-3" style={{ borderColor: '#d7e3dc' }}>
+      <View className="flex-row justify-between items-center gap-2">
+        <Text className="font-bold text-slate-900 flex-1 min-w-0" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
+        <Text className={`font-extrabold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`} style={{ fontSize: 14 }}>
           {showBalance ? formatBRL(acc.balanceCents) : 'R$ ••••••'}
         </Text>
       </View>
-      {/* v183: uma linha só — "Depósito: R$ X • Rendimento: R$ Y";
+      {targetCents != null ? (
+        <>
+          {showBalance ? (
+            <ProgressBar pct={pct} className="mt-2" barClass={pct > 100 ? 'bg-rose-500' : 'bg-emerald-800'} />
+          ) : null}
+          <View className="flex-row justify-between items-center gap-2 mt-1.5">
+            <Text className="text-xs text-slate-500 font-semibold">
+              Meta {showBalance ? formatBRL(targetCents) : 'R$ ••••••'}
+            </Text>
+            {showBalance ? (
+              <Text className="text-xs text-slate-500 font-semibold shrink-0">
+                <Text className="font-extrabold text-slate-900">{pct}%</Text>
+                {faltaCents > 0 ? ` · faltam ${formatBRL(faltaCents)}` : ' · meta batida'}
+              </Text>
+            ) : null}
+          </View>
+        </>
+      ) : null}
+      {/* Uma linha só — "Depósito: R$ X • Rendimento: R$ Y";
           só quando vinculada (lucro guardado ou saldo − depósito). */}
       {investedCents != null || profitCents != null ? (
-        <Text className="text-xs text-slate-500">
+        <Text className="text-xs text-slate-500 mt-1.5">
           {investedCents != null ? `Depósito: ${showBalance ? formatBRL(investedCents) : 'R$ ••••••'}` : null}
           {investedCents != null && profitCents != null ? ' • ' : null}
           {profitCents != null ? (
@@ -633,17 +668,6 @@ const SavingsAccountRow = React.memo(function SavingsAccountRow({
           hidden={!showBalance}
           open={reservaOpen}
           toggleKey={acc.accountId}
-          onToggle={onToggle}
-        />
-      ) : null}
-      {acc.targetCents != null && acc.targetCents > 0 ? (
-        <MetaChevron
-          accName={acc.name}
-          accBalance={acc.balanceCents}
-          targetCents={acc.targetCents}
-          hidden={!showBalance}
-          open={metaOpen}
-          toggleKey={`meta:${acc.accountId}`}
           onToggle={onToggle}
         />
       ) : null}
