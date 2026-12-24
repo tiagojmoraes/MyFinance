@@ -139,9 +139,16 @@ export default function HomeScreen() {
   // v201.1: começa escondido — o usuário toca no olho para mostrar.
   const [showBalance, setShowBalance] = React.useState(false);
   // Atalhos reduzidos a bolinha no verde (aprovado 2026-12-24): a grade
-  // nao ocupa mais a pagina; tocar na bolinha abre, tocar de novo fecha.
-  // Sem recolher sozinho — quem manda e o toque.
+  // nao ocupa mais a pagina; tocar na bolinha abre e, sem toque, ela
+  // recolhe sozinha em 1,2s — espaco nobre so com o que ele quer na hora.
+  // Segurando/arrastando um atalho, o recolhimento espera soltar.
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
+  const [shortcutsHeld, setShortcutsHeld] = React.useState(false);
+  React.useEffect(() => {
+    if (!shortcutsOpen || shortcutsHeld) return;
+    const timer = setTimeout(() => setShortcutsOpen(false), 1200);
+    return () => clearTimeout(timer);
+  }, [shortcutsOpen, shortcutsHeld]);
   // Cartoes aglutinados (aprovado 2026-12-24): grupo com selo da
   // quantidade e total a pagar; tocar expande quais sao os cartoes.
   const [cardsOpen, setCardsOpen] = React.useState(false);
@@ -462,7 +469,7 @@ export default function HomeScreen() {
           logo abaixo do hero, com arrastar para reordenar igual. */}
       {anyQuickAction && shortcutsOpen ? (
         <Reveal>
-          <ShortcutsRow items={visibleShortcuts} onReorder={commitShortcutOrder} />
+          <ShortcutsRow items={visibleShortcuts} onReorder={commitShortcutOrder} onHoldChange={setShortcutsHeld} />
         </Reveal>
       ) : null}
 
@@ -956,9 +963,11 @@ export interface ShortcutItem {
  *  sombra, rótulo em negrito) e os vizinhos deslizam com mola para abrir
  *  espaço — cedo, quando o arrastado já andou 30% do lugar, para não
  *  empilhar por cima do vizinho. */
-const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
+const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder, onHoldChange }: {
   items: ShortcutItem[];
   onReorder: (nextVisible: ShortcutId[]) => void;
+  /** Segurando/arrastando: o pai pausa o recolhimento automatico. */
+  onHoldChange?: (held: boolean) => void;
 }) {
   // A ordem da LISTA no React fica fixa na sessão (é a ordem salva quando
   // a tela abriu). Só a animação move os atalhos.
@@ -972,6 +981,12 @@ const ShortcutsRow = React.memo(function ShortcutsRow({ items, onReorder }: {
   // Atalho segurado/arrastado: sensação de selecionado (cor + tamanho).
   // Nasce no segurar (onLongPress), continua no arrastar e sai ao soltar.
   const [selectedId, setSelectedId] = React.useState<ShortcutId | null>(null);
+  // Avisa o pai enquanto segura/arrasta, para a grade nao recolher
+  // sozinha no meio do gesto; ao soltar, o pai arma o timer de novo.
+  React.useEffect(() => {
+    onHoldChange?.(selectedId !== null || draggingId !== null);
+  }, [onHoldChange, selectedId, draggingId]);
+  React.useEffect(() => () => onHoldChange?.(false), [onHoldChange]);
 
   // Deslocamento (translateX) de cada atalho — um Animated.Value por id,
   // criado uma vez. É a ÚNICA coisa que posiciona o atalho.
