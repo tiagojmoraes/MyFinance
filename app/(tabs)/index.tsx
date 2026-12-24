@@ -148,11 +148,12 @@ export default function HomeScreen() {
   // Cartoes aglutinados (aprovado 2026-12-24): grupo com selo da
   // quantidade e total a pagar; tocar expande quais sao os cartoes.
   const [cardsOpen, setCardsOpen] = React.useState(false);
-  // Todos recolhem sozinhos em 1,5s (pedido 2026-12-24): atalhos, Conta
-  // Corrente, Poupanca, Cartoes e as fechinhas internas (reserva/meta) —
-  // espaco nobre so com o que ele quer na hora. Um timer so: qualquer
-  // abrir/fechar rearma a contagem; segurando/arrastando um atalho, o
-  // recolhimento espera soltar e so entao conta de novo.
+  // Todos recolhem sozinhos em 2,5s (pedido 2026-12-24; era 1,5s e ele
+  // achou rapido demais no aparelho; 3s ele achou dobrar demais):
+  // atalhos, Conta Corrente, Poupanca, Cartoes e as fechinhas internas (reserva/meta) — espaco nobre so com
+  // o que ele quer na hora. Um timer so: qualquer abrir/fechar rearma a
+  // contagem; segurando/arrastando um atalho, o recolhimento espera
+  // soltar e so entao conta de novo.
   React.useEffect(() => {
     const anyOpen = shortcutsOpen || cardsOpen || Object.values(accountOpen).some(Boolean);
     if (!anyOpen || shortcutsHeld) return;
@@ -160,7 +161,7 @@ export default function HomeScreen() {
       setShortcutsOpen(false);
       setCardsOpen(false);
       setAccountOpen((cur) => (Object.values(cur).some(Boolean) ? {} : cur));
-    }, 1500);
+    }, 2500);
     return () => clearTimeout(timer);
   }, [shortcutsOpen, shortcutsHeld, cardsOpen, accountOpen]);
 
