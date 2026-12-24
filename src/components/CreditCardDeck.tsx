@@ -25,7 +25,7 @@ import { MaterialCommunityIcons } from './icons';
 import { colors } from '../theme';
 import { formatBRL } from '../lib/money';
 import { ymdToBr } from '../lib/dates';
-import { Badge } from './ui';
+import { Badge, useRollingCents } from './ui';
 
 /** Campos do resumo de cartão que o baralho usa (o resumo completo da
  *  Início tem mais campos; a tipagem estrutural aceita ele aqui). */
@@ -76,6 +76,9 @@ export const CreditCardFace = React.memo(function CreditCardFace({ card, showBal
   style?: StyleProp<ViewStyle>;
   tall?: boolean;
 }) {
+  // Numero correndo (aprovado 2026-12-24): a fatura do mes sobe de zero
+  // ao valor real junto com os outros numeros ao revelar pelo olho.
+  const dueShown = useRollingCents(card.dueCents, showBalance && card.hasInvoice);
   const handlePress = React.useCallback(() => {
     if (onPressCard && index != null) onPressCard(index);
     else onPress?.();
@@ -132,7 +135,7 @@ export const CreditCardFace = React.memo(function CreditCardFace({ card, showBal
           <Text
             className={`text-lg font-bold tabular-nums ${!card.hasInvoice ? 'text-white/50' : 'text-white'}`}
           >
-            {card.hasInvoice ? (showBalance ? formatBRL(card.dueCents) : 'R$ ••••••') : '—'}
+            {card.hasInvoice ? (showBalance ? formatBRL(dueShown) : 'R$ ••••••') : '—'}
           </Text>
         </View>
       </View>

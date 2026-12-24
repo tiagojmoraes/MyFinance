@@ -984,6 +984,62 @@ export function HeaderAction({ children, onPress, accessibilityLabel }: {
   );
 }
 
+/** Numero correndo (aprovado 2026-12-24): ao revelar pelo olho, o valor
+ *  sobe de zero ate o real em ~1,15s (rapido no comeco, pousando macio);
+ *  ja visivel e o valor mudando (sincronizacao), corre do antigo ao novo
+ *  sem voltar ao zero. Cada valor anima sozinho (rAF proprio), entao a
+ *  tela nao repinta inteira a cada quadro. Oculto, nao anima nada. */
+export function useRollingCents(cents: number, active: boolean): number {
+  const [display, setDisplay] = React.useState(active ? 0 : cents);
+  const [prevActive, setPrevActive] = React.useState(active);
+  const wasActiveRef = React.useRef(false);
+  const prevCentsRef = React.useRef(cents);
+  // Revelou agora: zera antes de pintar, para nao piscar o valor final.
+  if (active !== prevActive) {
+    setPrevActive(active);
+    if (active) setDisplay(0);
+  }
+  React.useEffect(() => {
+    if (!active) {
+      wasActiveRef.current = false;
+      prevCentsRef.current = cents;
+      return;
+    }
+    const from = wasActiveRef.current ? prevCentsRef.current : 0;
+    const duration = wasActiveRef.current ? 600 : 1150;
+    wasActiveRef.current = true;
+    prevCentsRef.current = cents;
+    if (from === cents) {
+      setDisplay(cents);
+      return;
+    }
+    let raf = 0;
+    let start: number | null = null;
+    const step = (now: number) => {
+      if (start == null) start = now;
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setDisplay(Math.round(from + (cents - from) * eased));
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [active, cents]);
+  return display;
+}
+
+/** Amount com o numero correndo ao revelar (ver useRollingCents). */
+export function RollingAmount({ cents, active, className, onDark, display }: {
+  cents: number;
+  active: boolean;
+  className?: string;
+  onDark?: boolean;
+  display?: boolean;
+}) {
+  const shown = useRollingCents(cents, active);
+  return <Amount cents={shown} className={className} onDark={onDark} display={display} />;
+}
+
 /** Valor em dinheiro: tabular-nums, peso 700, cor por sinal.
  *  `onDark` (hero/cartão escuro): positivo branco, negativo rosa-claro.
  *  `display` (v196 — formato do esboço): "R$" pequeno, parte inteira

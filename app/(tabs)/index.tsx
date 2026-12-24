@@ -23,7 +23,7 @@ import React from 'react'; // v48 #2 — useMemo para totais da Home
 import { View, Text, Pressable, Animated, PanResponder } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '../../src/components/icons';
-import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, Amount, Skeleton, HeaderAction } from '../../src/components/ui';
+import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, RollingAmount, Skeleton, HeaderAction } from '../../src/components/ui';
 import { CreditCardDeck, CreditCardFace } from '../../src/components/CreditCardDeck';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
@@ -217,8 +217,14 @@ export default function HomeScreen() {
   // v181 — poupanças aglutinadas numa linha só na Início: as demais contas
   // continuam uma linha por conta; o total da poupança é a soma das poupanças.
   const savingsAccounts = React.useMemo(() => accounts.filter((a) => a.type === 'SAVINGS'), [accounts]);
-  const otherAccounts = React.useMemo(() => accounts.filter((a) => a.type !== 'SAVINGS'), [accounts]);
+  // Conta Corrente agrupada igual a Poupanca (aprovado 2026-12-24): uma
+  // linha "Conta Corrente" com selo da quantidade; apertando, abre o
+  // saldo de cada conta vinculada. As demais (ex.: dinheiro) seguem
+  // uma linha por conta.
+  const checkingAccounts = React.useMemo(() => accounts.filter((a) => a.type === 'CHECKING'), [accounts]);
+  const otherAccounts = React.useMemo(() => accounts.filter((a) => a.type !== 'SAVINGS' && a.type !== 'CHECKING'), [accounts]);
   const savingsTotal = React.useMemo(() => savingsAccounts.reduce((s, a) => s + a.balanceCents, 0), [savingsAccounts]);
+  const checkingTotal = React.useMemo(() => checkingAccounts.reduce((s, a) => s + a.balanceCents, 0), [checkingAccounts]);
 
   useDataEffect(async (svc) => {
     const [list, cards, oFlag, dFlag, mFlag, rFlag, sbFlag, ordemRaw, reservasMap, invBalances, msgPending] = await Promise.all([
@@ -362,6 +368,15 @@ export default function HomeScreen() {
   const toggleAccountOpen = React.useCallback((key: string) => {
     setAccountOpen((cur) => ({ ...cur, [key]: !cur[key] }));
   }, []);
+  // Grupos Conta Corrente x Poupanca: abrir um fecha o outro (video
+  // aprovado 2026-12-24), sem mexer nas fechinhas internas (reserva).
+  const toggleGroupOpen = React.useCallback((key: 'checking' | 'savings') => {
+    setAccountOpen((cur) => ({
+      ...cur,
+      checking: key === 'checking' ? !cur.checking : false,
+      savings: key === 'savings' ? !cur.savings : false,
+    }));
+  }, []);
   const openInvoice = React.useCallback((cardId: string) => {
     router.push(`/cartoes/${cardId}/fatura/${todaySP().slice(0, 7)}`);
   }, []);
@@ -404,7 +419,7 @@ export default function HomeScreen() {
       {loading || general == null ? (
         <Skeleton tone="dark" className="h-14 w-56" />
       ) : showBalance ? (
-        <Amount cents={general} onDark display />
+        <RollingAmount cents={general} active={showBalance} onDark display />
       ) : (
         // Olho fechado: o cifrão fica no mesmo tamanho de quando o valor
         // está visível (text-xl) e só o número vira bolinhas (52px).
@@ -436,6 +451,19 @@ export default function HomeScreen() {
         <EmptyState icon={ICONS.contas} title="Nenhuma conta" hint="Toque em Cadastro (rodapé) › Contas para criar a primeira." />
       ) : (
         <ListGroup>
+          {checkingAccounts.length > 0 ? (
+            <CheckingAccountsRow
+              accounts={checkingAccounts}
+              totalCents={checkingTotal}
+              last={otherAccounts.length === 0 && savingsAccounts.length === 0}
+              open={!!accountOpen.checking}
+              showBalance={showBalance}
+              reservas={reservas}
+              accountOpen={accountOpen}
+              onToggleGroup={toggleGroupOpen}
+              onToggle={toggleAccountOpen}
+            />
+          ) : null}
           {otherAccounts.map((acc, i) => (
             <AccountRow
               key={acc.accountId}
@@ -461,6 +489,7 @@ export default function HomeScreen() {
               reservas={reservas}
               accountOpen={accountOpen}
               invDetails={invDetails}
+              onToggleGroup={toggleGroupOpen}
               onToggle={toggleAccountOpen}
             />
           ) : null}
@@ -513,7 +542,7 @@ const AccountRow = React.memo(function AccountRow({
       avatar={<Avatar tile size={48}><MaterialCommunityIcons name="bank" size={24} color="#047857" /></Avatar>}
       title={acc.name}
       subtitle={acc.includeInGeneral ? undefined : 'fora do saldo geral'}
-      value={showBalance ? <Amount cents={acc.balanceCents} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
+      value={showBalance ? <RollingAmount cents={acc.balanceCents} active={showBalance} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
     >
       {reserva ? (
         <ReservaChevron
@@ -541,10 +570,86 @@ const AccountRow = React.memo(function AccountRow({
   );
 });
 
+/** Conta Corrente agrupada memoizada (aprovado 2026-12-24): mesma peca
+ *  da Poupanca — selo com a quantidade de contas vinculadas grudado no
+ *  icone; apertando, abre o saldo de cada conta. Abrir fecha a Poupanca
+ *  e vice-versa (toggleGroupOpen). */
+const CheckingAccountsRow = React.memo(function CheckingAccountsRow({
+  accounts, totalCents, last, open, showBalance, reservas, accountOpen, onToggleGroup, onToggle,
+}: {
+  accounts: AccountBalance[];
+  totalCents: number;
+  last: boolean;
+  open: boolean;
+  showBalance: boolean;
+  reservas: Record<string, ReservaAccountInfo>;
+  accountOpen: Record<string, boolean>;
+  onToggleGroup: (key: 'checking' | 'savings') => void;
+  onToggle: (key: string) => void;
+}) {
+  const handlePress = React.useCallback(() => onToggleGroup('checking'), [onToggleGroup]);
+  const included = accounts.filter((a) => a.includeInGeneral).length;
+  const subtitle = included === accounts.length
+    ? 'entra no saldo geral'
+    : included === 0 ? 'fora do saldo geral' : 'parte no saldo geral';
+  return (
+    <ListRow
+      last={last}
+      avatar={(
+        <View className="relative shrink-0">
+          <Avatar tile size={48}><MaterialCommunityIcons name="bank" size={24} color="#047857" /></Avatar>
+          <View
+            className="absolute items-center justify-center rounded-full bg-emerald-800"
+            style={{ right: -3, bottom: -3, width: 20, height: 20, borderWidth: 2.5, borderColor: '#fff' }}
+          >
+            <Text className="text-white font-extrabold" style={{ fontSize: 11, lineHeight: 13 }}>{accounts.length}</Text>
+          </View>
+        </View>
+      )}
+      title="Conta Corrente"
+      subtitle={subtitle}
+      value={showBalance ? <RollingAmount cents={totalCents} active={showBalance} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
+      onPress={handlePress}
+      accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} contas correntes`}
+    >
+      {open ? (
+        <View className="pb-1" style={{ marginLeft: 76, marginRight: 16 }}>
+          {accounts.map((acc) => (
+            <View key={acc.accountId} className="border-t border-dashed pt-3 pb-3" style={{ borderColor: '#d7e3dc' }}>
+              <View className="flex-row justify-between items-center gap-2">
+                <View className="flex-1 min-w-0">
+                  <Text className="font-bold text-slate-900" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
+                  {acc.includeInGeneral ? null : (
+                    <Text className="text-xs text-slate-500 font-semibold">fora do saldo geral</Text>
+                  )}
+                </View>
+                <Text className={`font-extrabold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`} style={{ fontSize: 14 }}>
+                  {showBalance ? formatBRL(acc.balanceCents) : 'R$ ••••••'}
+                </Text>
+              </View>
+              {reservas[acc.accountId] ? (
+                <ReservaChevron
+                  accName={acc.name}
+                  accBalance={acc.balanceCents}
+                  info={reservas[acc.accountId]}
+                  hidden={!showBalance}
+                  open={!!accountOpen[acc.accountId]}
+                  toggleKey={acc.accountId}
+                  onToggle={onToggle}
+                />
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </ListRow>
+  );
+});
+
 /** Poupança aglutinada memoizada; cada poupança é linha própria
  *  memoizada — abrir a reserva de uma não repinta as outras. */
 const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
-  accounts, totalCents, open, showBalance, reservas, accountOpen, invDetails, onToggle,
+  accounts, totalCents, open, showBalance, reservas, accountOpen, invDetails, onToggleGroup, onToggle,
 }: {
   accounts: AccountBalance[];
   totalCents: number;
@@ -553,9 +658,10 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
   reservas: Record<string, ReservaAccountInfo>;
   accountOpen: Record<string, boolean>;
   invDetails: Record<string, { investedCents: number | null; profitCents: number | null }>;
+  onToggleGroup: (key: 'checking' | 'savings') => void;
   onToggle: (key: string) => void;
 }) {
-  const handlePress = React.useCallback(() => onToggle('savings'), [onToggle]);
+  const handlePress = React.useCallback(() => onToggleGroup('savings'), [onToggleGroup]);
   return (
     <ListRow
       last
@@ -575,7 +681,7 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
       )}
       title="Poupança"
       subtitle="fora do saldo geral"
-      value={showBalance ? <Amount cents={totalCents} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
+      value={showBalance ? <RollingAmount cents={totalCents} active={showBalance} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
       onPress={handlePress}
       accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} poupanças`}
     >
