@@ -2675,6 +2675,58 @@ CREATE INDEX IF NOT EXISTS idx_wishlist_reserves_tx ON wishlist_reserves(transac
       fn: (driver) => classifyCatalogPending(
         driver, CATALOG_CLASSIFY_V97, 'cat97', '2026-12-22T14:00:00.000Z'),
     },
+    // Pictogramas de categorias/subcategorias (aprovado 2026-12-24):
+    // desenho genérico repetido ganha desenho próprio; Imposto é um só
+    // (💸) na mãe e em todas as filhas. Só troca onde o desenho atual é
+    // exatamente o antigo esperado — não pisa em desenho trocado na mão.
+    // A categoria solta "Produto de Limpeza", duplicada da subcategoria da
+    // Compra Mensal, é arquivada se continuar sem nenhum uso.
+    {
+      version: 98,
+      name: 'v98_pictogramas_categorias',
+      sql: `
+UPDATE categories SET icon = '🚧' WHERE parent_id IS NULL AND name = 'Construção' AND icon IN ('🏗', '🏗️');
+UPDATE categories SET icon = '🔌' WHERE parent_id IS NULL AND name = 'Consumo' AND icon IN ('💡');
+UPDATE categories SET icon = '💸' WHERE parent_id IS NULL AND name = 'Imposto' AND icon IN ('🧾');
+UPDATE categories SET icon = '🛜' WHERE name = 'Internet Fixa' AND icon IN ('📌') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Consumo');
+UPDATE categories SET icon = '📱' WHERE name = 'Internet Móvel' AND icon IN ('📌') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Consumo');
+UPDATE categories SET icon = '💡' WHERE name = 'Luz' AND icon IN ('📌') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Consumo');
+UPDATE categories SET icon = '💻' WHERE name = 'Tecnologia' AND icon IN ('📌') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Consumo');
+UPDATE categories SET icon = '💧' WHERE name = 'Água' AND icon IN ('📌') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Consumo');
+UPDATE categories SET icon = '💸' WHERE name = 'INSS' AND icon IN ('🛒') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Imposto');
+UPDATE categories SET icon = '💸' WHERE name = 'IPTU' AND icon IN ('🧾') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Imposto');
+UPDATE categories SET icon = '💸' WHERE name = 'IRRF' AND icon IN ('🛒') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Imposto');
+UPDATE categories SET icon = '💸' WHERE name = 'ISS' AND icon IN ('💼') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Imposto');
+UPDATE categories SET icon = '💸' WHERE name = 'ITBI' AND (icon IS NULL OR icon = '') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Imposto');
+UPDATE categories SET icon = '🏘️' WHERE name = 'Aluguel' AND icon IN ('💼') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Renda');
+UPDATE categories SET icon = '📈' WHERE name = 'Investimento' AND icon IN ('💼') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Renda');
+UPDATE categories SET icon = '🔄' WHERE name = 'Retorno' AND icon IN ('💼') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Renda');
+UPDATE categories SET icon = '💵' WHERE name = 'Salário' AND icon IN ('💼') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Renda');
+UPDATE categories SET icon = '🦷' WHERE name = 'Odontológico' AND icon IN ('🛒') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Saúde');
+UPDATE categories SET icon = '🩺' WHERE name = 'Saúde' AND icon IN ('🛒') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Saúde');
+UPDATE categories SET icon = '🍽️' WHERE name = 'Alimentação' AND icon IN ('📌') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Lazer');
+UPDATE categories SET icon = '🍬' WHERE name = 'Doce' AND icon IN ('🎡') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Lazer');
+UPDATE categories SET icon = '🎲' WHERE name = 'Jogatina' AND icon IN ('📌') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Lazer');
+UPDATE categories SET icon = '⛽' WHERE name = 'Gasolina' AND icon IN ('🚗') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Automóvel');
+UPDATE categories SET icon = '🔧' WHERE name = 'Manutenção' AND icon IN ('🚗') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Automóvel');
+UPDATE categories SET icon = '🏦' WHERE name = 'Banco' AND icon IN ('🏠') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Financiamento');
+UPDATE categories SET icon = '🗺️' WHERE name = 'Loteadora' AND icon IN ('🏠') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Financiamento');
+UPDATE categories SET icon = '👟' WHERE name = 'Calçado' AND icon IN ('👕') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Vestiário');
+UPDATE categories SET icon = '👖' WHERE name = 'Roupa' AND icon IN ('👕') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Vestiário');
+UPDATE categories SET icon = '💄' WHERE name = 'Cosmético' AND icon IN ('🏋', '🏋️') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Cuidado Pessoal');
+UPDATE categories SET icon = '👤' WHERE name = 'Pessoa Física' AND icon IN ('🛒') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Empréstimo');
+UPDATE categories SET icon = '📚' WHERE name = 'Curso Superior' AND icon IN ('🛒') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Estudo');
+UPDATE categories SET icon = '🎨' WHERE name = 'Acabamento' AND icon IN ('🏠') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Manutenção Residencial');
+UPDATE categories SET icon = '🧺' WHERE name = 'Restante' AND icon IN ('🧴') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Compra Mensal');
+UPDATE categories SET icon = '🏗️' WHERE name = 'Estrutura' AND icon IN ('🧱') AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND name = 'Construção');
+UPDATE categories SET archived_at = '2026-12-24T14:30:00.000Z'
+WHERE parent_id IS NULL AND name = 'Produto de Limpeza' AND archived_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM transactions WHERE category_id = categories.id)
+  AND NOT EXISTS (SELECT 1 FROM budgets WHERE category_id = categories.id)
+  AND NOT EXISTS (SELECT 1 FROM recurrence_rules WHERE category_id = categories.id)
+  AND NOT EXISTS (SELECT 1 FROM products_catalog WHERE category_id = categories.id);
+`,
+    },
 ];
 
 /**
