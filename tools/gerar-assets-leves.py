@@ -63,6 +63,8 @@ USADOS = {
     )),
     "Feather": ("feather", (
         "download",
+        "info",
+        "save",
         "settings",
     )),
 }

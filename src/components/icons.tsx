@@ -52,6 +52,8 @@ export const MaterialCommunityIcons = createIconSet<keyof typeof materialCommuni
 
 const featherGlyphMap = {
   'download': 61787,
+  'info': 61831,
+  'save': 61902,
   'settings': 61907,
 } as const;
 

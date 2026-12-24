@@ -26,7 +26,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as SQLite from 'expo-sqlite';
 import { router } from 'expo-router';
 import { Screen, Button, KeyValue } from '../../src/components/ui';
-import { MaterialCommunityIcons } from '../../src/components/icons';
+import { Feather, Ionicons, MaterialCommunityIcons } from '../../src/components/icons';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
@@ -34,7 +34,6 @@ import { showToast } from '../../lib/toast';
 import { BackupService } from '../../src/services/BackupService';
 import { SETTING_KEYS } from '../../src/services/SettingsService';
 import { clearLancamentos } from '../../src/db/seed';
-import { ICONS } from '../../src/theme/icons';
 
 /** v39.2: versão 100% DINÂMICA — número e etiqueta derivados SEMPRE do app.json
  *  (expo-constants). Subiu a versão no app.json? O SOBRE acompanha sozinho,
@@ -65,58 +64,55 @@ function latestBackupName(backups: string[]): string | null {
   return best;
 }
 
-/** Ajustes no padrão do app (opção 3 aprovada por Tiago em 2026-12-24):
- *  um card só por grupo, cabeçalho bege suave (como o Resumo do mês) com
- *  ícone em círculo branco, selo âmbar com a quantidade (o número mora só
- *  no selo, sem repetir no resumo) e o conteúdo dentro do mesmo card,
- *  separado por pontilhada âmbar. Recolher/expandir igual ao de antes. */
-function Group({ icon, title, summary, badge, children, defaultOpen = false }: {
-  icon: string;
+/** Ajustes "melhor 3" aprovado por Tiago em 2026-12-24 (a opção 3 de
+ *  cabeçalho bege ficou feia no aparelho): card branco por grupo, areia só
+ *  no quadradinho do ícone de linha e na pílula da quantidade à direita
+ *  ("9 de 10", "50", versão) — sem faixa bege, sem pontilhada âmbar e sem
+ *  selo sobre o ícone. Recolher/expandir igual ao de antes. */
+function Group({ icon, title, summary, pill, children }: {
+  icon: React.ReactNode;
   title: string;
   summary?: string;
-  /** Quantidade no selo âmbar sobre o ícone (ex.: opções ativadas, backups). */
-  badge?: number;
+  /** Quantidade/versão na pílula areia à direita, sem repetir no resumo. */
+  pill?: string;
   children: React.ReactNode;
-  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = React.useState(defaultOpen);
+  const [open, setOpen] = React.useState(false);
   return (
-    <View className="mt-3 bg-white border border-slate-200 rounded-[20px] overflow-hidden">
+    <View
+      className="mt-3 bg-white border rounded-[18px] overflow-hidden"
+      style={{ borderColor: '#E7E0CF' }}
+    >
       <Pressable
         onPress={() => setOpen((v) => !v)}
         accessibilityRole="button"
         accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} ${title}`}
-        className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-70"
-        style={{ backgroundColor: '#FBF7EE' }}
+        accessibilityState={{ expanded: open }}
+        className="flex-row items-center gap-[11px] px-[14px] py-[13px] active:opacity-70"
       >
-        <View>
-          <View
-            className="w-[52px] h-[52px] rounded-full bg-white border items-center justify-center"
-            style={{ borderColor: '#EAD9AE' }}
-          >
-            <Text className="text-2xl">{icon}</Text>
-          </View>
-          {badge != null ? (
-            <View
-              className="absolute -top-1 -right-2 min-w-[22px] h-[22px] px-1 rounded-full items-center justify-center border-2 border-white"
-              style={{ backgroundColor: '#D97706' }}
-            >
-              <Text className="text-[11px] font-extrabold text-white">{badge}</Text>
-            </View>
-          ) : null}
+        <View
+          className="w-10 h-10 rounded-[13px] items-center justify-center"
+          style={{ backgroundColor: '#F7ECD4' }}
+        >
+          {icon}
         </View>
-        <View className="flex-1">
-          <Text className="text-[17px] font-bold text-slate-900">{title}</Text>
+        <View className="flex-1 min-w-0">
+          <Text className="text-[15px] font-bold text-slate-900">{title}</Text>
           {summary ? (
-            <Text className="text-[13px] text-slate-500 mt-0.5" numberOfLines={1}>{summary}</Text>
+            <Text className="text-xs font-semibold text-slate-500 mt-px" numberOfLines={1}>{summary}</Text>
           ) : null}
         </View>
-        <Text className="text-slate-400 text-base">{open ? '⌄' : '›'}</Text>
+        {pill ? (
+          <View className="rounded-full px-[9px] py-1" style={{ backgroundColor: '#F7ECD4' }}>
+            <Text className="text-[11.5px] font-extrabold" style={{ color: '#92600A' }}>{pill}</Text>
+          </View>
+        ) : null}
+        <Text className="text-slate-400 text-lg font-bold leading-none">{open ? '⌃' : '⌄'}</Text>
       </Pressable>
       {open ? (
         <View
-          className="px-4 py-3.5 gap-2 border-t border-dashed"
-          style={{ borderColor: '#E3CF9F' }}
+          className="px-[14px] pb-[13px] border-t"
+          style={{ borderColor: '#EEF2F6' }}
         >
           {children}
         </View>
@@ -125,11 +121,23 @@ function Group({ icon, title, summary, badge, children, defaultOpen = false }: {
   );
 }
 
+/** Título de seção dentro de Preferências (print aprovado: areia, caixa
+ *  alta pequena). */
+function SectionTitle({ children }: { children: string }) {
+  return (
+    <Text
+      className="text-[10.5px] font-extrabold uppercase mt-3"
+      style={{ color: '#A07C3A', letterSpacing: 0.8 }}
+    >
+      {children}
+    </Text>
+  );
+}
+
 /** Linha de preferência do print aprovado: nome em negrito, interruptor à
  *  direita e divisória fina embaixo (a última da seção fica sem). */
-function PrefToggle({ label, icon, description, value, onChange, last = false }: {
+function PrefToggle({ label, description, value, onChange, last = false }: {
   label: string;
-  icon?: React.ReactNode;
   description?: string;
   value: boolean;
   onChange: (v: boolean) => void;
@@ -138,16 +146,13 @@ function PrefToggle({ label, icon, description, value, onChange, last = false }:
   return (
     <View className={`flex-row items-center justify-between gap-3 py-2 ${last ? '' : 'border-b border-slate-100'}`}>
       <View className="flex-1">
-        <View className="flex-row items-center gap-1.5">
-          {icon}
-          <Text className="text-[15px] font-bold text-slate-800">{label}</Text>
-        </View>
+        <Text className="text-[13.5px] font-semibold text-slate-800">{label}</Text>
         {description ? <Text className="text-xs text-slate-500 leading-4 mt-0.5">{description}</Text> : null}
       </View>
       <Switch
         value={value}
         onValueChange={onChange}
-        trackColor={{ false: '#e2e8f0', true: '#059669' }}
+        trackColor={{ false: '#cbd5e1', true: '#059669' }}
         thumbColor="#ffffff"
         accessibilityLabel={label}
       />
@@ -468,36 +473,25 @@ export default function AjustesScreen() {
           A mensagem "As preferências ficam salvas..." saiu (a explicação longa
           e desatualizada da v68 confundia — agora a tela só mostra o que é). */}
       <Group
-        icon={ICONS.ajustes}
+        icon={<Feather name="settings" size={21} color="#92600A" />}
         title="Preferências"
-        badge={totalToggles}
-        summary="de 10 opções ativadas"
+        pill={`${totalToggles} de 10`}
+        summary="Atalhos, Fluxo e segurança"
       >
-        <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-          Atalhos na tela inicial
-        </Text>
-        <PrefToggle label="🧾 Importar extrato (OFX)" value={ofxOn} onChange={setOfxOnPref} />
-        <PrefToggle label="🧺 Despensa" value={despensaOn} onChange={setDespensaOnPref} />
-        <PrefToggle
-          label="Relatórios"
-          icon={<MaterialCommunityIcons name="chart-pie" size={18} color="#047857" />}
-          value={relatoriosOn}
-          onChange={setRelatoriosOnPref}
-        />
-        <PrefToggle label="🔔 Notificações do banco" value={mensagensOn} onChange={setMensagensOnPref} />
-        <PrefToggle label="🏦 Sincronizar banco" value={sincronizarBancoOn} onChange={setSincronizarBancoOnPref} last />
+        <SectionTitle>Atalhos na tela inicial</SectionTitle>
+        <PrefToggle label="Importar extrato (OFX)" value={ofxOn} onChange={setOfxOnPref} />
+        <PrefToggle label="Despensa" value={despensaOn} onChange={setDespensaOnPref} />
+        <PrefToggle label="Relatórios" value={relatoriosOn} onChange={setRelatoriosOnPref} />
+        <PrefToggle label="Notificações do banco" value={mensagensOn} onChange={setMensagensOnPref} />
+        <PrefToggle label="Sincronizar banco" value={sincronizarBancoOn} onChange={setSincronizarBancoOnPref} last />
 
-        <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400 mt-2">
-          Tela de Fluxo
-        </Text>
+        <SectionTitle>Tela de Fluxo</SectionTitle>
         <PrefToggle label="Exibir Saldo do dia" value={showDaily} onChange={setShowDailyPref} />
         <PrefToggle label="Orçamento" value={budgetsOn} onChange={setBudgetsOnPref} />
         <PrefToggle label="Poupança" value={savingsOn} onChange={setSavingsOnPref} />
         <PrefToggle label="Programação de Compra" value={wishlistOn} onChange={setWishlistOnPref} last />
 
-        <Text className="text-xs font-semibold uppercase tracking-wide text-slate-400 mt-2">
-          Segurança
-        </Text>
+        <SectionTitle>Segurança</SectionTitle>
         <PrefToggle
           label="Pedir digital para entrar"
           description="Digital ou PIN do aparelho"
@@ -511,12 +505,14 @@ export default function AjustesScreen() {
           via Meu Pluggy (até 5 bancos). Configuração e vínculo de contas na
           tela própria; o segredo da Pluggy fica só no Worker. */}
       <Group
-        icon="🏦"
+        icon={<MaterialCommunityIcons name="bank" size={21} color="#92600A" />}
         title="Bancos (Open Finance)"
-        summary="Sincronizar contas e cartão com o banco"
+        summary="Sincronizar contas e cartão"
       >
-        <Button label="Conectar bancos" onPress={() => router.push('/bancos-conectar')} />
-        <Text className="text-[13px] text-slate-500 leading-5">
+        <View className="mt-3">
+          <Button label="Conectar bancos" onPress={() => router.push('/bancos-conectar')} />
+        </View>
+        <Text className="text-[11.5px] text-slate-500 leading-4 mt-[9px]">
           Sincronização gratuita, até 5 bancos. Aqui você liga cada conta ao MyFinance.
         </Text>
       </Group>
@@ -524,12 +520,12 @@ export default function AjustesScreen() {
       {/* v68/v69 — BACKUP: seta antes, resumo com a quantidade de backups.
           v70 (MELHORIA 2.7): lembrete SUCCINTO e claro abaixo do botão. */}
       <Group
-        icon="💾"
+        icon={<Feather name="save" size={21} color="#92600A" />}
         title="Backup"
-        badge={backups.length > 0 ? backups.length : undefined}
-        summary={backups.length > 0 ? 'backup(s) no dispositivo' : 'Nenhum backup ainda'}
+        pill={backups.length > 0 ? String(backups.length) : undefined}
+        summary={backups.length > 0 ? 'No dispositivo' : 'Nenhum backup ainda'}
       >
-        <View className="flex-row gap-2.5">
+        <View className="flex-row gap-[9px] mt-3">
           <View className="flex-1">
             <Button label="Criar Backup agora" onPress={backupNow} />
           </View>
@@ -537,11 +533,11 @@ export default function AjustesScreen() {
             <Button label="Restaurar Dados" variant="outline" onPress={restore} />
           </View>
         </View>
-        <Text className="text-[13px] text-slate-500 leading-5">
+        <Text className="text-[11.5px] text-slate-500 leading-4 mt-[9px]">
           Restaurar substitui o banco atual: depois, feche e reabra o app.
         </Text>
         {lastBackup ? (
-          <View className="border-t border-dashed border-slate-100 pt-2">
+          <View className="border-t border-slate-100 pt-2 mt-2">
             <KeyValue k="Último backup" v={formatBackupName(lastBackup)} bold />
           </View>
         ) : null}
@@ -550,11 +546,11 @@ export default function AjustesScreen() {
       {/* v68/v69 — DADOS: limpeza com confirmação.
           v70 (MELHORIA 2.8): texto em LINGUAGEM DE USUÁRIO, claro e sucinto. */}
       <Group
-        icon="🗂️"
+        icon={<Ionicons name="folder-outline" size={21} color="#92600A" />}
         title="Dados"
         summary="Limpar lançamentos · começar do zero"
       >
-        <View className="flex-row gap-2.5">
+        <View className="flex-row gap-[9px] mt-3">
           <View className="flex-1">
             <Button label="Limpar lançamentos" variant="outline" onPress={() => setClearConfirmOpen(true)} loading={resetting} />
           </View>
@@ -569,7 +565,7 @@ export default function AjustesScreen() {
             />
           </View>
         </View>
-        <Text className="text-[13px] text-slate-500 leading-5">
+        <Text className="text-[11.5px] text-slate-500 leading-4 mt-[9px]">
           Não dá para desfazer — crie um backup antes.
         </Text>
       </Group>
@@ -612,12 +608,14 @@ export default function AjustesScreen() {
         onClose={() => setResetConfirmOpen(false)}
       />
 
-      <Group icon="ℹ️" title="Sobre" defaultOpen>
-        <View className="items-center py-2">
-          <Text className="text-xl font-extrabold text-slate-900">MyFinance</Text>
-          <View className="bg-emerald-100 rounded-full px-3 py-1 mt-2">
-            <Text className="text-sm font-bold text-emerald-800">Versão {APP_VERSION}</Text>
-          </View>
+      <Group
+        icon={<Feather name="info" size={21} color="#92600A" />}
+        title="Sobre"
+        summary="MyFinance"
+        pill={APP_VERSION}
+      >
+        <View className="mt-3">
+          <KeyValue k="Versão do banco de dados" v={schemaVersion != null ? String(schemaVersion) : '—'} />
         </View>
       </Group>
     </Screen>
