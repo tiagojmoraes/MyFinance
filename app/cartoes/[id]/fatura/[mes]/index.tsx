@@ -178,14 +178,15 @@ const FIXED_SYMBOL_STYLE = {
 
 /** Pagamento dentro do card preto, síntese sem histórico (print
  *  aprovado 2026-12-25): o card separado "Pagamento confirmado"
- *  saiu de vez. Excluir/estornar continua segurando 3 s — agora
+ *  saiu de vez. Excluir/estornar segurando 1,5 s (era 3 s,
+ *  encurtado a pedido dele em 2026-12-25) — agora
  *  sobre o selinho "Paga: dd/mm" (paga total) ou sobre a área
  *  "Falta pagar / Fatura:" (parcial): a barrinha âmbar só aparece
  *  segurando, enche na base da área e libera excluir com estorno;
  *  soltou antes, cancela. Com 2+ pagamentos, segurar exclui o
  *  último (repetir exclui os anteriores, um a um). Mesmo mecanismo
  *  de sempre (scaleX no driver nativo, sem thread JS). */
-const HOLD_MS = 3000;
+const HOLD_MS = 1500;
 
 function PaymentHoldArea({ pay, onExclude, accessibilityLabel, style, barStyle, children }: {
   pay: Detail['payments'][number];
@@ -1087,7 +1088,7 @@ export default function FaturaScreen() {
     }
   };
 
-  /** Exclusão do pagamento com ESTORNO total (long-press 3 s) — v21: confirma antes. */
+  /** Exclusão do pagamento com ESTORNO total (long-press 1,5 s) — v21: confirma antes. */
   const doExcluirPagamento = async (paymentId: string) => {
     try {
       await services.invoices.deletePayment(paymentId);
@@ -1397,7 +1398,7 @@ export default function FaturaScreen() {
                         <PaymentHoldArea
                           pay={lastPayment}
                           onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
-                          accessibilityLabel={`Falta pagar ${formatBRL(valorExibidoCents)}. Fatura de ${formatBRL(faturaTotalCents)}. Segure 3 segundos para excluir o último pagamento.`}
+                          accessibilityLabel={`Falta pagar ${formatBRL(valorExibidoCents)}. Fatura de ${formatBRL(faturaTotalCents)}. Segure 1,5 segundo para excluir o último pagamento.`}
                         >
                           <Text style={{ fontSize: 11.5, lineHeight: 14, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
                             Falta pagar
@@ -1481,7 +1482,7 @@ export default function FaturaScreen() {
                           <PaymentHoldArea
                             pay={lastPayment}
                             onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
-                            accessibilityLabel={`Paga${lastPaidOn ? ` em ${ymdToBr(lastPaidOn)}` : ''}. Segure 3 segundos para excluir o pagamento.`}
+                            accessibilityLabel={`Paga${lastPaidOn ? ` em ${ymdToBr(lastPaidOn)}` : ''}. Segure 1,5 segundo para excluir o pagamento.`}
                             style={{ flexShrink: 0 }}
                             barStyle={{ left: 0, right: 0, width: undefined, bottom: -7 }}
                           >
