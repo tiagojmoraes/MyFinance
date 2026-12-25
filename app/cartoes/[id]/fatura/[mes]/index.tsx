@@ -576,8 +576,8 @@ export default function FaturaScreen() {
   const [headW, setHeadW] = React.useState(0);
   const [valorW, setValorW] = React.useState(0);
   /** Altura natural do card preto (conteúdo medido): a peça única
-   *  do morph nasce com ela e encolhe até a barra de 50. */
-  const [cardH, setCardH] = React.useState(120);
+   *  do morph nasce com ela e encolhe até a barra fina de 38 (print altura fina aprovado 2026-12-25). */
+  const [cardH, setCardH] = React.useState(88);
   // Balão do nome completo do item: desenhado pela tela, por cima da
   // lista inteira (dentro do card o vizinho desenhava por cima).
   const [nameBalloon, setNameBalloon] = React.useState<{ title: string; left: number; top?: number; bottom?: number; maxWidth: number; below: boolean } | null>(null);
@@ -626,15 +626,15 @@ export default function FaturaScreen() {
   const scrollY = useSharedValue(0);
   /** Altura natural do conjunto expandido (medida no layout). O estado
    *  JS alimenta a altura mínima rolável; o SV, a faixa da animação. */
-  const headH = useSharedValue(120);
-  const [headHeightPx, setHeadHeightPx] = React.useState(120);
+  const headH = useSharedValue(88);
+  const [headHeightPx, setHeadHeightPx] = React.useState(88);
   /** Lista só aparece depois da primeira medida: o respiro inicial já
    *  nasce certo, sem o pulo de corrigir a altura depois. */
   const [headMeasured, setHeadMeasured] = React.useState(false);
   /** Altura visível da lista (medida no layout) — alimenta a altura
    *  mínima rolável abaixo. */
   const [listViewportH, setListViewportH] = React.useState(0);
-  const BAR_H = 50;
+  const BAR_H = 38;
   const ITENS_H = 36;
   /** ITENS encostado no conjunto (print aprovado 2026-12-23): o vão
    *  de 16 entre a barra recolhida e o rótulo sumiu — restam 2 + o
@@ -677,15 +677,15 @@ export default function FaturaScreen() {
    *    estados, sem duplicar rótulo.
    *  Geometria (somas conferidas): repouso = 12 + scroller 104
    *  + 8 + conjunto + 2 + ITENS 36, primeiro item 12 abaixo;
-   *  recolhido = scroller fininho até 65, barra 73–123, ITENS
-   *  125–161, primeiro item em 173. O encolhimento total do
+   *  recolhido = scroller fininho até 65, barra fina 73–111, ITENS
+   *  111–149, primeiro item em 161. O encolhimento total do
    *  topo é conjunto + 1, então a faixa de rolagem do
    *  recolhimento é essa — item encosta embaixo do ITENS sem
    *  vão e sem salto (a faixa antiga era só conjunto − barra,
    *  menor que o encolhimento total: sobrava vão). */
   const headRange = () => {
     'worklet';
-    return Math.max(headH.value + 1, 1);
+    return Math.max(51 + headH.value - BAR_H, 1);
   };
   /** Fatura paga recolhe em cinza do efetivado (#64748B), igual ao
    *  limite histórico e ao pagamento (print aprovado 2026-12-23);
@@ -703,7 +703,7 @@ export default function FaturaScreen() {
    *  virava fantasma no meio da tela e deixava faixa vazia ("sumiu
    *  de uma vez", "cards passando lá no fundo"). Agora ele rola
    *  SÓLIDO e vai sendo coberto pela tela sólida de cima (faixa do
-   *  scroller até 123 + ITENS de largura total subindo encostado
+   *  scroller até 111 + ITENS de largura total subindo encostado
    *  nele): a janela visível do conjunto encolhe até fechar, e só
    *  no trecho final (últimos 15%) a fatia que resta esmaece
    *  enquanto a barra de uma linha termina de nascer — a
@@ -713,7 +713,7 @@ export default function FaturaScreen() {
    *  essa gambiarra"): o card preto NÃO mora mais na lista nem
    *  existe barra separada nascendo por cima. É um contêiner fixo
    *  só, acima da faixa sólida, que ao rolar sobe (topo 124 → 73)
-   *  e encolhe (altura do card → 50) acompanhando o dedo — o
+   *  e encolhe (altura do card ~88 → barra 38) acompanhando o dedo — o
    *  fundo dele é o card e vira a barra, a mesma peça do começo
    *  ao fim. Altura animada aqui não trava nada: o contêiner é
    *  absoluto sobre a lista, animar a altura dele não mexe no
@@ -721,7 +721,7 @@ export default function FaturaScreen() {
    *  animados SEGURANDO a geometria da lista). O fundo da peça
    *  encosta no ITENS o caminho inteiro (baixo do card e topo do
    *  ITENS descem os mesmos cardH + 1). */
-  const morphRange = cardH + 1;
+  const morphRange = 51 + cardH - BAR_H;
   const morphCardStyle = useAnimatedStyle(() => ({
     height: interpolate(scrollY.value, [0, morphRange], [cardH, BAR_H], Extrapolation.CLAMP),
     transform: [{
@@ -786,9 +786,9 @@ export default function FaturaScreen() {
   ) ?? null;
   /** Topo do valor dentro da peça: na parcial o rótulo "Falta
    *  pagar" empurra o número um fio para baixo. */
-  const valorTop = invoicePartial ? 52 : 36;
+  const valorTop = invoicePartial ? 39 : 25;
   const valorShiftX = headW > 0 && valorW > 0
-    ? Math.max(headW - 24 - valorW * 0.66, 0)
+    ? Math.max(headW - 24 - valorW * 0.73, 0)
     : 0;
   const cardTitleStyle = useAnimatedStyle(() => {
     const r = morphRange;
@@ -838,16 +838,16 @@ export default function FaturaScreen() {
     // opaco dela cobria o número pousado. Agora não há barra
     // separada e o número desenha por último: visível do início
     // ao fim, viaja para a direita diminuindo e pousa no centro
-    // vertical da barra (topo 36 → 12, centro em 25 dos 50).
-    // Pousa menor (0,66 ≈ 16dp): recolhida estava "muito grande"
+    // vertical da barra fina (centro em 19 dos 38).
+    // Pousa em 0,73 ≈ 16dp sobre o valor de 22: recolhida estava "muito grande"
     // (vídeo dele 2026-12-25).
     transform: [
       { translateX: interpolate(scrollY.value, [morphRange * 0.08, morphRange * 0.9], [0, valorShiftX], Extrapolation.CLAMP) },
-      { translateY: interpolate(scrollY.value, [0, morphRange * 0.9], [0, -(valorTop - 12)], Extrapolation.CLAMP) },
-      { scale: interpolate(scrollY.value, [0, morphRange * 0.9], [1, 0.66], Extrapolation.CLAMP) },
+      { translateY: interpolate(scrollY.value, [0, morphRange * 0.9], [0, -(valorTop - 7.5)], Extrapolation.CLAMP) },
+      { scale: interpolate(scrollY.value, [0, morphRange * 0.9], [1, 0.73], Extrapolation.CLAMP) },
     ],
   }), [valorShiftX, morphRange, valorTop]);
-  /** ITENS: posição fixa final (top 123, respiro de 2 dentro) e
+  /** ITENS: posição fixa final (top 111, respiro de 2 dentro) e
    *  translateY que mantém a faixa encostada embaixo do conjunto
    *  expandido em repouso, subindo com a rolagem até travar na
    *  posição final — a mesma peça nos dois estados, sem duplicar
@@ -1264,7 +1264,7 @@ export default function FaturaScreen() {
               // com muitos itens a altura natural já passa disso e nada
               // muda. Voltar ao topo expande igual.
               minHeight: listViewportH > 0
-                ? listViewportH + headHeightPx + 1
+                ? listViewportH + 51 + headHeightPx - BAR_H
                 : undefined,
             }}
           >
@@ -1312,14 +1312,14 @@ export default function FaturaScreen() {
               position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 2,
             }}
           >
-            {/* Faixa sólida até 123 (encosta no ITENS recolhido):
+            {/* Faixa sólida até 111 (encosta no ITENS recolhido):
                 do ITENS para cima é tela sólida de largura total,
                 nada da lista passa atrás (vídeo 2026-12-24 19:40).
                 Em repouso o conjunto nasce em 124, então os 7 a
                 mais são só fundo da página, sem cobrir nada. */}
             <View
               style={{
-                position: 'absolute', top: 0, left: 0, right: 0, height: 123,
+                position: 'absolute', top: 0, left: 0, right: 0, height: 111,
                 backgroundColor: '#f1f5f9', paddingTop: 12, paddingHorizontal: 16,
               }}
             >
@@ -1339,7 +1339,7 @@ export default function FaturaScreen() {
               2026-12-25: "o preto ele não se transforma, ele é
               substituído, não quero essa gambiarra"). Nasce no
               lugar do card (topo 124), sobe e encolhe até a barra
-              (73–123) acompanhando o dedo, encostada no ITENS o
+              (73–111) acompanhando o dedo, encostada no ITENS o
               caminho inteiro. box-none: o arrasto sobre ela rola
               a lista; só o Pagar fatura recebe toque. */}
           <Animated.View
@@ -1376,16 +1376,16 @@ export default function FaturaScreen() {
               }}
               style={{
                 position: 'absolute', top: 0, left: 0, right: 0,
-                paddingHorizontal: 12, paddingVertical: 12,
-                ...(detail.card?.limit_cents ? { minHeight: 108 } : null),
+                paddingHorizontal: 12, paddingVertical: 8,
+                ...(detail.card?.limit_cents ? { minHeight: 88 } : null),
               }}
             >
               <Animated.View pointerEvents="none" style={[{ transformOrigin: 'left top' }, cardTitleStyle]}>
-                <Text className="text-[14.5px] font-extrabold text-white" style={{ lineHeight: 17 }} numberOfLines={1}>
+                <Text className="text-[13.5px] font-extrabold text-white" style={{ lineHeight: 15 }} numberOfLines={1}>
                   Fatura de {monthLabel(detail.invoice.reference_month)}
                 </Text>
               </Animated.View>
-              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 7, gap: 9 }}>
+              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 2, gap: 9 }}>
                 <View pointerEvents="box-none" style={detail.card?.limit_cents ? { flexBasis: 188, flexShrink: 0 } : { flex: 1 }}>
                   {invoicePartial ? (
                     /* Parcial: "Falta pagar" acima do número grande
@@ -1399,21 +1399,21 @@ export default function FaturaScreen() {
                           onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
                           accessibilityLabel={`Falta pagar ${formatBRL(valorExibidoCents)}. Fatura de ${formatBRL(faturaTotalCents)}. Segure 3 segundos para excluir o último pagamento.`}
                         >
-                          <Text style={{ fontSize: 11.5, lineHeight: 16, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
+                          <Text style={{ fontSize: 11.5, lineHeight: 14, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
                             Falta pagar
                           </Text>
-                          <View style={{ height: 26 }} />
-                          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 8 }} numberOfLines={1}>
+                          <View style={{ height: 23 }} />
+                          <Text style={{ fontSize: 12, lineHeight: 14, fontWeight: '600', color: '#94A3B8', marginBottom: 4 }} numberOfLines={1}>
                             Fatura: {formatBRL(faturaTotalCents)}
                           </Text>
                         </PaymentHoldArea>
                       ) : (
                         <>
-                          <Text style={{ fontSize: 11.5, lineHeight: 16, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
+                          <Text style={{ fontSize: 11.5, lineHeight: 14, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
                             Falta pagar
                           </Text>
-                          <View style={{ height: 26 }} />
-                          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 8 }} numberOfLines={1}>
+                          <View style={{ height: 23 }} />
+                          <Text style={{ fontSize: 12, lineHeight: 14, fontWeight: '600', color: '#94A3B8', marginBottom: 4 }} numberOfLines={1}>
                             Fatura: {formatBRL(faturaTotalCents)}
                           </Text>
                         </>
@@ -1422,7 +1422,7 @@ export default function FaturaScreen() {
                   ) : (
                     /* Lugar do valor: o texto é o último filho da
                         peça, por cima de tudo, viajando ao rolar. */
-                    <View style={{ height: 26, marginBottom: 8 }} />
+                    <View style={{ height: 23, marginBottom: 4 }} />
                   )}
                   <Animated.View pointerEvents="box-none" style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
                     <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 8, flexWrap: 'nowrap' }}>
@@ -1435,7 +1435,7 @@ export default function FaturaScreen() {
                         style={{
                           borderWidth: 1.5, borderColor: '#64748B', borderRadius: 999,
                           backgroundColor: 'rgba(255,255,255,0.08)',
-                          paddingHorizontal: 3, paddingVertical: 6, flexShrink: 0,
+                          paddingHorizontal: 3, paddingVertical: 4, flexShrink: 0,
                         }}
                       >
                         <Text
@@ -1461,7 +1461,7 @@ export default function FaturaScreen() {
                           <View
                             style={{
                               backgroundColor: '#059669', borderRadius: 999,
-                              paddingHorizontal: 6, paddingVertical: 7,
+                              paddingHorizontal: 6, paddingVertical: 5,
                             }}
                           >
                             <Text
@@ -1489,7 +1489,7 @@ export default function FaturaScreen() {
                               style={{
                                 borderWidth: 1.5, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
                                 backgroundColor: 'rgba(5,150,105,0.22)',
-                                paddingHorizontal: 3, paddingVertical: 6,
+                                paddingHorizontal: 3, paddingVertical: 4,
                               }}
                             >
                               <Text
@@ -1506,7 +1506,7 @@ export default function FaturaScreen() {
                             style={{
                               borderWidth: 1.5, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
                               backgroundColor: 'rgba(5,150,105,0.22)',
-                              paddingHorizontal: 3, paddingVertical: 6, flexShrink: 0,
+                              paddingHorizontal: 3, paddingVertical: 4, flexShrink: 0,
                             }}
                           >
                             <Text
@@ -1541,7 +1541,7 @@ export default function FaturaScreen() {
               </View>
               {detail.invoice.credit_from_prev_cents !== 0 ? (
                 <>
-                  <View className="h-px my-3" style={{ backgroundColor: 'rgba(255,255,255,0.12)' }} />
+                  <View className="h-px my-2" style={{ backgroundColor: 'rgba(255,255,255,0.12)' }} />
                   <View className="flex-row justify-between py-1">
                     <Text className="text-sm text-slate-400">Crédito anterior</Text>
                     <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.credit_from_prev_cents)}</Text>
@@ -1558,7 +1558,7 @@ export default function FaturaScreen() {
               pointerEvents="none"
               style={[{
                 position: 'absolute', left: 16, top: 0, bottom: 0,
-                right: valorW > 0 ? valorW * 0.66 + 28 : 110,
+                right: valorW > 0 ? valorW * 0.73 + 28 : 110,
                 justifyContent: 'center',
               }, headBarStatusStyle]}
             >
@@ -1592,8 +1592,8 @@ export default function FaturaScreen() {
               }, cardValorStyle]}
             >
               <Text
-                className="text-[24px] font-extrabold"
-                style={{ lineHeight: 26, letterSpacing: -0.4, color: invoicePartial ? '#FACC15' : '#FFFFFF' }}
+                className="text-[22px] font-extrabold"
+                style={{ lineHeight: 23, letterSpacing: -0.4, color: invoicePartial ? '#FACC15' : '#FFFFFF' }}
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.7}
@@ -1602,7 +1602,7 @@ export default function FaturaScreen() {
               </Text>
             </Animated.View>
           </Animated.View>
-          {/* ITENS em posição fixa final (top 123 = barra 73–123,
+          {/* ITENS em posição fixa final (top 111 = barra 73–111,
               respiro de 2 dentro dos 38), fundo sólido de LARGURA
               TOTAL (vídeo 2026-12-24 19:40: "tem que ser como se
               fosse a tela dali para cima" — com left/right 16 os
@@ -1621,7 +1621,7 @@ export default function FaturaScreen() {
               if (Math.abs(w - itensFaixaW) > 1) setItensFaixaW(w);
             }}
             style={[{
-              position: 'absolute', top: 123, left: 0, right: 0,
+              position: 'absolute', top: 111, left: 0, right: 0,
               height: HEAD_GAP + ITENS_H, paddingTop: HEAD_GAP,
               paddingHorizontal: 16,
               backgroundColor: '#f1f5f9',

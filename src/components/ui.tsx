@@ -576,7 +576,7 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
     <View>
       <Text
         className="text-[9.5px] font-semibold"
-        style={{ color: '#94A3B8', lineHeight: 12, letterSpacing: -0.4 }}
+        style={{ color: '#94A3B8', lineHeight: 11, letterSpacing: -0.4 }}
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.75}
@@ -585,7 +585,7 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
       </Text>
       <Text
         className="text-[15px] font-extrabold"
-        style={{ color: grey ? '#CBD5E1' : '#34D399', lineHeight: 18, marginTop: 2 }}
+        style={{ color: grey ? '#CBD5E1' : '#34D399', lineHeight: 16, marginTop: 0 }}
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.75}
@@ -594,7 +594,7 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
       </Text>
       <View
         className="flex-row overflow-hidden"
-        style={{ height: 8, borderRadius: 99, marginTop: 7 }}
+        style={{ height: 8, borderRadius: 99, marginTop: 4 }}
       >
         {availableCents > 0 ? (
           <LinearGradient
@@ -616,10 +616,10 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
           />
         ) : null}
       </View>
-      <View className="flex-row items-center justify-between" style={{ marginTop: 5, gap: 3 }}>
+      <View className="flex-row items-center justify-between" style={{ marginTop: 3, gap: 3 }}>
         <Text
           className="text-[9.8px] font-bold"
-          style={{ color: grey ? '#94A3B8' : '#34D399', lineHeight: 13, letterSpacing: -0.2, flexShrink: 1 }}
+          style={{ color: grey ? '#94A3B8' : '#34D399', lineHeight: 12, letterSpacing: -0.2, flexShrink: 1 }}
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.8}
@@ -629,7 +629,7 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
         <View style={{ width: 1, height: 11, backgroundColor: 'rgba(255,255,255,0.38)' }} />
         <Text
           className="text-[9.8px] font-bold"
-          style={{ color: grey ? '#64748B' : '#FCA5A5', lineHeight: 13, letterSpacing: -0.2, flexShrink: 1 }}
+          style={{ color: grey ? '#64748B' : '#FCA5A5', lineHeight: 12, letterSpacing: -0.2, flexShrink: 1 }}
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.8}
