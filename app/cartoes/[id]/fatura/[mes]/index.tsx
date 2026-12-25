@@ -1413,8 +1413,8 @@ export default function FaturaScreen() {
                   Fatura de {monthLabel(detail.invoice.reference_month)}
                 </Text>
               </Animated.View>
-              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 7, gap: 14 }}>
-                <View pointerEvents="box-none" style={{ flex: 1.45 }}>
+              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 7, gap: 12 }}>
+                <View pointerEvents="box-none" style={{ flex: 1.58 }}>
                   {/* Lugar do valor: o texto é o último filho da
                       peça, por cima de tudo, viajando ao rolar. */}
                   <View style={{ height: 29, marginBottom: 7 }} />
@@ -1429,14 +1429,12 @@ export default function FaturaScreen() {
                         style={{
                           borderWidth: 1, borderColor: '#64748B', borderRadius: 999,
                           backgroundColor: 'rgba(255,255,255,0.08)',
-                          paddingHorizontal: 10, paddingVertical: 6, flexShrink: 1,
+                          paddingHorizontal: 10, paddingVertical: 6, flexShrink: 0,
                         }}
                       >
                         <Text
                           style={{ fontSize: 13.5, lineHeight: 17, fontWeight: '800', color: '#E2E8F0' }}
                           numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.85}
                         >
                           Vence:{' '}
                           <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
@@ -1479,7 +1477,7 @@ export default function FaturaScreen() {
                     <Animated.View pointerEvents="none" style={[{ alignSelf: 'stretch' }, cardDividerStyle]}>
                       <DottedVerticalDivider />
                     </Animated.View>
-                    <Animated.View pointerEvents="none" style={[{ flex: 0.95, transformOrigin: 'right top' }, cardLimitStyle]}>
+                    <Animated.View pointerEvents="none" style={[{ flex: 0.9, transformOrigin: 'right top' }, cardLimitStyle]}>
                       <CardLimitAvailable
                         limitCents={detail.card?.limit_cents}
                         usedCents={detail.limitUsedCents}
@@ -1504,7 +1502,7 @@ export default function FaturaScreen() {
             </View>
             {/* Status da barra recolhida, dentro da peça: entra no
                 fim do caminho, à esquerda, com a reserva do valor
-                pousado à direita. Paga curta — "Paga 15/12", sem
+                pousado à direita. Paga curta — "Paga: 15/12", sem
                 "em" e sem vencimento, economizando espaço (vídeo
                 dele 2026-12-25); as outras, status e Vence. */}
             <Animated.View
@@ -1522,7 +1520,7 @@ export default function FaturaScreen() {
                 style={{ fontSize: 14, fontWeight: '700', color: invoicePaid ? '#e2e8f0' : '#CBD5E1' }}
               >
                 {detail.liveStatus === 'PAID'
-                  ? `Paga${lastPaidOn ? ` ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}`
+                  ? `Paga${lastPaidOn ? `: ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}`
                   : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial'
                   : detail.liveStatus === 'CLOSED' ? 'Fechada'
                   : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}
