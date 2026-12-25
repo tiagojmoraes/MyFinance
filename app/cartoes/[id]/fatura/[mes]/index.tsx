@@ -730,7 +730,10 @@ export default function FaturaScreen() {
   }), [cardH, morphRange]);
   /** Cor da barra recolhida entra POR DENTRO da peça, sobre o
    *  degradê, na segunda metade do caminho: cinza na paga,
-   *  vermelho escuro em quem ainda deve (aberta, fechada,
+   *  vermelho padrão do sistema (colors.expense, o mesmo das
+   *  pílulas e valores de despesa — vídeo dele 2026-12-25:
+   *  "esse vermelho não é o vermelho padrão de sistema não")
+   *  em quem ainda deve (aberta, fechada,
    *  parcial, vencida). Sem devido e sem paga (fatura zerada),
    *  fica o preto do card. */
   const invoiceOwing = !invoicePaid && (detail?.dueCents ?? 0) > 0;
@@ -1360,7 +1363,7 @@ export default function FaturaScreen() {
             />
             <Animated.View
               pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { backgroundColor: invoicePaid ? '#64748B' : '#991B1B' }, morphBarColorStyle]}
+              style={[StyleSheet.absoluteFill, { backgroundColor: invoicePaid ? '#64748B' : colors.expense }, morphBarColorStyle]}
             />
             {/* Conteúdo do card expandido: altura natural medida
                 aqui (alimenta cardH); ao encolher, a peça corta
