@@ -1374,8 +1374,8 @@ export default function FaturaScreen() {
                   Fatura de {monthLabel(detail.invoice.reference_month)}
                 </Text>
               </Animated.View>
-              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 7, gap: 12 }}>
-                <View pointerEvents="box-none" style={{ flex: 1.58 }}>
+              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 7, gap: 10 }}>
+                <View pointerEvents="box-none" style={{ flex: 1.62 }}>
                   {invoicePartial ? (
                     /* Parcial: "Falta pagar" acima do número grande
                        (o em aberto, em âmbar) e "Fatura: R$ [cheio]"
@@ -1388,21 +1388,21 @@ export default function FaturaScreen() {
                           onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
                           accessibilityLabel={`Falta pagar ${formatBRL(valorExibidoCents)}. Fatura de ${formatBRL(faturaTotalCents)}. Segure 3 segundos para excluir o último pagamento.`}
                         >
-                          <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '700', color: '#94A3B8' }} numberOfLines={1}>
+                          <Text style={{ fontSize: 11.5, lineHeight: 16, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
                             Falta pagar
                           </Text>
                           <View style={{ height: 29 }} />
-                          <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 7 }} numberOfLines={1}>
+                          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 7 }} numberOfLines={1}>
                             Fatura: {formatBRL(faturaTotalCents)}
                           </Text>
                         </PaymentHoldArea>
                       ) : (
                         <>
-                          <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '700', color: '#94A3B8' }} numberOfLines={1}>
+                          <Text style={{ fontSize: 11.5, lineHeight: 16, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
                             Falta pagar
                           </Text>
                           <View style={{ height: 29 }} />
-                          <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 7 }} numberOfLines={1}>
+                          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 7 }} numberOfLines={1}>
                             Fatura: {formatBRL(faturaTotalCents)}
                           </Text>
                         </>
@@ -1414,7 +1414,7 @@ export default function FaturaScreen() {
                     <View style={{ height: 29, marginBottom: 7 }} />
                   )}
                   <Animated.View pointerEvents="box-none" style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
-                    <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 6 }}>
+                    <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 6, rowGap: 6, flexWrap: 'wrap' }}>
                       {/* Vence com dois pontos, destaque e um
                           pouquinho maior (vídeos dele 2026-12-25:
                           "tá muito apagado", "tá muito
@@ -1424,11 +1424,11 @@ export default function FaturaScreen() {
                         style={{
                           borderWidth: 1, borderColor: '#64748B', borderRadius: 999,
                           backgroundColor: 'rgba(255,255,255,0.08)',
-                          paddingHorizontal: 10, paddingVertical: 6, flexShrink: 0,
+                          paddingHorizontal: 8, paddingVertical: 6, flexShrink: 0,
                         }}
                       >
                         <Text
-                          style={{ fontSize: 13.5, lineHeight: 17, fontWeight: '800', color: '#E2E8F0' }}
+                          style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#E2E8F0' }}
                           numberOfLines={1}
                         >
                           Vence:{' '}
@@ -1444,20 +1444,18 @@ export default function FaturaScreen() {
                           accessibilityRole="button"
                           accessibilityLabel="Pagar fatura"
                           style={({ pressed }) => ({
-                            flexShrink: 1, opacity: pressed ? 0.85 : 1,
+                            flexShrink: 0, opacity: pressed ? 0.85 : 1,
                           })}
                         >
                           <View
                             style={{
                               backgroundColor: '#059669', borderRadius: 999,
-                              paddingHorizontal: 12, paddingVertical: 6,
+                              paddingHorizontal: 10, paddingVertical: 7,
                             }}
                           >
                             <Text
                               style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#FFFFFF' }}
                               numberOfLines={1}
-                              adjustsFontSizeToFit
-                              minimumFontScale={0.85}
                             >
                               Pagar fatura
                             </Text>
@@ -1473,21 +1471,19 @@ export default function FaturaScreen() {
                             pay={lastPayment}
                             onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
                             accessibilityLabel={`Paga${lastPaidOn ? ` em ${ymdToBr(lastPaidOn)}` : ''}. Segure 3 segundos para excluir o pagamento.`}
-                            style={{ flexShrink: 1 }}
+                            style={{ flexShrink: 0 }}
                             barStyle={{ left: 0, right: 0, width: undefined, bottom: -7 }}
                           >
                             <View
                               style={{
                                 borderWidth: 1, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
                                 backgroundColor: 'rgba(5,150,105,0.22)',
-                                paddingHorizontal: 10, paddingVertical: 6,
+                                paddingHorizontal: 8, paddingVertical: 6,
                               }}
                             >
                               <Text
-                                style={{ fontSize: 13.5, lineHeight: 17, fontWeight: '800', color: '#A7F3D0' }}
+                                style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#A7F3D0' }}
                                 numberOfLines={1}
-                                adjustsFontSizeToFit
-                                minimumFontScale={0.85}
                               >
                                 {ICONS.check} Paga{lastPaidOn ? `: ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}
                               </Text>
@@ -1499,14 +1495,12 @@ export default function FaturaScreen() {
                             style={{
                               borderWidth: 1, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
                               backgroundColor: 'rgba(5,150,105,0.22)',
-                              paddingHorizontal: 10, paddingVertical: 6, flexShrink: 1,
+                              paddingHorizontal: 8, paddingVertical: 6, flexShrink: 0,
                             }}
                           >
                             <Text
-                              style={{ fontSize: 13.5, lineHeight: 17, fontWeight: '800', color: '#A7F3D0' }}
+                              style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#A7F3D0' }}
                               numberOfLines={1}
-                              adjustsFontSizeToFit
-                              minimumFontScale={0.85}
                             >
                               {ICONS.check} Paga{lastPaidOn ? `: ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}
                             </Text>
@@ -1521,7 +1515,7 @@ export default function FaturaScreen() {
                     <Animated.View pointerEvents="none" style={[{ alignSelf: 'stretch' }, cardDividerStyle]}>
                       <DottedVerticalDivider />
                     </Animated.View>
-                    <Animated.View pointerEvents="none" style={[{ flex: 0.9, transformOrigin: 'right top' }, cardLimitStyle]}>
+                    <Animated.View pointerEvents="none" style={[{ flex: 0.93, transformOrigin: 'right top' }, cardLimitStyle]}>
                       <CardLimitAvailable
                         limitCents={detail.card?.limit_cents}
                         usedCents={detail.limitUsedCents}
@@ -1559,13 +1553,11 @@ export default function FaturaScreen() {
             >
               <Text
                 numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
                 style={{ fontSize: 14, fontWeight: '700', color: invoicePaid ? '#e2e8f0' : '#CBD5E1' }}
               >
                 {detail.liveStatus === 'PAID'
                   ? `Paga${lastPaidOn ? `: ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}`
-                  : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial'
+                  : detail.liveStatus === 'PARTIALLY_PAID' ? <Text style={{ color: '#FBBF24', fontWeight: '800' }}>Pagamento parcial</Text>
                   : detail.liveStatus === 'CLOSED' ? 'Fechada'
                   : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}
                 {detail.liveStatus !== 'PAID' && detail.invoice.due_date ? (
