@@ -284,7 +284,7 @@ function HoldFillButton({ onTap, onHoldComplete, accessibilityLabel, buttonStyle
         <View
           pointerEvents="none"
           style={{
-            position: 'absolute', top: -7, right: -4, zIndex: 2,
+            position: 'absolute', bottom: -7, right: -7, zIndex: 2,
             backgroundColor: '#FFFBEB', borderWidth: 1.5, borderColor: '#F59E0B',
             borderRadius: 999, height: 16, paddingHorizontal: 5,
             alignItems: 'center', justifyContent: 'center',
@@ -623,7 +623,7 @@ export default function FaturaScreen() {
   const [valorW, setValorW] = React.useState(0);
   /** Altura natural do card preto (conteúdo medido): a peça única
    *  do morph nasce com ela e encolhe até a barra fina de 38 (print altura fina aprovado 2026-12-25). */
-  const [cardH, setCardH] = React.useState(88);
+  const [cardH, setCardH] = React.useState(92);
   // Balão do nome completo do item: desenhado pela tela, por cima da
   // lista inteira (dentro do card o vizinho desenhava por cima).
   const [nameBalloon, setNameBalloon] = React.useState<{ title: string; left: number; top?: number; bottom?: number; maxWidth: number; below: boolean } | null>(null);
@@ -759,7 +759,7 @@ export default function FaturaScreen() {
    *  essa gambiarra"): o card preto NÃO mora mais na lista nem
    *  existe barra separada nascendo por cima. É um contêiner fixo
    *  só, acima da faixa sólida, que ao rolar sobe (topo 95 → 61)
-   *  e encolhe (altura do card ~88 → barra 38) acompanhando o dedo — o
+   *  e encolhe (altura do card 92 → barra 38) acompanhando o dedo — o
    *  fundo dele é o card e vira a barra, a mesma peça do começo
    *  ao fim. Altura animada aqui não trava nada: o contêiner é
    *  absoluto sobre a lista, animar a altura dele não mexe no
@@ -820,8 +820,10 @@ export default function FaturaScreen() {
     : 0;
   /** Parcial (vídeo aprovado 2026-12-25): o número grande é a
    *  falta em âmbar e o mesmo botão fica âmbar "Falta Pagar" —
-   *  sem "Fatura: cheio" no card e sem inchar: 88dp igual à
-   *  aberta. Quanto pagou não aparece, ali é síntese. */
+   *  sem "Fatura: cheio" no card: 92dp igual à aberta e à paga
+   *  (selinho ×quantidade embaixo do botão, print aprovado
+   *  2026-12-25; altura única, sem pulo ao trocar de mês).
+   *  Quanto pagou não aparece, ali é síntese. */
   const invoicePartial = detail?.liveStatus === 'PARTIALLY_PAID';
   /** Último pagamento: é ele que o segurar exclui/estorna. */
   const lastPayment = detail?.payments.reduce<Detail['payments'][number] | null>(
@@ -829,9 +831,9 @@ export default function FaturaScreen() {
   ) ?? null;
   const paymentsCount = detail?.payments.length ?? 0;
   /** Topo do valor dentro da peça, igual em todos os estados:
-   *  respiro 8 + linha do título 16 + respiro 4 (print aprovado
-   *  2026-12-25, título ligado ao vencimento). */
-  const valorTop = 28;
+   *  respiro 7 + linha do título 16 + respiro 4 (prints aprovados
+   *  2026-12-25, título ligado ao vencimento e selinho embaixo). */
+  const valorTop = 27;
   const valorShiftX = headW > 0 && valorW > 0
     ? Math.max(headW - 24 - valorW * 0.73, 0)
     : 0;
@@ -1422,8 +1424,8 @@ export default function FaturaScreen() {
               }}
               style={{
                 position: 'absolute', top: 0, left: 0, right: 0,
-                paddingHorizontal: 12, paddingTop: 8, paddingBottom: 5,
-                ...(detail.card?.limit_cents ? { minHeight: 88 } : null),
+                paddingHorizontal: 12, paddingTop: 7, paddingBottom: 5,
+                ...(detail.card?.limit_cents ? { minHeight: 92 } : null),
               }}
             >
               {/* Título ligado ao vencimento (print aprovado
@@ -1561,7 +1563,7 @@ export default function FaturaScreen() {
                     <Animated.View pointerEvents="none" style={[{ alignSelf: 'stretch' }, cardDividerStyle]}>
                       <DottedVerticalDivider />
                     </Animated.View>
-                    <Animated.View pointerEvents="none" style={[{ flex: 1, transformOrigin: 'right top' }, cardLimitStyle]}>
+                    <Animated.View pointerEvents="none" style={[{ flex: 1, paddingTop: 4, transformOrigin: 'right top' }, cardLimitStyle]}>
                       <CardLimitAvailable
                         limitCents={detail.card?.limit_cents}
                         usedCents={detail.limitUsedCents}
