@@ -73,6 +73,15 @@ import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
 // cabeçalho das versões anteriores: timer JS/Pressable perdia
 // a primeira segurada disputando com a barra e com a carga).
 const HOLD_MS = 1200;
+// O visual do segurar (barrinha + rótulos virando ano) só arma
+// depois disto com o dedo parado: toque de double clique dura
+// menos que isso e não pode esmaecer o título — era a confusão
+// que o Tiago apontou em 2026-12-25 ("confundindo o double
+// click com um negócio"): cada toque do double clique armava o
+// segurar e o título desvanecia e voltava duas vezes. Quem
+// decide o ano continua sendo o gesto nativo (1,2s do pouso);
+// o desenho entra já no progresso certo pelo relógio.
+const HOLD_VISUAL_DELAY_MS = 160;
 // Volta do ano para os meses: transição leve pelo mesmo
 // caminho do segurar, em 0,55s.
 const RETURN_MS = 550;
@@ -111,13 +120,6 @@ export function shortMonthName(ym: Ym): string {
 
 function fullMonthLabel(ym: Ym): string {
   return MONTH_FULL[parseInt(ym.slice(5, 7), 10) - 1] ?? '';
-}
-
-/** Meses de `from` até `to` (positivo se `to` é depois). */
-function diffMonths(from: Ym, to: Ym): number {
-  const [fy, fm] = from.split('-').map(Number);
-  const [ty, tm] = to.split('-').map(Number);
-  return (ty - fy) * 12 + (tm - fm);
 }
 
 type ArrowProps = {
@@ -274,6 +276,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
     | { kind: 'returning'; startedAt: number; from: number; duration: number; smooth: boolean }
   >({ kind: 'idle' });
   const lastLongPressAt = React.useRef(0);
+  const holdArmTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const bottomWRef = React.useRef(0);
 
   // Commit coalescido para a tela.
@@ -315,6 +318,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   }, [flushCommit]);
 
   React.useEffect(() => () => {
+    if (holdArmTimerRef.current) clearTimeout(holdArmTimerRef.current);
     flushCommit();
     holdProgress.stopAnimation();
     slideX.stopAnimation();
@@ -392,6 +396,10 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   // Soltou antes de completar (ou arrastou/seta interrompeu):
   // os rótulos voltam pelo mesmo caminho, proporcional.
   const cancelHold = React.useCallback(() => {
+    if (holdArmTimerRef.current) {
+      clearTimeout(holdArmTimerRef.current);
+      holdArmTimerRef.current = null;
+    }
     const phase = holdPhaseRef.current;
     if (phase.kind !== 'holding') return;
     const progress = holdProgressNow();
@@ -439,6 +447,10 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   // rótulos já são os anos — trocar de modo é o mesmo desenho.
   const enterYearMode = React.useCallback(() => {
     if (modeRef.current !== 'month') return;
+    if (holdArmTimerRef.current) {
+      clearTimeout(holdArmTimerRef.current);
+      holdArmTimerRef.current = null;
+    }
     lastLongPressAt.current = Date.now();
     holdPhaseRef.current = { kind: 'idle' };
     holdProgress.stopAnimation();
@@ -448,26 +460,40 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
     setMode('year');
   }, [holdProgress]);
 
-  // Dedo pousou no título: barrinha e rótulos começam a andar
-  // juntos. A camada de anos nasce no ano do mês do centro.
-  const armHoldVisual = React.useCallback(() => {
+  // Dedo parado no título: barrinha e rótulos andam juntos. A
+  // camada de anos nasce no ano do mês do centro. O progresso
+  // nasce onde o relógio já está (o visual arma com atraso, o
+  // gesto conta do pouso) e a animação dura só o restante.
+  const armHoldVisual = React.useCallback((elapsedMs: number) => {
     if (modeRef.current !== 'month') return;
     if (holdPhaseRef.current.kind === 'holding') return;
     const year = parseInt(localMonthRef.current.slice(0, 4), 10);
     yearCursorRef.current = year;
     setYearCursor(year);
-    const from = holdProgressNow();
+    const from = Math.max(holdProgressNow(), Math.min(1, elapsedMs / HOLD_MS));
     setBarVisible(true);
     holdPhaseRef.current = { kind: 'holding', startedAt: Date.now(), from };
     holdProgress.stopAnimation();
     holdProgress.setValue(from);
     Animated.timing(holdProgress, {
       toValue: 1,
-      duration: HOLD_MS,
+      duration: Math.max(1, (1 - from) * HOLD_MS),
       easing: Easing.linear,
       useNativeDriver: true,
     }).start();
   }, [holdProgress, holdProgressNow]);
+
+  // Dedo pousou: agenda o visual. Soltou antes (toque/double
+  // clique) ou arrastou, o cancelHold desarma e nada esmaece.
+  const scheduleHoldVisual = React.useCallback(() => {
+    if (modeRef.current !== 'month') return;
+    if (holdArmTimerRef.current) clearTimeout(holdArmTimerRef.current);
+    const beganAt = Date.now();
+    holdArmTimerRef.current = setTimeout(() => {
+      holdArmTimerRef.current = null;
+      armHoldVisual(Date.now() - beganAt);
+    }, HOLD_VISUAL_DELAY_MS);
+  }, [armHoldVisual]);
 
   // Tocar num ano vai direto para JANEIRO dele, limitado ao
   // primeiro/último mês navegável.
@@ -487,7 +513,10 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   // DOIS TOQUES no título voltam ao MÊS ATUAL (substitui o
   // botão "Hoje"), nos dois modos, limitado aos limites.
   const goCurrentMonth = React.useCallback(() => {
-    cancelHold();
+    if (holdArmTimerRef.current) {
+      clearTimeout(holdArmTimerRef.current);
+      holdArmTimerRef.current = null;
+    }
     const target = clampMonth(current);
     if (modeRef.current === 'year') {
       const wasCurrentYear = yearCursorRef.current === currentYear;
@@ -501,10 +530,13 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
       if (wasCurrentYear) startReturnTransition();
       else resetHold();
     } else {
-      const dir = Math.sign(diffMonths(localMonthRef.current, target));
-      selectMonth(target, { commit: 'now', dir });
+      // Salto para o mês atual não desliza nem esmaece rótulo:
+      // slideIn é entrada de vizinho; no double clique ele
+      // somava ao pulo da lista. Visual do segurar zera na hora.
+      resetHold();
+      selectMonth(target, { commit: 'now' });
     }
-  }, [cancelHold, clampMonth, current, currentYear, selectMonth, startReturnTransition, resetHold]);
+  }, [clampMonth, current, currentYear, selectMonth, startReturnTransition, resetHold]);
 
   // Toque simples no título: no modo ano entra em janeiro do
   // ano do centro; no modo mês não faz nada (já é o mês).
@@ -614,7 +646,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
       .minDuration(HOLD_MS)
       .maxDistance(90)
       .shouldCancelWhenOutside(false)
-      .onBegin(() => { runOnJS(armHoldVisual)(); })
+      .onBegin(() => { runOnJS(scheduleHoldVisual)(); })
       .onStart(() => { runOnJS(enterYearMode)(); })
       .onFinalize(() => { runOnJS(cancelHold)(); });
     const pan = Gesture.Pan()
@@ -624,7 +656,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
       .onUpdate((e) => { runOnJS(dragUpdate)(e.translationX); })
       .onFinalize((e, success) => { runOnJS(dragEnd)(e.translationX, e.velocityX, success); });
     return Gesture.Race(Gesture.Exclusive(doubleTap, singleTap), hold, pan);
-  }, [goCurrentMonth, titleSingleTap, armHoldVisual, enterYearMode, cancelHold, dragBegin, dragUpdate, dragEnd]);
+  }, [goCurrentMonth, titleSingleTap, scheduleHoldVisual, enterYearMode, cancelHold, dragBegin, dragUpdate, dragEnd]);
 
   // Vizinhos/alcina: arrastar passa mês/ano, tocar no vizinho
   // vai direto a ele.

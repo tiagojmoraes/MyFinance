@@ -404,13 +404,12 @@ const FlowList = React.memo(function FlowList(props: {
     paddingBottom: number;
     minHeight?: number;
   };
-  ListHeaderComponent: React.ReactElement;
+  ListHeaderComponent: React.ReactElement | null;
   // Nascer já no divisor "Hoje" (só na remontagem ao voltar ao
-  // mês atual): a lista nova mede as células dela, sem herdar
-  // altura de célula do mês anterior.
+  // mês atual): autoridade ÚNICA do posicionamento nessa volta
+  // — nenhuma âncora roda depois corrigindo por cima.
   initialToday: boolean;
   initialViewOffset: number;
-  onLoad: () => void;
 }) {
   const sortDir = React.useSyncExternalStore(
     props.sortStore.subscribe,
@@ -438,7 +437,6 @@ const FlowList = React.memo(function FlowList(props: {
       data={data}
       initialScrollIndex={initialTodayIndex >= 0 ? initialTodayIndex : undefined}
       initialScrollIndexParams={{ viewOffset: props.initialViewOffset }}
-      onLoad={props.onLoad}
       // Sem extraData global: estado visual mora na própria linha
       // (open/demo) — expandir repinta só o tocado.
       // Reciclagem por tipo: cabeçalho de dia, divisor e lançamento
@@ -1491,19 +1489,8 @@ export default function FluxoScreen() {
   /** Último mês cuja LISTA já pintou — trocar de mês limpa os derivados
    *  (cards/saldo/livro do mês anterior) junto com a lista nova. */
   const paintedMonthRef = React.useRef<string | null>(null);
-  // Voltar ao mês atual: a lista remonta (sem altura de célula
-  // herdada do mês anterior — era o pulo do vídeo de 2026-12-25:
-  // dezembro pintava com uma célula ~24dp mais alta e encolhia
-  // ~70 ms depois) e só aparece quando o primeiro layout dela
-  // assenta (onLoad), já nascida no divisor "Hoje".
-  const [listaOculta, setListaOculta] = React.useState(false);
+  const todayScrolledRef = React.useRef<string | null>(null);
   const searchOpenRef = React.useRef(false);
-  const revelarLista = React.useCallback(() => setListaOculta(false), []);
-  React.useEffect(() => {
-    if (!listaOculta) return;
-    const t = setTimeout(revelarLista, 400);
-    return () => clearTimeout(t);
-  }, [listaOculta, revelarLista]);
   const todayRef = React.useRef(todaySP());
   // NUNCA informação errada, sem recarregar à toa: a aba fica MONTADA e
   // voltar a ela sem dado mudar não refaz carga nenhuma (era o custo de
@@ -1540,12 +1527,14 @@ export default function FluxoScreen() {
   );
   /** Pinta a página inteira num desenho só (estado único). */
   const paintSnapshot = React.useCallback((m: string, snap: FluxoSnapshot) => {
-    const anterior = paintedMonthRef.current;
     paintedMonthRef.current = m;
-    // Mesmo desenho que troca a página: se é a volta ao mês
-    // atual, a lista nova nasce oculta até assentar no Hoje.
-    if (anterior && anterior !== m && m === monthOf(todaySP()) && !searchOpenRef.current) {
-      setListaOculta(true);
+    // Mês atual pintando: quem posiciona no Hoje é o
+    // initialScrollIndex da lista remontada (autoridade única).
+    // Marcar aqui impede a âncora de rodar depois e corrigir
+    // por cima — eram duas/três correções brigando (pulo de
+    // 2026-12-25: lista pintava 24dp abaixo e subia 67ms depois).
+    if (m === monthOf(todaySP()) && !searchOpenRef.current) {
+      todayScrolledRef.current = m;
     }
     setPage({ month: m, snap });
     if (mesExpandidoRef.current !== m) {
@@ -1594,7 +1583,6 @@ export default function FluxoScreen() {
   const [rowMenu, setRowMenu] = React.useState<{ title: string; dupId: string } | null>(null);
   const listRef = React.useRef<FlashListRef<FlowRow> | null>(null);
   const preSearchOffsetRef = React.useRef(0);
-  const todayScrolledRef = React.useRef<string | null>(null);
   const anchorTokenRef = React.useRef(0);
   // Reserva do Resumo sobre a lista (valor vivo p/ ancoragem em "Hoje")
   // e se o dedo já assumiu a rolagem (não corrigir posição por cima).
@@ -2395,10 +2383,12 @@ export default function FluxoScreen() {
     services.settings.set(SETTING_KEYS.fluxoSwipeDicaVistaEm, monthOf(todaySP())).catch(() => undefined);
   }, [services]);
 
-  // Volta ao mês corrente (ex.: janeiro → dezembro): rola de novo até o
-  // divisor "Hoje". Antes, o "1× por mês" fazia a lista voltar desalinhada.
+  // Troca de mês: o dedo ainda não assumiu a lista nova. O
+  // todayScrolled NÃO reseta aqui: quem marca é o paintSnapshot
+  // (mês atual nasce no Hoje pelo initialScrollIndex) — o reset
+  // passivo antigo apagava a marca e a âncora voltava a corrigir
+  // por cima depois da pintura.
   React.useEffect(() => {
-    todayScrolledRef.current = null;
     userDraggedRef.current = false;
   }, [month]);
 
@@ -2406,20 +2396,19 @@ export default function FluxoScreen() {
   // O divisor para ABAIXO do Resumo fixo: sem o viewOffset negativo ele
   // alinhava no topo da lista e ficava escondido atrás do card do Resumo
   // (print 2026-12-18: abria nos lançamentos do dia 18, sem "Hoje · 18/12").
-  // Vídeo 2026-12-25 (double clique junho → dezembro): o pulo
-  // NÃO era o timer da âncora — medido frame a frame, o Hoje e
-  // o cabeçalho do dia 24 já pintavam no lugar; uma célula
-  // abaixo nascia ~24dp mais alta (altura herdada do mês
-  // anterior na lista reaproveitada) e encolhia ~70 ms depois,
-  // arrastando tudo abaixo. Correção na fonte: ao voltar ao
-  // mês atual a lista REMONTA (key no JSX), nasce no Hoje
-  // (initialScrollIndex) medindo as próprias células e só
-  // aparece no onLoad. Esta âncora continua como passada de
-  // segurança (foco, ordem invertida, alturas assentando).
-  // Segunda passada aos 550 ms após
-  // as alturas assentarem (cards mais largos mudam a quebra de
-  // título e a estimativa inicial descalibra), só se o dedo
-  // ainda não tiver assumido a rolagem.
+  // Vídeo 2026-12-25 (double clique junho → dezembro), medido
+  // frame a frame: dezembro pintava com a lista INTEIRA 24dp
+  // abaixo do lugar e subia de uma vez 67ms depois. Os 24dp são
+  // o pb-6 do ListHeaderComponent vazio, que a estimativa de
+  // posição não contava; somava a reserva encolhendo 52dp
+  // durante o loading (Resumo some) e voltando ao pintar, e
+  // três correções brigando (initialScrollIndex + âncora +
+  // passada de 550ms). Correção na fonte, uma autoridade só:
+  // header vazio tem altura ZERO, reserva estável durante o
+  // loading e, ao voltar ao mês atual, a lista remonta e nasce
+  // no Hoje pelo initialScrollIndex — esta âncora só roda nos
+  // caminhos sem remontagem (busca fechando, por exemplo), sem
+  // passada tardia corrigindo por cima.
   const todayRowIndex = React.useMemo(() => flowRows.findIndex((r) => r.kind === 'today'), [flowRows]);
   React.useLayoutEffect(() => {
     if (loading || searchOpen) return;
@@ -2446,8 +2435,7 @@ export default function FluxoScreen() {
     };
     ancorar();
     const raf = requestAnimationFrame(ancorar);
-    const t2 = setTimeout(ancorar, 550);
-    return () => { cancelAnimationFrame(raf); clearTimeout(t2); };
+    return () => { cancelAnimationFrame(raf); };
   }, [loading, month, todayRowIndex, searchOpen]);
 
   // Voltar ao Fluxo (aba ou tela interna): mesma âncora do hoje, na
@@ -4273,9 +4261,15 @@ const budgetSheetSelected = React.useMemo(
   // Não muda durante a rolagem — scroller e Resumo recolhem por
   // cima, com fundo sólido, e os itens sobem por baixo sem
   // vazio nem salto.
-  const resumoReserva = resumoOverlayVisivel
+  // Geometria estável durante o loading: o Resumo some da tela
+  // enquanto o mês novo não pintou (nunca número do mês
+  // anterior), mas a RESERVA não encolhe junto — encolher 52dp
+  // e voltar ao pintar deslocava a lista inteira na troca de
+  // mês (parte do pulo de 2026-12-25). Só a busca muda a
+  // geometria, como sempre.
+  const resumoReserva = !searchOpen && modulosMes.length >= 2
     ? 12 + 104 + 8 + 44 + (resumoOpen ? resumoReservaH + 12 : 0) + 16
-    : singleResumoVisivel
+    : !searchOpen && modulosMes.length < 2
       ? 12 + 104 + 8 + singleResumoH + 16
       : 12 + 104 + 16;
   resumoReservaRef.current = resumoReserva;
@@ -4375,15 +4369,16 @@ const budgetSheetSelected = React.useMemo(
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
       body={
         <View ref={listWrapRef} collapsable={false} style={flowListStyle}>
-        <View style={{ flex: 1, opacity: listaOculta ? 0 : 1 }}>
         <FlowList
           // Remonta só ao entrar/sair do mês atual: voltar a ele
-          // nasce sem altura de célula do mês anterior e já no
-          // Hoje; entre meses vizinhos a lista é a mesma de sempre.
+          // nasce já no Hoje pelo initialScrollIndex, autoridade
+          // única do posicionamento (sem ocultar/revelar — a
+          // FlashList não pinta itens no primeiro ciclo — e sem
+          // âncora corrigindo depois). Entre meses vizinhos a
+          // lista é a mesma de sempre.
           key={paintedMonth === monthOf(today) ? `fluxo-hoje-${paintedMonth}` : 'fluxo-outro'}
           initialToday={paintedMonth === monthOf(today) && !searchOpen}
           initialViewOffset={-resumoReserva}
-          onLoad={revelarLista}
           rows={flowRows}
           sortStore={sortStore}
           displayRowsRef={flowRowsRef}
@@ -4412,10 +4407,14 @@ const budgetSheetSelected = React.useMemo(
             // meio e o Resumo reabre sozinho.
             ...(resumoOpen && modulosMes.length >= 2 ? { minHeight: 1600 } : null),
           }}
+          // Header SÓ no estado vazio: vazio com pb-6 media 24dp
+          // fantasmas que a estimativa de posição não contava —
+          // a lista pintava 24dp abaixo e subia de uma vez ao
+          // assentar (pulo do double clique, 2026-12-25).
           ListHeaderComponent={
-            <View className="gap-3 pb-6">
-              {!loading && days.length === 0 ? (
-                searchQuery ? (
+            !loading && days.length === 0 ? (
+              <View className="gap-3 pb-6">
+                {searchQuery ? (
                   <EmptyState
                     icon={ICONS.busca}
                     title="Nenhum lançamento encontrado"
@@ -4427,12 +4426,11 @@ const budgetSheetSelected = React.useMemo(
                     title="Sem lançamentos no mês"
                     hint="Registre um lançamento manual ou importe um OFX."
                   />
-                )
-              ) : null}
-            </View>
+                )}
+              </View>
+            ) : null
           }
         />
-        </View>
         {/* UM container sobre a lista, fundo sólido contínuo
             (igual à Fatura): o card recolhe por cima e nenhum item
             vaza por vão/lateral nem aparece através do conteúdo. */}
