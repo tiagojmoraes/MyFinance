@@ -779,7 +779,7 @@ export default function FaturaScreen() {
    *  pagar" empurra o número um fio para baixo. */
   const valorTop = invoicePartial ? 52 : 36;
   const valorShiftX = headW > 0 && valorW > 0
-    ? Math.max(headW - 28 - valorW * 0.74, 0)
+    ? Math.max(headW - 24 - valorW * 0.74, 0)
     : 0;
   const cardTitleStyle = useAnimatedStyle(() => {
     const r = morphRange;
@@ -829,10 +829,10 @@ export default function FaturaScreen() {
     // opaco dela cobria o número pousado. Agora não há barra
     // separada e o número desenha por último: visível do início
     // ao fim, viaja para a direita diminuindo e pousa no centro
-    // vertical da barra (topo 36 → 10, centro em 25 dos 50).
+    // vertical da barra (topo 36 → 12, centro em 25 dos 50).
     transform: [
       { translateX: interpolate(scrollY.value, [morphRange * 0.08, morphRange * 0.9], [0, valorShiftX], Extrapolation.CLAMP) },
-      { translateY: interpolate(scrollY.value, [0, morphRange * 0.9], [0, -(valorTop - 10)], Extrapolation.CLAMP) },
+      { translateY: interpolate(scrollY.value, [0, morphRange * 0.9], [0, -(valorTop - 12)], Extrapolation.CLAMP) },
       { scale: interpolate(scrollY.value, [0, morphRange * 0.9], [1, 0.74], Extrapolation.CLAMP) },
     ],
   }), [valorShiftX, morphRange, valorTop]);
@@ -1365,17 +1365,17 @@ export default function FaturaScreen() {
               }}
               style={{
                 position: 'absolute', top: 0, left: 0, right: 0,
-                paddingHorizontal: 14, paddingVertical: 12,
-                ...(detail.card?.limit_cents ? { minHeight: 120 } : null),
+                paddingHorizontal: 12, paddingVertical: 12,
+                ...(detail.card?.limit_cents ? { minHeight: 108 } : null),
               }}
             >
               <Animated.View pointerEvents="none" style={[{ transformOrigin: 'left top' }, cardTitleStyle]}>
-                <Text className="text-[14px] font-extrabold text-white" style={{ lineHeight: 17 }} numberOfLines={1}>
+                <Text className="text-[14.5px] font-extrabold text-white" style={{ lineHeight: 17 }} numberOfLines={1}>
                   Fatura de {monthLabel(detail.invoice.reference_month)}
                 </Text>
               </Animated.View>
-              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 7, gap: 10 }}>
-                <View pointerEvents="box-none" style={{ flex: 1.62 }}>
+              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 7, gap: 9 }}>
+                <View pointerEvents="box-none" style={detail.card?.limit_cents ? { flexBasis: 188, flexShrink: 0 } : { flex: 1 }}>
                   {invoicePartial ? (
                     /* Parcial: "Falta pagar" acima do número grande
                        (o em aberto, em âmbar) e "Fatura: R$ [cheio]"
@@ -1391,8 +1391,8 @@ export default function FaturaScreen() {
                           <Text style={{ fontSize: 11.5, lineHeight: 16, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
                             Falta pagar
                           </Text>
-                          <View style={{ height: 29 }} />
-                          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 7 }} numberOfLines={1}>
+                          <View style={{ height: 26 }} />
+                          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 8 }} numberOfLines={1}>
                             Fatura: {formatBRL(faturaTotalCents)}
                           </Text>
                         </PaymentHoldArea>
@@ -1401,8 +1401,8 @@ export default function FaturaScreen() {
                           <Text style={{ fontSize: 11.5, lineHeight: 16, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
                             Falta pagar
                           </Text>
-                          <View style={{ height: 29 }} />
-                          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 7 }} numberOfLines={1}>
+                          <View style={{ height: 26 }} />
+                          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 8 }} numberOfLines={1}>
                             Fatura: {formatBRL(faturaTotalCents)}
                           </Text>
                         </>
@@ -1411,10 +1411,10 @@ export default function FaturaScreen() {
                   ) : (
                     /* Lugar do valor: o texto é o último filho da
                         peça, por cima de tudo, viajando ao rolar. */
-                    <View style={{ height: 29, marginBottom: 7 }} />
+                    <View style={{ height: 26, marginBottom: 8 }} />
                   )}
                   <Animated.View pointerEvents="box-none" style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
-                    <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 6, rowGap: 6, flexWrap: 'wrap' }}>
+                    <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 4, flexWrap: 'nowrap' }}>
                       {/* Vence com dois pontos, destaque e um
                           pouquinho maior (vídeos dele 2026-12-25:
                           "tá muito apagado", "tá muito
@@ -1422,9 +1422,9 @@ export default function FaturaScreen() {
                       <View
                         pointerEvents="none"
                         style={{
-                          borderWidth: 1, borderColor: '#64748B', borderRadius: 999,
+                          borderWidth: 1.5, borderColor: '#64748B', borderRadius: 999,
                           backgroundColor: 'rgba(255,255,255,0.08)',
-                          paddingHorizontal: 8, paddingVertical: 6, flexShrink: 0,
+                          paddingHorizontal: 3, paddingVertical: 6, flexShrink: 0,
                         }}
                       >
                         <Text
@@ -1442,7 +1442,7 @@ export default function FaturaScreen() {
                         <Pressable
                           onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
                           accessibilityRole="button"
-                          accessibilityLabel="Pagar fatura"
+                          accessibilityLabel="Pagar Fatura"
                           style={({ pressed }) => ({
                             flexShrink: 0, opacity: pressed ? 0.85 : 1,
                           })}
@@ -1450,14 +1450,14 @@ export default function FaturaScreen() {
                           <View
                             style={{
                               backgroundColor: '#059669', borderRadius: 999,
-                              paddingHorizontal: 10, paddingVertical: 7,
+                              paddingHorizontal: 7, paddingVertical: 7,
                             }}
                           >
                             <Text
                               style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#FFFFFF' }}
                               numberOfLines={1}
                             >
-                              Pagar fatura
+                              Pagar Fatura
                             </Text>
                           </View>
                         </Pressable>
@@ -1476,9 +1476,9 @@ export default function FaturaScreen() {
                           >
                             <View
                               style={{
-                                borderWidth: 1, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
+                                borderWidth: 1.5, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
                                 backgroundColor: 'rgba(5,150,105,0.22)',
-                                paddingHorizontal: 8, paddingVertical: 6,
+                                paddingHorizontal: 3, paddingVertical: 6,
                               }}
                             >
                               <Text
@@ -1493,9 +1493,9 @@ export default function FaturaScreen() {
                           <View
                             pointerEvents="none"
                             style={{
-                              borderWidth: 1, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
+                              borderWidth: 1.5, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
                               backgroundColor: 'rgba(5,150,105,0.22)',
-                              paddingHorizontal: 8, paddingVertical: 6, flexShrink: 0,
+                              paddingHorizontal: 3, paddingVertical: 6, flexShrink: 0,
                             }}
                           >
                             <Text
@@ -1515,7 +1515,7 @@ export default function FaturaScreen() {
                     <Animated.View pointerEvents="none" style={[{ alignSelf: 'stretch' }, cardDividerStyle]}>
                       <DottedVerticalDivider />
                     </Animated.View>
-                    <Animated.View pointerEvents="none" style={[{ flex: 0.93, transformOrigin: 'right top' }, cardLimitStyle]}>
+                    <Animated.View pointerEvents="none" style={[{ flex: 1, transformOrigin: 'right top' }, cardLimitStyle]}>
                       <CardLimitAvailable
                         limitCents={detail.card?.limit_cents}
                         usedCents={detail.limitUsedCents}
@@ -1575,14 +1575,14 @@ export default function FaturaScreen() {
                 if (w > 0 && Math.abs(w - valorW) > 1) setValorW(w);
               }}
               style={[{
-                position: 'absolute', left: 14, top: valorTop,
-                maxWidth: headW > 0 ? (headW - 28) * 0.62 : undefined,
+                position: 'absolute', left: 12, top: valorTop,
+                maxWidth: headW > 0 ? (headW - 24) * 0.62 : undefined,
                 transformOrigin: 'left center',
               }, cardValorStyle]}
             >
               <Text
-                className="text-[27px] font-extrabold"
-                style={{ lineHeight: 29, letterSpacing: -0.5, color: invoicePartial ? '#FACC15' : '#FFFFFF' }}
+                className="text-[24px] font-extrabold"
+                style={{ lineHeight: 26, letterSpacing: -0.4, color: invoicePartial ? '#FACC15' : '#FFFFFF' }}
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.7}

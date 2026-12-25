@@ -575,17 +575,17 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
   return (
     <View>
       <Text
-        className="text-[11px] font-semibold"
-        style={{ color: '#94A3B8', lineHeight: 14 }}
+        className="text-[9.5px] font-semibold"
+        style={{ color: '#94A3B8', lineHeight: 12, letterSpacing: -0.4 }}
         numberOfLines={1}
         adjustsFontSizeToFit
-        minimumFontScale={0.85}
+        minimumFontScale={0.75}
       >
         Limite disponível{suffix ? ` ${suffix}` : ''}
       </Text>
       <Text
-        className="text-[18px] font-extrabold"
-        style={{ color: grey ? '#CBD5E1' : '#34D399', lineHeight: 22, marginTop: 1 }}
+        className="text-[15px] font-extrabold"
+        style={{ color: grey ? '#CBD5E1' : '#34D399', lineHeight: 18, marginTop: 2 }}
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.75}
@@ -616,10 +616,10 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
           />
         ) : null}
       </View>
-      <View className="flex-row items-center justify-between" style={{ marginTop: 6, gap: 4 }}>
+      <View className="flex-row items-center justify-between" style={{ marginTop: 5, gap: 3 }}>
         <Text
-          className="text-[11px] font-bold"
-          style={{ color: grey ? '#94A3B8' : '#34D399', lineHeight: 14, flexShrink: 1 }}
+          className="text-[9.8px] font-bold"
+          style={{ color: grey ? '#94A3B8' : '#34D399', lineHeight: 13, letterSpacing: -0.2, flexShrink: 1 }}
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.8}
@@ -628,8 +628,8 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
         </Text>
         <View style={{ width: 1, height: 11, backgroundColor: 'rgba(255,255,255,0.38)' }} />
         <Text
-          className="text-[11px] font-bold"
-          style={{ color: grey ? '#64748B' : '#FCA5A5', lineHeight: 14, flexShrink: 1 }}
+          className="text-[9.8px] font-bold"
+          style={{ color: grey ? '#64748B' : '#FCA5A5', lineHeight: 13, letterSpacing: -0.2, flexShrink: 1 }}
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.8}

@@ -3477,7 +3477,7 @@ export default function FluxoScreen() {
     const primary: SwipeAction = paid
       ? { label: 'Desfazer', bgClass: 'bg-slate-400', onPress: () => invoicePrimaryPress(inv.invoiceId) }
       : {
-          label: 'Pagar fatura',
+          label: 'Pagar Fatura',
           bgClass: 'bg-rose-600',
           onPress: () => invoicePrimaryPress(inv.invoiceId),
         };
