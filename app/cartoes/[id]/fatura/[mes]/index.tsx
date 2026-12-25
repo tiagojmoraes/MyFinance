@@ -583,6 +583,9 @@ export default function FaturaScreen() {
    *  recolhida mostra o mesmo número (vídeo aprovado 2026-12-25). */
   const [headW, setHeadW] = React.useState(0);
   const [valorW, setValorW] = React.useState(0);
+  /** Altura natural do card preto (conteúdo medido): a peça única
+   *  do morph nasce com ela e encolhe até a barra de 50. */
+  const [cardH, setCardH] = React.useState(120);
   /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
   const [paymentsOpen, setPaymentsOpen] = React.useState(false);
@@ -714,35 +717,41 @@ export default function FaturaScreen() {
    *  no trecho final (últimos 15%) a fatia que resta esmaece
    *  enquanto a barra de uma linha termina de nascer — a
    *  transformação continua, sem fantasma nem faixa vazia. */
-  const headExpandedStyle = useAnimatedStyle(() => {
-    const r = headRange();
-    return {
-      opacity: interpolate(scrollY.value, [r * 0.85, r], [1, 0], Extrapolation.CLAMP),
-    };
-  });
-  // Fundo da barra recolhida: nasce cedo (40–60% do caminho), sem
-  // translate, encostado no card preto que ainda aparece abaixo da
-  // faixa sólida — os dois pretos se emendam e o valor viaja por
-  // cima de preto o caminho inteiro, nunca sobre fundo claro nem
-  // com uma barra cinza surgindo por cima (vídeo dele 2026-12-25:
-  // "não é um número que vai pra lá, você faz algo aparecer ali").
-  const headBarStyle = useAnimatedStyle(() => {
-    const r = headRange();
-    return {
-      opacity: interpolate(scrollY.value, [r * 0.4, r * 0.6], [0, 1], Extrapolation.CLAMP),
-    };
-  });
-  // Status/vencimento da barra: entra no fim, quando o valor já
-  // está pousando à direita — sem competir com o número viajando.
-  const headBarStatusStyle = useAnimatedStyle(() => {
-    const r = headRange();
-    return {
-      opacity: interpolate(scrollY.value, [r * 0.65, r * 0.9], [0, 1], Extrapolation.CLAMP),
-      transform: [{
-        translateX: interpolate(scrollY.value, [r * 0.65, r * 0.9], [-8, 0], Extrapolation.CLAMP),
-      }],
-    };
-  });
+  /** PEÇA ÚNICA do morph (vídeo dele 2026-12-25, terceira rodada:
+   *  "o preto ele não se transforma, ele é substituído, não quero
+   *  essa gambiarra"): o card preto NÃO mora mais na lista nem
+   *  existe barra separada nascendo por cima. É um contêiner fixo
+   *  só, acima da faixa sólida, que ao rolar sobe (topo 124 → 73)
+   *  e encolhe (altura do card → 50) acompanhando o dedo — o
+   *  fundo dele é o card e vira a barra, a mesma peça do começo
+   *  ao fim. Altura animada aqui não trava nada: o contêiner é
+   *  absoluto sobre a lista, animar a altura dele não mexe no
+   *  layout da lista (o congelamento antigo era recorte/top
+   *  animados SEGURANDO a geometria da lista). O fundo da peça
+   *  encosta no ITENS o caminho inteiro (baixo do card e topo do
+   *  ITENS descem os mesmos cardH + 1). */
+  const morphRange = cardH + 1;
+  const morphCardStyle = useAnimatedStyle(() => ({
+    height: interpolate(scrollY.value, [0, morphRange], [cardH, BAR_H], Extrapolation.CLAMP),
+    transform: [{
+      translateY: interpolate(scrollY.value, [0, morphRange], [51, 0], Extrapolation.CLAMP),
+    }],
+  }), [cardH, morphRange]);
+  /** Paga recolhe em cinza: o cinza entra POR DENTRO da peça,
+   *  sobre o degradê, na segunda metade do caminho. */
+  const morphGreyStyle = useAnimatedStyle(() => ({
+    opacity: invoicePaid
+      ? interpolate(scrollY.value, [morphRange * 0.55, morphRange], [0, 1], Extrapolation.CLAMP)
+      : 0,
+  }), [invoicePaid, morphRange]);
+  // Status/vencimento dentro da peça: entra no fim, quando o
+  // valor já está pousando à direita — sem competir com ele.
+  const headBarStatusStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(scrollY.value, [morphRange * 0.6, morphRange * 0.92], [0, 1], Extrapolation.CLAMP),
+    transform: [{
+      translateX: interpolate(scrollY.value, [morphRange * 0.6, morphRange * 0.92], [-8, 0], Extrapolation.CLAMP),
+    }],
+  }), [morphRange]);
   /** Morph do card preto compacto (vídeo aprovado 2026-12-25):
    *  transformação gradual acompanhando o dedo, só transform/
    *  opacidade na thread nativa — nenhuma altura nem top animados
@@ -766,10 +775,10 @@ export default function FaturaScreen() {
       : detail.dueCents)
     : 0;
   const valorShiftX = headW > 0 && valorW > 0
-    ? Math.max(headW - 16 - valorW * 0.74 - 14, 0)
+    ? Math.max(headW - 28 - valorW * 0.74, 0)
     : 0;
   const cardTitleStyle = useAnimatedStyle(() => {
-    const r = headRange();
+    const r = morphRange;
     return {
       opacity: interpolate(scrollY.value, [0, r * 0.32], [1, 0], Extrapolation.CLAMP),
       transform: [
@@ -777,9 +786,9 @@ export default function FaturaScreen() {
         { scale: interpolate(scrollY.value, [0, r * 0.5], [1, 0.82], Extrapolation.CLAMP) },
       ],
     };
-  });
+  }, [morphRange]);
   const cardLimitStyle = useAnimatedStyle(() => {
-    const r = headRange();
+    const r = morphRange;
     return {
       opacity: interpolate(scrollY.value, [0, r * 0.34], [1, 0], Extrapolation.CLAMP),
       transform: [
@@ -787,9 +796,9 @@ export default function FaturaScreen() {
         { scale: interpolate(scrollY.value, [0, r * 0.5], [1, 0.85], Extrapolation.CLAMP) },
       ],
     };
-  });
+  }, [morphRange]);
   const cardDividerStyle = useAnimatedStyle(() => {
-    const r = headRange();
+    const r = morphRange;
     return {
       opacity: interpolate(scrollY.value, [0, r * 0.34], [1, 0], Extrapolation.CLAMP),
       transform: [
@@ -797,9 +806,9 @@ export default function FaturaScreen() {
         { scaleY: interpolate(scrollY.value, [0, r * 0.5], [1, 0], Extrapolation.CLAMP) },
       ],
     };
-  });
+  }, [morphRange]);
   const cardVencePagarStyle = useAnimatedStyle(() => {
-    const r = headRange();
+    const r = morphRange;
     return {
       opacity: interpolate(scrollY.value, [0, r * 0.32], [1, 0], Extrapolation.CLAMP),
       transform: [
@@ -807,25 +816,22 @@ export default function FaturaScreen() {
         { scale: interpolate(scrollY.value, [0, r * 0.5], [1, 0.8], Extrapolation.CLAMP) },
       ],
     };
-  });
-  const cardValorStyle = useAnimatedStyle(() => {
-    const r = headRange();
-    return {
-      // UM número só do começo ao fim: ele nunca some nem é
-      // substituído por outro dentro da barra (a barra não tem
-      // valor próprio — o número que pousa à direita é este).
-      // Caminho em duas fases: primeiro sobe devagar dentro do
-      // card preto ainda visível abaixo da faixa sólida (topo
-      // 160 → 123 em 45% do caminho), viajando para a direita e
-      // diminuindo; depois, com o fundo da barra já nascido,
-      // sobe o resto até o centro dela (73–123) e pousa em 85%.
-      transform: [
-        { translateX: interpolate(scrollY.value, [r * 0.1, r * 0.85], [0, valorShiftX], Extrapolation.CLAMP) },
-        { translateY: interpolate(scrollY.value, [0, r * 0.45, r * 0.85], [0, -37, -73], Extrapolation.CLAMP) },
-        { scale: interpolate(scrollY.value, [0, r * 0.85], [1, 0.74], Extrapolation.CLAMP) },
-      ],
-    };
-  }, [valorShiftX]);
+  }, [morphRange]);
+  const cardValorStyle = useAnimatedStyle(() => ({
+    // UM número só, dentro da peça e POR CIMA de tudo nela (é o
+    // último filho): nunca some nem é substituído. A causa do
+    // valor sumido na recolhida (vídeo 2026-12-25) era ordem de
+    // desenho — ele morava ABAIXO da barra separada e o fundo
+    // opaco dela cobria o número pousado. Agora não há barra
+    // separada e o número desenha por último: visível do início
+    // ao fim, viaja para a direita diminuindo e pousa no centro
+    // vertical da barra (topo 36 → 10, centro em 25 dos 50).
+    transform: [
+      { translateX: interpolate(scrollY.value, [morphRange * 0.08, morphRange * 0.9], [0, valorShiftX], Extrapolation.CLAMP) },
+      { translateY: interpolate(scrollY.value, [0, morphRange * 0.9], [0, -26], Extrapolation.CLAMP) },
+      { scale: interpolate(scrollY.value, [0, morphRange * 0.9], [1, 0.74], Extrapolation.CLAMP) },
+    ],
+  }), [valorShiftX, morphRange]);
   /** ITENS: posição fixa final (top 123, respiro de 2 dentro) e
    *  translateY que mantém a faixa encostada embaixo do conjunto
    *  expandido em repouso, subindo com a rolagem até travar na
@@ -987,7 +993,14 @@ export default function FaturaScreen() {
     if (router.canGoBack()) router.back();
     else router.navigate('/');
   }, []);
-  const changeMonth = React.useCallback((m: string) => router.setParams({ mes: m }), []);
+  const changeMonth = React.useCallback((m: string) => {
+    // Troca de mês não mistura estados: volta ao topo já no toque
+    // (a peça nasce expandida no mês novo, nunca recolhida com o
+    // conteúdo do mês anterior por baixo do seletor novo).
+    scrollY.value = 0;
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    router.setParams({ mes: m });
+  }, [scrollY]);
   // Callbacks estáveis para a lista memoizada de itens (a lógica de
   // estorno mora no ref, sempre com detail/mes/services atuais).
   const openRefundRef = React.useRef<(item: InvoiceItem) => void>(() => undefined);
@@ -1121,6 +1134,10 @@ export default function FaturaScreen() {
   // nome do cartão abaixo; o seletor de mês continua fixo logo abaixo do hero.
   // v201.1: lupa abre a busca nos itens (mesmo padrão do Fluxo).
   const closeSearch = () => { setSearchOpen(false); setQuery(''); };
+  /** O detalhe ainda é do mês anterior enquanto o novo carrega:
+   *  não pintar o conteúdo velho sob o seletor do mês novo
+   *  (mistura de estados vista no vídeo dele 2026-12-25). */
+  const detailMatchesMonth = detail.invoice.reference_month === mes;
   const hero = (
     <View className="gap-1">
       {searchOpen ? (
@@ -1158,7 +1175,7 @@ export default function FaturaScreen() {
             <HeaderAction onPress={() => setSearchOpen(true)} accessibilityLabel="Buscar itens na fatura">
               <Ionicons name="search" size={20} color="#ffffff" />
             </HeaderAction>
-            <Badge status={detail.liveStatus} />
+            {detailMatchesMonth ? <Badge status={detail.liveStatus} /> : null}
           </View>
         </View>
       )}
@@ -1183,6 +1200,26 @@ export default function FaturaScreen() {
       onConfirmParcela={confirmParcelaStable}
     />
   );
+
+  if (!detailMatchesMonth) {
+    return (
+      <Screen
+        hero={hero}
+        body={(
+          <View style={{ flex: 1, backgroundColor: '#f1f5f9', paddingTop: 12, paddingHorizontal: 16 }}>
+            <MonthScroller
+              value={mes}
+              onChange={changeMonth}
+              minMonth={minMonth}
+              maxMonth={maxMonth ?? undefined}
+              onToggleSort={toggleSortDir}
+              sortStore={sortStore}
+            />
+          </View>
+        )}
+      />
+    );
+  }
 
   return (
     <Screen
@@ -1231,135 +1268,13 @@ export default function FaturaScreen() {
                 if (h > 0 && !headMeasured) setHeadMeasured(true);
               }}
             >
-            <Animated.View style={headExpandedStyle}>
-              <View className="gap-3">
-            {/* Card preto compacto de duas colunas (prints/vídeo
-                aprovados 2026-12-25): ≈120dp, sem botão Pagar
-                gigante fora, sem texto do período (os lançamentos
-                embaixo mostram as datas) e sem a palavra "Devido"
-                — o valor sozinho já diz. Esquerda: valor (mora na
-                camada fixa, para viajar ao rolar), selinho
-                Vence e pílula Pagar fatura lado a lado. Direita:
-                limite disponível com barra e fiozinho separador. */}
-            <View
-              className="rounded-card overflow-hidden"
-              style={{
-                paddingHorizontal: 14, paddingVertical: 12,
-                ...(detail.card?.limit_cents ? { minHeight: 120 } : null),
-              }}
-            >
-              <LinearGradient
-                colors={['#1E293B', colors.ink]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={StyleSheet.absoluteFill}
-                pointerEvents="none"
-              />
-              <Animated.View style={[{ transformOrigin: 'left top' }, cardTitleStyle]}>
-                <Text className="text-[14px] font-extrabold text-white" style={{ lineHeight: 17 }} numberOfLines={1}>
-                  Fatura de {monthLabel(detail.invoice.reference_month)}
-                </Text>
-              </Animated.View>
-              <View className="flex-row" style={{ marginTop: 7, gap: 14 }}>
-                <View style={{ flex: 1.45 }}>
-                  {/* Lugar do valor: o texto mora na camada fixa
-                      (viaja para a barra ao rolar). */}
-                  <View style={{ height: 29, marginBottom: 7 }} />
-                  <Animated.View style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
-                    <View className="flex-row items-center" style={{ gap: 6 }}>
-                      {/* Vence: com dois pontos e mais destaque
-                          (vídeo dele 2026-12-25: "eu quero Vence,
-                          dois pontos e a data, tá muito apagado"). */}
-                      <View
-                        style={{
-                          borderWidth: 1, borderColor: '#64748B', borderRadius: 999,
-                          backgroundColor: 'rgba(255,255,255,0.08)',
-                          paddingHorizontal: 9, paddingVertical: 5, flexShrink: 1,
-                        }}
-                      >
-                        <Text
-                          style={{ fontSize: 12, lineHeight: 15, fontWeight: '800', color: '#E2E8F0' }}
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.85}
-                        >
-                          Vence:{' '}
-                          <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
-                            {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date).slice(0, 5) : '—'}
-                          </Text>
-                        </Text>
-                      </View>
-                      {/* Pagar só quando ainda falta pagar. */}
-                      {detail.dueCents > 0 ? (
-                        <Pressable
-                          onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
-                          accessibilityRole="button"
-                          accessibilityLabel="Pagar fatura"
-                          style={({ pressed }) => ({
-                            flexShrink: 1, opacity: pressed ? 0.85 : 1,
-                          })}
-                        >
-                          {/* Fundo verde numa View interna: no
-                              aparelho, o fundo do Pressable com
-                              sombra/elevation nao pintava e sobrava
-                              texto solto, sem cara de botao (video
-                              dele 2026-12-25). */}
-                          <View
-                            style={{
-                              backgroundColor: '#059669', borderRadius: 999,
-                              paddingHorizontal: 12, paddingVertical: 6,
-                            }}
-                          >
-                            <Text
-                              style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#FFFFFF' }}
-                              numberOfLines={1}
-                              adjustsFontSizeToFit
-                              minimumFontScale={0.85}
-                            >
-                              Pagar fatura
-                            </Text>
-                          </View>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  </Animated.View>
-                </View>
-                {detail.card?.limit_cents ? (
-                  <>
-                    <Animated.View style={[{ alignSelf: 'stretch' }, cardDividerStyle]}>
-                      <DottedVerticalDivider />
-                    </Animated.View>
-                    <Animated.View style={[{ flex: 0.95, transformOrigin: 'right top' }, cardLimitStyle]}>
-                      {/* Limite disponível + barra Disponível ×
-                          Utilizado: aberta colorida com o consumo de
-                          hoje; quitada em cinza, retrato do
-                          fechamento com a data. */}
-                      <CardLimitAvailable
-                        limitCents={detail.card?.limit_cents}
-                        usedCents={detail.limitUsedCents}
-                        grey={detail.limitSettled}
-                        suffix={detail.limitSettled && detail.invoice.period_end && detail.invoice.period_end < todaySP()
-                          ? `· ${ymdToBr(detail.invoice.period_end).slice(0, 5)}`
-                          : undefined}
-                      />
-                    </Animated.View>
-                  </>
-                ) : null}
-              </View>
-              {/* Crédito anterior só aparece quando tem valor. O total pago
-                  fica só no card de pagamento logo abaixo — sem repetir
-                  a mesma informação no resumo. */}
-              {detail.invoice.credit_from_prev_cents !== 0 ? (
-                <>
-                  <View className="h-px my-3" style={{ backgroundColor: 'rgba(255,255,255,0.12)' }} />
-                  <View className="flex-row justify-between py-1">
-                    <Text className="text-sm text-slate-400">Crédito anterior</Text>
-                    <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.credit_from_prev_cents)}</Text>
-                  </View>
-                </>
-              ) : null}
-            </View>
-
+            <View className="gap-3">
+              {/* Espaço do card preto na lista: a peça em si mora
+                  no overlay e encolhe virando a barra (morph de
+                  peça única); aqui fica só a altura dela, para o
+                  pagamento e os itens nascerem no lugar certo e
+                  rolarem por baixo da faixa sólida e do ITENS. */}
+              <View style={{ height: cardH }} />
               {/* Pagamento logo abaixo do card — informação de primeiro.
                   Card branco igual ao dos itens, tudo cinza (print aprovado
                   2026-12-23); 1 pagamento inteiro, 2+ sintetizado. Segurar
@@ -1402,7 +1317,6 @@ export default function FaturaScreen() {
                 </View>
               ) : null}
               </View>
-            </Animated.View>
             </View>
             {/* Respiro do ITENS em repouso (2 + 36) + 12 até o
                 primeiro item: o rótulo mora no overlay, descendo
@@ -1447,24 +1361,188 @@ export default function FaturaScreen() {
                 sortStore={sortStore}
               />
             </View>
-          {/* Valor do card preto na camada fixa (acima da faixa
-              sólida, abaixo da barra recolhida): em repouso nasce
-              no lugar dele na coluna esquerda do card (margem 16
-              + 14 do card; topo 124 do conjunto + 36); ao rolar,
-              sobe diminuindo e viaja para a direita até o lugar
-              do valor na barra, que nasce por cima no mesmo ponto
-              (vídeo aprovado 2026-12-25). Dentro da lista ele
-              sumiria atrás da faixa sólida no meio do caminho. */}
-            {headMeasured ? (
+          {/* PEÇA ÚNICA do morph: o card preto que encolhe e vira
+              a barra de uma linha — sem barra separada nascendo
+              por cima, sem número substituído (vídeo dele
+              2026-12-25: "o preto ele não se transforma, ele é
+              substituído, não quero essa gambiarra"). Nasce no
+              lugar do card (topo 124), sobe e encolhe até a barra
+              (73–123) acompanhando o dedo, encostada no ITENS o
+              caminho inteiro. box-none: o arrasto sobre ela rola
+              a lista; só o Pagar fatura recebe toque. */}
           <Animated.View
+            pointerEvents="box-none"
+            collapsable={false}
+            onLayout={(e) => {
+              const w = e.nativeEvent.layout.width;
+              if (w > 0 && Math.abs(w - headW) > 1) setHeadW(w);
+            }}
+            style={[{
+              position: 'absolute', top: 73, left: 16, right: 16,
+              borderRadius: 16, overflow: 'hidden',
+            }, morphCardStyle]}
+          >
+            <LinearGradient
+              colors={['#1E293B', colors.ink]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+            <Animated.View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: '#64748B' }, morphGreyStyle]}
+            />
+            {/* Conteúdo do card expandido: altura natural medida
+                aqui (alimenta cardH); ao encolher, a peça corta
+                o que sai, sem esmaecer por cima da lista. */}
+            <View
+              pointerEvents="box-none"
+              onLayout={(e) => {
+                const h = e.nativeEvent.layout.height;
+                if (h > 0 && Math.abs(h - cardH) > 1) setCardH(h);
+              }}
+              style={{
+                position: 'absolute', top: 0, left: 0, right: 0,
+                paddingHorizontal: 14, paddingVertical: 12,
+                ...(detail.card?.limit_cents ? { minHeight: 120 } : null),
+              }}
+            >
+              <Animated.View pointerEvents="none" style={[{ transformOrigin: 'left top' }, cardTitleStyle]}>
+                <Text className="text-[14px] font-extrabold text-white" style={{ lineHeight: 17 }} numberOfLines={1}>
+                  Fatura de {monthLabel(detail.invoice.reference_month)}
+                </Text>
+              </Animated.View>
+              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 7, gap: 14 }}>
+                <View pointerEvents="box-none" style={{ flex: 1.45 }}>
+                  {/* Lugar do valor: o texto é o último filho da
+                      peça, por cima de tudo, viajando ao rolar. */}
+                  <View style={{ height: 29, marginBottom: 7 }} />
+                  <Animated.View pointerEvents="box-none" style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
+                    <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 6 }}>
+                      {/* Vence com dois pontos, destaque e um
+                          pouquinho maior (vídeos dele 2026-12-25:
+                          "tá muito apagado", "tá muito
+                          pequenininho ali"). */}
+                      <View
+                        pointerEvents="none"
+                        style={{
+                          borderWidth: 1, borderColor: '#64748B', borderRadius: 999,
+                          backgroundColor: 'rgba(255,255,255,0.08)',
+                          paddingHorizontal: 10, paddingVertical: 6, flexShrink: 1,
+                        }}
+                      >
+                        <Text
+                          style={{ fontSize: 13.5, lineHeight: 17, fontWeight: '800', color: '#E2E8F0' }}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.85}
+                        >
+                          Vence:{' '}
+                          <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
+                            {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date).slice(0, 5) : '—'}
+                          </Text>
+                        </Text>
+                      </View>
+                      {/* Pagar só quando ainda falta pagar. */}
+                      {detail.dueCents > 0 ? (
+                        <Pressable
+                          onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Pagar fatura"
+                          style={({ pressed }) => ({
+                            flexShrink: 1, opacity: pressed ? 0.85 : 1,
+                          })}
+                        >
+                          <View
+                            style={{
+                              backgroundColor: '#059669', borderRadius: 999,
+                              paddingHorizontal: 12, paddingVertical: 6,
+                            }}
+                          >
+                            <Text
+                              style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#FFFFFF' }}
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.85}
+                            >
+                              Pagar fatura
+                            </Text>
+                          </View>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  </Animated.View>
+                </View>
+                {detail.card?.limit_cents ? (
+                  <>
+                    <Animated.View pointerEvents="none" style={[{ alignSelf: 'stretch' }, cardDividerStyle]}>
+                      <DottedVerticalDivider />
+                    </Animated.View>
+                    <Animated.View pointerEvents="none" style={[{ flex: 0.95, transformOrigin: 'right top' }, cardLimitStyle]}>
+                      <CardLimitAvailable
+                        limitCents={detail.card?.limit_cents}
+                        usedCents={detail.limitUsedCents}
+                        grey={detail.limitSettled}
+                        suffix={detail.limitSettled && detail.invoice.period_end && detail.invoice.period_end < todaySP()
+                          ? `· ${ymdToBr(detail.invoice.period_end).slice(0, 5)}`
+                          : undefined}
+                      />
+                    </Animated.View>
+                  </>
+                ) : null}
+              </View>
+              {detail.invoice.credit_from_prev_cents !== 0 ? (
+                <>
+                  <View className="h-px my-3" style={{ backgroundColor: 'rgba(255,255,255,0.12)' }} />
+                  <View className="flex-row justify-between py-1">
+                    <Text className="text-sm text-slate-400">Crédito anterior</Text>
+                    <Text className="text-sm font-medium text-white">− {formatBRL(detail.invoice.credit_from_prev_cents)}</Text>
+                  </View>
+                </>
+              ) : null}
+            </View>
+            {/* Status da barra recolhida, dentro da peça: entra no
+                fim do caminho, à esquerda, com a reserva do valor
+                pousado à direita. Paga curta — "Paga 15/12", sem
+                "em" e sem vencimento, economizando espaço (vídeo
+                dele 2026-12-25); as outras, status e Vence. */}
+            <Animated.View
+              pointerEvents="none"
+              style={[{
+                position: 'absolute', left: 16, top: 0, bottom: 0,
+                right: valorW > 0 ? valorW * 0.74 + 28 : 110,
+                justifyContent: 'center',
+              }, headBarStatusStyle]}
+            >
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+                style={{ fontSize: 14, fontWeight: '700', color: invoicePaid ? '#e2e8f0' : '#CBD5E1' }}
+              >
+                {detail.liveStatus === 'PAID'
+                  ? `Paga${lastPaidOn ? ` ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}`
+                  : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial'
+                  : detail.liveStatus === 'CLOSED' ? 'Fechada'
+                  : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}
+                {detail.liveStatus !== 'PAID' && detail.invoice.due_date ? (
+                  <Text>{' · Vence: '}<Text style={{ color: '#fff', fontWeight: '800' }}>{ymdToBr(detail.invoice.due_date).slice(0, 5)}</Text></Text>
+                ) : null}
+              </Text>
+            </Animated.View>
+            {/* O valor, último filho da peça, por cima de tudo:
+                um número só, visível do início ao fim, pousando
+                à direita da barra. */}
+            <Animated.View
               pointerEvents="none"
               onLayout={(e) => {
                 const w = e.nativeEvent.layout.width;
                 if (w > 0 && Math.abs(w - valorW) > 1) setValorW(w);
               }}
               style={[{
-                position: 'absolute', left: 30, top: 160,
-                maxWidth: headW > 0 ? (headW - 59) * 0.62 : undefined,
+                position: 'absolute', left: 14, top: 36,
+                maxWidth: headW > 0 ? (headW - 28) * 0.62 : undefined,
                 transformOrigin: 'left center',
               }, cardValorStyle]}
             >
@@ -1476,49 +1554,6 @@ export default function FaturaScreen() {
                 minimumFontScale={0.7}
               >
                 {formatBRL(valorExibidoCents)}
-              </Text>
-            </Animated.View>
-          ) : null}
-          {/* Linha recolhida em UMA linha (modelo 1 aprovado
-              2026-12-24): status e vencimento à esquerda, valor
-              grande à direita, alinhado com os valores dos itens
-              abaixo. O mês não repete — já está no scroller
-              fininho logo acima. Posição fixa final (top 73), fundo
-              sólido estático, só opacidade/translate animados —
-              sem top animado e sem recorte (o vão dos vídeos).
-              Paga em cinza com a data da quitação e o total;
-              parcial mostra o que falta (dueCents), que é o número
-              acionável. */}
-          <Animated.View
-            pointerEvents="none"
-            collapsable={false}
-            style={[{
-              position: 'absolute', top: 73, left: 16, right: 16, height: BAR_H,
-              borderRadius: 16,
-              backgroundColor: invoicePaid ? '#64748B' : colors.ink,
-              paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center',
-            }, headBarStyle]}
-          >
-            {/* Sem valor próprio: o número à direita é o mesmo do
-                card, que viajou até pousar aqui (vídeo dele
-                2026-12-25: "o número que tem que ir pra lá, não
-                ser substituído"). A reserva à direita é o espaço
-                dele já pousado. */}
-            <Animated.View style={[{ flex: 1, marginRight: valorW > 0 ? valorW * 0.74 + 12 : 90 }, headBarStatusStyle]}>
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
-                style={{ fontSize: 13, fontWeight: '700', color: invoicePaid ? '#e2e8f0' : '#CBD5E1' }}
-              >
-                {detail.liveStatus === 'PAID'
-                  ? `Paga${lastPaidOn ? ` em ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}`
-                  : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial'
-                  : detail.liveStatus === 'CLOSED' ? 'Fechada'
-                  : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}
-                {detail.invoice.due_date ? (
-                  <Text>{' · Vence: '}<Text style={{ color: '#fff', fontWeight: '800' }}>{ymdToBr(detail.invoice.due_date).slice(0, 5)}</Text></Text>
-                ) : null}
               </Text>
             </Animated.View>
           </Animated.View>
