@@ -91,13 +91,19 @@ export class AccountRepo {
     return stats;
   }
 
+  /** Contas que entram no saldo do Fluxo, com saldo inicial — lidas UMA
+   *  vez por carga e compartilhadas por extrato, livro e ajustes
+   *  (rodada 2: antes cada estágio relia o escopo). */
+  listScope(): Promise<Array<{ id: string; initial_balance_cents: number; initial_balance_date: string | null }>> {
+    return this.db.getAllAsync(
+      `SELECT id, initial_balance_cents, initial_balance_date FROM accounts
+        WHERE include_in_general_balance = 1 AND archived_at IS NULL`
+    );
+  }
+
   /** Contas que entram no saldo do Fluxo (só ids) — ajustes do saldo do dia. */
   listScopeIds(): Promise<string[]> {
-    return this.db
-      .getAllAsync<{ id: string }>(
-        'SELECT id FROM accounts WHERE include_in_general_balance = 1 AND archived_at IS NULL'
-      )
-      .then((rows) => rows.map((r) => r.id));
+    return this.listScope().then((rows) => rows.map((r) => r.id));
   }
 
   /** Contas da Programação de Compras — com o flag de saldo geral, incluindo primeiro. */

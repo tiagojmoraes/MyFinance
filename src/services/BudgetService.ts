@@ -141,6 +141,20 @@ export class BudgetService {
   // qualquer escrita tripudial `bump()` (versão++) → recalcula.
   private summaryCache = new VersionedCache<BudgetMonthSummary>();
   private adjustCache = new VersionedCache<{ previsto: Record<string, number>; efetivado: Record<string, number> }>();
+  // Rodada 2 (2026-12-25): orçamentos ativos + categorias lidos UMA vez por
+  // versão e compartilhados por resumo/ajuste/transitória/faixa do livro
+  // (antes cada um relia os dois na mesma carga do Fluxo).
+  private contextCache = new VersionedCache<BudgetRecalcContext>();
+  // Linhas do ajuste diário guardadas por versão e compartilhadas entre
+  // meses: a consulta é a mesma, sem piso/teto de mês (superconjunto), e
+  // cada mês filtra em memória exatamente como a faixa do livro já fazia
+  // (d <= fim do mês e fatura vencendo depois do dia 1). Navegar de mês
+  // não varre mais o histórico orçado desde 2016 a cada mês frio.
+  private adjustRowsCache = new VersionedCache<Awaited<ReturnType<BudgetService['loadFluxAdjustRows']>>>();
+  // Transitória já sincronizada nesta versão+dia: sincronizar de novo sem
+  // escrita no meio devolve o mesmo resultado varrendo tudo. Quem escreveu
+  // sem bump (manutenção do Fluxo, materialização do livro) força.
+  private transitorySyncedAt: { version: number; day: string } | null = null;
   private transitorySyncPromise: Promise<number> | null = null;
   private transitoryTableExists = false;
 
@@ -153,7 +167,19 @@ export class BudgetService {
   invalidateAll(): void {
     this.summaryCache.clear();
     this.adjustCache.clear();
+    this.contextCache.clear();
+    this.adjustRowsCache.clear();
+    this.transitorySyncedAt = null;
     void this.ledgerDirtyHook?.();
+  }
+
+  /** Manutenção escreveu lançamento sem bump (previsão/promovido/parcela):
+   *  as linhas do ajuste guardadas por versão estão velhas — a próxima
+   *  leitura varre de novo e guarda o retrato novo. Orçamentos/categorias
+   *  a manutenção não escreve, então o contexto fica. */
+  invalidateAdjustRows(): void {
+    this.adjustRowsCache.clear();
+    this.adjustCache.clear();
   }
 
   /** Lista de orçamentos (ativos primeiro, depois por nome da categoria). */
@@ -319,7 +345,7 @@ export class BudgetService {
 
   async getMonthSummary(month: string, dataVersion?: number): Promise<BudgetMonthSummary> {
     return this.summaryCache.get(`summary|${month}`, dataVersion, async () => {
-      const sum = await this.computeMonthSummary(month);
+      const sum = await this.computeMonthSummary(month, undefined, dataVersion);
       return sum;
     });
   }
@@ -328,16 +354,19 @@ export class BudgetService {
    *  mesma conta de computeMonthSummary, linhas agrupadas por mês. */
   /** Orçamentos ativos + categorias para a faixa do livro (1–2 consultas:
    *  sem orçamento ativo nem lê categorias — módulo vazio pula o resto). */
-  async loadRecalcContext(): Promise<BudgetRecalcContext> {
-    const budgets = (await this.list()).filter((b) => b.is_active === 1);
-    if (budgets.length === 0) return { budgets, catRows: [] };
-    const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string; icon: string | null }>(
-      'SELECT id, parent_id, name, icon FROM categories');
-    return { budgets, catRows };
+  async loadRecalcContext(dataVersion?: number): Promise<BudgetRecalcContext> {
+    return this.contextCache.get('ctx', dataVersion, async () => {
+      const budgets = (await this.list()).filter((b) => b.is_active === 1);
+      if (budgets.length === 0) return { budgets, catRows: [] };
+      const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string; icon: string | null }>(
+        'SELECT id, parent_id, name, icon FROM categories');
+      return { budgets, catRows };
+    });
   }
 
   async getMonthSummariesRange(fromMonth: string, toMonth: string, dataVersion?: number, ctx?: BudgetRecalcContext): Promise<Map<string, BudgetMonthSummary>> {
-    const budgets = ctx?.budgets ?? (await this.list()).filter((b) => b.is_active === 1);
+    const context = ctx ?? await this.loadRecalcContext(dataVersion);
+    const budgets = context.budgets;
     const months: string[] = [];
     for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
     if (budgets.length === 0) {
@@ -346,9 +375,8 @@ export class BudgetService {
     }
     const start = monthRange(fromMonth).start;
     const end = monthRange(toMonth).end;
-    const [catRows, simpleRows, instRows, splitRows] = await Promise.all([
-      ctx ? Promise.resolve(ctx.catRows) : this.db.getAllAsync<{ id: string; parent_id: string | null; name: string; icon: string | null }>(
-        'SELECT id, parent_id, name, icon FROM categories'),
+    const catRows = context.catRows;
+    const [simpleRows, instRows, splitRows] = await Promise.all([
       this.db.getAllAsync<{ ym: string; cid: string; pending: number; confirmed: number }>(
         `SELECT substr(t.occurred_on,1,7) AS ym, t.category_id AS cid,
                 COALESCE(SUM(CASE WHEN t.status = 'PENDING' THEN t.amount_cents ELSE 0 END), 0) AS pending,
@@ -395,8 +423,9 @@ export class BudgetService {
     return out;
   }
 
-  private async computeMonthSummary(month: string, prefetch?: BudgetSummaryPrefetch): Promise<BudgetMonthSummary> {
-    const budgets = prefetch?.budgets ?? (await this.list()).filter((b) => b.is_active === 1);
+  private async computeMonthSummary(month: string, prefetch?: BudgetSummaryPrefetch, dataVersion?: number): Promise<BudgetMonthSummary> {
+    const context = prefetch ? null : await this.loadRecalcContext(dataVersion);
+    const budgets = prefetch?.budgets ?? context!.budgets;
     if (budgets.length === 0) {
       return { items: [], budgetedCents: 0, spentCents: 0, previstoCents: 0, efetivadoCents: 0, remainingCents: 0 };
     }
@@ -506,9 +535,7 @@ export class BudgetService {
     // v67 (BUG 4): mapa categoria-pai → orçamentos ativos dos SUBITENS
     // v72: mapa pai → filhos e SUBÁRVORE de cada categoria (todos os
     // descendentes, com ou sem orçamento — o pai cobre tudo o que está nele).
-    const catRows = prefetch?.catRows ?? await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string; icon: string | null }>(
-      'SELECT id, parent_id, name, icon FROM categories'
-    );
+    const catRows = prefetch?.catRows ?? context!.catRows;
     const iconOf = new Map(catRows.map((c) => [c.id, c.icon ?? null]));
     const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
     const childrenOf = new Map<string, string[]>();
@@ -825,7 +852,7 @@ export class BudgetService {
     return this.adjustCache.get(
       `adjust|${month}|${scopeKey}`,
       dataVersion,
-      async () => this.computeMonthFluxAdjust(month, scopeAccountIds, opts?.skipTransitorySync)
+      async () => this.computeMonthFluxAdjust(month, scopeAccountIds, opts?.skipTransitorySync, dataVersion)
     );
   }
 
@@ -865,11 +892,29 @@ export class BudgetService {
    * sem crédito/débito. Varredura inicial: fatura já vencida não entra;
    * linha já existente continua até fechar.
    */
-  async syncTransitoryEntries(ctx?: BudgetRecalcContext): Promise<number> {
+  async syncTransitoryEntries(
+    ctx?: BudgetRecalcContext,
+    opts?: { dataVersion?: number; force?: boolean }
+  ): Promise<number> {
+    // Rodada 2: já sincronizada nesta versão+dia e ninguém escreveu sem
+    // bump no meio (force) — o resultado é o mesmo, sem varrer o histórico
+    // orçado de novo a cada mês/tela. Sem versão (testes, fallback do
+    // livro) sincroniza sempre, como antes.
+    const version = opts?.dataVersion;
+    if (!opts?.force && typeof version === 'number'
+      && this.transitorySyncedAt?.version === version
+      && this.transitorySyncedAt.day === todaySP()) return 0;
     // Uma sincronização por vez: Fluxo, livro e ajuste pedem na mesma
     // carga — quem chega junto espera a mesma, não varre de novo.
     if (this.transitorySyncPromise) return this.transitorySyncPromise;
-    const run = this.syncTransitoryEntriesInner(ctx).finally(() => {
+    const run = (async () => {
+      const context = ctx ?? await this.loadRecalcContext(version);
+      const changed = await this.syncTransitoryEntriesInner(context);
+      if (typeof version === 'number') {
+        this.transitorySyncedAt = { version, day: todaySP() };
+      }
+      return changed;
+    })().finally(() => {
       if (this.transitorySyncPromise === run) this.transitorySyncPromise = null;
     });
     this.transitorySyncPromise = run;
@@ -1103,10 +1148,10 @@ export class BudgetService {
    * está no saldo base pela fatura). Excluir o lançamento limpa a linha e
    * reverte aqui. Despesa negativa, receita positiva. Efetivado intocado.
    */
-  async getTransitoryClosingAdjustCents(month: string, opts?: { skipTransitorySync?: boolean }): Promise<number> {
+  async getTransitoryClosingAdjustCents(month: string, opts?: { skipTransitorySync?: boolean; dataVersion?: number }): Promise<number> {
     // Faixa do livro (salto de ano): sincroniza UMA vez antes da faixa,
     // não 2x por mês dentro dela.
-    if (!opts?.skipTransitorySync) await this.syncTransitoryEntries();
+    if (!opts?.skipTransitorySync) await this.syncTransitoryEntries(undefined, { dataVersion: opts?.dataVersion });
     const endDate = `${month}-${String(lastDayNumberOf(month)).padStart(2, '0')}`;
     const row = await this.db.getFirstAsync<{ total: number | null }>(
       `SELECT SUM(open_cents) AS total
@@ -1148,7 +1193,8 @@ export class BudgetService {
   ): Promise<Map<string, { previsto: Record<string, number>; efetivado: Record<string, number> }>> {
     const months: string[] = [];
     for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
-    const budgets = ctx?.budgets ?? (await this.list()).filter((b) => b.is_active === 1);
+    const context = ctx ?? await this.loadRecalcContext(dataVersion);
+    const budgets = context.budgets;
     const out = new Map<string, { previsto: Record<string, number>; efetivado: Record<string, number> }>();
     // Semeia o adjustCache existente: o Fluxo pede o ajuste do mês visto
     // logo depois do recálculo, na mesma dataVersion — sem semear,
@@ -1162,17 +1208,8 @@ export class BudgetService {
       for (const m of months) seed(m, { previsto: {}, efetivado: {} });
       return out;
     }
-    const catRows = ctx?.catRows ?? await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
-      'SELECT id, parent_id FROM categories');
-    const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
-    const roots = new Set<string>();
-    for (const b of budgets) {
-      roots.add(b.category_id);
-      const pid = parentOf.get(b.category_id);
-      if (pid) roots.add(pid);
-    }
-    const ids = await this.expandBudgetSubtree([...roots], catRows);
-    const rows = await this.loadFluxAdjustRows(ids, monthRange(toMonth).end, `${fromMonth}-01`);
+    const ids = await this.coveredBudgetIds(context);
+    const rows = await this.sharedAdjustRows(ids, dataVersion, monthRange(toMonth).end, `${fromMonth}-01`);
     for (const month of months) {
       const endDate = `${month}-${String(lastDayNumberOf(month)).padStart(2, '0')}`;
       const monthRows = rows.filter((r) => r.d <= endDate && (!r.invoice_due || r.invoice_due > `${month}-01`));
@@ -1184,42 +1221,64 @@ export class BudgetService {
   private async computeMonthFluxAdjust(
     month: string,
     scopeAccountIds: string[],
-    skipTransitorySync?: boolean
+    skipTransitorySync?: boolean,
+    dataVersion?: number
       ): Promise<{ previsto: Record<string, number>; efetivado: Record<string, number> }> {
-    if (!skipTransitorySync) await this.syncTransitoryEntries();
-    const budgets = (await this.list()).filter((b) => b.is_active === 1);
+    if (!skipTransitorySync) await this.syncTransitoryEntries(undefined, { dataVersion });
+    const context = await this.loadRecalcContext(dataVersion);
     const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
-    if (budgets.length === 0) return out;
+    if (context.budgets.length === 0) return out;
     // Cobertura IGUAL à do resumo (computeMonthSummary): subárvore de cada
     // orçamento E, quando o orçamento é de subcategoria, a categoria-pai
     // inteira — o cabeçalho sintético/Restante conta o gasto de todas as
     // subcategorias irmãs e da própria pai (ex.: NFC-e em Compra Mensal com
     // split para Padaria cai no Restante). Sem a pai, a falta da meta caía
     // no resumo mas a transitória não segurava nada: disponível não descia.
-    const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
-      'SELECT id, parent_id FROM categories'
-    );
-    const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
+    const ids = await this.coveredBudgetIds(context);
+    const covered = new Set(ids);
+    const lastDay = lastDayNumberOf(month);
+    const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
+    const monthStart = `${month}-01`;
+    // Rodada 2: linhas guardadas por versão e compartilhadas entre meses;
+    // o filtro do mês é o mesmo da faixa do livro (v34: começou até o fim
+    // do mês e, no cartão, a fatura ainda vence depois do dia 1) — mesmo
+    // conjunto que a consulta presa ao mês devolvia, provado linha a linha
+    // na cópia do backup e em volume sintético 2016-2028.
+    const allRows = await this.sharedAdjustRows(ids, dataVersion, endDate, monthStart);
+    const rows = typeof dataVersion === 'number'
+      ? allRows.filter((r) => r.d <= endDate && (!r.invoice_due || r.invoice_due > monthStart))
+      : allRows;
+    return this.computeFluxAdjustFromRows(month, scopeAccountIds, rows, covered);
+  }
+
+  /** Cobertura do ajuste: subárvore de cada orçamento + categoria-pai
+   *  inteira quando o orçamento é de subcategoria (igual ao resumo). */
+  private async coveredBudgetIds(context: BudgetRecalcContext): Promise<string[]> {
+    const parentOf = new Map(context.catRows.map((c) => [c.id, c.parent_id]));
     const roots = new Set<string>();
-    for (const b of budgets) {
+    for (const b of context.budgets) {
       roots.add(b.category_id);
       const pid = parentOf.get(b.category_id);
       if (pid) roots.add(pid);
     }
-    const ids = await this.expandBudgetSubtree([...roots], catRows);
-    const covered = new Set(ids);
-    const lastDay = lastDayNumberOf(month);
-    const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
-    // v34 — ESCOPO DE UM MÊS: a linha só pode influenciar um dia deste mês se
-    //   · começou até o fim dele (não-card: vale da compra em diante), E
-    //   · no cartão, a fatura ainda vence DEPOIS do dia 1 (o ajuste vale da
-    //     compra até a véspera do vencimento). Compra antiga com fatura já
-    //     vencida antes do mês não contribui para nenhum dia — sai da consulta.
-    // Antes a consulta não tinha limite inferior e lia o histórico inteiro.
-    const monthStart = `${month}-01`;
+    return this.expandBudgetSubtree([...roots], context.catRows);
+  }
 
-    const rows = await this.loadFluxAdjustRows(ids, endDate, monthStart);
-    return this.computeFluxAdjustFromRows(month, scopeAccountIds, rows, covered);
+  /** Linhas do ajuste: com versão, UMA varredura superconjunto guardada e
+   *  compartilhada entre meses/faixa (ids cobertos são os mesmos na mesma
+   *  versão — escrita de orçamento/categoria invalida ou bumpa). Sem
+   *  versão (testes/fallback), a consulta presa ao período, como antes. */
+  private async sharedAdjustRows(
+    ids: string[],
+    dataVersion: number | undefined,
+    boundedEnd: string,
+    boundedStart: string
+  ): Promise<Awaited<ReturnType<BudgetService['loadFluxAdjustRows']>>> {
+    if (typeof dataVersion !== 'number') {
+      return this.loadFluxAdjustRows(ids, boundedEnd, boundedStart);
+    }
+    return this.adjustRowsCache.get('rows', dataVersion, () =>
+      this.loadFluxAdjustRows(ids, '9999-12-31', '0000-01-01'));
   }
 
   private async loadFluxAdjustRows(ids: string[], endDate: string, monthStart: string) {

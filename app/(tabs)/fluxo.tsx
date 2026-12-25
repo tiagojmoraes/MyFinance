@@ -1784,6 +1784,9 @@ export default function FluxoScreen() {
       // linha velha (orçamento novo, Previsto do último dia velho) e só
       // acertar na carga seguinte. Aqui a linha nasce e a marca do livro
       // baixa antes de qualquer leitura de saldo.
+      // Manutenção escreveu sem bump: linhas do ajuste guardadas por
+      // versão estão velhas (rodada 2) — próxima leitura varre de novo.
+      if (maintenanceCreated > 0) svc.budgets.invalidateAdjustRows();
       let transitorySynced = false;
       if (budgetsFlag) {
         const jaSincronizada =
@@ -1793,7 +1796,7 @@ export default function FluxoScreen() {
         if (jaSincronizada) {
           transitorySynced = true;
         } else {
-          await svc.budgets.syncTransitoryEntries().then(() => {
+          await svc.budgets.syncTransitoryEntries(undefined, { dataVersion, force: maintenanceCreated > 0 }).then(() => {
             transitorySynced = true;
             transitorySyncedRef.current = { version: dataVersion, day: todaySP() };
           }).catch((err) => {
@@ -1801,6 +1804,14 @@ export default function FluxoScreen() {
           });
           if (!isCurrent()) return false;
         }
+      }
+
+      // Rodada 2: escopo lido UMA vez nesta carga e compartilhado por
+      // extrato, livro e ajustes (antes 3 leituras de accounts).
+      let scopeContas: Awaited<ReturnType<AccountRepo['listScope']>> | undefined;
+      if (showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag) {
+        scopeContas = await new AccountRepo(svc.db).listScope().catch(() => undefined);
+        if (!isCurrent()) return false;
       }
 
       // v26: o SALDO DO DIA é calculado e pintado PRIMEIRO, isolado do resto da
@@ -1827,7 +1838,7 @@ export default function FluxoScreen() {
             return;
           }
           try {
-            let dd: DailyDual | null = (await svc.statement.getDailyBalancesDual(month, dataVersion)) ?? null;
+            let dd: DailyDual | null = (await svc.statement.getDailyBalancesDual(month, dataVersion, scopeContas)) ?? null;
             if (__DEV__ && dd) {
               // v34 — PARIDADE (temporário): compara com o caminho antigo e, em
               // qualquer divergência, MANTÉM o número antigo na tela. Zero
@@ -1881,6 +1892,7 @@ export default function FluxoScreen() {
                 shouldContinue: isCurrent,
                 dataVersion,
                 skipTransitorySync: transitorySynced,
+                scopeContas,
               });
               if (!isCurrent()) return;
               const dirtyFrom = await svc.monthLedger.getSetting('dirtyFrom');
@@ -1942,7 +1954,7 @@ export default function FluxoScreen() {
             return;
           }
           try {
-            const scopeIds = await new AccountRepo(svc.db).listScopeIds();
+            const scopeIds = scopeContas?.map((c) => c.id) ?? await new AccountRepo(svc.db).listScopeIds();
             const [ba, sa] = await Promise.all([
               budgetsFlag ? svc.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion, { skipTransitorySync: transitorySynced }) : Promise.resolve(null),
               savingsFlag ? svc.savings.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),

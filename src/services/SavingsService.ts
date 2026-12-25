@@ -583,7 +583,7 @@ export class SavingsService {
     const scopeIds = scope.map((row) => row.id);
     // Transitória sincronizada uma vez para os dois números lerem o
     // mesmo retrato (antes ajuste e fechamento sincronizavam em paralelo).
-    if (budgetsOn) await this.budgets.syncTransitoryEntries().catch(() => undefined);
+    if (budgetsOn) await this.budgets.syncTransitoryEntries(undefined, { dataVersion }).catch(() => undefined);
     const [budgetSummary, budgetAdjust, transitoryClosingAdjust, savingsAdjust, monthlySavings, wishlistClasses] = await Promise.all([
       budgetsOn ? this.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
       budgetsOn ? this.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion, { skipTransitorySync: true }) : Promise.resolve(null),

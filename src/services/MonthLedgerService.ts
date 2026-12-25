@@ -113,6 +113,9 @@ export interface GetMonthOpts {
   dataVersion?: number;
   /** Transitória já sincronizada nesta carga, depois da manutenção. */
   skipTransitorySync?: boolean;
+  /** Escopo lido uma vez pela carga do Fluxo (rodada 2): o recálculo não
+   *  relê accounts. Sem ele, lê aqui como antes. */
+  scopeContas?: Array<{ id: string; initial_balance_cents: number; initial_balance_date: string | null }>;
 }
 
 /** Recálculo abandonado por navegação — não é erro, não tenta de novo. */
@@ -617,7 +620,9 @@ export class MonthLedgerService {
     // e a marca não sobe — sem isso o salvar ficava enterrado e a tela
     // mostrava o fechamento velho até sair e voltar.
     const fingerprintAntes = (await this.ledgerFingerprint()).fp;
-    const scope = await this.getScope();
+    const scope = opts.scopeContas
+      ? { scopeIds: opts.scopeContas.map((r) => r.id), contas: opts.scopeContas }
+      : await this.getScope();
     let plansReadOk = true;
     const closingPlans = await this.savings.listPlans().catch(() => {
       plansReadOk = false;
@@ -642,11 +647,17 @@ export class MonthLedgerService {
     // computeMonth trata budgetsEmpty como restante/ajuste zero, que é
     // o que as faixas devolveriam. A transitória velha, se houver, o
     // próximo sync do Fluxo limpa — no livro ela já não entra.
-    const budgetCtx = budgetsOn ? await this.budgets.loadRecalcContext() : undefined;
+    const budgetCtx = budgetsOn ? await this.budgets.loadRecalcContext(opts.dataVersion) : undefined;
     const budgetsEmpty = budgetsOn && (budgetCtx?.budgets.length ?? 0) === 0;
     const budgetsActive = budgetsOn && !budgetsEmpty;
+    // Materializou regra ele mesmo (escrita sem bump): as linhas do ajuste
+    // guardadas por versão estão velhas e a transitória precisa ressincronizar.
+    const materializou = !opts.skipEnsureMaterialized;
+    if (materializou && budgetsActive) this.budgets.invalidateAdjustRows();
     if (budgetsActive && !opts.skipTransitorySync) {
-      await this.budgets.syncTransitoryEntries(budgetCtx).catch(() => undefined);
+      await this.budgets.syncTransitoryEntries(budgetCtx, {
+        dataVersion: opts.dataVersion, force: materializou,
+      }).catch(() => undefined);
     }
     const [dualByMonth, lastActivityByMonth] = await Promise.all([
       this.balance.getDailyBalancesDualRange(fromMonth, target, scope.contas),

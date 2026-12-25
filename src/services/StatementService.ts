@@ -70,7 +70,7 @@ export class StatementService {
   }
 
   /** Saldo por dia do mês (Previsto/Efetivado) + abertura. */
-  async getDailyBalancesDual(month: string, dataVersion?: number): Promise<ExtratoDual> {
+  async getDailyBalancesDual(month: string, dataVersion?: number, contas?: ScopeAccount[]): Promise<ExtratoDual> {
     if (typeof dataVersion === 'number') {
       const hit = this.cache.get(month);
       if (hit && hit.version === dataVersion) return this.clone(hit.dual);
@@ -80,7 +80,7 @@ export class StatementService {
       const inflightKey = `${month}|${dataVersion}`;
       const inflight = this.inFlight.get(inflightKey);
       if (inflight) return inflight.then((v) => this.clone(v));
-      const promise = this.compute(month)
+      const promise = this.compute(month, contas)
         .then((v) => {
           this.cache.set(month, { version: dataVersion, dual: this.clone(v) });
           this.inFlight.delete(inflightKey);
@@ -93,7 +93,7 @@ export class StatementService {
       this.inFlight.set(inflightKey, promise);
       return promise.then((v) => this.clone(v));
     }
-    return this.compute(month);
+    return this.compute(month, contas);
   }
 
   private clone(v: ExtratoDual): ExtratoDual {
@@ -105,13 +105,14 @@ export class StatementService {
     };
   }
 
-  private async compute(month: string): Promise<ExtratoDual> {
+  private async compute(month: string, contasPre?: ScopeAccount[]): Promise<ExtratoDual> {
     const [ys, ms] = month.split('-');
     const lastDay = lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10));
     const monthStart = `${month}-01`;
     const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
 
-    const contas = await this.db.getAllAsync<ScopeAccount>(
+    // Escopo lido uma vez pela carga do Fluxo (rodada 2); sem ele, lê aqui.
+    const contas = contasPre ?? await this.db.getAllAsync<ScopeAccount>(
       `SELECT id, initial_balance_cents, initial_balance_date FROM accounts
         WHERE include_in_general_balance = 1 AND archived_at IS NULL`
     );
