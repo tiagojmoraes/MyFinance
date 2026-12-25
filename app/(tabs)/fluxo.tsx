@@ -405,6 +405,12 @@ const FlowList = React.memo(function FlowList(props: {
     minHeight?: number;
   };
   ListHeaderComponent: React.ReactElement;
+  // Nascer já no divisor "Hoje" (só na remontagem ao voltar ao
+  // mês atual): a lista nova mede as células dela, sem herdar
+  // altura de célula do mês anterior.
+  initialToday: boolean;
+  initialViewOffset: number;
+  onLoad: () => void;
 }) {
   const sortDir = React.useSyncExternalStore(
     props.sortStore.subscribe,
@@ -422,11 +428,17 @@ const FlowList = React.memo(function FlowList(props: {
   React.useLayoutEffect(() => {
     props.displayRowsRef.current = data;
   }, [data, props.displayRowsRef]);
+  const initialTodayIndex = props.initialToday
+    ? data.findIndex((r) => r.kind === 'today')
+    : -1;
   return (
     <AnimatedFlashList
       ref={props.listRef}
       style={props.style}
       data={data}
+      initialScrollIndex={initialTodayIndex >= 0 ? initialTodayIndex : undefined}
+      initialScrollIndexParams={{ viewOffset: props.initialViewOffset }}
+      onLoad={props.onLoad}
       // Sem extraData global: estado visual mora na própria linha
       // (open/demo) — expandir repinta só o tocado.
       // Reciclagem por tipo: cabeçalho de dia, divisor e lançamento
@@ -1479,6 +1491,19 @@ export default function FluxoScreen() {
   /** Último mês cuja LISTA já pintou — trocar de mês limpa os derivados
    *  (cards/saldo/livro do mês anterior) junto com a lista nova. */
   const paintedMonthRef = React.useRef<string | null>(null);
+  // Voltar ao mês atual: a lista remonta (sem altura de célula
+  // herdada do mês anterior — era o pulo do vídeo de 2026-12-25:
+  // dezembro pintava com uma célula ~24dp mais alta e encolhia
+  // ~70 ms depois) e só aparece quando o primeiro layout dela
+  // assenta (onLoad), já nascida no divisor "Hoje".
+  const [listaOculta, setListaOculta] = React.useState(false);
+  const searchOpenRef = React.useRef(false);
+  const revelarLista = React.useCallback(() => setListaOculta(false), []);
+  React.useEffect(() => {
+    if (!listaOculta) return;
+    const t = setTimeout(revelarLista, 400);
+    return () => clearTimeout(t);
+  }, [listaOculta, revelarLista]);
   const todayRef = React.useRef(todaySP());
   // NUNCA informação errada, sem recarregar à toa: a aba fica MONTADA e
   // voltar a ela sem dado mudar não refaz carga nenhuma (era o custo de
@@ -1515,7 +1540,13 @@ export default function FluxoScreen() {
   );
   /** Pinta a página inteira num desenho só (estado único). */
   const paintSnapshot = React.useCallback((m: string, snap: FluxoSnapshot) => {
+    const anterior = paintedMonthRef.current;
     paintedMonthRef.current = m;
+    // Mesmo desenho que troca a página: se é a volta ao mês
+    // atual, a lista nova nasce oculta até assentar no Hoje.
+    if (anterior && anterior !== m && m === monthOf(todaySP()) && !searchOpenRef.current) {
+      setListaOculta(true);
+    }
     setPage({ month: m, snap });
     if (mesExpandidoRef.current !== m) {
       mesExpandidoRef.current = m;
@@ -1558,6 +1589,7 @@ export default function FluxoScreen() {
 
   // ---------- v68: busca, dica de swipe e menu da linha ----------
   const [searchOpen, setSearchOpen] = React.useState(false);
+  searchOpenRef.current = searchOpen;
   const [query, setQuery] = React.useState('');
   const [rowMenu, setRowMenu] = React.useState<{ title: string; dupId: string } | null>(null);
   const listRef = React.useRef<FlashListRef<FlowRow> | null>(null);
@@ -2374,11 +2406,17 @@ export default function FluxoScreen() {
   // O divisor para ABAIXO do Resumo fixo: sem o viewOffset negativo ele
   // alinhava no topo da lista e ficava escondido atrás do card do Resumo
   // (print 2026-12-18: abria nos lançamentos do dia 18, sem "Hoje · 18/12").
-  // Calibração (vídeo 2026-12-25): ancorar ANTES da pintura
-  // (layout effect + rAF), não 120 ms depois — com o timer, o
-  // mês atual pintava ~30dp abaixo do lugar e a correção
-  // subia a lista de uma vez (pulo/engasgada no double clique
-  // de junho para dezembro). Segunda passada aos 550 ms após
+  // Vídeo 2026-12-25 (double clique junho → dezembro): o pulo
+  // NÃO era o timer da âncora — medido frame a frame, o Hoje e
+  // o cabeçalho do dia 24 já pintavam no lugar; uma célula
+  // abaixo nascia ~24dp mais alta (altura herdada do mês
+  // anterior na lista reaproveitada) e encolhia ~70 ms depois,
+  // arrastando tudo abaixo. Correção na fonte: ao voltar ao
+  // mês atual a lista REMONTA (key no JSX), nasce no Hoje
+  // (initialScrollIndex) medindo as próprias células e só
+  // aparece no onLoad. Esta âncora continua como passada de
+  // segurança (foco, ordem invertida, alturas assentando).
+  // Segunda passada aos 550 ms após
   // as alturas assentarem (cards mais largos mudam a quebra de
   // título e a estimativa inicial descalibra), só se o dedo
   // ainda não tiver assumido a rolagem.
@@ -4337,7 +4375,15 @@ const budgetSheetSelected = React.useMemo(
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
       body={
         <View ref={listWrapRef} collapsable={false} style={flowListStyle}>
+        <View style={{ flex: 1, opacity: listaOculta ? 0 : 1 }}>
         <FlowList
+          // Remonta só ao entrar/sair do mês atual: voltar a ele
+          // nasce sem altura de célula do mês anterior e já no
+          // Hoje; entre meses vizinhos a lista é a mesma de sempre.
+          key={paintedMonth === monthOf(today) ? `fluxo-hoje-${paintedMonth}` : 'fluxo-outro'}
+          initialToday={paintedMonth === monthOf(today) && !searchOpen}
+          initialViewOffset={-resumoReserva}
+          onLoad={revelarLista}
           rows={flowRows}
           sortStore={sortStore}
           displayRowsRef={flowRowsRef}
@@ -4386,6 +4432,7 @@ const budgetSheetSelected = React.useMemo(
             </View>
           }
         />
+        </View>
         {/* UM container sobre a lista, fundo sólido contínuo
             (igual à Fatura): o card recolhe por cima e nenhum item
             vaza por vão/lateral nem aparece através do conteúdo. */}
