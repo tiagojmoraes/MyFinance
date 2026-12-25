@@ -898,7 +898,10 @@ const CheckingAccountsRow = React.memo(function CheckingAccountsRow({
       accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} contas correntes, ${SALDO_STATE_LABEL[state]}`}
     >
       <Collapsible open={open}>
-        <View className="pb-1" style={{ marginLeft: 76, marginRight: 16 }}>
+        {/* Print aprovado 2026-12-24 23:41: logo comeca no inicio da
+            linha expandida, alinhado abaixo do icone da casinha (16 =
+            px-4 da linha principal), nao indentado sob o titulo (76). */}
+        <View className="pb-1" style={{ marginLeft: 16, marginRight: 16 }}>
           {accounts.map((acc) => (
             <View key={acc.accountId} className="border-t border-dashed pt-3 pb-3" style={{ borderColor: '#d7e3dc' }}>
               <View className="flex-row justify-between items-center gap-2">
@@ -969,7 +972,9 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
       accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} poupanças, ${SALDO_STATE_LABEL[state]}`}
     >
       <Collapsible open={open}>
-        <View className="pb-1" style={{ marginLeft: 76, marginRight: 16 }}>
+        {/* Print aprovado 2026-12-24 23:41: logo comeca alinhado abaixo
+            do porquinho (16), nao indentado sob o titulo (76). */}
+        <View className="pb-1" style={{ marginLeft: 16, marginRight: 16 }}>
           {accounts.map((acc) => {
             const det = invDetails[acc.accountId];
             const investedCents = det?.investedCents ?? null;
@@ -1015,22 +1020,17 @@ const SavingsAccountRow = React.memo(function SavingsAccountRow({
     <View className="border-t border-dashed pt-3 pb-3" style={{ borderColor: '#d7e3dc' }}>
       <View className="flex-row justify-between items-center gap-2">
         <View className="flex-1 min-w-0 flex-row items-center gap-2">
-          {logoCode ? (
-            <BankLogo code={logoCode} width={50} soft />
-          ) : (
-            <Text className="font-bold text-slate-900 shrink" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
-          )}
+          {logoCode ? <BankLogo code={logoCode} width={50} soft /> : null}
+          {/* Print aprovado 2026-12-24 23:41: nome ao lado do logo — na
+              poupança ele é a finalidade da conta (ex.: Caução), não o
+              banco repetido. Sem logo, o nome fica como sempre. */}
+          <Text className="font-bold text-slate-900 shrink" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
           <SaldoStateBadge state={acc.includeInGeneral ? 'in' : 'out'} inline />
         </View>
         <Text className={`font-extrabold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`} style={{ fontSize: 14 }}>
           {showBalance ? formatBRL(acc.balanceCents) : 'R$ ••••••'}
         </Text>
       </View>
-      {/* Com logo, o nome fica embaixo: na poupança ele é a finalidade
-          da conta (ex.: Caução), não o banco repetido. */}
-      {logoCode ? (
-        <Text className="font-bold text-slate-900 mt-2.5" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
-      ) : null}
       {targetCents != null ? (
         <>
           {showBalance ? (
