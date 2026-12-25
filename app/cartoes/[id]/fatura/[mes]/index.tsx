@@ -83,11 +83,15 @@ function dayLabel(ymd: string | null): string {
 type SortDir = 'asc' | 'desc';
 
 /** Ordenação por data fora do estado da tela (vídeo aprovado
- *  2026-12-24): o toque no Data inverte os dias no encostar do dedo
- *  e repinta SÓ a lista de itens — hero, scroller, conjunto e barra
- *  não participam. Estado na tela repintava tudo e parecia lento. */
+ *  2026-12-24; prints 2026-12-25): o toque no Data — agora
+ *  dentro do seletor de mês, igual ao Fluxo — inverte os dias
+ *  no encostar do dedo e repinta SÓ a lista de itens e o
+ *  próprio botão (preenchido forte quando invertido) — hero,
+ *  scroller, conjunto e barra não participam. Estado na tela
+ *  repintava tudo e parecia lento. Padrão ao abrir:
+ *  maior→menor, igual ao Fluxo. */
 function createSortDirStore() {
-  let value: SortDir = 'asc';
+  let value: SortDir = 'desc';
   const listeners = new Set<() => void>();
   return {
     subscribe: (listener: () => void) => {
@@ -565,22 +569,17 @@ export default function FaturaScreen() {
   // sem fim (todo mês futuro tem fatura, sem teto).
   const [maxMonth, setMaxMonth] = React.useState<string | null | undefined>(undefined);
   const [query, setQuery] = React.useState('');
-  /** Ordenar itens só por data (vídeo aprovado 2026-12-24): encostar
-   *  no botão Data inverte os dias na hora, sem folha nem mensagem;
-   *  o botão fica fixo junto ao ITENS, rolando ou recolhido. Store
-   *  isolado: só a lista repinta, a tela não. */
+  /** Ordenar itens só por data (prints aprovados 2026-12-25):
+   *  botão "⇅ Data" dentro do seletor de mês, igual ao Fluxo —
+   *  encostar inverte os dias na hora, sem folha nem mensagem,
+   *  e o botão fica preenchido forte enquanto invertido. Store
+   *  isolado: só lista e botão repintam, a tela não. */
   const [sortStore] = React.useState(createSortDirStore);
-  const sortPressInAtRef = React.useRef(0);
-  const toggleSortDirOnPressIn = React.useCallback(() => {
-    sortPressInAtRef.current = Date.now();
-    sortStore.toggle();
-  }, [sortStore]);
-  // Acessibilidade pode disparar só onPress; toque comum já inverteu
-  // no encostar, então o onPress seguinte não inverte de novo.
-  const toggleSortDirOnPress = React.useCallback(() => {
-    if (Date.now() - sortPressInAtRef.current < 1000) return;
-    sortStore.toggle();
-  }, [sortStore]);
+  const toggleSortDir = React.useCallback(() => sortStore.toggle(), [sortStore]);
+  /** Larguras medidas da faixa do ITENS e do rótulo: alimentam
+   *  o deslocamento do rótulo até o centro ao rolar. */
+  const [itensFaixaW, setItensFaixaW] = React.useState(0);
+  const [itensLabelW, setItensLabelW] = React.useState(0);
   /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
    *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
   const [paymentsOpen, setPaymentsOpen] = React.useState(false);
@@ -726,18 +725,42 @@ export default function FaturaScreen() {
       }],
     };
   });
-  /** ITENS + botão Data: posição fixa final (top 123, respiro de 2
-   *  dentro) e translateY que mantém a linha encostada embaixo do
-   *  conjunto expandido em repouso, subindo com a rolagem até travar
-   *  na posição final — a mesma peça nos dois estados, sem duplicar
-   *  rótulo, e o Data sempre à mão (vídeo aprovado 2026-12-24:
-   *  ITENS à esquerda, Data à direita, sem centralizar). */
+  /** ITENS: posição fixa final (top 123, respiro de 2 dentro) e
+   *  translateY que mantém a faixa encostada embaixo do conjunto
+   *  expandido em repouso, subindo com a rolagem até travar na
+   *  posição final — a mesma peça nos dois estados, sem duplicar
+   *  rótulo. */
   const itensWrapStyle = useAnimatedStyle(() => {
     const r = headRange();
     return {
       transform: [{
         translateY: interpolate(scrollY.value, [0, r], [r, 0], Extrapolation.CLAMP),
       }],
+    };
+  });
+  /** ITENS volta a ir para o centro da página ao rolar (prints
+   *  aprovados 2026-12-25): era a transformação antiga que ele
+   *  adorava e deixou de fazer quando o botão Data ficou fixo
+   *  ao lado do rótulo; com o Data dentro do seletor, o rótulo
+   *  sai da esquerda em repouso e chega ao centro — com os
+   *  fiozinhos dos lados — quando o recolhimento completa.
+   *  Deslocamento medido: centro da faixa menos a margem de 16
+   *  e metade do rótulo. Só transform/opacidade, thread nativa. */
+  const itensCenterShift = itensFaixaW > 0 && itensLabelW > 0
+    ? (itensFaixaW - itensLabelW) / 2 - 16
+    : 0;
+  const itensLabelStyle = useAnimatedStyle(() => {
+    const r = headRange();
+    return {
+      transform: [{
+        translateX: interpolate(scrollY.value, [0, r], [0, itensCenterShift], Extrapolation.CLAMP),
+      }],
+    };
+  }, [itensCenterShift]);
+  const itensFioStyle = useAnimatedStyle(() => {
+    const r = headRange();
+    return {
+      opacity: interpolate(scrollY.value, [r * 0.5, r], [0, 1], Extrapolation.CLAMP),
     };
   });
   /** Troca de mês: volta ao topo (lista nova, conjunto expandido).
@@ -1239,7 +1262,7 @@ export default function FaturaScreen() {
               dentro dela), barra recolhida e ITENS em posição
               fixa final, só opacidade/translate animados. O
               container não captura toque (box-none): quem recebe
-              é o scroller e o botão Data; a barra é só leitura. */}
+              é o scroller (com o botão Data dentro); barra e ITENS são só leitura. */}
           <View
             pointerEvents="box-none"
             style={{
@@ -1266,6 +1289,8 @@ export default function FaturaScreen() {
                 minMonth={minMonth}
                 maxMonth={maxMonth ?? undefined}
                 collapseProgress={scrollerProgress}
+                onToggleSort={toggleSortDir}
+                sortStore={sortStore}
               />
             </View>
           {/* Linha recolhida em UMA linha (modelo 1 aprovado
@@ -1314,48 +1339,63 @@ export default function FaturaScreen() {
           </Animated.View>
           {/* ITENS em posição fixa final (top 123 = barra 73–123,
               respiro de 2 dentro dos 38), fundo sólido de LARGURA
-              TOTAL (vídeo 2026-12-24 19:40: "Item e data parecem
-              ficar numa faixa contida, tem que ser como se fosse a
-              tela dali para cima" — com left/right 16 os cards
-              apareciam passando nas laterais da faixa). O
-              translateY o mantém encostado embaixo do conjunto
+              TOTAL (vídeo 2026-12-24 19:40: "tem que ser como se
+              fosse a tela dali para cima" — com left/right 16 os
+              cards apareciam passando nas laterais). O translateY
+              mantém a faixa encostada embaixo do conjunto
               expandido em repouso e sobe com a rolagem até travar
-              aqui; os itens somem atrás dele, sem passar no fundo. */}
+              aqui; os itens somem atrás dela, sem passar no
+              fundo. Sem botão ao lado (o Data mora no seletor):
+              o rótulo volta a ir para o centro ao rolar, com os
+              fiozinhos dos lados (prints aprovados 2026-12-25). */}
           <Animated.View
-            pointerEvents="box-none"
+            pointerEvents="none"
             collapsable={false}
+            onLayout={(e) => {
+              const w = e.nativeEvent.layout.width;
+              if (Math.abs(w - itensFaixaW) > 1) setItensFaixaW(w);
+            }}
             style={[{
               position: 'absolute', top: 123, left: 0, right: 0,
               height: HEAD_GAP + ITENS_H, paddingTop: HEAD_GAP,
               paddingHorizontal: 16,
               backgroundColor: '#f1f5f9',
               flexDirection: 'row', alignItems: 'center',
-              justifyContent: 'space-between',
             }, itensWrapStyle]}
           >
-            <Text
-              className="font-semibold uppercase text-slate-500"
-              style={{ fontSize: 14, lineHeight: 18, letterSpacing: 0.84 }}
+            {/* Fiozinhos do print aprovado: nascem conforme o
+                rótulo chega ao centro, sem tocar nele. */}
+            <Animated.View
+              pointerEvents="none"
+              style={[{
+                position: 'absolute', left: 16, top: HEAD_GAP + ITENS_H / 2,
+                width: Math.max((itensFaixaW - itensLabelW) / 2 - 32, 0),
+                height: 1, backgroundColor: '#D8E1E9',
+              }, itensFioStyle]}
+            />
+            <Animated.View
+              pointerEvents="none"
+              style={[{
+                position: 'absolute', right: 16, top: HEAD_GAP + ITENS_H / 2,
+                width: Math.max((itensFaixaW - itensLabelW) / 2 - 32, 0),
+                height: 1, backgroundColor: '#D8E1E9',
+              }, itensFioStyle]}
+            />
+            <Animated.View
+              pointerEvents="none"
+              onLayout={(e) => {
+                const w = e.nativeEvent.layout.width;
+                if (Math.abs(w - itensLabelW) > 1) setItensLabelW(w);
+              }}
+              style={itensLabelStyle}
             >
-              Itens
-            </Text>
-            <Pressable
-              onPressIn={toggleSortDirOnPressIn}
-              onPress={toggleSortDirOnPress}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityRole="button"
-              accessibilityLabel="Ordenar por data. Toque para inverter."
-              style={({ pressed }) => ({
-                backgroundColor: pressed ? '#ECD9AC' : '#F5EAD2',
-                borderWidth: 1, borderColor: '#E7D3A8',
-                borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6,
-                transform: [{ scale: pressed ? 0.94 : 1 }],
-              })}
-            >
-              <Text style={{ fontSize: 13.5, lineHeight: 17, fontWeight: '800', color: '#92600A' }}>
-                {'⇅  Data'}
+              <Text
+                className="font-semibold uppercase text-slate-500"
+                style={{ fontSize: 14, lineHeight: 18, letterSpacing: 0.84 }}
+              >
+                Itens
               </Text>
-            </Pressable>
+            </Animated.View>
           </Animated.View>
           </View>
           {nameBalloon ? (

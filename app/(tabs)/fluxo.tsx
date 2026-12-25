@@ -345,7 +345,9 @@ const flowListStyle = { flex: 1, overflow: 'hidden' as const };
 /** Ordenação por data fora do estado da tela (print aprovado
  *  2026-12-25, mesmo desenho da Fatura): o toque no "⇅ Data" do
  *  seletor inverte os dias no encostar do dedo e repinta SÓ a
- *  lista — hero, scroller, Resumo e diálogos não participam.
+ *  lista e o próprio botão (preenchido forte quando invertido,
+ *  prints aprovados 2026-12-25) — hero, scroller, Resumo e
+ *  diálogos não participam. Sem faixa/palavra de lançamentos.
  *  Padrão ao abrir: maior→menor, como sempre foi. */
 type SortDir = 'asc' | 'desc';
 function createSortDirStore() {
@@ -4236,6 +4238,7 @@ const budgetSheetSelected = React.useMemo(
         minMonth={minMonth}
         collapseProgress={scrollerProgress}
         onToggleSort={toggleSortDir}
+        sortStore={sortStore}
       />
       {/* Na troca de mês, resumo some até os estágios do mês novo
           chegarem (lista já pintou; nunca número do mês anterior). */}

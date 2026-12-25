@@ -34,8 +34,11 @@
  *  - Vale Fluxo e Fatura, mesma peça sem divergir (parte é
  *    parte, sem fundir com o cabeçalho/card preto).
  *  - Rolando a lista, o card recolhe FININHO (vídeo v48
- *    aprovado 2026-12-24): vizinhos e divisória somem, título
- *    e setas encolhem um fio e sobra "Dezembro 2026" + setas;
+ *    aprovado 2026-12-24): vizinhos e divisória somem, o título
+ *    encolhe um fio e sobra "Dezembro 2026" + setas; flechas e
+ *    botão Data NÃO encolhem nem saem do eixo (print aprovado
+ *    2026-12-25: estavam ~2,5dp acima do centro e escalavam
+ *    0,8 ao recolher, parecendo desalinhadas/pulando);
  *    voltando, abre de novo pelo mesmo caminho. Quem manda o
  *    progresso (0 = inteiro, 1 = fininho) é a tela, num shared
  *    value da rolagem dela — a peça mora em overlay sobre a
@@ -43,12 +46,16 @@
  *    então a lista ganha o espaço sem mudar de geometria.
  *    No fininho as setas continuam mudando mês/ano e o título
  *    mantém segurar/dois toques/arrastar.
- *  - Botão "⇅ Data" OPCIONAL (só o Fluxo passa onToggleSort,
- *    aprovado 2026-12-25): mora no espaço livre entre o título
- *    e as setas, continua na mesma linha no fininho e inverte
- *    a ordem dos dias no encostar, igual ao Data da Fatura.
- *    Na Fatura a prop não vem: lá o Data já mora junto ao
- *    ITENS e um segundo botão seria redundância.
+ *  - Botão "⇅ Data" OPCIONAL (Fluxo e Fatura passam
+ *    onToggleSort + sortStore, prints aprovados 2026-12-25):
+ *    mora no espaço livre entre o título e as setas, continua
+ *    na mesma linha no fininho e inverte a ordem dos dias no
+ *    encostar. Um botão só por tela, sem redundância: na
+ *    Fatura ele saiu de junto ao ITENS para cá. Sensação de
+ *    clicado: ordem invertida (menor→maior) preenche o botão
+ *    de âmbar forte com texto claro; padrão (maior→menor) é o
+ *    areia claro. Quem assina o store é o próprio botão —
+ *    inverter repinta botão e lista, nunca a tela.
  *
  * Eficiência: sem barra rolável nem janela de chips — são só
  * os rótulos do centro e dos vizinhos (duas camadas, mês e
@@ -187,14 +194,34 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
   );
 });
 
-/** Botão "⇅ Data" do Fluxo (print aprovado 2026-12-25): mesmo
- *  padrão, medidas e feedback do Data da Fatura — areia, toque
- *  instantâneo no encostar, apertando escurece e encolhe.
- *  Estado próprio de toque: apertar não repinta a peça. Fica
- *  fora da área do título, então não rouba segurar/dois
- *  toques/arrastar dele. */
-const ScrollerDataButton = React.memo(function ScrollerDataButton({ onToggle }: { onToggle: () => void }) {
+/** Store da ordem dos dias, assinado só pelo botão (e pela
+ *  lista da tela): 'desc' = maior→menor (padrão), 'asc' =
+ *  menor→maior (invertido, botão clicado). */
+export type SortDirStore = {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => 'asc' | 'desc';
+};
+
+/** Botão "⇅ Data" (prints aprovados 2026-12-25, Fluxo e
+ *  Fatura): areia, toque instantâneo no encostar, apertando
+ *  escurece e encolhe. Invertido, fica PREENCHIDO de âmbar
+ *  forte com texto claro — sensação de clicado; no padrão,
+ *  areia claro. Estado próprio de toque e assinatura própria
+ *  do store: apertar/inverter não repinta a peça nem a tela.
+ *  Fica fora da área do título, então não rouba segurar/dois
+ *  toques/arrastar dele. Altura 31 nos dois estados do
+ *  scroller (não encolhe no fininho). */
+const ScrollerDataButton = React.memo(function ScrollerDataButton({ onToggle, sortStore }: {
+  onToggle: () => void;
+  sortStore?: SortDirStore;
+}) {
   const [pressed, setPressed] = React.useState(false);
+  const sortDir = React.useSyncExternalStore(
+    sortStore?.subscribe ?? (() => () => undefined),
+    sortStore?.getSnapshot ?? (() => 'desc' as const),
+    sortStore?.getSnapshot ?? (() => 'desc' as const),
+  );
+  const active = sortDir === 'asc';
   // Inverte no pressIn (dedo pousou = já inverteu); o onPress
   // que vem atrás é o MESMO toque e não inverte de novo.
   // TalkBack ativa sem pressIn: aí o onPress é quem inverte.
@@ -207,22 +234,35 @@ const ScrollerDataButton = React.memo(function ScrollerDataButton({ onToggle }: 
       hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
       accessibilityRole="button"
       accessibilityLabel="Ordenar por data. Toque para inverter."
+      accessibilityState={{ selected: active }}
       style={{
-        backgroundColor: pressed ? '#ECD9AC' : '#F5EAD2',
-        borderWidth: 1, borderColor: '#E7D3A8',
+        backgroundColor: active
+          ? (pressed ? '#92400E' : '#B45309')
+          : (pressed ? '#ECD9AC' : '#F5EAD2'),
+        borderWidth: 1, borderColor: active ? '#92400E' : '#E7D3A8',
         borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6,
+        // Sombra de apertado do print aprovado: só no clicado,
+        // sem confundir com o feedback momentâneo do toque.
+        shadowColor: '#92400E',
+        shadowOpacity: active ? 0.35 : 0,
+        shadowRadius: 3,
+        shadowOffset: { width: 0, height: 1 },
+        elevation: active ? 2 : 0,
         transform: [{ scale: pressed ? 0.94 : 1 }],
         zIndex: 4,
       }}
     >
-      <Text style={{ fontSize: 13.5, lineHeight: 17, fontWeight: '800', color: '#92600A' }}>
+      <Text style={{
+        fontSize: 13.5, lineHeight: 17, fontWeight: '800',
+        color: active ? '#FFF7E6' : '#92600A',
+      }}>
         {'⇅  Data'}
       </Text>
     </Pressable>
   );
 });
 
-function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgress, onToggleSort }: {
+function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgress, onToggleSort, sortStore }: {
   value: Ym;
   onChange: (ym: Ym) => void;
   /** Progresso do recolhimento ao rolar a lista da tela
@@ -237,9 +277,12 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
    *  (Fluxo), futuro sem teto. */
   maxMonth?: Ym;
   /** Inversão da ordem dos dias (botão "⇅ Data" entre título e
-   *  setas). Só o Fluxo passa; na Fatura não vem e o botão não
-   *  aparece (lá o Data mora junto ao ITENS). */
+   *  setas). Fluxo e Fatura passam; sem a prop, o botão não
+   *  aparece (ex.: mês sem fatura). */
   onToggleSort?: () => void;
+  /** Store da ordem para o estado clicado do botão; quem
+   *  assina é só o botão, a peça não repinta ao inverter. */
+  sortStore?: SortDirStore;
 }) {
   const current = monthOf(todaySP());
   const currentYear = parseInt(current.slice(0, 4), 10);
@@ -721,15 +764,19 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   const collapse = collapseProgress ?? fallbackCollapse;
   const cardCollapseStyle = useAnimatedStyle(() => ({
     height: interpolate(collapse.value, [0, 1], [101, 101 - MONTH_SCROLLER_COLLAPSE_DELTA], Extrapolation.CLAMP),
-    paddingTop: interpolate(collapse.value, [0, 1], [12, 7], Extrapolation.CLAMP),
+    // Fininho: linha do título (29) centrada no card de 50 —
+    // paddingTop 10,5 põe o eixo em 25, o centro do card.
+    // Antes era 7: título/Data/flechas nasciam ~3,5dp altos,
+    // com respiro maior embaixo (print dele, 2026-12-25).
+    paddingTop: interpolate(collapse.value, [0, 1], [12, 10.5], Extrapolation.CLAMP),
     borderRadius: interpolate(collapse.value, [0, 1], [16, 14], Extrapolation.CLAMP),
   }), [collapse]);
   const titleCollapseStyle = useAnimatedStyle(() => ({
     transform: [{ scale: interpolate(collapse.value, [0, 1], [1, 0.82], Extrapolation.CLAMP) }],
   }), [collapse]);
-  const arrowsCollapseStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(collapse.value, [0, 1], [1, 0.8], Extrapolation.CLAMP) }],
-  }), [collapse]);
+  // Flechas e botão Data não encolhem ao recolher (print
+  // aprovado 2026-12-25): mesmo tamanho (31) e mesmo lugar nos
+  // dois estados, sem pulo — só título e vizinhos recolhem.
   const dividerCollapseStyle = useAnimatedStyle(() => ({
     opacity: interpolate(collapse.value, [0, 0.7], [1, 0], Extrapolation.CLAMP),
     marginTop: interpolate(collapse.value, [0, 1], [11, 4], Extrapolation.CLAMP),
@@ -838,9 +885,9 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
                 transform: [{ translateX: slideX }, { translateY: monthLayerY }],
               }}
             >
-              {/* Com o botão Data (Fluxo), mês de nome longo
-                  (Fevereiro) encolhe um fio em vez de cortar o
-                  ano; sem botão (Fatura), título como sempre. */}
+              {/* Com o botão Data, mês de nome longo (Fevereiro)
+                  encolhe um fio em vez de cortar o ano; sem
+                  botão (mês sem fatura), título como sempre. */}
               <Text
                 numberOfLines={1}
                 adjustsFontSizeToFit={!!onToggleSort}
@@ -907,13 +954,13 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
             </GestureDetector>
           </View>
           {onToggleSort ? (
-            // Mesmo encolhimento das setas no fininho: o botão
-            // continua na mesma linha, sempre à mão rolando.
-            <Reanimated.View style={[{ marginRight: 6 }, arrowsCollapseStyle]}>
-              <ScrollerDataButton onToggle={onToggleSort} />
-            </Reanimated.View>
+            // Sem encolher no fininho, igual às flechas: mesma
+            // linha, mesmo eixo, sempre à mão rolando.
+            <View style={{ marginRight: 6 }}>
+              <ScrollerDataButton onToggle={onToggleSort} sortStore={sortStore} />
+            </View>
           ) : null}
-          <Reanimated.View style={[{ flexDirection: 'row' }, arrowsCollapseStyle]}>
+          <View style={{ flexDirection: 'row' }}>
             <ScrollerArrow
               dir={-1}
               label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
@@ -926,7 +973,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
               dimmed={nextDimmed}
               onNudge={nudge}
             />
-          </Reanimated.View>
+          </View>
         </View>
         <Reanimated.View style={[{ height: 1, backgroundColor: '#e6edf3', marginHorizontal: -13 }, dividerCollapseStyle]} />
         {/* Vizinhos por extenso + alcinha de arrastar no meio. */}
