@@ -923,9 +923,11 @@ export function ListGroup({ children, className = '' }: { children: React.ReactN
  * e setinha quando abre alguma coisa. `last` tira o filete da última linha.
  * `children` (ex.: conteúdo expandido) fica abaixo da linha, no mesmo cartão.
  */
-export function ListRow({ avatar, title, subtitle, value, chevron = false, onPress, children, last = false, accessibilityLabel }: {
+export function ListRow({ avatar, title, subtitle, value, chevron = false, onPress, children, last = false, accessibilityLabel, dimmed = false }: {
   avatar?: React.ReactNode;
   title: string;
+  /** Título apagado (ex.: grupo fora do Saldo Geral na Visão Geral). */
+  dimmed?: boolean;
   subtitle?: string;
   value?: React.ReactNode;
   chevron?: boolean;
@@ -940,7 +942,7 @@ export function ListRow({ avatar, title, subtitle, value, chevron = false, onPre
       <View className="flex-row items-center gap-3 px-4 py-3 min-h-[56px]">
         {avatar}
         <View className="flex-1 min-w-0">
-          <Text className="font-semibold text-ink text-base" numberOfLines={1}>{title}</Text>
+          <Text className={`font-semibold text-base ${dimmed ? 'text-slate-600' : 'text-ink'}`} numberOfLines={1}>{title}</Text>
           {subtitle ? <Text className="text-xs text-muted mt-0.5" numberOfLines={1}>{subtitle}</Text> : null}
         </View>
         {value}
@@ -1055,15 +1057,17 @@ export function useRollingCents(cents: number, active: boolean): number {
 }
 
 /** Amount com o numero correndo ao revelar (ver useRollingCents). */
-export function RollingAmount({ cents, active, className, onDark, display }: {
+export function RollingAmount({ cents, active, className, onDark, display, muted }: {
   cents: number;
   active: boolean;
   className?: string;
   onDark?: boolean;
   display?: boolean;
+  /** Valor apagado (ex.: grupo fora do Saldo Geral). */
+  muted?: boolean;
 }) {
   const shown = useRollingCents(cents, active);
-  return <Amount cents={shown} className={className} onDark={onDark} display={display} />;
+  return <Amount cents={shown} className={className} onDark={onDark} display={display} muted={muted} />;
 }
 
 /** Valor em dinheiro: tabular-nums, peso 700, cor por sinal.
@@ -1073,15 +1077,18 @@ export function RollingAmount({ cents, active, className, onDark, display }: {
  *  mesmo tamanho.
  *  v197: linha horizontal com 3 Texts separados — o Text de 52px
  *  aninhado num Text pai de linha pequena era cortado pelo RN. */
-export function Amount({ cents, className = '', onDark = false, display = false }: {
+export function Amount({ cents, className = '', onDark = false, display = false, muted = false }: {
   cents: number;
   className?: string;
   onDark?: boolean;
   display?: boolean;
+  muted?: boolean;
 }) {
-  const color = onDark
-    ? cents < 0 ? 'text-rose-300' : 'text-white'
-    : cents < 0 ? 'text-expense' : 'text-ink';
+  const color = muted
+    ? 'text-slate-400'
+    : onDark
+      ? cents < 0 ? 'text-rose-300' : 'text-white'
+      : cents < 0 ? 'text-expense' : 'text-ink';
   if (display) {
     const sign = cents < 0 ? '-' : '';
     const abs = Math.abs(cents);

@@ -26,8 +26,8 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '../../src/components/icons';
-import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, Avatar, RollingAmount, Skeleton, HeaderAction } from '../../src/components/ui';
-import { CreditCardRow, bankCardGradient } from '../../src/components/CreditCardRow';
+import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, RollingAmount, Skeleton, HeaderAction } from '../../src/components/ui';
+import { CreditCardRow } from '../../src/components/CreditCardRow';
 import { BankLogo, hasBankLogo } from '../../src/components/BankWallet';
 import { bankByName } from '../../src/lib/banks';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
@@ -411,7 +411,7 @@ export default function HomeScreen() {
   const toggleCards = React.useCallback(() => setCardsOpen((v) => !v), []);
 
   // Hero no formato do esboço: título + botão de sincronizar com a bolinha
-  // dos pendentes, "Saldo geral" com olho e valor grande.
+  // dos pendentes, "Saldo Geral" com olho e valor grande.
   const hero = (
     <View className="gap-1">
       <View className="flex-row items-center justify-between">
@@ -440,7 +440,7 @@ export default function HomeScreen() {
         </View>
       </View>
       <View className="flex-row items-center gap-2 mt-2">
-        <Text className="text-sm font-semibold text-brand-200">Saldo geral</Text>
+        <Text className="text-sm font-semibold text-brand-200">Saldo Geral</Text>
         <Pressable
           onPress={() => setShowBalance((v) => !v)}
           accessibilityRole="button"
@@ -683,49 +683,38 @@ function Collapsible({ open, gap = 0, children }: {
   );
 }
 
-/** Pictograma do saldo geral (opcao 1 aprovada 2026-12-24): selo no
- *  canto de cima do icone no lugar do texto "entra/fora do saldo
- *  geral" — check verde entra, circulo cortado cinza fora, meio
- *  preenchido quando so parte do grupo entra. O texto fica so no
- *  rotulo de acessibilidade. Desenhado com Views/Texto: a fonte
- *  subset de icones nao tem esses glifos. */
+/** Cor do icone diz se soma no Saldo Geral (aprovado 2026-12-25,
+ *  print1 cinza bem apagado): verde vivo entra, cinza bem apagado
+ *  nao entra — sem check nem circulo cortado, cor fala mais que
+ *  simbolo. Grupo com parte dentro: quadradinho meio a meio.
+ *  O texto fica so no rotulo de acessibilidade. */
 type SaldoState = 'in' | 'out' | 'part';
 const SALDO_STATE_LABEL: Record<SaldoState, string> = {
-  in: 'entra no saldo geral',
-  out: 'fora do saldo geral',
-  part: 'parte no saldo geral',
+  in: 'entra no Saldo Geral',
+  out: 'fora do Saldo Geral',
+  part: 'parte no Saldo Geral',
 };
 function saldoStateOf(accounts: AccountBalance[]): SaldoState {
   const included = accounts.filter((a) => a.includeInGeneral).length;
   return included === accounts.length ? 'in' : included === 0 ? 'out' : 'part';
 }
-function SaldoStateBadge({ state, inline = false }: { state: SaldoState; inline?: boolean }) {
+const SALDO_TILE_BG: Record<SaldoState, string> = {
+  in: '#c9f2dc', out: '#eef1f4', part: '#eef1f4',
+};
+const SALDO_ICON_COLOR: Record<SaldoState, string> = {
+  in: '#047857', out: '#a8b3bf', part: '#047857',
+};
+function SaldoTile({ state, children }: { state: SaldoState; children: React.ReactNode }) {
   return (
     <View
       accessibilityLabel={SALDO_STATE_LABEL[state]}
-      className="items-center justify-center rounded-full overflow-hidden"
-      style={{
-        ...(inline ? {} : { position: 'absolute' as const, right: -5, top: -5, zIndex: 3 }),
-        width: 21, height: 21, borderWidth: 2.5, borderColor: '#fff',
-        backgroundColor: state === 'in' ? '#059669' : '#f1f5f9',
-      }}
+      className="items-center justify-center rounded-2xl overflow-hidden shrink-0"
+      style={{ width: 48, height: 48, backgroundColor: SALDO_TILE_BG[state] }}
     >
       {state === 'part' ? (
-        <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '50%', backgroundColor: '#059669' }} />
+        <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '50%', backgroundColor: '#c9f2dc' }} />
       ) : null}
-      {state === 'out' ? (
-        <View
-          className="rounded-full items-center justify-center"
-          style={{ width: 13, height: 13, borderWidth: 1.8, borderColor: '#64748b' }}
-        >
-          <View style={{ width: 15, height: 1.8, borderRadius: 1, backgroundColor: '#64748b', transform: [{ rotate: '-45deg' }] }} />
-        </View>
-      ) : (
-        <Text
-          className="font-extrabold"
-          style={{ fontSize: 11, lineHeight: 13, color: state === 'in' ? '#fff' : '#065f46' }}
-        >✓</Text>
-      )}
+      {children}
     </View>
   );
 }
@@ -757,7 +746,6 @@ const CardsGroup = React.memo(function CardsGroup({
   onToggle: () => void;
   onOpenInvoice: (cardId: string) => void;
 }) {
-  const [tint, ink] = bankCardGradient(cards[0].cardName);
   return (
     <ListGroup>
       <Pressable
@@ -767,23 +755,21 @@ const CardsGroup = React.memo(function CardsGroup({
         className="flex-row items-center gap-3 px-4 py-3 min-h-[56px] active:opacity-70"
       >
         <View className="relative shrink-0">
-          <View
-            className="items-center justify-center rounded-2xl"
-            style={{ width: 48, height: 48, backgroundColor: `${tint}1a` }}
-          >
-            <MaterialCommunityIcons name="credit-card-outline" size={24} color={ink} />
-          </View>
+          {/* Cinza: "A pagar" nao soma no Saldo Geral (print aprovado). */}
+          <SaldoTile state="out">
+            <MaterialCommunityIcons name="credit-card-outline" size={24} color={SALDO_ICON_COLOR.out} />
+          </SaldoTile>
           <CountBadge count={cards.length} />
         </View>
         <View className="flex-1 min-w-0">
-          <Text className="font-semibold text-ink text-base" numberOfLines={1}>Cartões de Crédito</Text>
+          <Text className="font-semibold text-slate-600 text-base" numberOfLines={1}>Cartões de Crédito</Text>
         </View>
         <View className="items-end shrink-0">
-          <Text className="text-xs text-muted font-semibold">A pagar</Text>
+          <Text className="text-xs text-slate-400 font-semibold">A pagar</Text>
           {showBalance ? (
-            <RollingAmount cents={totalDueCents} active={showBalance} className="text-base shrink-0" />
+            <RollingAmount cents={totalDueCents} active={showBalance} muted className="text-base shrink-0" />
           ) : (
-            <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>
+            <Text className="text-base shrink-0 font-bold text-slate-400">R$ ••••••</Text>
           )}
         </View>
       </Pressable>
@@ -821,13 +807,13 @@ const AccountRow = React.memo(function AccountRow({
     <ListRow
       last={last}
       avatar={(
-        <View className="relative shrink-0">
-          <Avatar tile size={48}><MaterialCommunityIcons name="bank" size={24} color="#047857" /></Avatar>
-          <SaldoStateBadge state={acc.includeInGeneral ? 'in' : 'out'} />
-        </View>
+        <SaldoTile state={acc.includeInGeneral ? 'in' : 'out'}>
+          <MaterialCommunityIcons name="bank" size={24} color={SALDO_ICON_COLOR[acc.includeInGeneral ? 'in' : 'out']} />
+        </SaldoTile>
       )}
       title={acc.name}
-      value={showBalance ? <RollingAmount cents={acc.balanceCents} active={showBalance} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
+      dimmed={!acc.includeInGeneral}
+      value={showBalance ? <RollingAmount cents={acc.balanceCents} active={showBalance} muted={!acc.includeInGeneral} className="text-base shrink-0" /> : <Text className={`text-base shrink-0 font-bold ${acc.includeInGeneral ? '' : 'text-slate-400'}`}>R$ ••••••</Text>}
     >
       {reserva ? (
         <ReservaChevron
@@ -887,13 +873,15 @@ const CheckingAccountsRow = React.memo(function CheckingAccountsRow({
       last={last}
       avatar={(
         <View className="relative shrink-0">
-          <Avatar tile size={48}><MaterialCommunityIcons name="bank" size={24} color="#047857" /></Avatar>
-          <SaldoStateBadge state={state} />
+          <SaldoTile state={state}>
+            <MaterialCommunityIcons name="bank" size={24} color={SALDO_ICON_COLOR[state]} />
+          </SaldoTile>
           <CountBadge count={accounts.length} />
         </View>
       )}
       title="Conta Corrente"
-      value={showBalance ? <RollingAmount cents={totalCents} active={showBalance} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
+      dimmed={state === 'out'}
+      value={showBalance ? <RollingAmount cents={totalCents} active={showBalance} muted={state === 'out'} className="text-base shrink-0" /> : <Text className={`text-base shrink-0 font-bold ${state === 'out' ? 'text-slate-400' : ''}`}>R$ ••••••</Text>}
       onPress={handlePress}
       accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} contas correntes, ${SALDO_STATE_LABEL[state]}`}
     >
@@ -907,13 +895,14 @@ const CheckingAccountsRow = React.memo(function CheckingAccountsRow({
               <View className="flex-row justify-between items-center gap-2">
                 <View className="flex-1 min-w-0 flex-row items-center gap-2">
                   {accountLogoCode(acc) ? (
-                    <BankLogo code={accountLogoCode(acc)} width={50} soft />
+                    <View style={{ opacity: acc.includeInGeneral ? 1 : 0.45 }}>
+                      <BankLogo code={accountLogoCode(acc)} width={50} soft />
+                    </View>
                   ) : (
-                    <Text className="font-bold text-slate-900 shrink" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
+                    <Text className={`font-bold shrink ${acc.includeInGeneral ? 'text-slate-900' : 'text-slate-600'}`} style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
                   )}
-                  <SaldoStateBadge state={acc.includeInGeneral ? 'in' : 'out'} inline />
                 </View>
-                <Text className={`font-extrabold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`} style={{ fontSize: 14 }}>
+                <Text className={`font-extrabold shrink-0 ${!acc.includeInGeneral ? 'text-slate-400' : acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`} style={{ fontSize: 14 }}>
                   {showBalance ? formatBRL(acc.balanceCents) : 'R$ ••••••'}
                 </Text>
               </View>
@@ -958,16 +947,18 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
       last
       avatar={(
         <View className="relative shrink-0">
-          <Avatar tile size={48}><MaterialCommunityIcons name="piggy-bank-outline" size={26} color="#047857" /></Avatar>
+          <SaldoTile state={state}>
+            <MaterialCommunityIcons name="piggy-bank-outline" size={26} color={SALDO_ICON_COLOR[state]} />
+          </SaldoTile>
           {/* Modelo 2 aprovado (2026-12-24): selo com a quantidade de
               contas vinculadas grudado no porquinho, no lugar da
               flechinha solta e do "1 poupança" do subtítulo. */}
-          <SaldoStateBadge state={state} />
           <CountBadge count={accounts.length} />
         </View>
       )}
       title="Poupança"
-      value={showBalance ? <RollingAmount cents={totalCents} active={showBalance} className="text-base shrink-0" /> : <Text className="text-base shrink-0 font-bold">R$ ••••••</Text>}
+      dimmed={state === 'out'}
+      value={showBalance ? <RollingAmount cents={totalCents} active={showBalance} muted={state === 'out'} className="text-base shrink-0" /> : <Text className={`text-base shrink-0 font-bold ${state === 'out' ? 'text-slate-400' : ''}`}>R$ ••••••</Text>}
       onPress={handlePress}
       accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} poupanças, ${SALDO_STATE_LABEL[state]}`}
     >
@@ -1020,14 +1011,17 @@ const SavingsAccountRow = React.memo(function SavingsAccountRow({
     <View className="border-t border-dashed pt-3 pb-3" style={{ borderColor: '#d7e3dc' }}>
       <View className="flex-row justify-between items-center gap-2">
         <View className="flex-1 min-w-0 flex-row items-center gap-2">
-          {logoCode ? <BankLogo code={logoCode} width={50} soft /> : null}
+          {logoCode ? (
+            <View style={{ opacity: acc.includeInGeneral ? 1 : 0.45 }}>
+              <BankLogo code={logoCode} width={50} soft />
+            </View>
+          ) : null}
           {/* Print aprovado 2026-12-24 23:41: nome ao lado do logo — na
               poupança ele é a finalidade da conta (ex.: Caução), não o
               banco repetido. Sem logo, o nome fica como sempre. */}
-          <Text className="font-bold text-slate-900 shrink" style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
-          <SaldoStateBadge state={acc.includeInGeneral ? 'in' : 'out'} inline />
+          <Text className={`font-bold shrink ${acc.includeInGeneral ? 'text-slate-900' : 'text-slate-600'}`} style={{ fontSize: 14.5 }} numberOfLines={1}>{acc.name}</Text>
         </View>
-        <Text className={`font-extrabold shrink-0 ${acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`} style={{ fontSize: 14 }}>
+        <Text className={`font-extrabold shrink-0 ${!acc.includeInGeneral ? 'text-slate-400' : acc.balanceCents < 0 ? 'text-rose-600' : 'text-slate-900'}`} style={{ fontSize: 14 }}>
           {showBalance ? formatBRL(acc.balanceCents) : 'R$ ••••••'}
         </Text>
       </View>
