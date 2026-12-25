@@ -65,6 +65,9 @@ export const LEDGER_KEYS = {
   dirtyFrom: 'ledger_dirty_from',
   todayMonth: 'ledger_today_month',
   rulesVersion: 'ledger_rules_version',
+  /** Contador de escrita das tabelas-fonte (gatilhos da migração
+   *  v104): a foto do recálculo lê ele em vez de varrer 17 tabelas. */
+  writeCounter: 'ledger_write_counter',
 } as const;
 
 /** Linha persistida em `month_ledger`. */
@@ -421,34 +424,27 @@ export class MonthLedgerService {
    * Fora da impressão: `budget_transitory_entries` (o sync dela roda
    * dentro do computeMonth e já está refletido na linha), `month_ledger*`
    * e `app_settings` (escritas do próprio recálculo).
+   *
+   * Rodada 4 (2026-12-25): a foto é o contador de escrita mantido pelos
+   * gatilhos da migração v104 nas mesmas tabelas-fonte — antes eram 17
+   * agregações COUNT/SUM/MAX varrendo o histórico, 2× por recálculo. O
+   * contador é mais forte que a foto antiga: edição só de data (mesmo
+   * COUNT, mesmo SUM) passava invisível e a marca subia enterrando a
+   * edição; agora qualquer escrita nas fontes move o contador.
+   * Contador ausente (backup antigo restaurado sem a chave) vira o
+   * marcador 'ausente': a primeira escrita cria a chave pelo gatilho e
+   * a foto muda, denunciando a gravação do mesmo jeito.
    */
   private async ledgerFingerprint(): Promise<{ fp: string; dirtyFrom: string }> {
-    const row = await this.db.getFirstAsync<{ fp: string; dirty: string | null }>(
+    const row = await this.db.getFirstAsync<{ fp: string | null; dirty: string | null }>(
       `SELECT
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM transactions) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM installments) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM installment_plans) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(total_cents),0) FROM invoices) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM invoice_items) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM invoice_payments) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM financial_moves) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM recurrence_rules) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM recurrence_exclusions) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(SUM(amount_cents),0) FROM budgets) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM savings_plans) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM savings_entries) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) FROM wishlist_items) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_cents),0) FROM wishlist_reserves) || '|' ||
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(rowid),0) || ':' || COALESCE(SUM(amount_paid_cents),0) || ':' || COALESCE(SUM(LENGTH(COALESCE(budget_split_json,''))),0) FROM nfce_documents) || '|' ||
-        (SELECT COUNT(*) FROM categories) || '|' ||
-        (SELECT COUNT(*) FROM accounts) || '|' ||
-        (SELECT COUNT(*) FROM cards) AS fp,
+        (SELECT value FROM app_settings WHERE key = ?) AS fp,
         (SELECT value FROM app_settings WHERE key = ?) AS dirty`,
-      [LEDGER_KEYS.dirtyFrom]
+      [LEDGER_KEYS.writeCounter, LEDGER_KEYS.dirtyFrom]
     );
     // A marca vem na mesma consulta: o fim do recálculo não relê
     // app_settings só para saber onde a marca está.
-    return { fp: row?.fp ?? '', dirtyFrom: row?.dirty || DIRTY_ALL };
+    return { fp: row?.fp ?? 'ausente', dirtyFrom: row?.dirty || DIRTY_ALL };
   }
 
   /**
@@ -463,15 +459,42 @@ export class MonthLedgerService {
    *
    * Devolve `null` quando não há linha (mês antes do limite do livro): aí o
    * extrato cai na agregação bruta.
+   *
+   * Rodada 4 (2026-12-25): devolve junto a marca `dirtyFrom` na MESMA
+   * consulta. Livro limpo para o mês (`dirtyFrom > month`) tem a abertura
+   * Efetivada igual à base pura bruta (provado mês a mês no backup), e o
+   * extrato pula a agregação histórica. Regra do livro trocada ou virada
+   * de mês ainda não sincronizadas contam como sujo aqui (sem escrever):
+   * o `syncDirty` da próxima leitura do livro é quem baixa a marca.
    */
   async getMonthOpening(
     month: Ym
-  ): Promise<{ prevCents: number; efetCents: number } | null> {
-    const row = await this.readRow(month);
-    if (row) return { prevCents: row.openingPrevCents, efetCents: row.openingEfetCents };
-    const prev = await this.readRow(monthAdd(month, -1));
-    if (prev) return { prevCents: prev.closingPrevCents, efetCents: prev.closingEfetCents };
-    return null;
+  ): Promise<{ prevCents: number; efetCents: number; dirtyFrom: string } | null> {
+    const prevMonth = monthAdd(month, -1);
+    const row = await this.db.getFirstAsync<{
+      op: number | null; oe: number | null;
+      cp: number | null; ce: number | null;
+      dirty: string | null; rv: string | null; tm: string | null;
+    }>(
+      `SELECT
+        (SELECT opening_prev_cents FROM month_ledger WHERE month = ?) AS op,
+        (SELECT opening_efet_cents FROM month_ledger WHERE month = ?) AS oe,
+        (SELECT closing_prev_cents FROM month_ledger WHERE month = ?) AS cp,
+        (SELECT closing_efet_cents FROM month_ledger WHERE month = ?) AS ce,
+        (SELECT value FROM app_settings WHERE key = ?) AS dirty,
+        (SELECT value FROM app_settings WHERE key = ?) AS rv,
+        (SELECT value FROM app_settings WHERE key = ?) AS tm`,
+      [month, month, prevMonth, prevMonth,
+        LEDGER_KEYS.dirtyFrom, LEDGER_KEYS.rulesVersion, LEDGER_KEYS.todayMonth]
+    );
+    if (!row || (row.op == null && row.cp == null)) return null;
+    let dirtyFrom = row.dirty || DIRTY_ALL;
+    if (Number(row.rv) !== LEDGER_RULES_VERSION) dirtyFrom = DIRTY_ALL;
+    if (row.tm && row.tm !== monthOf(todaySP())) dirtyFrom = DIRTY_ALL;
+    if (row.op != null) {
+      return { prevCents: row.op, efetCents: row.oe ?? 0, dirtyFrom };
+    }
+    return { prevCents: row.cp ?? 0, efetCents: row.ce ?? 0, dirtyFrom };
   }
 
   /** Lê a linha do banco, ou null se não existir. */

@@ -8,9 +8,9 @@
  *
  * AGORA:
  *   1) ABERTURA — 1 leitura do livro-razão (`month_ledger.opening_prev/efet`,
- *      já encadeado e persistido). Só quando o mês não tem linha (antes do
- *      limite do livro) cai no cálculo bruto, e aí é 1 consulta de agregação,
- *      não 5.
+ *      já encadeado e persistido, com a marca de sujeira junto). Só com o
+ *      livro sujo para o mês ou sem linha (antes do limite do livro) cai
+ *      no cálculo bruto, e aí é 1 consulta de agregação, não 5.
  *   2) DELTAS DO MÊS — 1 UNION ALL com as mesmas fontes de sempre, todas
  *      escopadas a [dia 1 .. último dia]: CONFIRMED em conta, PENDING em
  *      conta, transferência PENDING, parcela em aberto e fatura não quitada.
@@ -145,12 +145,24 @@ export class StatementService {
 
     // ---------- 1) ABERTURA: livro-razão (O(1)) ou agregação bruta ----------
     const ledgerOpening = await this.monthLedger.getMonthOpening(month).catch(() => null);
-    // PARADIGMA: abertura Efetivada é base pura (confirmados), nunca a
-    // linha do livro — livro velho contaminava jan/27 com 443,65.
-    // Só a abertura Prevista vem do fechamento do livro.
-    const raw = await this.rawOpening(monthStart, contas, s0Pre);
-    const openingEfetivado = raw.efet;
-    const openingPrevisto = ledgerOpening ? ledgerOpening.prevCents : raw.prev;
+    // PARADIGMA: abertura Efetivada é base pura (confirmados) — livro
+    // VELHO contaminava jan/27 com 443,65, por isso ela vinha sempre da
+    // agregação bruta sobre o histórico inteiro. Rodada 4 (2026-12-25):
+    // com o livro LIMPO para o mês (marca dirtyFrom acima do mês), a
+    // abertura Efetivada do livro É a base pura — provado mês a mês no
+    // backup, extrato idêntico — e a agregação histórica sai do caminho.
+    // Livro sujo ou ausente: bruta como antes, Efetivada dela e só a
+    // Prevista vindo do fechamento do livro.
+    let openingEfetivado: number;
+    let openingPrevisto: number;
+    if (ledgerOpening && ledgerOpening.dirtyFrom > month) {
+      openingEfetivado = ledgerOpening.efetCents;
+      openingPrevisto = ledgerOpening.prevCents;
+    } else {
+      const raw = await this.rawOpening(monthStart, contas, s0Pre);
+      openingEfetivado = raw.efet;
+      openingPrevisto = ledgerOpening ? ledgerOpening.prevCents : raw.prev;
+    }
 
     // ---------- 2) DELTAS DO MÊS (1 ida ao banco) ----------
     const rows = await this.monthDeltas(monthStart, endDate, contas);
@@ -241,8 +253,8 @@ export class StatementService {
   }
 
   /**
-   * Abertura BRUTA (só quando o livro-razão não tem linha do mês): 1 consulta
-   * com as mesmas cinco fontes, tudo ANTES do dia 1.
+   * Abertura BRUTA (só com o livro sujo para o mês ou sem linha dele):
+   * 1 consulta com as mesmas cinco fontes, tudo ANTES do dia 1.
    */
   private async rawOpening(
     monthStart: string,

@@ -2896,6 +2896,112 @@ CREATE INDEX IF NOT EXISTS idx_plans_account ON installment_plans(account_id);
 CREATE INDEX IF NOT EXISTS idx_rules_card_active ON recurrence_rules(card_id, is_active);
 `,
     },
+    // Rodada 4 de otimização (2026-12-25, autorização expressa — mexe
+    // no paradigma do livro, prova mês a mês no backup antes de
+    // publicar). Três cortes, nenhum número muda:
+    //  1) Criar/apagar categoria, conta ou cartão sujava o livro
+    //     desde '0000-00' (~25 meses recalculados por uma categoria
+    //     de teste). Agora suja do mês corrente (São Paulo = UTC-3,
+    //     sem horário de verão desde 2019), com as guardas de quem
+    //     PODE afetar o passado: conta nova com saldo inicial datado
+    //     suja do mês do saldo (sem data, de '0000-00', porque o
+    //     saldo entra em toda abertura); subcategoria 'Restante'
+    //     nova e apagar algo ainda referenciado seguem '0000-00'
+    //     (a tela já bloqueia apagar em uso — a guarda é estrutural).
+    //     UPDATE segue como a v96 deixou.
+    //  2) Contador de escrita do livro (`ledger_write_counter`):
+    //     gatilho em cada tabela-fonte que a impressão digital do
+    //     recálculo varria (17 agregações COUNT/SUM/MAX por foto,
+    //     2 fotos por recálculo). A foto vira ler o contador — e
+    //     fica MAIS forte: edição só de data, invisível para
+    //     COUNT/SUM, agora denuncia a escrita no meio do recálculo.
+    //     Fora do contador, como fora da foto: budget_transitory_
+    //     entries (sync dentro do computeMonth), month_ledger* e
+    //     app_settings (escritas do próprio recálculo).
+    {
+      version: 104,
+      name: 'v104_livro_so_o_que_sujou',
+      sql: '',
+      fn: async (driver) => {
+        const MES_ATUAL = "substr(date('now', '-3 hours'), 1, 7)";
+        // Baixa a marca até a expressão (nunca sobe, '0000-00' é o chão).
+        const sujaAte = (expr: string) => `
+  UPDATE app_settings
+  SET value = CASE
+    WHEN value = '0000-00' THEN value
+    WHEN (${expr}) < value THEN (${expr})
+    ELSE value
+  END
+  WHERE key = 'ledger_dirty_from';`;
+        const trocaGatilho = async (nome: string, tabela: string, op: string, expr: string) => {
+          await driver.execAsync(`DROP TRIGGER IF EXISTS ${nome};`);
+          await driver.execAsync(`
+CREATE TRIGGER ${nome}
+AFTER ${op} ON ${tabela}
+FOR EACH ROW
+BEGIN
+${sujaAte(expr)}
+END;`);
+        };
+        await trocaGatilho('trg_ledger_dirty_categories_insert', 'categories', 'INSERT',
+          `CASE WHEN NEW.name = 'Restante' AND NEW.parent_id IS NOT NULL THEN '0000-00' ELSE ${MES_ATUAL} END`);
+        await trocaGatilho('trg_ledger_dirty_categories_delete', 'categories', 'DELETE',
+          `CASE WHEN EXISTS (SELECT 1 FROM transactions WHERE category_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM budgets WHERE category_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM recurrence_rules WHERE category_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM categories WHERE parent_id = OLD.id)
+                THEN '0000-00' ELSE ${MES_ATUAL} END`);
+        const saldoInicial = (linha: string) =>
+          `CASE WHEN ${linha}.initial_balance_cents <> 0 AND ${linha}.include_in_general_balance = 1
+                  AND ${linha}.initial_balance_date IS NULL THEN '0000-00'
+                WHEN ${linha}.initial_balance_cents <> 0 AND ${linha}.include_in_general_balance = 1
+                  AND substr(${linha}.initial_balance_date, 1, 7) < ${MES_ATUAL}
+                  THEN substr(${linha}.initial_balance_date, 1, 7)
+                ELSE ${MES_ATUAL} END`;
+        await trocaGatilho('trg_ledger_dirty_accounts_insert', 'accounts', 'INSERT', saldoInicial('NEW'));
+        await trocaGatilho('trg_ledger_dirty_accounts_delete', 'accounts', 'DELETE',
+          `CASE WHEN EXISTS (SELECT 1 FROM transactions WHERE account_id = OLD.id OR transfer_account_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM financial_moves WHERE account_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM installment_plans WHERE account_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM recurrence_rules WHERE account_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM savings_plans WHERE source_account_id = OLD.id OR target_account_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM cards WHERE linked_account_id = OLD.id)
+                THEN '0000-00' ELSE (${saldoInicial('OLD')}) END`);
+        await trocaGatilho('trg_ledger_dirty_cards_insert', 'cards', 'INSERT', MES_ATUAL);
+        await trocaGatilho('trg_ledger_dirty_cards_delete', 'cards', 'DELETE',
+          `CASE WHEN EXISTS (SELECT 1 FROM invoices WHERE card_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM transactions WHERE card_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM installment_plans WHERE card_id = OLD.id)
+                  OR EXISTS (SELECT 1 FROM recurrence_rules WHERE card_id = OLD.id)
+                THEN '0000-00' ELSE ${MES_ATUAL} END`);
+
+        // Contador de escrita: mesma lista de tabelas da foto antiga.
+        await driver.execAsync(
+          "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('ledger_write_counter', '0');"
+        );
+        const fontes = [
+          'transactions', 'installments', 'installment_plans', 'invoices',
+          'invoice_items', 'invoice_payments', 'financial_moves',
+          'recurrence_rules', 'recurrence_exclusions', 'budgets',
+          'savings_plans', 'savings_entries', 'wishlist_items',
+          'wishlist_reserves', 'nfce_documents', 'categories',
+          'accounts', 'cards',
+        ];
+        for (const tabela of fontes) {
+          for (const [op, sufixo] of [['INSERT', 'ins'], ['UPDATE', 'upd'], ['DELETE', 'del']] as const) {
+            await driver.execAsync(`DROP TRIGGER IF EXISTS trg_ledger_counter_${tabela}_${sufixo};`);
+            await driver.execAsync(`
+CREATE TRIGGER trg_ledger_counter_${tabela}_${sufixo}
+AFTER ${op} ON ${tabela}
+FOR EACH ROW
+BEGIN
+  INSERT INTO app_settings (key, value) VALUES ('ledger_write_counter', '1')
+  ON CONFLICT(key) DO UPDATE SET value = CAST(app_settings.value AS INTEGER) + 1;
+END;`);
+          }
+        }
+      },
+    },
 ];
 
 /**
