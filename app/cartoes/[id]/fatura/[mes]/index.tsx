@@ -952,6 +952,7 @@ export default function FaturaScreen() {
     | { kind: 'pagamento'; paymentId: string; label: string }
     | null;
   const [confirm, setConfirm] = React.useState<ConfirmState>(null);
+  const [dialogPressed, setDialogPressed] = React.useState<'cancelar' | 'excluir' | null>(null);
 
   /** v149 — ESTORNO de um item: fatura sugerida pelo fechamento + escolha final. */
   type RefundState = {
@@ -1755,32 +1756,50 @@ export default function FaturaScreen() {
               <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '800', color: '#0F172A' }}>
                 Excluir pagamento?
               </Text>
+              {/* Fundo/altura na View interna, nunca no style-função
+                  do Pressable: neste app ele não renderiza (print dele
+                  2026-12-25 17:36 — botões sem fundo, texto branco do
+                  Excluir invisível no branco). Mesmo padrão do botão
+                  Pagar Fatura e do ConfirmDialog. */}
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
                 <Pressable
                   onPress={() => setConfirm(null)}
+                  onPressIn={() => setDialogPressed('cancelar')}
+                  onPressOut={() => setDialogPressed(null)}
                   accessibilityRole="button"
                   accessibilityLabel="Cancelar"
-                  style={({ pressed }) => ({
-                    flex: 1, height: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
-                    backgroundColor: pressed ? '#E2E8F0' : '#F1F5F9',
-                  })}
+                  style={{ flex: 1 }}
                 >
-                  <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#334155' }} numberOfLines={1}>
-                    Cancelar
-                  </Text>
+                  <View
+                    style={{
+                      height: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                      backgroundColor: dialogPressed === 'cancelar' ? '#E2E8F0' : '#F1F5F9',
+                    }}
+                  >
+                    <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#334155' }} numberOfLines={1}>
+                      Cancelar
+                    </Text>
+                  </View>
                 </Pressable>
                 <Pressable
                   onPress={() => { if (confirm?.kind === 'pagamento') doExcluirPagamento(confirm.paymentId); setConfirm(null); }}
+                  onPressIn={() => setDialogPressed('excluir')}
+                  onPressOut={() => setDialogPressed(null)}
                   accessibilityRole="button"
                   accessibilityLabel={`Excluir ${confirm.label}`}
-                  style={({ pressed }) => ({
-                    flex: 1.25, height: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
-                    paddingHorizontal: 14, backgroundColor: colors.expense, opacity: pressed ? 0.85 : 1,
-                  })}
+                  style={{ flex: 1.25 }}
                 >
-                  <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#FFFFFF' }} numberOfLines={1}>
-                    Excluir {confirm.label}
-                  </Text>
+                  <View
+                    style={{
+                      height: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                      paddingHorizontal: 14, backgroundColor: colors.expense,
+                      opacity: dialogPressed === 'excluir' ? 0.85 : 1,
+                    }}
+                  >
+                    <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#FFFFFF' }} numberOfLines={1}>
+                      Excluir {confirm.label}
+                    </Text>
+                  </View>
                 </Pressable>
               </View>
             </Pressable>
