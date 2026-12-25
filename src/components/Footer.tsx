@@ -22,7 +22,7 @@
  * distância para a bolinha não chicotejar nos saltos longos.
  *
  * Eficiência: UMA posição animada (posX) + uma fase (phase) em shared
- * values; bolinha, escavação, sombra de contato, pré-acendimento, branco
+ * values; bolinha, escavação, pré-acendimento, branco
  * dos símbolos e reação do "+" derivam delas em worklets na thread de
  * UI. Zero consulta, zero estado de dado, zero redesenho de tela — trocar
  * de aba só repinta as abas que mudam (memo por active/pre/centro).
@@ -314,20 +314,6 @@ export function Footer() {
       ],
     };
   });
-  // Sombra de contato dentro da escavação, some um pouco no arco e
-  // some de vez sob o "+".
-  const contactStyle = useAnimatedStyle(() => {
-    const m = metrics(phase.value);
-    const near = centerNear(posX.value);
-    return {
-      opacity: posX.value < 0 ? 0 : 0.55 * (1 - 0.55 * m.speed) * (1 - near),
-      transform: [
-        { translateX: posX.value - 31 },
-        { translateY: m.depth - NOTCH_DEPTH },
-        { scaleX: (25 + m.half * 0.14) / 31 },
-      ],
-    };
-  });
   // O "+" abaixa um fio quando a bolinha salta por trás dele, abrindo
   // caminho para a calotinha aparecer por cima.
   const plusStyle = useAnimatedStyle(() => {
@@ -360,11 +346,6 @@ export function Footer() {
             borderBottomRightRadius: 30,
             borderWidth: 1.2,
             borderColor: '#dbe5df',
-            elevation: 6,
-            shadowColor: '#064e3b',
-            shadowOpacity: 0.18,
-            shadowRadius: 12,
-            shadowOffset: { width: 0, height: 6 },
           }}
         />
         {/* Escavação que acompanha a bolinha (recortada no topo da barra) */}
@@ -383,19 +364,6 @@ export function Footer() {
                 backgroundColor: CANVAS,
               },
               notchStyle,
-            ]}
-          />
-          <Animated.View
-            style={[
-              {
-                position: 'absolute',
-                top: NOTCH_DEPTH - 8,
-                width: 62,
-                height: 14,
-                borderRadius: 31,
-                backgroundColor: 'rgba(6,78,59,0.28)',
-              },
-              contactStyle,
             ]}
           />
         </View>
@@ -435,11 +403,6 @@ export function Footer() {
               width: CIRCLE,
               height: CIRCLE,
               borderRadius: CIRCLE / 2,
-              elevation: 8,
-              shadowColor: '#064e3b',
-              shadowOpacity: 0.34,
-              shadowRadius: 9,
-              shadowOffset: { width: 0, height: 5 },
             },
             circleStyle,
           ]}
@@ -483,11 +446,6 @@ export function Footer() {
                       borderWidth: 4,
                       borderColor: '#ffffff',
                       overflow: 'hidden',
-                      elevation: 8,
-                      shadowColor: '#059669',
-                      shadowOpacity: 0.35,
-                      shadowRadius: 10,
-                      shadowOffset: { width: 0, height: 6 },
                     },
                     plusStyle,
                   ]}
