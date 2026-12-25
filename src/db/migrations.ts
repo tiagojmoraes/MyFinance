@@ -2840,6 +2840,46 @@ UPDATE transactions
    AND amount_cents = 10081 AND occurred_on = '2026-12-17';
 `,
     },
+    // Reparo imediato da regra online até 08:00 (2026-12-24): compra
+    // online capturada na manhã seguinte volta 1 dia (ver
+    // pluggyCardDateToYmd). Os três já importados e conferidos no
+    // retorno real corrigem ao abrir o app, sem esperar sincronizar:
+    // Blusinhas (TikTok, entregue 20/12 às 07:57) R$ 85,00 -> 19/12;
+    // NAC (Mercado Livre, 05/12 às 06:36) R$ 78,59 -> 04/12; Calça
+    // (Shopee, 17/12 às 07:21) R$ 119,84 -> 16/12. Casamento exato
+    // (descrição, valor, data crua, cartão, origem da integração) e
+    // só se ainda estiverem na data crua. Faturas e valores não
+    // mudam; só o dia da compra, dentro do mesmo mês. Os créditos
+    // correspondentes (estorno TikTok 06:57, crédito Shopee 07:21)
+    // não foram importados — foram dispensados na revisão — e os
+    // estornos manuais não são tocados.
+    {
+      version: 102,
+      name: 'v102_online_08h_cartao_ja_importado',
+      sql: `
+UPDATE transactions
+   SET occurred_on = '2026-12-19',
+       occurred_at = '2026-12-19T12:00:00.000Z'
+ WHERE kind = 'SIMPLE' AND type = 'EXPENSE' AND card_id IS NOT NULL
+   AND source_system = 'OFX_CARD'
+   AND description = 'Blusinhas'
+   AND amount_cents = 8500 AND occurred_on = '2026-12-20';
+UPDATE transactions
+   SET occurred_on = '2026-12-04',
+       occurred_at = '2026-12-04T12:00:00.000Z'
+ WHERE kind = 'SIMPLE' AND type = 'EXPENSE' AND card_id IS NOT NULL
+   AND source_system = 'OFX_CARD'
+   AND description = 'NAC'
+   AND amount_cents = 7859 AND occurred_on = '2026-12-05';
+UPDATE transactions
+   SET occurred_on = '2026-12-16',
+       occurred_at = '2026-12-16T12:00:00.000Z'
+ WHERE kind = 'SIMPLE' AND type = 'EXPENSE' AND card_id IS NOT NULL
+   AND source_system = 'OFX_CARD'
+   AND description = 'Calça - 2UN'
+   AND amount_cents = 11984 AND occurred_on = '2026-12-17';
+`,
+    },
 ];
 
 /**

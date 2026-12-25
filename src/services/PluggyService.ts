@@ -198,11 +198,19 @@ export function pluggyDateToYmd(iso: string): string {
  *  no cartão que a integração entrega antes das 06:00 de São Paulo é
  *  processamento da madrugada — a compra foi no dia anterior (ex.:
  *  TikTok Shop entregue 22/12 às 04:06, compra de 21/12 no app do
- *  banco; Calça entregue 17/12 às 05:12, compra de 16/12). A partir
- *  das 06:00 fica o dia entregue (vizinhos conferidos: estorno 06:57
- *  e compras 07:46/07:57 já estavam no dia certo). Só cartão à vista:
- *  parcela tem data de ciclo da fatura, não de compra. */
-export function pluggyCardDateToYmd(iso: string): string {
+ *  banco; Calça entregue 17/12 às 05:12, compra de 16/12). Compra
+ *  ONLINE (marketplace) capturada na manhã seguinte estica até antes
+ *  das 08:00 (Blusinhas/TikTok entregue 20/12 às 07:57, compra de
+ *  19/12; Shopee 17/12 às 07:21 e Mercado Livre 05/12 às 06:36 no
+ *  mesmo padrão). Compra física de manhã é do dia mesmo (Tiba
+ *  20/12 às 07:46 estava certo no dia 20) — por isso o corte das
+ *  08:00 só vale para descrição de loja online conhecida. A partir
+ *  das 08:00 fica o dia entregue. Só cartão à vista: parcela tem
+ *  data de ciclo da fatura, não de compra. */
+const ONLINE_STORE_RE =
+  /TIKTOK|SHOPEE|MERCADO ?LIVRE|AMAZON|ALIEXPRESS|SHEIN|TEMU|MAGALU|MAGAZINE LUIZA|AMERICANAS|NETSHOES|KABUM/;
+
+export function pluggyCardDateToYmd(iso: string, description = ''): string {
   const ymd = spDateOfIso(iso);
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return ymd;
@@ -219,7 +227,8 @@ export function pluggyCardDateToYmd(iso: string): string {
   } catch {
     hour = new Date(d.getTime() - 3 * 3600 * 1000).getUTCHours();
   }
-  return hour < 6 ? addDays(ymd, -1) : ymd;
+  const online = ONLINE_STORE_RE.test(description.toUpperCase());
+  return hour < 6 || (hour < 8 && online) ? addDays(ymd, -1) : ymd;
 }
 
 /** v174 — 'YYYY-MM' -> 'dez/2026' (rótulo curto do mês no motivo do
@@ -1233,7 +1242,7 @@ export class PluggyService {
           link.kind === 'card' &&
           meta?.paymentType !== 'INSTALLMENT' &&
           !(meta?.installmentNumber && (meta?.totalInstallments ?? 0) > 1);
-        const date = isCardSingle ? pluggyCardDateToYmd(tx.date) : rawDate;
+        const date = isCardSingle ? pluggyCardDateToYmd(tx.date, tx.description) : rawDate;
         if (!tx.id || !amountCents || !date) continue;
         const signed = tx.type === 'DEBIT' ? -amountCents : amountCents;
         const base: PluggyReviewItem = {
