@@ -602,7 +602,7 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
           geometria em cinza. */}
       <View
         className="flex-row items-center"
-        style={{ height: 13, marginTop: 3, gap: 2 }}
+        style={{ height: 13, marginTop: 2, gap: 2 }}
       >
         {availableCents > 0 ? (
           <LinearGradient
@@ -624,7 +624,7 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
           />
         ) : null}
       </View>
-      <View className="flex-row items-center justify-between" style={{ marginTop: 2, gap: 3 }}>
+      <View className="flex-row items-center justify-between" style={{ marginTop: 1, gap: 3 }}>
         <Text
           className="text-[9.8px] font-bold"
           style={{ color: grey ? '#94A3B8' : '#34D399', lineHeight: 12, letterSpacing: -0.2, flexShrink: 1 }}

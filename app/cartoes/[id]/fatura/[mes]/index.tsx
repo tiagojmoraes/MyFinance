@@ -828,8 +828,10 @@ export default function FaturaScreen() {
     (acc, pay) => (!acc || (pay.paid_on ?? '') >= (acc.paid_on ?? '') ? pay : acc), null
   ) ?? null;
   const paymentsCount = detail?.payments.length ?? 0;
-  /** Topo do valor dentro da peça, igual em todos os estados. */
-  const valorTop = 25;
+  /** Topo do valor dentro da peça, igual em todos os estados:
+   *  respiro 8 + linha do título 16 + respiro 4 (print aprovado
+   *  2026-12-25, título ligado ao vencimento). */
+  const valorTop = 28;
   const valorShiftX = headW > 0 && valorW > 0
     ? Math.max(headW - 24 - valorW * 0.73, 0)
     : 0;
@@ -1420,47 +1422,51 @@ export default function FaturaScreen() {
               }}
               style={{
                 position: 'absolute', top: 0, left: 0, right: 0,
-                paddingHorizontal: 12, paddingVertical: 8,
+                paddingHorizontal: 12, paddingTop: 8, paddingBottom: 5,
                 ...(detail.card?.limit_cents ? { minHeight: 88 } : null),
               }}
             >
+              {/* Título ligado ao vencimento (print aprovado
+                  2026-12-25): "Fatura de jan. de 2027 · Vence:
+                  18/01" numa linha só, título, ponto, Vence: e
+                  data todos no mesmo tamanho 13,5 e peso — uma
+                  coisa só; o vencimento só um fio mais leve na
+                  cor, sem cara de botão. A linha ocupa a largura
+                  do card e o limite começa abaixo dela. */}
               <Animated.View pointerEvents="none" style={[{ transformOrigin: 'left top' }, cardTitleStyle]}>
-                <Text className="text-[13.5px] font-extrabold text-white" style={{ lineHeight: 15 }} numberOfLines={1}>
+                <Text
+                  className="text-[13.5px] font-bold text-white"
+                  style={{ lineHeight: 16 }}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                >
                   Fatura de {monthLabel(detail.invoice.reference_month)}
+                  {detail.invoice.due_date ? (
+                    <Text>
+                      <Text style={{ color: '#64748B' }}>{' · '}</Text>
+                      <Text style={{ color: '#B6C2D2' }}>
+                        Vence: {ymdToBr(detail.invoice.due_date).slice(0, 5)}
+                      </Text>
+                    </Text>
+                  ) : null}
                 </Text>
               </Animated.View>
-              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 2, gap: 9 }}>
+              <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 4, gap: 9 }}>
                 <View pointerEvents="box-none" style={detail.card?.limit_cents ? { flexBasis: 188, flexShrink: 0 } : { flex: 1 }}>
                   {/* Lugar do valor: o texto é o último filho da
                       peça, por cima de tudo, viajando ao rolar.
                       Igual em todos os estados — parcial não
                       incha o card (vídeo aprovado 2026-12-25). */}
-                  <View style={{ height: 23, marginBottom: 4 }} />
+                  <View style={{ height: 23, marginBottom: 3 }} />
                   <Animated.View pointerEvents="box-none" style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
-                    <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 8, flexWrap: 'nowrap' }}>
-                      {/* Vence com dois pontos, destaque e um
-                          pouquinho maior (vídeos dele 2026-12-25:
-                          "tá muito apagado", "tá muito
-                          pequenininho ali"). */}
-                      <View
-                        pointerEvents="none"
-                        style={{
-                          borderWidth: 1.5, borderColor: '#64748B', borderRadius: 999,
-                          backgroundColor: 'rgba(255,255,255,0.08)',
-                          paddingHorizontal: 3, paddingVertical: 4, flexShrink: 0,
-                        }}
-                      >
-                        <Text
-                          style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#E2E8F0' }}
-                          numberOfLines={1}
-                        >
-                          Vence:{' '}
-                          <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
-                            {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date).slice(0, 5) : '—'}
-                          </Text>
-                        </Text>
-                      </View>
-                      {/* Um botão só, a cor conta o estado (vídeo
+                    <View pointerEvents="box-none" className="flex-row items-center" style={{ flexWrap: 'nowrap' }}>
+                      {/* Botão sozinho à esquerda como ação,
+                          alinhado com título e valor (print
+                          aprovado 2026-12-25): o selinho Vence:
+                          com contorno saiu daqui — parecia botão
+                          e não era; o vencimento mora no título.
+                          Um botão só, a cor conta o estado (vídeo
                           aprovado 2026-12-25): verde "Pagar Fatura"
                           sem pagamento; âmbar "Falta Pagar" na
                           parcial — toque curto paga o que falta,
