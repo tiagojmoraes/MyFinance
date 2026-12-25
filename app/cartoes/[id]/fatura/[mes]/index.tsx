@@ -18,8 +18,12 @@
  *  · v166: Estornar em parcelado some quando QUALQUER parcela do plano já
  *    foi paga — na prática, só a 1ª parcela, antes de pagar, tem o botão.
  *    À vista não muda nada.
- *  · Pagamentos registrados aparecem com pictograma de confirmação ✓, DATA e
- *    VALOR. Exclusão do pagamento: SEGURAR o toque por 3 SEGUNDOS → alerta de
+ *  · Pagamento mora dentro do card preto, síntese sem histórico
+ *    (print aprovado 2026-12-25): parcial mostra o em aberto em
+ *    destaque ("Falta pagar") e "Fatura: R$ [cheio]" embaixo, sem
+ *    quanto pagou; paga total, selinho "✓ Paga: dd/mm" ao lado do
+ *    Vence. Exclusão do pagamento: SEGURAR 3 SEGUNDOS o selinho
+ *    (paga) ou a área Falta pagar/Fatura (parcial) → alerta de
  *    "Exclusão" → confirmado, o pagamento é apagado do banco e todo o
  *    movimento vinculado é ESTORNADO (conta e status da fatura voltam).
  *  · SEM alertas de sucesso (v10): ações concluem em silêncio e a tela se
@@ -172,32 +176,24 @@ const FIXED_SYMBOL_STYLE = {
   alignItems: 'center' as const, justifyContent: 'center' as const,
 } as const;
 
-/** Pagamento confirmado harmonizado (print aprovado 2026-12-23):
- *  mesmo card branco dos itens, tudo cinza — pagamento é efetivado,
- *  e efetivado é cinza; o verde destoava da tela. Sem card dentro
- *  de card e sem a mensagem "segure por 3 segundos": segurar enche
- *  a barrinha âmbar (exceção) na base em 3 s e libera excluir com
- *  estorno; soltou antes, cancela. Mesmo mecanismo da barrinha do
- *  carrossel (scaleX no driver nativo, sem passar pela thread JS). */
-const PAY_CARD_STYLE = { ...DAY_CARD_STYLE, marginBottom: 0, paddingBottom: 0 } as const;
-const PAY_ROW_STYLE = {
-  flexDirection: 'row' as const, alignItems: 'center' as const, gap: 11,
-  paddingTop: 13, paddingBottom: 13, paddingLeft: 14, paddingRight: 14,
-} as const;
-const PAY_ROW_DIVIDER_STYLE = { ...PAY_ROW_STYLE, borderTopWidth: 1, borderTopColor: '#EEF2F6' } as const;
-const PAY_CHECK_STYLE = {
-  width: 32, height: 32, borderRadius: 16, backgroundColor: '#64748B',
-  alignItems: 'center' as const, justifyContent: 'center' as const, flexShrink: 0,
-} as const;
-const PAY_TITLE_STYLE = { fontSize: 14.5, lineHeight: 18, fontWeight: '700' as const, color: '#334155' } as const;
-const PAY_SUB_STYLE = { fontSize: 12.5, lineHeight: 16, color: '#94A3B8' } as const;
-const PAY_AMOUNT_STYLE = { fontSize: 15, lineHeight: 19, fontWeight: '800' as const, color: '#475569' } as const;
+/** Pagamento dentro do card preto, síntese sem histórico (print
+ *  aprovado 2026-12-25): o card separado "Pagamento confirmado"
+ *  saiu de vez. Excluir/estornar continua segurando 3 s — agora
+ *  sobre o selinho "Paga: dd/mm" (paga total) ou sobre a área
+ *  "Falta pagar / Fatura:" (parcial): a barrinha âmbar só aparece
+ *  segurando, enche na base da área e libera excluir com estorno;
+ *  soltou antes, cancela. Com 2+ pagamentos, segurar exclui o
+ *  último (repetir exclui os anteriores, um a um). Mesmo mecanismo
+ *  de sempre (scaleX no driver nativo, sem thread JS). */
 const HOLD_MS = 3000;
 
-function PaymentHoldRow({ pay, divider, onExclude }: {
+function PaymentHoldArea({ pay, onExclude, accessibilityLabel, style, barStyle, children }: {
   pay: Detail['payments'][number];
-  divider: boolean;
   onExclude: (paymentId: string, label: string) => void;
+  accessibilityLabel: string;
+  style?: object;
+  barStyle?: object;
+  children: React.ReactNode;
 }) {
   const holdProgress = React.useRef(new NativeAnimated.Value(0)).current;
   const [holding, setHolding] = React.useState(false);
@@ -223,23 +219,19 @@ function PaymentHoldRow({ pay, divider, onExclude }: {
       onPressOut={cancelHold}
       onLongPress={() => { cancelHold(); onExclude(pay.id, formatBRL(pay.amount_cents)); }}
       delayLongPress={HOLD_MS}
-      accessibilityLabel={`Pagamento de ${formatBRL(pay.amount_cents)} em ${pay.paid_on ? ymdToBr(pay.paid_on) : '—'}. Segure 3 segundos para excluir.`}
-      style={divider ? PAY_ROW_DIVIDER_STYLE : PAY_ROW_STYLE}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      style={style}
     >
-      <View style={PAY_CHECK_STYLE}>
-        <Text className="text-white font-bold" style={{ fontSize: 16, lineHeight: 20 }}>{ICONS.check}</Text>
-      </View>
-      <View style={{ flex: 1 }}>
-        <Text style={PAY_TITLE_STYLE} numberOfLines={1}>Pagamento confirmado</Text>
-        <Text style={PAY_SUB_STYLE} numberOfLines={1}>
-          {pay.paid_on ? ymdToBr(pay.paid_on) : '—'}{pay.account_name ? ` · ${pay.account_name}` : ''}
-        </Text>
-      </View>
-      <Text style={PAY_AMOUNT_STYLE}>− {formatBRL(pay.amount_cents)}</Text>
+      {children}
       {holding ? (
         <View
           pointerEvents="none"
-          style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 5, backgroundColor: '#E8EEF4' }}
+          style={{
+            position: 'absolute', left: 0, bottom: -7, width: 96, height: 5,
+            borderRadius: 99, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.18)',
+            ...barStyle,
+          }}
         >
           <NativeAnimated.View
             style={{
@@ -586,9 +578,6 @@ export default function FaturaScreen() {
   /** Altura natural do card preto (conteúdo medido): a peça única
    *  do morph nasce com ela e encolhe até a barra de 50. */
   const [cardH, setCardH] = React.useState(120);
-  /** v202.1 — conjunto resumo+pagamento recolhe ao rolar (desenho aprovado):
-   *  expandido no topo, uma linha só rolando; 2+ pagamentos sintetizados. */
-  const [paymentsOpen, setPaymentsOpen] = React.useState(false);
   // Balão do nome completo do item: desenhado pela tela, por cima da
   // lista inteira (dentro do card o vizinho desenhava por cima).
   const [nameBalloon, setNameBalloon] = React.useState<{ title: string; left: number; top?: number; bottom?: number; maxWidth: number; below: boolean } | null>(null);
@@ -774,6 +763,21 @@ export default function FaturaScreen() {
       ? Math.max(detail.invoice.total_cents - detail.invoice.credit_from_prev_cents, 0)
       : detail.dueCents)
     : 0;
+  /** Parcial (print aprovado 2026-12-25): o número grande é o
+   *  valor em aberto em destaque âmbar, "Falta pagar" acima e
+   *  "Fatura: R$ [cheio]" pequeno embaixo — quanto pagou não
+   *  aparece, ali é síntese, não histórico. */
+  const invoicePartial = detail?.liveStatus === 'PARTIALLY_PAID';
+  const faturaTotalCents = detail
+    ? Math.max(detail.invoice.total_cents - detail.invoice.credit_from_prev_cents, 0)
+    : 0;
+  /** Último pagamento: é ele que o segurar exclui/estorna. */
+  const lastPayment = detail?.payments.reduce<Detail['payments'][number] | null>(
+    (acc, pay) => (!acc || (pay.paid_on ?? '') >= (acc.paid_on ?? '') ? pay : acc), null
+  ) ?? null;
+  /** Topo do valor dentro da peça: na parcial o rótulo "Falta
+   *  pagar" empurra o número um fio para baixo. */
+  const valorTop = invoicePartial ? 52 : 36;
   const valorShiftX = headW > 0 && valorW > 0
     ? Math.max(headW - 28 - valorW * 0.74, 0)
     : 0;
@@ -828,10 +832,10 @@ export default function FaturaScreen() {
     // vertical da barra (topo 36 → 10, centro em 25 dos 50).
     transform: [
       { translateX: interpolate(scrollY.value, [morphRange * 0.08, morphRange * 0.9], [0, valorShiftX], Extrapolation.CLAMP) },
-      { translateY: interpolate(scrollY.value, [0, morphRange * 0.9], [0, -26], Extrapolation.CLAMP) },
+      { translateY: interpolate(scrollY.value, [0, morphRange * 0.9], [0, -(valorTop - 10)], Extrapolation.CLAMP) },
       { scale: interpolate(scrollY.value, [0, morphRange * 0.9], [1, 0.74], Extrapolation.CLAMP) },
     ],
-  }), [valorShiftX, morphRange]);
+  }), [valorShiftX, morphRange, valorTop]);
   /** ITENS: posição fixa final (top 123, respiro de 2 dentro) e
    *  translateY que mantém a faixa encostada embaixo do conjunto
    *  expandido em repouso, subindo com a rolagem até travar na
@@ -879,7 +883,6 @@ export default function FaturaScreen() {
     lastMesRef.current = mes;
     scrollY.value = 0;
     scrollRef.current?.scrollTo({ y: 0, animated: false });
-    setPaymentsOpen(false);
     hideNameBalloon();
   }, [mes, hideNameBalloon]);
 
@@ -1268,55 +1271,13 @@ export default function FaturaScreen() {
                 if (h > 0 && !headMeasured) setHeadMeasured(true);
               }}
             >
-            <View className="gap-3">
-              {/* Espaço do card preto na lista: a peça em si mora
-                  no overlay e encolhe virando a barra (morph de
-                  peça única); aqui fica só a altura dela, para o
-                  pagamento e os itens nascerem no lugar certo e
-                  rolarem por baixo da faixa sólida e do ITENS. */}
-              <View style={{ height: cardH }} />
-              {/* Pagamento logo abaixo do card — informação de primeiro.
-                  Card branco igual ao dos itens, tudo cinza (print aprovado
-                  2026-12-23); 1 pagamento inteiro, 2+ sintetizado. Segurar
-                  enche a barrinha âmbar e libera excluir com estorno. */}
-              {detail.payments.length === 1 ? (
-                <View style={PAY_CARD_STYLE}>
-                  <PaymentHoldRow
-                    pay={detail.payments[0]}
-                    divider={false}
-                    onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
-                  />
-                </View>
-              ) : detail.payments.length > 1 ? (
-                <View style={PAY_CARD_STYLE}>
-                  <Pressable
-                    onPress={() => setPaymentsOpen((v) => !v)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${detail.payments.length} pagamentos. Toque para ${paymentsOpen ? 'recolher' : 'abrir um a um'}.`}
-                    style={PAY_ROW_STYLE}
-                  >
-                    <View style={PAY_CHECK_STYLE}>
-                      <Text className="text-white font-bold" style={{ fontSize: 16, lineHeight: 20 }}>{ICONS.check}</Text>
-                    </View>
-                    <Text style={{ ...PAY_TITLE_STYLE, flex: 1 }} numberOfLines={1}>
-                      {detail.payments.length} pagamentos
-                    </Text>
-                    <Text style={PAY_AMOUNT_STYLE}>
-                      − {formatBRL(detail.payments.reduce((a, pay) => a + pay.amount_cents, 0))}
-                    </Text>
-                    <Text style={{ ...PAY_AMOUNT_STYLE, color: '#94A3B8' }}>{paymentsOpen ? '▾' : '▸'}</Text>
-                  </Pressable>
-                  {paymentsOpen ? detail.payments.map((pay) => (
-                    <PaymentHoldRow
-                      key={pay.id}
-                      pay={pay}
-                      divider
-                      onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
-                    />
-                  )) : null}
-                </View>
-              ) : null}
-              </View>
+            {/* Espaço do card preto na lista: a peça em si mora
+                no overlay e encolhe virando a barra (morph de
+                peça única); aqui fica só a altura dela, para os
+                itens nascerem no lugar certo e rolarem por baixo
+                da faixa sólida e do ITENS. Pagamento mora dentro
+                do card preto (síntese, sem card separado). */}
+            <View style={{ height: cardH }} />
             </View>
             {/* Respiro do ITENS em repouso (2 + 36) + 12 até o
                 primeiro item: o rótulo mora no overlay, descendo
@@ -1415,9 +1376,43 @@ export default function FaturaScreen() {
               </Animated.View>
               <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 7, gap: 12 }}>
                 <View pointerEvents="box-none" style={{ flex: 1.58 }}>
-                  {/* Lugar do valor: o texto é o último filho da
-                      peça, por cima de tudo, viajando ao rolar. */}
-                  <View style={{ height: 29, marginBottom: 7 }} />
+                  {invoicePartial ? (
+                    /* Parcial: "Falta pagar" acima do número grande
+                       (o em aberto, em âmbar) e "Fatura: R$ [cheio]"
+                       pequeno embaixo. Segurar esta área exclui/
+                       estorna o último pagamento. */
+                    <Animated.View pointerEvents="box-none" style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
+                      {lastPayment ? (
+                        <PaymentHoldArea
+                          pay={lastPayment}
+                          onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
+                          accessibilityLabel={`Falta pagar ${formatBRL(valorExibidoCents)}. Fatura de ${formatBRL(faturaTotalCents)}. Segure 3 segundos para excluir o último pagamento.`}
+                        >
+                          <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '700', color: '#94A3B8' }} numberOfLines={1}>
+                            Falta pagar
+                          </Text>
+                          <View style={{ height: 29 }} />
+                          <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 7 }} numberOfLines={1}>
+                            Fatura: {formatBRL(faturaTotalCents)}
+                          </Text>
+                        </PaymentHoldArea>
+                      ) : (
+                        <>
+                          <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '700', color: '#94A3B8' }} numberOfLines={1}>
+                            Falta pagar
+                          </Text>
+                          <View style={{ height: 29 }} />
+                          <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '600', color: '#94A3B8', marginBottom: 7 }} numberOfLines={1}>
+                            Fatura: {formatBRL(faturaTotalCents)}
+                          </Text>
+                        </>
+                      )}
+                    </Animated.View>
+                  ) : (
+                    /* Lugar do valor: o texto é o último filho da
+                        peça, por cima de tudo, viajando ao rolar. */
+                    <View style={{ height: 29, marginBottom: 7 }} />
+                  )}
                   <Animated.View pointerEvents="box-none" style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
                     <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 6 }}>
                       {/* Vence com dois pontos, destaque e um
@@ -1468,6 +1463,55 @@ export default function FaturaScreen() {
                             </Text>
                           </View>
                         </Pressable>
+                      ) : invoicePaid ? (
+                        /* Paga total: selinho "✓ Paga: dd/mm" ao lado
+                           do Vence, sem histórico. Segurar o selinho
+                           exclui/estorna o pagamento (confirmado por
+                           ele 2026-12-25). */
+                        lastPayment ? (
+                          <PaymentHoldArea
+                            pay={lastPayment}
+                            onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
+                            accessibilityLabel={`Paga${lastPaidOn ? ` em ${ymdToBr(lastPaidOn)}` : ''}. Segure 3 segundos para excluir o pagamento.`}
+                            style={{ flexShrink: 1 }}
+                            barStyle={{ left: 0, right: 0, width: undefined, bottom: -7 }}
+                          >
+                            <View
+                              style={{
+                                borderWidth: 1, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
+                                backgroundColor: 'rgba(5,150,105,0.22)',
+                                paddingHorizontal: 10, paddingVertical: 6,
+                              }}
+                            >
+                              <Text
+                                style={{ fontSize: 13.5, lineHeight: 17, fontWeight: '800', color: '#A7F3D0' }}
+                                numberOfLines={1}
+                                adjustsFontSizeToFit
+                                minimumFontScale={0.85}
+                              >
+                                {ICONS.check} Paga{lastPaidOn ? `: ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}
+                              </Text>
+                            </View>
+                          </PaymentHoldArea>
+                        ) : (
+                          <View
+                            pointerEvents="none"
+                            style={{
+                              borderWidth: 1, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
+                              backgroundColor: 'rgba(5,150,105,0.22)',
+                              paddingHorizontal: 10, paddingVertical: 6, flexShrink: 1,
+                            }}
+                          >
+                            <Text
+                              style={{ fontSize: 13.5, lineHeight: 17, fontWeight: '800', color: '#A7F3D0' }}
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.85}
+                            >
+                              {ICONS.check} Paga{lastPaidOn ? `: ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}
+                            </Text>
+                          </View>
+                        )
                       ) : null}
                     </View>
                   </Animated.View>
@@ -1539,14 +1583,14 @@ export default function FaturaScreen() {
                 if (w > 0 && Math.abs(w - valorW) > 1) setValorW(w);
               }}
               style={[{
-                position: 'absolute', left: 14, top: 36,
+                position: 'absolute', left: 14, top: valorTop,
                 maxWidth: headW > 0 ? (headW - 28) * 0.62 : undefined,
                 transformOrigin: 'left center',
               }, cardValorStyle]}
             >
               <Text
-                className="text-[27px] font-extrabold text-white"
-                style={{ lineHeight: 29, letterSpacing: -0.5 }}
+                className="text-[27px] font-extrabold"
+                style={{ lineHeight: 29, letterSpacing: -0.5, color: invoicePartial ? '#FACC15' : '#FFFFFF' }}
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.7}
