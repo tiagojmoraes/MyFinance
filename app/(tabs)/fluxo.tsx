@@ -415,7 +415,11 @@ const FlowList = React.memo(function FlowList(props: {
     () => (sortDir === 'asc' ? invertDayBlocks(props.rows) : props.rows),
     [props.rows, sortDir],
   );
-  React.useEffect(() => {
+  // Layout effect (antes da pintura): a âncora do Hoje roda no
+  // layout effect da tela e precisa do índice já da ordem/mês
+  // novos — com useEffect ela lia as linhas do mês anterior e
+  // a correção vinha depois da pintura, com pulo visível.
+  React.useLayoutEffect(() => {
     props.displayRowsRef.current = data;
   }, [data, props.displayRowsRef]);
   return (
@@ -2370,11 +2374,16 @@ export default function FluxoScreen() {
   // O divisor para ABAIXO do Resumo fixo: sem o viewOffset negativo ele
   // alinhava no topo da lista e ficava escondido atrás do card do Resumo
   // (print 2026-12-18: abria nos lançamentos do dia 18, sem "Hoje · 18/12").
-  // Segunda passada após as alturas assentarem (cards mais largos mudam
-  // a quebra de título e a estimativa inicial descalibra), só se o dedo
+  // Calibração (vídeo 2026-12-25): ancorar ANTES da pintura
+  // (layout effect + rAF), não 120 ms depois — com o timer, o
+  // mês atual pintava ~30dp abaixo do lugar e a correção
+  // subia a lista de uma vez (pulo/engasgada no double clique
+  // de junho para dezembro). Segunda passada aos 550 ms após
+  // as alturas assentarem (cards mais largos mudam a quebra de
+  // título e a estimativa inicial descalibra), só se o dedo
   // ainda não tiver assumido a rolagem.
   const todayRowIndex = React.useMemo(() => flowRows.findIndex((r) => r.kind === 'today'), [flowRows]);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (loading || searchOpen) return;
     if (month !== monthOf(todaySP())) return;
     if (todayRowIndex < 0) return;
@@ -2397,9 +2406,10 @@ export default function FluxoScreen() {
         todayScrolledRef.current = null;
       }
     };
-    const t1 = setTimeout(ancorar, 120);
+    ancorar();
+    const raf = requestAnimationFrame(ancorar);
     const t2 = setTimeout(ancorar, 550);
-    return () => { clearTimeout(t1); clearTimeout(t2); };
+    return () => { cancelAnimationFrame(raf); clearTimeout(t2); };
   }, [loading, month, todayRowIndex, searchOpen]);
 
   // Voltar ao Fluxo (aba ou tela interna): mesma âncora do hoje, na
