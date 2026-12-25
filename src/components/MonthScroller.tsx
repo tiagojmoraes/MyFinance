@@ -43,6 +43,12 @@
  *    então a lista ganha o espaço sem mudar de geometria.
  *    No fininho as setas continuam mudando mês/ano e o título
  *    mantém segurar/dois toques/arrastar.
+ *  - Botão "⇅ Data" OPCIONAL (só o Fluxo passa onToggleSort,
+ *    aprovado 2026-12-25): mora no espaço livre entre o título
+ *    e as setas, continua na mesma linha no fininho e inverte
+ *    a ordem dos dias no encostar, igual ao Data da Fatura.
+ *    Na Fatura a prop não vem: lá o Data já mora junto ao
+ *    ITENS e um segundo botão seria redundância.
  *
  * Eficiência: sem barra rolável nem janela de chips — são só
  * os rótulos do centro e dos vizinhos (duas camadas, mês e
@@ -179,7 +185,42 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
   );
 });
 
-function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgress }: {
+/** Botão "⇅ Data" do Fluxo (print aprovado 2026-12-25): mesmo
+ *  padrão, medidas e feedback do Data da Fatura — areia, toque
+ *  instantâneo no encostar, apertando escurece e encolhe.
+ *  Estado próprio de toque: apertar não repinta a peça. Fica
+ *  fora da área do título, então não rouba segurar/dois
+ *  toques/arrastar dele. */
+const ScrollerDataButton = React.memo(function ScrollerDataButton({ onToggle }: { onToggle: () => void }) {
+  const [pressed, setPressed] = React.useState(false);
+  // Inverte no pressIn (dedo pousou = já inverteu); o onPress
+  // que vem atrás é o MESMO toque e não inverte de novo.
+  // TalkBack ativa sem pressIn: aí o onPress é quem inverte.
+  const lastPressInAt = React.useRef(0);
+  return (
+    <Pressable
+      onPress={() => { if (Date.now() - lastPressInAt.current >= 1000) onToggle(); }}
+      onPressIn={() => { setPressed(true); lastPressInAt.current = Date.now(); onToggle(); }}
+      onPressOut={() => setPressed(false)}
+      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+      accessibilityRole="button"
+      accessibilityLabel="Ordenar por data. Toque para inverter."
+      style={{
+        backgroundColor: pressed ? '#ECD9AC' : '#F5EAD2',
+        borderWidth: 1, borderColor: '#E7D3A8',
+        borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6,
+        transform: [{ scale: pressed ? 0.94 : 1 }],
+        zIndex: 4,
+      }}
+    >
+      <Text style={{ fontSize: 13.5, lineHeight: 17, fontWeight: '800', color: '#92600A' }}>
+        {'⇅  Data'}
+      </Text>
+    </Pressable>
+  );
+});
+
+function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgress, onToggleSort }: {
   value: Ym;
   onChange: (ym: Ym) => void;
   /** Progresso do recolhimento ao rolar a lista da tela
@@ -193,6 +234,10 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
    *  não é alcançável por seta, toque ou arrasto. Sem ele
    *  (Fluxo), futuro sem teto. */
   maxMonth?: Ym;
+  /** Inversão da ordem dos dias (botão "⇅ Data" entre título e
+   *  setas). Só o Fluxo passa; na Fatura não vem e o botão não
+   *  aparece (lá o Data mora junto ao ITENS). */
+  onToggleSort?: () => void;
 }) {
   const current = monthOf(todaySP());
   const currentYear = parseInt(current.slice(0, 4), 10);
@@ -761,7 +806,15 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
                 transform: [{ translateX: slideX }, { translateY: monthLayerY }],
               }}
             >
-              <Text numberOfLines={1} style={titleStyle}>
+              {/* Com o botão Data (Fluxo), mês de nome longo
+                  (Fevereiro) encolhe um fio em vez de cortar o
+                  ano; sem botão (Fatura), título como sempre. */}
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit={!!onToggleSort}
+                minimumFontScale={0.82}
+                style={titleStyle}
+              >
                 {fullMonthLabel(localMonth)}
                 <Text style={titleYearStyle}>{`  ${localYear}`}</Text>
               </Text>
@@ -821,6 +874,13 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
               />
             </GestureDetector>
           </View>
+          {onToggleSort ? (
+            // Mesmo encolhimento das setas no fininho: o botão
+            // continua na mesma linha, sempre à mão rolando.
+            <Reanimated.View style={[{ marginRight: 6 }, arrowsCollapseStyle]}>
+              <ScrollerDataButton onToggle={onToggleSort} />
+            </Reanimated.View>
+          ) : null}
           <Reanimated.View style={[{ flexDirection: 'row' }, arrowsCollapseStyle]}>
             <ScrollerArrow
               dir={-1}

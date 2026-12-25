@@ -341,6 +341,107 @@ const flowDayCardStyle = {
   borderTopLeftRadius: 18, borderTopRightRadius: 18, overflow: 'hidden' as const,
 };
 const flowListStyle = { flex: 1, overflow: 'hidden' as const };
+
+/** Ordenação por data fora do estado da tela (print aprovado
+ *  2026-12-25, mesmo desenho da Fatura): o toque no "⇅ Data" do
+ *  seletor inverte os dias no encostar do dedo e repinta SÓ a
+ *  lista — hero, scroller, Resumo e diálogos não participam.
+ *  Padrão ao abrir: maior→menor, como sempre foi. */
+type SortDir = 'asc' | 'desc';
+function createSortDirStore() {
+  let value: SortDir = 'desc';
+  const listeners = new Set<() => void>();
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    getSnapshot: () => value,
+    toggle: () => {
+      value = value === 'asc' ? 'desc' : 'asc';
+      listeners.forEach((listener) => listener());
+    },
+  };
+}
+type SortDirStore = ReturnType<typeof createSortDirStore>;
+
+/** Menor→maior é só EXIBIÇÃO: inverte os BLOCOS de dia das
+ *  linhas já montadas (cabeçalho + lançamentos do dia, na ordem
+ *  de dentro intacta). Pílulas Prev./Efet. são as de cada dia —
+ *  o saldo acumulado continua cronológico, nenhum número muda.
+ *  O divisor "Hoje" é um bloco próprio: invertendo, ele cai
+ *  entre os dias passados (acima) e os futuros (abaixo), que é
+ *  o mesmo lugar dele na ordem de sempre. */
+function invertDayBlocks(rows: FlowRow[]): FlowRow[] {
+  const blocks: FlowRow[][] = [];
+  for (const row of rows) {
+    if (row.kind === 'day' || row.kind === 'today' || blocks.length === 0) {
+      blocks.push([row]);
+    } else {
+      blocks[blocks.length - 1].push(row);
+    }
+  }
+  blocks.reverse();
+  return blocks.flat();
+}
+
+/** A lista é a ÚNICA assinante da ordenação: inverter repinta
+ *  só ela. As linhas exibidas vão para displayRowsRef, que as
+ *  âncoras (voltar ao Hoje, alinhar expandido) leem frescas —
+ *  índice certo nas duas ordens. */
+const FlowList = React.memo(function FlowList(props: {
+  rows: FlowRow[];
+  sortStore: SortDirStore;
+  displayRowsRef: React.MutableRefObject<FlowRow[]>;
+  listRef: React.RefObject<FlashListRef<FlowRow> | null>;
+  style: never;
+  renderItem: ({ item }: { item: FlowRow }) => React.ReactElement | null;
+  onScroll: never;
+  onScrollBeginDrag: () => void;
+  contentContainerStyle: {
+    paddingHorizontal: number;
+    paddingTop: number;
+    paddingBottom: number;
+    minHeight?: number;
+  };
+  ListHeaderComponent: React.ReactElement;
+}) {
+  const sortDir = React.useSyncExternalStore(
+    props.sortStore.subscribe,
+    props.sortStore.getSnapshot,
+    props.sortStore.getSnapshot,
+  );
+  const data = React.useMemo(
+    () => (sortDir === 'asc' ? invertDayBlocks(props.rows) : props.rows),
+    [props.rows, sortDir],
+  );
+  React.useEffect(() => {
+    props.displayRowsRef.current = data;
+  }, [data, props.displayRowsRef]);
+  return (
+    <AnimatedFlashList
+      ref={props.listRef}
+      style={props.style}
+      data={data}
+      // Sem extraData global: estado visual mora na própria linha
+      // (open/demo) — expandir repinta só o tocado.
+      // Reciclagem por tipo: cabeçalho de dia, divisor e lançamento
+      // têm alturas/árvores diferentes — sem separar, a lista
+      // remonta linha errada na troca de mês e a pintura engasga.
+      getItemType={flowItemType}
+      drawDistance={350}
+      keyExtractor={flowKeyExtractor}
+      renderItem={props.renderItem}
+      onScroll={props.onScroll}
+      onScrollBeginDrag={props.onScrollBeginDrag}
+      scrollEventThrottle={16}
+      keyboardDismissMode="on-drag"
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={props.contentContainerStyle}
+      ListHeaderComponent={props.ListHeaderComponent}
+    />
+  );
+});
 const flowDayTextStyle = { fontSize: 14.5, lineHeight: 17, letterSpacing: -0.2 };
 const flowPillTextStyle = { fontSize: 11.5, lineHeight: 14 };
 const flowPrevNegStyle = { backgroundColor: '#E11D48' };
@@ -1059,6 +1160,12 @@ export default function FluxoScreen() {
     return () => clearTimeout(t);
   }, [loadPending, month]);
   const [filter, setFilter] = React.useState<Filter>('ALL');
+  // Ordenar dias só por data (print aprovado 2026-12-25): botão
+  // "⇅ Data" dentro do seletor, toque inverte na hora. Store
+  // isolado: só a lista repinta, a tela não. Trocar de mês não
+  // reseta — a ordem escolhida segue até inverter de novo.
+  const [sortStore] = React.useState(createSortDirStore);
+  const toggleSortDir = React.useCallback(() => sortStore.toggle(), [sortStore]);
   // Carrossel para no PRIMEIRO mês com dado (Tiago, 2026-12-23:
   // nem solto para trás, nem parado em junho/2025, que não era
   // o último dado antigo). A consulta NÃO pode falhar em
@@ -2241,7 +2348,9 @@ export default function FluxoScreen() {
     }
     return rows;
   }, [days, dailyShown, paintedMonth, today, searchQuery, expanded, expandedInv, closing, closingInv, childrenMap, searchIndex, budAdj, savAdj, showDaily, swipeHintSeen, searchOpen, totalsByGroupV48]); // eslint-disable-line react-hooks/exhaustive-deps
-  flowRowsRef.current = flowRows;
+  // flowRowsRef guarda as linhas EXIBIDAS (FlowList escreve):
+  // com a ordem invertida, índice de âncora lido daqui continua
+  // certo; daqui sairia o índice da ordem maior→menor.
 
   const markSwipeHintSeen = React.useCallback(() => {
     setPage((cur) => ({ ...cur, snap: { ...cur.snap, swipeHintSeen: true } }));
@@ -2272,9 +2381,14 @@ export default function FluxoScreen() {
     if (todayScrolledRef.current === month) return;
     const ancorar = () => {
       if (userDraggedRef.current) return;
+      // Índice lido fresco das linhas exibidas: se ele inverteu
+      // a ordem no meio das passadas, ancora no Hoje da ordem
+      // que está na tela, não no da ordem padrão.
+      const index = flowRowsRef.current.findIndex((r) => r.kind === 'today');
+      if (index < 0) return;
       try {
         listRef.current?.scrollToIndex({
-          index: todayRowIndex, animated: false, viewPosition: 0,
+          index, animated: false, viewPosition: 0,
           viewOffset: -resumoReservaRef.current,
         });
         todayScrolledRef.current = month;
@@ -4085,6 +4199,7 @@ const budgetSheetSelected = React.useMemo(
         onChange={setMonth}
         minMonth={minMonth}
         collapseProgress={scrollerProgress}
+        onToggleSort={toggleSortDir}
       />
       {/* Na troca de mês, resumo some até os estágios do mês novo
           chegarem (lista já pintou; nunca número do mês anterior). */}
@@ -4212,18 +4327,12 @@ const budgetSheetSelected = React.useMemo(
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
       body={
         <View ref={listWrapRef} collapsable={false} style={flowListStyle}>
-        <AnimatedFlashList
-          ref={listRef}
+        <FlowList
+          rows={flowRows}
+          sortStore={sortStore}
+          displayRowsRef={flowRowsRef}
+          listRef={listRef}
           style={[{ flex: 1 }, resumoListStyle] as never}
-          data={flowRows}
-          // Sem extraData global: estado visual mora na própria linha
-          // (open/demo) — expandir repinta só o tocado.
-          // Reciclagem por tipo: cabeçalho de dia, divisor e lançamento
-          // têm alturas/árvores diferentes — sem separar, a lista
-          // remonta linha errada na troca de mês e a pintura engasga.
-          getItemType={flowItemType}
-          drawDistance={350}
-          keyExtractor={flowKeyExtractor}
           renderItem={renderRow}
           onScroll={resumoScrollHandler as never}
           onScrollBeginDrag={() => {
@@ -4234,9 +4343,6 @@ const budgetSheetSelected = React.useMemo(
             anchorTokenRef.current++;
             hideNameBalloon();
           }}
-          scrollEventThrottle={16}
-          keyboardDismissMode="on-drag"
-          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingHorizontal: 6, paddingTop: resumoReserva,
             // Reserva final = fundo do expandido a 61 do fim da
