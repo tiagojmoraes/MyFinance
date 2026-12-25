@@ -1740,13 +1740,13 @@ export default function FaturaScreen() {
       {confirm?.kind === 'pagamento' ? (
         <Modal transparent visible animationType="fade" onRequestClose={() => setConfirm(null)}>
           <Pressable
-            style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center', paddingHorizontal: 24 }}
+            style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center', paddingHorizontal: 16 }}
             onPress={() => setConfirm(null)}
           >
             <Pressable
               style={{
                 backgroundColor: '#FFFFFF', borderRadius: 20,
-                paddingTop: 20, paddingHorizontal: 18, paddingBottom: 18,
+                paddingTop: 20, paddingHorizontal: 16, paddingBottom: 18,
                 shadowColor: '#0F172A', shadowOpacity: 0.35, shadowRadius: 32,
                 shadowOffset: { width: 0, height: 12 }, elevation: 12,
               }}
@@ -1756,7 +1756,11 @@ export default function FaturaScreen() {
               <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '800', color: '#0F172A' }}>
                 Excluir pagamento?
               </Text>
-              {/* Fundo/altura na View interna, nunca no style-função
+              {/* Valor inteiro sempre legível: diálogo mais largo,
+                  Excluir com mais largura que o Cancelar e fonte
+                  que encolhe para caber, sem reticências (print
+                  dele 2026-12-25 17:41 — "Excluir R$ 109,...").
+                  Fundo/altura na View interna, nunca no style-função
                   do Pressable: neste app ele não renderiza (print dele
                   2026-12-25 17:36 — botões sem fundo, texto branco do
                   Excluir invisível no branco). Mesmo padrão do botão
@@ -1768,7 +1772,7 @@ export default function FaturaScreen() {
                   onPressOut={() => setDialogPressed(null)}
                   accessibilityRole="button"
                   accessibilityLabel="Cancelar"
-                  style={{ flex: 1 }}
+                  style={{ flex: 0.85 }}
                 >
                   <View
                     style={{
@@ -1776,7 +1780,7 @@ export default function FaturaScreen() {
                       backgroundColor: dialogPressed === 'cancelar' ? '#E2E8F0' : '#F1F5F9',
                     }}
                   >
-                    <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#334155' }} numberOfLines={1}>
+                    <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#334155' }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
                       Cancelar
                     </Text>
                   </View>
@@ -1787,16 +1791,16 @@ export default function FaturaScreen() {
                   onPressOut={() => setDialogPressed(null)}
                   accessibilityRole="button"
                   accessibilityLabel={`Excluir ${confirm.label}`}
-                  style={{ flex: 1.25 }}
+                  style={{ flex: 1.5 }}
                 >
                   <View
                     style={{
                       height: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
-                      paddingHorizontal: 14, backgroundColor: colors.expense,
+                      paddingHorizontal: 10, backgroundColor: colors.expense,
                       opacity: dialogPressed === 'excluir' ? 0.85 : 1,
                     }}
                   >
-                    <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#FFFFFF' }} numberOfLines={1}>
+                    <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#FFFFFF' }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
                       Excluir {confirm.label}
                     </Text>
                   </View>
