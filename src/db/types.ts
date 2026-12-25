@@ -1,5 +1,5 @@
 /**
- * Interface de driver de banco — permite o mesmo SQL rodar em expo-sqlite (device)
+ * Interface de driver de banco — permite o mesmo SQL rodar em op-sqlite (device)
  * e better-sqlite3 (testes Jest), mantendo os services 100% testáveis.
  */
 

@@ -32,7 +32,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, Modal, StyleSheet, TextInput, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, Modal, StyleSheet, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Extrapolation, interpolate, useAnimatedScrollHandler,
@@ -42,10 +42,10 @@ import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '../../../../../src/components/icons';
-import { Screen, Card, Badge, InstallmentPill, HeaderAction, DottedVerticalDivider, CardLimitAvailable } from '../../../../../src/components/ui';
+import { Screen, Card, Badge, InstallmentPill, HeaderAction, DottedVerticalDivider, CardLimitAvailable, SearchField, NameBalloon, useNameBalloon, type NameRect } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { FlowSwipeRow, type SwipeAction } from '../../../../../src/components/FlowSwipeRow';
-import { MonthScroller, MONTH_SCROLLER_COLLAPSE_RANGE } from '../../../../../src/components/MonthScroller';
+import { MonthScroller, MONTH_SCROLLER_COLLAPSE_RANGE, createSortDirStore, type SortDir, type SortDirStore } from '../../../../../src/components/MonthScroller';
 import { useDataEffect, type IsCurrent, useServices } from '../../../../../src/components/useDataEffect';
 import type { Services } from '../../../../../src/services';
 import { useAppStore } from '../../../../../src/store/appStore';
@@ -101,34 +101,13 @@ function dayLabel(ymd: string | null): string {
   return ymd ? dayLabelExtenso(ymd) : 'Sem data';
 }
 
-/** v157 — itens agrupados por data (ordem original preservada). */
-type SortDir = 'asc' | 'desc';
-
-/** Ordenação por data fora do estado da tela (vídeo aprovado
- *  2026-12-24; prints 2026-12-25): o toque no Data — agora
- *  dentro do seletor de mês, igual ao Fluxo — inverte os dias
- *  no encostar do dedo e repinta SÓ a lista de itens e o
- *  próprio botão (preenchido forte quando invertido) — hero,
- *  scroller, conjunto e barra não participam. Estado na tela
- *  repintava tudo e parecia lento. Padrão ao abrir:
- *  maior→menor, igual ao Fluxo. */
-function createSortDirStore() {
-  let value: SortDir = 'desc';
-  const listeners = new Set<() => void>();
-  return {
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    getSnapshot: () => value,
-    toggle: () => {
-      value = value === 'asc' ? 'desc' : 'asc';
-      listeners.forEach((listener) => listener());
-    },
-  };
-}
-type SortDirStore = ReturnType<typeof createSortDirStore>;
-
+/** v157 — itens agrupados por data (ordem original preservada).
+ *  Ordenação por data fora do estado da tela (vídeo aprovado
+ *  2026-12-24; prints 2026-12-25): o toque no Data, dentro do
+ *  seletor de mês igual ao Fluxo, inverte os dias no encostar
+ *  do dedo e repinta SÓ a lista e o próprio botão. A lojinha é
+ *  fonte única no MonthScroller (rodada 7); a instância é desta
+ *  tela. Padrão ao abrir: maior→menor, igual ao Fluxo. */
 function groupItemsByDate(
   items: Detail['items'],
   sortDir: SortDir,
@@ -315,8 +294,6 @@ function HoldFillButton({ onTap, onHoldComplete, accessibilityLabel, buttonStyle
     </Pressable>
   );
 }
-
-type NameRect = { x: number; y: number; width: number; height: number };
 
 /**
  * Linha do item dentro do card do dia (aprovado 2026-12-23, mesma
@@ -647,44 +624,13 @@ export default function FaturaScreen() {
   /** Altura natural do card preto (conteúdo medido): a peça única
    *  do morph nasce com ela e encolhe até a barra fina de 38 (print altura fina aprovado 2026-12-25). */
   const [cardH, setCardH] = React.useState(92);
-  // Balão do nome completo do item: desenhado pela tela, por cima da
-  // lista inteira (dentro do card o vizinho desenhava por cima).
-  const [nameBalloon, setNameBalloon] = React.useState<{ title: string; left: number; top?: number; bottom?: number; maxWidth: number; below: boolean } | null>(null);
-  const nameBalloonTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const bodyWrapRef = React.useRef<React.ElementRef<typeof View>>(null);
-  const hideNameBalloon = React.useCallback(() => {
-    if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
-    nameBalloonTimer.current = null;
-    setNameBalloon((cur) => (cur ? null : cur));
-  }, []);
-  const showNameBalloon = React.useCallback((title: string, rect: NameRect) => {
-    const place = (wrapX: number, wrapY: number, wrapW: number, wrapH: number) => {
-      if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
-      const relY = rect.y - wrapY;
-      const left = Math.max(8, rect.x - wrapX + 8);
-      // Item perto do topo: balão acima ficaria sob o conjunto
-      // resumo/ITENS — abre abaixo do card.
-      const below = relY < 76 && wrapH - (relY + rect.height) > 76;
-      setNameBalloon({
-        title,
-        left,
-        ...(below
-          ? { top: relY + rect.height + 7 }
-          : { bottom: wrapH - relY + 7 }),
-        maxWidth: Math.max(120, Math.min(rect.width * 0.88, wrapW - left - 8)),
-        below,
-      });
-      nameBalloonTimer.current = setTimeout(() => setNameBalloon(null), 1200);
-    };
-    if (bodyWrapRef.current) {
-      bodyWrapRef.current.measureInWindow((x, y, w, h) => place(x, y, w, h));
-    } else {
-      place(0, 0, rect.x + rect.width + 16, rect.y + rect.height + 400);
-    }
-  }, []);
-  React.useEffect(() => () => {
-    if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
-  }, []);
+  // Balão do nome completo do item: fonte única em ui.tsx
+  // (rodada 7) — desenhado pela tela, por cima da lista
+  // inteira, some em 1,2 s. bodyWrapRef é o recipiente.
+  const {
+    wrapRef: bodyWrapRef, balloon: nameBalloon,
+    showNameBalloon, hideNameBalloon,
+  } = useNameBalloon();
   /** Recolhimento do conjunto resumo+pagamento ao rolar: expandido
    *  no topo, barra de uma linha + ITENS travados rolando. O desenho
    *  atual (sem animar altura nem top) está detalhado junto dos
@@ -1266,28 +1212,14 @@ export default function FaturaScreen() {
   const hero = (
     <View className="gap-1">
       {searchOpen ? (
-        <View className="flex-row items-center bg-white rounded-xl px-3 min-h-[44px]">
-          <View className="mr-2"><Ionicons name="search" size={18} color="#64748b" /></View>
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Buscar na fatura"
-            placeholderTextColor="#94a3b8"
-            className="flex-1 text-base text-slate-900 py-2"
-            autoFocus
-            returnKeyType="search"
-            accessibilityLabel="Buscar itens na fatura"
-          />
-          <Pressable
-            onPress={closeSearch}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Fechar busca"
-            className="w-8 h-8 items-center justify-center"
-          >
-            <Text className="text-lg font-bold text-slate-500">{ICONS.fechar}</Text>
-          </Pressable>
-        </View>
+        <SearchField
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Buscar na fatura"
+          accessibilityLabel="Buscar itens na fatura"
+          onClose={closeSearch}
+          surface="white"
+        />
       ) : (
         <View className="flex-row items-center justify-between">
           <View className="flex-row items-center gap-2">
@@ -1765,19 +1697,7 @@ export default function FaturaScreen() {
             </Animated.View>
           </Animated.View>
           </View>
-          {nameBalloon ? (
-            <View
-              pointerEvents="none"
-              className="absolute rounded-xl bg-slate-900 px-3.5 py-2"
-              style={{ left: nameBalloon.left, top: nameBalloon.top, bottom: nameBalloon.bottom, maxWidth: nameBalloon.maxWidth, zIndex: 50, elevation: 50 }}
-            >
-              <Text className="font-bold text-white" style={{ fontSize: 13, lineHeight: 16 }}>{nameBalloon.title}</Text>
-              <View
-                className="absolute bg-slate-900"
-                style={{ left: 44, ...(nameBalloon.below ? { top: -5 } : { bottom: -5 }), width: 10, height: 10, transform: [{ rotate: '45deg' }] }}
-              />
-            </View>
-          ) : null}
+          <NameBalloon balloon={nameBalloon} fontSize={13} lineHeight={16} />
         </View>
       )}
     >

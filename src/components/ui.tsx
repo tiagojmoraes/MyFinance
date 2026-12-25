@@ -17,6 +17,7 @@ import {
   firstDayOf, lastDayOfMonth, type Ym,
 } from '../lib/dates';
 import { ICONS } from '../theme/icons';
+import { Ionicons } from './icons';
 import { rollingClock } from '../lib/rollingClock';
 
 /** Telas "raiz" (rodapé + início): não mostram o botão Voltar. */
@@ -971,21 +972,145 @@ export function ListRow({ avatar, title, subtitle, value, chevron = false, onPre
   return <View className={wrapClass}>{content}</View>;
 }
 
-/** Avatar circular (40 px) com emoji ou inicial dentro — listas e atalhos.
- *  `tile` (v196 — esboço): quadrado de cantos arredondados sobre fundo
- *  verde-claro, para os ícones de linha (contas da Início). */
-export function Avatar({ children, size = 40, className = '', tile = false }: {
-  children: React.ReactNode;
-  size?: number;
-  className?: string;
-  tile?: boolean;
+/** Campo de busca das listas — FONTE ÚNICA (rodada 7 de
+ *  otimização, 2026-12-25: era quase idêntico copiado no Fluxo
+ *  e na Fatura). Só muda o que já mudava entre as telas: fundo
+ *  (areia-cinza no Fluxo, branco na Fatura), placeholder e
+ *  rótulo. Fechar continua decisão de cada tela (no Fluxo ele
+ *  devolve a rolagem ao lugar de antes da busca). */
+export function SearchField({ value, onChangeText, placeholder, accessibilityLabel, onClose, surface }: {
+  value: string;
+  onChangeText: (v: string) => void;
+  placeholder: string;
+  accessibilityLabel: string;
+  onClose: () => void;
+  surface: 'slate' | 'white';
 }) {
   return (
+    <View className={`flex-row items-center ${surface === 'white' ? 'bg-white' : 'bg-slate-100'} rounded-xl px-3 min-h-[44px]`}>
+      <View className="mr-2"><Ionicons name="search" size={18} color="#64748b" /></View>
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor="#94a3b8"
+        className="flex-1 text-base text-slate-900 py-2"
+        autoFocus
+        returnKeyType="search"
+        accessibilityLabel={accessibilityLabel}
+      />
+      <Pressable
+        onPress={onClose}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Fechar busca"
+        className="w-8 h-8 items-center justify-center"
+      >
+        <Text className="text-lg font-bold text-slate-500">{ICONS.fechar}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Retângulo medido do nome tocado (measureInWindow da linha). */
+export type NameRect = { x: number; y: number; width: number; height: number };
+
+export interface NameBalloonState {
+  title: string;
+  left: number;
+  top?: number;
+  bottom?: number;
+  maxWidth: number;
+  below: boolean;
+}
+
+/** Geometria do balão do nome completo, pura: perto do topo do
+ *  recipiente abre ABAIXO do card (acima era cortado/coberto);
+ *  senão acima, com a setinha apontando para o nome. */
+export function nameBalloonPlacement(
+  title: string,
+  rect: NameRect,
+  wrap: { x: number; y: number; width: number; height: number },
+): NameBalloonState {
+  const relY = rect.y - wrap.y;
+  const left = Math.max(8, rect.x - wrap.x + 8);
+  const below = relY < 76 && wrap.height - (relY + rect.height) > 76;
+  return {
+    title,
+    left,
+    ...(below
+      ? { top: relY + rect.height + 7 }
+      : { bottom: wrap.height - relY + 7 }),
+    maxWidth: Math.max(120, Math.min(rect.width * 0.88, wrap.width - left - 8)),
+    below,
+  };
+}
+
+/** Balão do nome completo — FONTE ÚNICA (rodada 7 de
+ *  otimização, 2026-12-25: era quase idêntico copiado no Fluxo
+ *  e na Fatura). Desenhado pela tela, por cima da lista inteira
+ *  (dentro da célula/card o vizinho desenhava por cima), some
+ *  em 1,2 s. A tela põe `wrapRef` no recipiente da lista e
+ *  desenha <NameBalloon balloon={balloon} .../> dentro dele.
+ *  `suppressNameBalloon` (só o Fluxo usa): recolher consolidado/
+ *  fatura não repete o balão — a medição assíncrona podia pousar
+ *  depois do recolhimento (vídeo 2026-12-21); o título fica
+ *  suprimido por 1,5 s e abrir continua mostrando. */
+export function useNameBalloon() {
+  const [balloon, setBalloon] = React.useState<NameBalloonState | null>(null);
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wrapRef = React.useRef<React.ElementRef<typeof View>>(null);
+  const openRef = React.useRef(false);
+  const suppressRef = React.useRef<Map<string, number>>(new Map());
+  const suppressNameBalloon = React.useCallback((title: string) => {
+    suppressRef.current.set(title, Date.now() + 1500);
+  }, []);
+  const hideNameBalloon = React.useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    if (!openRef.current) return; // sem balão: sem render da tela
+    openRef.current = false;
+    setBalloon(null);
+  }, []);
+  const showNameBalloon = React.useCallback((title: string, rect: NameRect) => {
+    if ((suppressRef.current.get(title) ?? 0) > Date.now()) return;
+    const place = (x: number, y: number, width: number, height: number) => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      openRef.current = true;
+      setBalloon(nameBalloonPlacement(title, rect, { x, y, width, height }));
+      timerRef.current = setTimeout(() => { openRef.current = false; setBalloon(null); }, 1200);
+    };
+    if (wrapRef.current) {
+      wrapRef.current.measureInWindow((x, y, w, h) => place(x, y, w, h));
+    } else {
+      place(0, 0, rect.x + rect.width + 16, rect.y + rect.height + 400);
+    }
+  }, []);
+  React.useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
+  return { wrapRef, balloon, showNameBalloon, hideNameBalloon, suppressNameBalloon };
+}
+
+/** O balão desenhado. A fonte é a de cada tela, como já era:
+ *  Fluxo 14,5/18, Fatura 13/16 — desenho intacto nos dois. */
+export function NameBalloon({ balloon, fontSize, lineHeight }: {
+  balloon: NameBalloonState | null;
+  fontSize: number;
+  lineHeight: number;
+}) {
+  if (!balloon) return null;
+  return (
     <View
-      className={`${tile ? 'rounded-2xl bg-brand-50' : 'rounded-full bg-brand-100'} items-center justify-center shrink-0 ${className}`}
-      style={{ width: size, height: size }}
+      pointerEvents="none"
+      className="absolute rounded-xl bg-slate-900 px-3.5 py-2"
+      style={{ left: balloon.left, top: balloon.top, bottom: balloon.bottom, maxWidth: balloon.maxWidth, zIndex: 50, elevation: 50 }}
     >
-      {children}
+      <Text className="font-bold text-white" style={{ fontSize, lineHeight }}>{balloon.title}</Text>
+      <View
+        className="absolute bg-slate-900"
+        style={{ left: 44, ...(balloon.below ? { top: -5 } : { bottom: -5 }), width: 10, height: 10, transform: [{ rotate: '45deg' }] }}
+      />
     </View>
   );
 }

@@ -31,7 +31,7 @@
  */
 
 import type { Ymd, Ym } from './dates';
-import { monthAdd, monthOf } from './dates';
+import { monthAdd } from './dates';
 
 /** Versão das regras do livro. Bump invalidar tudo o cache do ledger. */
 /** v18 = 2: orçamento futuro passa a abater parcelas/faturas com vencimento

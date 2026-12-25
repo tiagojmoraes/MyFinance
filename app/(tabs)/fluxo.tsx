@@ -113,7 +113,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput, Keyboard, ScrollView, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, Keyboard, ScrollView, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, {
@@ -121,7 +121,7 @@ import Animated, {
   useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar } from '../../src/components/ui';
+import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar, SearchField, NameBalloon, useNameBalloon } from '../../src/components/ui';
 import { Ionicons } from '../../src/components/icons';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { LancamentoRow } from '../../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
@@ -130,7 +130,7 @@ import { budgetCategoryGroups } from '../../src/lib/budgetSummaryView';
 import { FlowSwipeRow, type SwipeAction } from '../../src/components/FlowSwipeRow'; // v68: swipe das linhas
 import { showToast } from '../../lib/toast';
 import { startLoad } from '../../src/lib/perf';
-import { MonthScroller, MONTH_SCROLLER_COLLAPSE_DELTA, MONTH_SCROLLER_COLLAPSE_RANGE } from '../../src/components/MonthScroller';
+import { MonthScroller, MONTH_SCROLLER_COLLAPSE_DELTA, MONTH_SCROLLER_COLLAPSE_RANGE, createSortDirStore, type SortDirStore } from '../../src/components/MonthScroller';
 import {
   resumoMesInitial, resumoMesPress, resumoMesResetScroll,
   resumoMesHeight, resumoMesCap, type ResumoMesState,
@@ -350,28 +350,9 @@ const flowListStyle = { flex: 1, overflow: 'hidden' as const };
 /** Ordenação por data fora do estado da tela (print aprovado
  *  2026-12-25, mesmo desenho da Fatura): o toque no "⇅ Data" do
  *  seletor inverte os dias no encostar do dedo e repinta SÓ a
- *  lista e o próprio botão (preenchido forte quando invertido,
- *  prints aprovados 2026-12-25) — hero, scroller, Resumo e
- *  diálogos não participam. Sem faixa/palavra de lançamentos.
- *  Padrão ao abrir: maior→menor, como sempre foi. */
-type SortDir = 'asc' | 'desc';
-function createSortDirStore() {
-  let value: SortDir = 'desc';
-  const listeners = new Set<() => void>();
-  return {
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    getSnapshot: () => value,
-    toggle: () => {
-      value = value === 'asc' ? 'desc' : 'asc';
-      listeners.forEach((listener) => listener());
-    },
-  };
-}
-type SortDirStore = ReturnType<typeof createSortDirStore>;
-
+ *  lista e o próprio botão — hero, scroller, Resumo e diálogos
+ *  não participam. A lojinha é fonte única no MonthScroller
+ *  (rodada 7); a instância é desta tela. */
 /** Menor→maior é só EXIBIÇÃO: inverte os BLOCOS de dia das
  *  linhas já montadas (cabeçalho + lançamentos do dia, na ordem
  *  de dentro intacta). Pílulas Prev./Efet. são as de cada dia —
@@ -1233,57 +1214,14 @@ export default function FluxoScreen() {
   expandedInvRef.current = expandedInv;
   const closingInvRef = React.useRef(closingInv);
   closingInvRef.current = closingInv;
-  // Balão do nome completo: desenhado AQUI, por cima da lista inteira.
-  // Dentro da célula ele abria por baixo do card vizinho (a célula
-  // seguinte da FlashList desenha depois e cobre o balão).
-  const [nameBalloon, setNameBalloon] = React.useState<{ title: string; left: number; top?: number; bottom?: number; maxWidth: number; below: boolean } | null>(null);
-  const nameBalloonTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const listWrapRef = React.useRef<React.ElementRef<typeof View>>(null);
-  const nameBalloonOpenRef = React.useRef(false);
-  // Recolher NÃO mostra o balão (vídeo 2026-12-21: "continua aparecendo
-  // duas vezes"). A guarda da linha (arrow.open) sozinha não bastou no
-  // aparelho: o balão é medido de forma assíncrona (measureInWindow) e
-  // pode pousar depois do recolhimento. Ao recolher, o título fica
-  // suprimido por 1,5 s e qualquer balão visível some na hora — abrir
-  // continua mostrando, como ele pediu.
-  const balloonSuppressRef = React.useRef<Map<string, number>>(new Map());
-  const suppressNameBalloon = React.useCallback((title: string) => {
-    balloonSuppressRef.current.set(title, Date.now() + 1500);
-  }, []);
-  const hideNameBalloon = React.useCallback(() => {
-    if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
-    nameBalloonTimer.current = null;
-    if (!nameBalloonOpenRef.current) return; // sem balão: sem render da tela
-    nameBalloonOpenRef.current = false;
-    setNameBalloon(null);
-  }, []);
-  const showNameBalloon = React.useCallback((title: string, rect: { x: number; y: number; width: number; height: number }) => {
-    if ((balloonSuppressRef.current.get(title) ?? 0) > Date.now()) return;
-    const place = (wrapX: number, wrapY: number, wrapW: number, wrapH: number) => {
-      if (nameBalloonTimer.current) clearTimeout(nameBalloonTimer.current);
-      const relY = rect.y - wrapY;
-      const left = Math.max(8, rect.x - wrapX + 8);
-      // Card perto do topo da lista: balão acima era cortado pelo
-      // overflow da lista / coberto pelo Resumo — abre ABAIXO do card.
-      const below = relY < 76 && wrapH - (relY + rect.height) > 76;
-      nameBalloonOpenRef.current = true;
-      setNameBalloon({
-        title,
-        left,
-        ...(below
-          ? { top: relY + rect.height + 7 }
-          : { bottom: wrapH - relY + 7 }),
-        maxWidth: Math.max(120, Math.min(rect.width * 0.88, wrapW - left - 8)),
-        below,
-      });
-      nameBalloonTimer.current = setTimeout(() => { nameBalloonOpenRef.current = false; setNameBalloon(null); }, 1200);
-    };
-    if (listWrapRef.current) {
-      listWrapRef.current.measureInWindow((x, y, w, h) => place(x, y, w, h));
-    } else {
-      place(0, 0, rect.x + rect.width + 16, rect.y + rect.height + 400);
-    }
-  }, []);
+  // Balão do nome completo: fonte única em ui.tsx (rodada 7) —
+  // desenhado por cima da lista inteira, some em 1,2 s; recolher
+  // suprime o título por 1,5 s (suppressNameBalloon, vídeo
+  // 2026-12-21). listWrapRef é o recipiente da lista.
+  const {
+    wrapRef: listWrapRef, balloon: nameBalloon,
+    showNameBalloon, hideNameBalloon, suppressNameBalloon,
+  } = useNameBalloon();
   // Expansão é estado visual POR LINHA (open no FlowRow + filhos como
   // linhas próprias): o data muda de verdade e só o tocado repinta.
   /** Último mês carregado — a expansão só é limpa quando o MÊS muda. */
@@ -4329,28 +4267,14 @@ const budgetSheetSelected = React.useMemo(
   resumoOverlayRef.current.singleH = singleResumoH;
 
   const searchField = (
-    <View className="flex-row items-center bg-slate-100 rounded-xl px-3 min-h-[44px]">
-      <View className="mr-2"><Ionicons name="search" size={18} color="#64748b" /></View>
-      <TextInput
-        value={query}
-        onChangeText={setQuery}
-        placeholder="Buscar no mês"
-        placeholderTextColor="#94a3b8"
-        className="flex-1 text-base text-slate-900 py-2"
-        autoFocus
-        returnKeyType="search"
-        accessibilityLabel="Buscar lançamentos no mês"
-      />
-      <Pressable
-        onPress={closeSearch}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Fechar busca"
-        className="w-8 h-8 items-center justify-center"
-      >
-        <Text className="text-lg font-bold text-slate-500">{ICONS.fechar}</Text>
-      </Pressable>
-    </View>
+    <SearchField
+      value={query}
+      onChangeText={setQuery}
+      placeholder="Buscar no mês"
+      accessibilityLabel="Buscar lançamentos no mês"
+      onClose={closeSearch}
+      surface="slate"
+    />
   );
 
   // Hero verde-escuro do esboço aprovado — SÓ o cabeçalho muda: o título
@@ -4489,19 +4413,7 @@ const budgetSheetSelected = React.useMemo(
           </View>
         ) : null}
         {topoOverlay}
-        {nameBalloon ? (
-          <View
-            pointerEvents="none"
-            className="absolute rounded-xl bg-slate-900 px-3.5 py-2"
-            style={{ left: nameBalloon.left, top: nameBalloon.top, bottom: nameBalloon.bottom, maxWidth: nameBalloon.maxWidth, zIndex: 50, elevation: 50 }}
-          >
-            <Text className="font-bold text-white" style={{ fontSize: 14.5, lineHeight: 18 }}>{nameBalloon.title}</Text>
-            <View
-              className="absolute bg-slate-900"
-              style={{ left: 44, ...(nameBalloon.below ? { top: -5 } : { bottom: -5 }), width: 10, height: 10, transform: [{ rotate: '45deg' }] }}
-            />
-          </View>
-        ) : null}
+        <NameBalloon balloon={nameBalloon} fontSize={14.5} lineHeight={18} />
         </View>
       }
     >

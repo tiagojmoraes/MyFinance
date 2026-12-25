@@ -43,7 +43,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput, Share } from 'react-native';
+import { View, Text, Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
 import { theme } from '../src/theme';
 import { Screen, Card, Button, Select, EmptyState, SectionTitle } from '../src/components/ui';
@@ -120,10 +120,6 @@ export default function BancosConectarScreen() {
   const [extraItemIds, setExtraItemIds] = React.useState<string[]>([]);
   const [failedBanks, setFailedBanks] = React.useState<string[]>([]);
   const [saveStep, setSaveStep] = React.useState<string | null>(null);
-  // v201.1 — diagnóstico temporário: retorno cru da integração (remover
-  // junto com PluggyService.rawDiagnostic depois da análise).
-  const [rawText, setRawText] = React.useState<string | null>(null);
-  const [rawLoading, setRawLoading] = React.useState(false);
   const [accounts, setAccounts] = React.useState<PluggyAccount[]>([]);
   const [investments, setInvestments] = React.useState<PluggyInvestment[]>([]);
   const [links, setLinks] = React.useState<Record<string, PluggyAccountLink>>({});
@@ -539,34 +535,6 @@ export default function BancosConectarScreen() {
       <View className="gap-2 mt-3">
         <Button label="Revisar e importar lançamentos" onPress={() => router.push('/pluggy-revisao')} bg="bg-[#064E3B]" />
         <Text className="text-xs text-slate-500 text-center">{lastSyncText}</Text>
-      </View>
-
-      <View className="gap-2 mt-6">
-        <Button
-          label={rawLoading ? 'Buscando…' : 'Ver retorno da sincronização'}
-          loading={rawLoading}
-          onPress={async () => {
-            setRawLoading(true);
-            try {
-              setRawText(await services.pluggy.rawDiagnostic());
-            } catch (e) {
-              showToast(e instanceof Error ? e.message : String(e), 'err');
-            } finally {
-              setRawLoading(false);
-            }
-          }}
-        />
-        {rawText ? (
-          <Card className="gap-3">
-            <Text className="font-bold text-slate-900">Retorno cru (CPF e conta mascarados)</Text>
-            <Text selectable className="text-[11px] text-slate-700" style={{ fontFamily: 'monospace' }}>{rawText}</Text>
-            <Button
-              label="Compartilhar retorno"
-              bg="bg-[#064E3B]"
-              onPress={() => { void Share.share({ message: rawText }); }}
-            />
-          </Card>
-        ) : null}
       </View>
     </Screen>
   );

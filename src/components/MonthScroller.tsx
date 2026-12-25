@@ -134,13 +134,7 @@ export const MONTH_SCROLLER_COLLAPSE_DELTA = 34;
  *  o dedo, já no começo da rolagem (vídeo v48). */
 export const MONTH_SCROLLER_COLLAPSE_RANGE = 56;
 
-const MONTH_NAMES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const MONTH_FULL = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-
-/** Mês curto pt-BR sem ponto ("out") — tabela fixa, sem Intl. */
-export function shortMonthName(ym: Ym): string {
-  return MONTH_NAMES[parseInt(ym.slice(5, 7), 10) - 1] ?? '';
-}
 
 function fullMonthLabel(ym: Ym): string {
   return MONTH_FULL[parseInt(ym.slice(5, 7), 10) - 1] ?? '';
@@ -211,13 +205,30 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
   );
 });
 
-/** Store da ordem dos dias, assinado só pelo botão (e pela
- *  lista da tela): 'desc' = maior→menor (padrão), 'asc' =
- *  menor→maior (invertido, botão clicado). */
-export type SortDirStore = {
-  subscribe: (listener: () => void) => () => void;
-  getSnapshot: () => 'asc' | 'desc';
-};
+/** Lojinha da ordem dos dias — FONTE ÚNICA (rodada 7 de
+ *  otimização, 2026-12-25: era idêntica copiada no Fluxo e na
+ *  Fatura). Cada tela cria a SUA instância: inverter numa não
+ *  inverte a outra, como sempre foi. Assinada só pelo botão
+ *  Data e pela lista da tela — inverter repinta os dois, nunca
+ *  a tela inteira. 'desc' = maior→menor (padrão ao abrir),
+ *  'asc' = menor→maior (invertido, botão preenchido forte). */
+export type SortDir = 'asc' | 'desc';
+export function createSortDirStore() {
+  let value: SortDir = 'desc';
+  const listeners = new Set<() => void>();
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    getSnapshot: () => value,
+    toggle: () => {
+      value = value === 'asc' ? 'desc' : 'asc';
+      listeners.forEach((listener) => listener());
+    },
+  };
+}
+export type SortDirStore = ReturnType<typeof createSortDirStore>;
 
 /** Botão "⇅ Data" (prints aprovados 2026-12-25, Fluxo e
  *  Fatura): areia, toque instantâneo no encostar, apertando
