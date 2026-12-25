@@ -551,7 +551,8 @@ export const DottedVerticalDivider = React.memo(function DottedVerticalDivider({
 /** Limite disponível do cartão na coluna direita do card preto
  *  compacto da fatura (prints/vídeo aprovados por Tiago em
  *  2026-12-25): rótulo, valor, barra Disponível (verde) × Utilizado
- *  (vermelho) com marcador branco na divisa e, debaixo da barra,
+ *  (vermelho) em segmentos arredondados separados por fiozinho
+ *  branco pequeno e, debaixo da barra,
  *  "● 88% disp." separado de "12% util. ●" por um fiozinho vertical
  *  fininho e discreto (a barrinha branca destacada ele rejeitou —
  *  separador só separa, não chama o olho). Sem limite cadastrado,
@@ -592,31 +593,38 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
       >
         {formatBRL(availableCents)}
       </Text>
+      {/* Barrinha recuperada (print aprovado por Tiago em
+          2026-12-25, desenho de 2026-12-23 proporcionado à coluna
+          estreita): segmentos verde e vermelho inteiros e
+          arredondados, separados por respiro, com fiozinho branco
+          pequeno arredondado entre eles sobrando um fio em cima e
+          embaixo — separa sem chamar o olho. Na quitada, mesma
+          geometria em cinza. */}
       <View
-        className="flex-row overflow-hidden"
-        style={{ height: 8, borderRadius: 99, marginTop: 4 }}
+        className="flex-row items-center"
+        style={{ height: 13, marginTop: 3, gap: 2 }}
       >
         {availableCents > 0 ? (
           <LinearGradient
             colors={grey ? ['#64748B', '#94A3B8'] : ['#34D399', '#6EE7B7']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
-            style={{ flex: availableCents, height: 8 }}
+            style={{ flex: availableCents, height: 8, borderRadius: 99 }}
           />
         ) : null}
         {availableCents > 0 && usedBarCents > 0 ? (
-          <View style={{ width: 3, height: 8, backgroundColor: grey ? '#CBD5E1' : '#FFFFFF' }} />
+          <View style={{ width: 2, height: 13, borderRadius: 99, backgroundColor: grey ? '#CBD5E1' : '#FFFFFF' }} />
         ) : null}
         {usedBarCents > 0 ? (
           <LinearGradient
             colors={grey ? ['#475569', '#334155'] : ['#F87171', '#EF4444']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
-            style={{ flex: usedBarCents, height: 8 }}
+            style={{ flex: usedBarCents, height: 8, borderRadius: 99 }}
           />
         ) : null}
       </View>
-      <View className="flex-row items-center justify-between" style={{ marginTop: 3, gap: 3 }}>
+      <View className="flex-row items-center justify-between" style={{ marginTop: 2, gap: 3 }}>
         <Text
           className="text-[9.8px] font-bold"
           style={{ color: grey ? '#94A3B8' : '#34D399', lineHeight: 12, letterSpacing: -0.2, flexShrink: 1 }}
