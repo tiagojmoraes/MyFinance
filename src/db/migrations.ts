@@ -2880,6 +2880,22 @@ UPDATE transactions
    AND amount_cents = 11984 AND occurred_on = '2026-12-17';
 `,
     },
+    // Rodada 1 de otimização (2026-12-25, autorizada): só índices que
+    // faltavam, cada um com consulta real por trás — planos por cartão
+    // (CardInvoiceService.getInvoiceScreenExtras e guarda de exclusão do
+    // cartão), planos por conta (parcelas abertas por conta) e regras
+    // fixas por cartão ativas (extras da fatura). Antes os três caminhos
+    // varriam a tabela inteira (SCAN no plano de consulta). Nenhum dado
+    // muda; índice só acelera leitura.
+    {
+      version: 103,
+      name: 'v103_indices_planos_regras',
+      sql: `
+CREATE INDEX IF NOT EXISTS idx_plans_card ON installment_plans(card_id);
+CREATE INDEX IF NOT EXISTS idx_plans_account ON installment_plans(account_id);
+CREATE INDEX IF NOT EXISTS idx_rules_card_active ON recurrence_rules(card_id, is_active);
+`,
+    },
 ];
 
 /**
@@ -2894,8 +2910,57 @@ function rebuildDisplayName(raw: string): string {
   // já vir com ` • ` (do form novo). Migração é defensiva.
 }
 
+/**
+ * Rodada 1 de otimização (2026-12-25): ANALYZE uma vez por versão do app
+ * (marcador em app_settings com versão + esquema; troca de qualquer um
+ * reanalisa, e estatística ausente — ex.: backup restaurado — também).
+ * Sem estatísticas o SQLite escolhia índice errado nas consultas do mês
+ * (orçamento varrendo pelo kind em vez da data: 29× mais lento na
+ * simulação com volume histórico; números idênticos antes/depois).
+ *
+ * Exceção provada na mesma simulação: idx_tx_parent fica FORA. Quase todo
+ * lançamento tem parent_transaction_id NULL, então a estatística dele diz
+ * "cada pai tem milhares de filhos" e o planejador abandona o índice nas
+ * subconsultas de filhos do consolidado (lista do Fluxo 140× mais lenta).
+ * Sem estatística dele, o caminho volta a ser o de hoje — rápido.
+ *
+ * Falha aqui nunca trava a abertura: estatística é só dica de caminho.
+ */
+async function analyzeOncePerVersion(driver: DbDriver, appVersion: string | undefined, schema: number): Promise<void> {
+  try {
+    const marker = `${appVersion ?? 'sem-versao'}|schema${schema}`;
+    const saved = await driver.getFirstAsync<{ value: string | null }>(
+      "SELECT value FROM app_settings WHERE key = 'analyze_app_version'"
+    );
+    const stat = await driver.getFirstAsync<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'"
+    );
+    if (saved?.value === marker && (stat?.n ?? 0) > 0) return;
+    const indexes = await driver.getAllAsync<{ name: string }>(
+      `SELECT name FROM sqlite_master
+        WHERE type = 'index' AND name NOT LIKE 'sqlite_%' AND name != 'idx_tx_parent'`
+    );
+    for (const { name } of indexes) {
+      await driver.execAsync(`ANALYZE "${name.replace(/"/g, '""')}"`);
+    }
+    // Defensivo: se algum dia a estatística do pai existir (backup de
+    // outra origem), ela sai — é a que envenena o planejador (acima).
+    await driver.execAsync("DELETE FROM sqlite_stat1 WHERE idx = 'idx_tx_parent'");
+    await driver.runAsync(
+      `INSERT INTO app_settings (key, value) VALUES ('analyze_app_version', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [marker]
+    );
+  } catch (e: any) {
+    console.warn(`[migrations] ANALYZE pulado: ${String(e?.message ?? e)}`);
+  }
+}
+
 /** Aplica migrações pendentes de forma atômica. Idempotente. */
-export async function runMigrations(driver: DbDriver): Promise<{ applied: number[]; current: number }> {
+export async function runMigrations(
+  driver: DbDriver,
+  appVersion?: string
+): Promise<{ applied: number[]; current: number }> {
   const row = await driver.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const current = row ? Number(row.user_version) : 0;
   const applied: number[] = [];
@@ -2942,5 +3007,7 @@ export async function runMigrations(driver: DbDriver): Promise<{ applied: number
     }
     applied.push(migration.version);
   }
-  return { applied, current: Math.max(current, ...MIGRATIONS.map((m) => m.version)) };
+  const schema = Math.max(current, ...MIGRATIONS.map((m) => m.version));
+  await analyzeOncePerVersion(driver, appVersion, schema);
+  return { applied, current: schema };
 }

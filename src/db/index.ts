@@ -21,7 +21,10 @@ export async function openAppDatabase(): Promise<DbDriver> {
     const { documentDirectory } = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
     if (!documentDirectory) throw new Error('documentDirectory indisponível: não dá para localizar o banco');
     const driver = OpSQLiteDriver.open('myfinance.db', `${documentDirectory}SQLite`);
-    await runMigrations(driver);
+    // Rodada 1 de otimização: versão do app alimenta o ANALYZE uma vez
+    // por versão (ver analyzeOncePerVersion em migrations.ts).
+    const Constants = require('expo-constants').default as typeof import('expo-constants').default;
+    await runMigrations(driver, Constants.expoConfig?.version ?? undefined);
     instance = driver;
     return driver;
   })();
