@@ -513,16 +513,25 @@ const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid,
  *  empilhados no mesmo card (busca nunca esconde resultado); a fatura
  *  mantém a faixa mesmo sem paginar, pelo botão âmbar. */
 const GROUP_PAGE_SIZE = 5;
+/** Carta aberta recolhe sozinha em 1,5s parado (Tiago, 2026-12-24:
+ *  "um vírgula cinco no máximo"); tocar dentro dela segura o tempo
+ *  enquanto o dedo está pousado e renova ao soltar. A animação de
+ *  encolher continua 280ms — 1,5s é a espera, não o movimento. */
+const CARTA_IDLE_MS = 1500;
 /** Memoizado por conteúdo: flowRows remonta o array de itens a cada
  *  tecla/expansão alheia, mas filho é o mesmo objeto — carta aberta
  *  não repinta os 5-10 filhos por redesenho da tela. */
-const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items, settled, paginate, closing, onCloseDone, pageWidth, itemHeight = 52, emptyText, footerAction, childKey, renderChild }: {
+const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items, settled, paginate, closing, onCloseDone, onHold, onRenew, pageWidth, itemHeight = 52, emptyText, footerAction, childKey, renderChild }: {
   cardId: string;
   items: unknown[];
   settled: boolean;
   paginate: boolean;
   closing: boolean;
   onCloseDone: () => void;
+  /** Dedo pousou dentro da carta: segura o recolhimento automático. */
+  onHold?: (cardId: string) => void;
+  /** Dedo soltou / paginou: renova os 1,5s parados. */
+  onRenew?: (cardId: string) => void;
   pageWidth: number;
   itemHeight?: number;
   emptyText?: string;
@@ -556,7 +565,8 @@ const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items,
     pageSV.value = t;
     setPage(t);
     translateX.value = withSpring(-t * widthSV.value, { damping: 28, stiffness: 380, mass: 0.5 });
-  }, [pages, pageSV, translateX, widthSV]);
+    onRenew?.(cardId);
+  }, [pages, pageSV, translateX, widthSV, onRenew, cardId]);
   // Faixa de baixo (pedido do Tiago, 2026-12-22): só o joguinho de
   // pontinhos, sem ⇄ nem "1 de 2", faixa baixa; TOCAR na faixa já vai
   // para a próxima página (na última, volta à primeira) e arrastar
@@ -674,6 +684,9 @@ const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items,
   return (
     <Animated.View
       pointerEvents={closing ? 'none' : 'auto'}
+      onTouchStart={onHold ? () => onHold(cardId) : undefined}
+      onTouchEnd={onRenew ? () => onRenew(cardId) : undefined}
+      onTouchCancel={onRenew ? () => onRenew(cardId) : undefined}
       style={[{ backgroundColor: '#FBF7EE' }, closeStyle]}
     >
         {items.length === 0 && emptyText ? (
@@ -2467,6 +2480,7 @@ export default function FluxoScreen() {
    *  BUG 1.B resolvido: a expansão NÃO refaz busca nem acumula linhas — o que
    *  aparece é exatamente o conteúdo real do mês do grupo. */
   const groupTimers = React.useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const invTimers = React.useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   // Cartão expandido inteiro na vista, pelos DOIS lados (Tiago,
   // 2026-12-22): topo logo abaixo do Resumo visível — título (8+44)
   // + módulos ainda não recolhidos pela rolagem + respiro 16; sem
@@ -2576,8 +2590,8 @@ export default function FluxoScreen() {
       corrigir(0);
     }));
   }, [resumoProgress, resumoScrollY, scrollerProgress, hideNameBalloon]);
-  // Recolher lento da carta (vídeo 2026-12-24): toque e timer de
-  // 20s só MARCAM closing — a carta encolhe em 280ms dentro do
+  // Recolher da carta (vídeo 2026-12-24): toque e timer parado de
+  // 1,5s só MARCAM closing — a carta encolhe em 280ms dentro do
   // PagedChildrenCard e expanded cai no fim (onCloseDone). O
   // timeout de segurança fecha mesmo se a célula reciclar no meio
   // da animação e o callback não voltar.
@@ -2588,6 +2602,7 @@ export default function FluxoScreen() {
     setExpanded((cur) => (cur[id] ? { ...cur, [id]: false } : cur));
   }, []);
   const startCloseGroup = React.useCallback((id: string) => {
+    if (groupTimers.current[id]) clearTimeout(groupTimers.current[id]);
     setClosing((cur) => ({ ...cur, [id]: true }));
     if (closingTimers.current[`g:${id}`]) clearTimeout(closingTimers.current[`g:${id}`]);
     closingTimers.current[`g:${id}`] = setTimeout(() => finishCloseGroup(id), 420);
@@ -2598,10 +2613,28 @@ export default function FluxoScreen() {
     setExpandedInv((cur) => (cur[id] ? { ...cur, [id]: false } : cur));
   }, []);
   const startCloseInv = React.useCallback((id: string) => {
+    if (invTimers.current[id]) clearTimeout(invTimers.current[id]);
     setClosingInv((cur) => ({ ...cur, [id]: true }));
     if (closingTimers.current[`i:${id}`]) clearTimeout(closingTimers.current[`i:${id}`]);
     closingTimers.current[`i:${id}`] = setTimeout(() => finishCloseInv(id), 420);
   }, [finishCloseInv]);
+  // 1,5s parado recolhe; dedo dentro da carta segura (onHold limpa)
+  // e ao soltar/paginar renova (onRenew rearma) — consolidado e
+  // fatura inline, mesma carta, mesmo tempo.
+  const armGroupTimer = React.useCallback((id: string) => {
+    if (groupTimers.current[id]) clearTimeout(groupTimers.current[id]);
+    groupTimers.current[id] = setTimeout(() => startCloseGroup(id), CARTA_IDLE_MS);
+  }, [startCloseGroup]);
+  const holdGroupTimer = React.useCallback((id: string) => {
+    if (groupTimers.current[id]) clearTimeout(groupTimers.current[id]);
+  }, []);
+  const armInvTimer = React.useCallback((id: string) => {
+    if (invTimers.current[id]) clearTimeout(invTimers.current[id]);
+    invTimers.current[id] = setTimeout(() => startCloseInv(id), CARTA_IDLE_MS);
+  }, [startCloseInv]);
+  const holdInvTimer = React.useCallback((id: string) => {
+    if (invTimers.current[id]) clearTimeout(invTimers.current[id]);
+  }, []);
   const toggleGroup = (grp: GroupMonth) => {
     const tx = grp.header;
     if (groupTimers.current[tx.id]) clearTimeout(groupTimers.current[tx.id]);
@@ -2609,15 +2642,14 @@ export default function FluxoScreen() {
     if (closing[tx.id]) {
       if (closingTimers.current[`g:${tx.id}`]) clearTimeout(closingTimers.current[`g:${tx.id}`]);
       setClosing((cur) => ({ ...cur, [tx.id]: false }));
-      groupTimers.current[tx.id] = setTimeout(() => startCloseGroup(tx.id), 20000);
+      armGroupTimer(tx.id);
       return;
     }
     const willOpen = !expanded[tx.id];
     if (willOpen) {
-      // Grupo aberto recolhe sozinho depois de um tempo (igual à linha
-      // deslizada, que fecha em 3s) — pedido de Tiago, 2026-12-12.
-      // Agora recolhendo devagar, não no soco.
-      groupTimers.current[tx.id] = setTimeout(() => startCloseGroup(tx.id), 20000);
+      // Grupo aberto recolhe sozinho em 1,5s parado; tocar dentro
+      // segura e renova (Tiago, 2026-12-24).
+      armGroupTimer(tx.id);
       setExpanded((cur) => ({ ...cur, [tx.id]: true }));
       // Abrindo: topo do cartão na vista, rolando suave.
       alinharExpandido(`grpexpanded:${tx.id}`);
@@ -2891,6 +2923,7 @@ export default function FluxoScreen() {
     if (closingInvRef.current[id]) {
       if (closingTimers.current[`i:${id}`]) clearTimeout(closingTimers.current[`i:${id}`]);
       setClosingInv((cur) => ({ ...cur, [id]: false }));
+      armInvTimer(id);
       return;
     }
     const willOpen = !expandedInvRef.current[id];
@@ -2902,9 +2935,10 @@ export default function FluxoScreen() {
       startCloseInv(id);
       return;
     }
+    armInvTimer(id);
     setExpandedInv((cur) => ({ ...cur, [id]: true }));
     alinharExpandido(`invexpanded:${id}`);
-  }, [suppressNameBalloon, hideNameBalloon, alinharExpandido, startCloseInv]);
+  }, [suppressNameBalloon, hideNameBalloon, alinharExpandido, startCloseInv, armInvTimer]);
   const instPrimaryPress = React.useCallback((id: string) => {
     const inst = instByIdRef.current.get(id); if (inst) void rowHandlersRef.current.toggleInstallment(inst);
   }, []);
@@ -3463,6 +3497,8 @@ export default function FluxoScreen() {
       paginate={row.paginate}
       closing={row.closing}
       onCloseDone={() => finishCloseGroup(row.groupId)}
+      onHold={holdGroupTimer}
+      onRenew={armGroupTimer}
       pageWidth={Math.max(200, windowWidth - 30)}
       childKey={(item: GroupSortedItem) =>
         item.kind === 'tx' ? (item.node as FlowTx).id : (item.node as InstAgg).installmentId}
@@ -3478,6 +3514,8 @@ export default function FluxoScreen() {
       paginate={row.paginate}
       closing={row.closing}
       onCloseDone={() => finishCloseInv(row.invoiceId)}
+      onHold={holdInvTimer}
+      onRenew={armInvTimer}
       pageWidth={Math.max(200, windowWidth - 30)}
       itemHeight={48}
       emptyText="Sem lançamentos nesta fatura."
