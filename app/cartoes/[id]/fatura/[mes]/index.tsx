@@ -689,9 +689,11 @@ export default function FaturaScreen() {
   };
   /** Fatura paga recolhe em cinza do efetivado (#64748B), igual ao
    *  limite histórico e ao pagamento (print aprovado 2026-12-23);
-   *  em aberto, parcial, fechada devendo e vencida recolhem no
-   *  preto do próprio card (vídeo aprovado 2026-12-25: o card
-   *  encolhe e vira a barra de uma linha). */
+   *  quem ainda deve recolhe em VERMELHO (vídeo dele 2026-12-25:
+   *  "se tem coisa a pagar, não pode estar preto... preto para
+   *  cinza é pouca diferença. Tem que ficar vermelho, porque eu
+   *  tenho que pagar isso aí"). O card expandido continua preto;
+   *  a cor entra por dentro da peça ao encolher. */
   const invoicePaid = detail?.liveStatus === 'PAID';
   /** Data da quitação (último pagamento) para a linha recolhida. */
   const lastPaidOn = detail?.payments.reduce<string | null>(
@@ -726,13 +728,17 @@ export default function FaturaScreen() {
       translateY: interpolate(scrollY.value, [0, morphRange], [51, 0], Extrapolation.CLAMP),
     }],
   }), [cardH, morphRange]);
-  /** Paga recolhe em cinza: o cinza entra POR DENTRO da peça,
-   *  sobre o degradê, na segunda metade do caminho. */
-  const morphGreyStyle = useAnimatedStyle(() => ({
-    opacity: invoicePaid
+  /** Cor da barra recolhida entra POR DENTRO da peça, sobre o
+   *  degradê, na segunda metade do caminho: cinza na paga,
+   *  vermelho escuro em quem ainda deve (aberta, fechada,
+   *  parcial, vencida). Sem devido e sem paga (fatura zerada),
+   *  fica o preto do card. */
+  const invoiceOwing = !invoicePaid && (detail?.dueCents ?? 0) > 0;
+  const morphBarColorStyle = useAnimatedStyle(() => ({
+    opacity: invoicePaid || invoiceOwing
       ? interpolate(scrollY.value, [morphRange * 0.55, morphRange], [0, 1], Extrapolation.CLAMP)
       : 0,
-  }), [invoicePaid, morphRange]);
+  }), [invoicePaid, invoiceOwing, morphRange]);
   // Status/vencimento dentro da peça: entra no fim, quando o
   // valor já está pousando à direita — sem competir com ele.
   const headBarStatusStyle = useAnimatedStyle(() => ({
@@ -779,7 +785,7 @@ export default function FaturaScreen() {
    *  pagar" empurra o número um fio para baixo. */
   const valorTop = invoicePartial ? 52 : 36;
   const valorShiftX = headW > 0 && valorW > 0
-    ? Math.max(headW - 24 - valorW * 0.74, 0)
+    ? Math.max(headW - 24 - valorW * 0.66, 0)
     : 0;
   const cardTitleStyle = useAnimatedStyle(() => {
     const r = morphRange;
@@ -830,10 +836,12 @@ export default function FaturaScreen() {
     // separada e o número desenha por último: visível do início
     // ao fim, viaja para a direita diminuindo e pousa no centro
     // vertical da barra (topo 36 → 12, centro em 25 dos 50).
+    // Pousa menor (0,66 ≈ 16dp): recolhida estava "muito grande"
+    // (vídeo dele 2026-12-25).
     transform: [
       { translateX: interpolate(scrollY.value, [morphRange * 0.08, morphRange * 0.9], [0, valorShiftX], Extrapolation.CLAMP) },
       { translateY: interpolate(scrollY.value, [0, morphRange * 0.9], [0, -(valorTop - 12)], Extrapolation.CLAMP) },
-      { scale: interpolate(scrollY.value, [0, morphRange * 0.9], [1, 0.74], Extrapolation.CLAMP) },
+      { scale: interpolate(scrollY.value, [0, morphRange * 0.9], [1, 0.66], Extrapolation.CLAMP) },
     ],
   }), [valorShiftX, morphRange, valorTop]);
   /** ITENS: posição fixa final (top 123, respiro de 2 dentro) e
@@ -1352,7 +1360,7 @@ export default function FaturaScreen() {
             />
             <Animated.View
               pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { backgroundColor: '#64748B' }, morphGreyStyle]}
+              style={[StyleSheet.absoluteFill, { backgroundColor: invoicePaid ? '#64748B' : '#991B1B' }, morphBarColorStyle]}
             />
             {/* Conteúdo do card expandido: altura natural medida
                 aqui (alimenta cardH); ao encolher, a peça corta
@@ -1414,7 +1422,7 @@ export default function FaturaScreen() {
                     <View style={{ height: 26, marginBottom: 8 }} />
                   )}
                   <Animated.View pointerEvents="box-none" style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
-                    <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                    <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 8, flexWrap: 'nowrap' }}>
                       {/* Vence com dois pontos, destaque e um
                           pouquinho maior (vídeos dele 2026-12-25:
                           "tá muito apagado", "tá muito
@@ -1450,7 +1458,7 @@ export default function FaturaScreen() {
                           <View
                             style={{
                               backgroundColor: '#059669', borderRadius: 999,
-                              paddingHorizontal: 7, paddingVertical: 7,
+                              paddingHorizontal: 6, paddingVertical: 7,
                             }}
                           >
                             <Text
@@ -1547,13 +1555,13 @@ export default function FaturaScreen() {
               pointerEvents="none"
               style={[{
                 position: 'absolute', left: 16, top: 0, bottom: 0,
-                right: valorW > 0 ? valorW * 0.74 + 28 : 110,
+                right: valorW > 0 ? valorW * 0.66 + 28 : 110,
                 justifyContent: 'center',
               }, headBarStatusStyle]}
             >
               <Text
                 numberOfLines={1}
-                style={{ fontSize: 14, fontWeight: '700', color: invoicePaid ? '#e2e8f0' : '#CBD5E1' }}
+                style={{ fontSize: 12.5, fontWeight: '700', color: invoicePaid ? '#e2e8f0' : '#FEE2E2' }}
               >
                 {detail.liveStatus === 'PAID'
                   ? `Paga${lastPaidOn ? `: ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}`
