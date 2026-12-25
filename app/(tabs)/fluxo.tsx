@@ -2651,7 +2651,7 @@ export default function FluxoScreen() {
       // Fundo do scroller visível + respiro até o que vem abaixo
       // (12 do topo + peça inteira/fininha + 8 de respiro).
       const scrollerBottom = 12
-        + (104 - MONTH_SCROLLER_COLLAPSE_DELTA * scrollerProgress.value) + 8;
+        + (75 - MONTH_SCROLLER_COLLAPSE_DELTA * scrollerProgress.value) + 8;
       if (o.visible) {
         return scrollerBottom + 44
           + (o.open ? (o.reservaH + 12) * (1 - resumoProgress.value) : 0) + 16;
@@ -4259,7 +4259,7 @@ const budgetSheetSelected = React.useMemo(
   );
 
   // Reserva FIXA da lista sob o container do topo (igual ao
-  // respiro fixo da Fatura): 12 + scroller inteiro (104) + 8 +
+  // respiro fixo da Fatura): 12 + scroller inteiro fino (75) + 8 +
   // Resumo (título 44 + módulos quando aberto) + respiro 16.
   // Não muda durante a rolagem — scroller e Resumo recolhem por
   // cima, com fundo sólido, e os itens sobem por baixo sem
@@ -4271,10 +4271,10 @@ const budgetSheetSelected = React.useMemo(
   // mês (parte do pulo de 2026-12-25). Só a busca muda a
   // geometria, como sempre.
   const resumoReserva = !searchOpen && modulosMes.length >= 2
-    ? 12 + 104 + 8 + 44 + (resumoOpen ? resumoReservaH + 12 : 0) + 16
+    ? 12 + 75 + 8 + 44 + (resumoOpen ? resumoReservaH + 12 : 0) + 16
     : !searchOpen && modulosMes.length < 2
-      ? 12 + 104 + 8 + singleResumoH + 16
-      : 12 + 104 + 16;
+      ? 12 + 75 + 8 + singleResumoH + 16
+      : 12 + 75 + 16;
   resumoReservaRef.current = resumoReserva;
   resumoOverlayRef.current.visible = resumoOverlayVisivel;
   resumoOverlayRef.current.open = resumoOpen;

@@ -38,7 +38,12 @@
  *    encolhe um fio e sobra "Dezembro 2026" + setas; flechas e
  *    botão Data NÃO encolhem nem saem do eixo (print aprovado
  *    2026-12-25: estavam ~2,5dp acima do centro e escalavam
- *    0,8 ao recolher, parecendo desalinhadas/pulando);
+ *    0,8 ao recolher, parecendo desalinhadas/pulando). Seletor
+ *    FINO (print aprovado 2026-12-25 à tarde: era mais alto que
+ *    o card preto da Fatura com menos informação): expandido
+ *    72, fininho 38 — a mesma altura da barra recolhida da
+ *    Fatura; título 20 (18 no fininho), Data 26, flechas 27 com
+ *    toque na altura toda da faixa;
  *    voltando, abre de novo pelo mesmo caminho. Quem manda o
  *    progresso (0 = inteiro, 1 = fininho) é a tela, num shared
  *    value da rolagem dela — a peça mora em overlay sobre a
@@ -110,9 +115,11 @@ const COMMIT_DELAY_MS = 140;
 const COMMIT_DELAY_BURST_MS = 210;
 const BURST_WINDOW_MS = 450;
 
-/** Quanto o card afina rolando (101 → 50): é o espaço que a
- *  lista ganha com a peça fininha. */
-export const MONTH_SCROLLER_COLLAPSE_DELTA = 51;
+/** Quanto o card afina rolando (72 → 38, print fino aprovado
+ *  2026-12-25): é o espaço que a lista ganha com a peça
+ *  fininha. Com o respiro de 3 acima, a peça inteira mede 75
+ *  expandida e 41 fininha nas reservas das telas. */
+export const MONTH_SCROLLER_COLLAPSE_DELTA = 34;
 /** Rolagem (px) até ficar fininho de vez: gradual, acompanhando
  *  o dedo, já no começo da rolagem (vídeo v48). */
 export const MONTH_SCROLLER_COLLAPSE_RANGE = 56;
@@ -154,9 +161,9 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: dimmed }}
-      hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
+      hitSlop={{ top: 2, bottom: 2, left: 2, right: 2 }}
       style={{
-        width: 37,
+        width: 31,
         height: 38,
         alignItems: 'center',
         justifyContent: 'center',
@@ -167,9 +174,9 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
     >
       <View
         style={{
-          width: 31,
-          height: 31,
-          borderRadius: 16,
+          width: 27,
+          height: 27,
+          borderRadius: 14,
           backgroundColor: pressed && !dimmed ? '#064e3b' : '#e7f4ec',
           alignItems: 'center',
           justifyContent: 'center',
@@ -177,10 +184,10 @@ const ScrollerArrow = React.memo(function ScrollerArrow({ dir, label, dimmed, on
       >
         <View
           style={{
-            width: 9,
-            height: 9,
-            borderTopWidth: 2.8,
-            borderRightWidth: 2.8,
+            width: 8,
+            height: 8,
+            borderTopWidth: 2.6,
+            borderRightWidth: 2.6,
             borderColor: pressed && !dimmed ? '#ffffff' : '#065f46',
             borderTopRightRadius: 2,
             transform: [
@@ -209,8 +216,8 @@ export type SortDirStore = {
  *  areia claro. Estado próprio de toque e assinatura própria
  *  do store: apertar/inverter não repinta a peça nem a tela.
  *  Fica fora da área do título, então não rouba segurar/dois
- *  toques/arrastar dele. Altura 31 nos dois estados do
- *  scroller (não encolhe no fininho). */
+ *  toques/arrastar dele. Altura 26 nos dois estados do
+ *  scroller fino (não encolhe no fininho). */
 const ScrollerDataButton = React.memo(function ScrollerDataButton({ onToggle, sortStore }: {
   onToggle: () => void;
   sortStore?: SortDirStore;
@@ -240,7 +247,7 @@ const ScrollerDataButton = React.memo(function ScrollerDataButton({ onToggle, so
           ? (pressed ? '#92400E' : '#B45309')
           : (pressed ? '#ECD9AC' : '#F5EAD2'),
         borderWidth: 1, borderColor: active ? '#92400E' : '#E7D3A8',
-        borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6,
+        borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4,
         // Sombra de apertado do print aprovado: só no clicado,
         // sem confundir com o feedback momentâneo do toque.
         shadowColor: '#92400E',
@@ -253,7 +260,7 @@ const ScrollerDataButton = React.memo(function ScrollerDataButton({ onToggle, so
       }}
     >
       <Text style={{
-        fontSize: 13.5, lineHeight: 17, fontWeight: '800',
+        fontSize: 12.5, lineHeight: 16, fontWeight: '800',
         color: active ? '#FFF7E6' : '#92600A',
       }}>
         {'⇅  Data'}
@@ -763,26 +770,26 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   const fallbackCollapse = useSharedValue(0);
   const collapse = collapseProgress ?? fallbackCollapse;
   const cardCollapseStyle = useAnimatedStyle(() => ({
-    height: interpolate(collapse.value, [0, 1], [101, 101 - MONTH_SCROLLER_COLLAPSE_DELTA], Extrapolation.CLAMP),
-    // Fininho: linha do título (29) centrada no card de 50 —
-    // paddingTop 10,5 põe o eixo em 25, o centro do card.
-    // Antes era 7: título/Data/flechas nasciam ~3,5dp altos,
-    // com respiro maior embaixo (print dele, 2026-12-25).
-    paddingTop: interpolate(collapse.value, [0, 1], [12, 10.5], Extrapolation.CLAMP),
-    borderRadius: interpolate(collapse.value, [0, 1], [16, 14], Extrapolation.CLAMP),
+    height: interpolate(collapse.value, [0, 1], [72, 72 - MONTH_SCROLLER_COLLAPSE_DELTA], Extrapolation.CLAMP),
+    // Fininho: linha do título (27) centrada no card de 38 —
+    // paddingTop 5,5 põe o eixo em 19, o centro do card, o
+    // mesmo eixo do expandido (7 + 13,5 = 20,5 de 72 com a
+    // linha em 27: título/Data/flechas não pulam ao recolher).
+    paddingTop: interpolate(collapse.value, [0, 1], [7, 5.5], Extrapolation.CLAMP),
+    borderRadius: interpolate(collapse.value, [0, 1], [18, 19], Extrapolation.CLAMP),
   }), [collapse]);
   const titleCollapseStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(collapse.value, [0, 1], [1, 0.82], Extrapolation.CLAMP) }],
+    transform: [{ scale: interpolate(collapse.value, [0, 1], [1, 0.9], Extrapolation.CLAMP) }],
   }), [collapse]);
   // Flechas e botão Data não encolhem ao recolher (print
-  // aprovado 2026-12-25): mesmo tamanho (31) e mesmo lugar nos
+  // aprovado 2026-12-25): mesmo tamanho (27/26) e mesmo lugar nos
   // dois estados, sem pulo — só título e vizinhos recolhem.
   const dividerCollapseStyle = useAnimatedStyle(() => ({
     opacity: interpolate(collapse.value, [0, 0.7], [1, 0], Extrapolation.CLAMP),
-    marginTop: interpolate(collapse.value, [0, 1], [11, 4], Extrapolation.CLAMP),
+    marginTop: interpolate(collapse.value, [0, 1], [5, 2], Extrapolation.CLAMP),
   }), [collapse]);
   const bottomCollapseStyle = useAnimatedStyle(() => ({
-    height: interpolate(collapse.value, [0, 1], [36, 0], Extrapolation.CLAMP),
+    height: interpolate(collapse.value, [0, 1], [26, 0], Extrapolation.CLAMP),
     opacity: interpolate(collapse.value, [0, 0.7], [1, 0], Extrapolation.CLAMP),
   }), [collapse]);
 
@@ -808,8 +815,8 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
 
   const titleStyle = {
     color: '#064e3b',
-    fontSize: 22.5,
-    lineHeight: 26,
+    fontSize: 20,
+    lineHeight: 23,
     fontWeight: '800' as const,
     letterSpacing: -0.35,
     includeFontPadding: false,
@@ -822,8 +829,8 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   };
   const neighborStyle = {
     color: '#64748b',
-    fontSize: 13.5,
-    lineHeight: 17,
+    fontSize: 11.5,
+    lineHeight: 14,
     fontWeight: '600' as const,
     includeFontPadding: false,
   };
@@ -868,8 +875,8 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
         />
         {/* Linha do título: título à esquerda, setas à direita.
             Sem "Hoje" — dois toques no título voltam ao atual. */}
-        <View style={{ height: 29, flexDirection: 'row', alignItems: 'center' }}>
-          <View style={{ flex: 1, height: 29, marginRight: 8 }}>
+        <View style={{ height: 27, flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ flex: 1, height: 27, marginRight: 8 }}>
             <Reanimated.View
               pointerEvents="none"
               style={[{
@@ -914,7 +921,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
               <Animated.View
                 pointerEvents="none"
                 style={{
-                  position: 'absolute', left: 1, top: 26, width: 150, height: 3,
+                  position: 'absolute', left: 1, top: 25, width: 150, height: 3,
                   borderRadius: 99, backgroundColor: '#fde68a',
                   opacity: Animated.multiply(barOpacity, 0.55), overflow: 'hidden',
                 }}
@@ -949,7 +956,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
                   else if (mode === 'year') exitYearMode(yearCursor);
                   else enterYearMode();
                 }}
-                style={{ position: 'absolute', left: 0, top: -6, width: '100%', height: 40, zIndex: 3 }}
+                style={{ position: 'absolute', left: 0, top: -5.5, width: '100%', height: 38, zIndex: 3 }}
               />
             </GestureDetector>
           </View>
@@ -984,7 +991,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
           <Animated.View
             pointerEvents="none"
             style={{
-              position: 'absolute', left: 0, right: 0, top: 0, height: 36,
+              position: 'absolute', left: 0, right: 0, top: 0, height: 26,
               flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
               opacity: Animated.multiply(labelOpacity, monthLayerOpacity),
               transform: [{ translateX: slideX }, { translateY: monthLayerY }],
@@ -996,7 +1003,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
           <Animated.View
             pointerEvents="none"
             style={{
-              position: 'absolute', left: 0, right: 0, top: 0, height: 36,
+              position: 'absolute', left: 0, right: 0, top: 0, height: 26,
               flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
               opacity: Animated.multiply(labelOpacity, yearLayerOpacity),
               transform: [{ translateX: slideX }, { translateY: yearLayerY }],
@@ -1008,8 +1015,8 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
           <View
             pointerEvents="none"
             style={{
-              position: 'absolute', left: '50%', top: 16, marginLeft: -14,
-              width: 28, height: 4, borderRadius: 99, backgroundColor: '#dbe4ee',
+              position: 'absolute', left: '50%', top: 11, marginLeft: -16,
+              width: 32, height: 4, borderRadius: 99, backgroundColor: '#dbe4ee',
             }}
           />
           <GestureDetector gesture={bottomGesture}>
@@ -1026,7 +1033,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
               onAccessibilityAction={(e) => {
                 tapNeighbor(e.nativeEvent.actionName === 'anterior' ? -1 : 1);
               }}
-              style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 36, zIndex: 3 }}
+              style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 26, zIndex: 3 }}
             />
           </GestureDetector>
         </Reanimated.View>

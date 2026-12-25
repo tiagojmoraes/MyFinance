@@ -675,17 +675,17 @@ export default function FaturaScreen() {
    *    conjunto expandido em repouso e sobe 1px por px rolado
    *    até travar na posição final: é a mesma peça nos dois
    *    estados, sem duplicar rótulo.
-   *  Geometria (somas conferidas): repouso = 12 + scroller 104
+   *  Geometria (somas conferidas, seletor fino 2026-12-25): repouso = 12 + scroller 75
    *  + 8 + conjunto + 2 + ITENS 36, primeiro item 12 abaixo;
-   *  recolhido = scroller fininho até 65, barra fina 73–111, ITENS
-   *  111–149, primeiro item em 161. O encolhimento total do
+   *  recolhido = scroller fininho até 53, barra fina 61–99, ITENS
+   *  99–137, primeiro item em 149. O encolhimento total do
    *  topo é conjunto + 1, então a faixa de rolagem do
    *  recolhimento é essa — item encosta embaixo do ITENS sem
    *  vão e sem salto (a faixa antiga era só conjunto − barra,
    *  menor que o encolhimento total: sobrava vão). */
   const headRange = () => {
     'worklet';
-    return Math.max(51 + headH.value - BAR_H, 1);
+    return Math.max(34 + headH.value - BAR_H, 1);
   };
   /** Fatura paga recolhe em cinza do efetivado (#64748B), igual ao
    *  limite histórico e ao pagamento (print aprovado 2026-12-23);
@@ -703,7 +703,7 @@ export default function FaturaScreen() {
    *  virava fantasma no meio da tela e deixava faixa vazia ("sumiu
    *  de uma vez", "cards passando lá no fundo"). Agora ele rola
    *  SÓLIDO e vai sendo coberto pela tela sólida de cima (faixa do
-   *  scroller até 111 + ITENS de largura total subindo encostado
+   *  scroller até 99 + ITENS de largura total subindo encostado
    *  nele): a janela visível do conjunto encolhe até fechar, e só
    *  no trecho final (últimos 15%) a fatia que resta esmaece
    *  enquanto a barra de uma linha termina de nascer — a
@@ -712,7 +712,7 @@ export default function FaturaScreen() {
    *  "o preto ele não se transforma, ele é substituído, não quero
    *  essa gambiarra"): o card preto NÃO mora mais na lista nem
    *  existe barra separada nascendo por cima. É um contêiner fixo
-   *  só, acima da faixa sólida, que ao rolar sobe (topo 124 → 73)
+   *  só, acima da faixa sólida, que ao rolar sobe (topo 95 → 61)
    *  e encolhe (altura do card ~88 → barra 38) acompanhando o dedo — o
    *  fundo dele é o card e vira a barra, a mesma peça do começo
    *  ao fim. Altura animada aqui não trava nada: o contêiner é
@@ -721,11 +721,11 @@ export default function FaturaScreen() {
    *  animados SEGURANDO a geometria da lista). O fundo da peça
    *  encosta no ITENS o caminho inteiro (baixo do card e topo do
    *  ITENS descem os mesmos cardH + 1). */
-  const morphRange = 51 + cardH - BAR_H;
+  const morphRange = 34 + cardH - BAR_H;
   const morphCardStyle = useAnimatedStyle(() => ({
     height: interpolate(scrollY.value, [0, morphRange], [cardH, BAR_H], Extrapolation.CLAMP),
     transform: [{
-      translateY: interpolate(scrollY.value, [0, morphRange], [51, 0], Extrapolation.CLAMP),
+      translateY: interpolate(scrollY.value, [0, morphRange], [34, 0], Extrapolation.CLAMP),
     }],
   }), [cardH, morphRange]);
   /** Cor da barra recolhida entra POR DENTRO da peça, sobre o
@@ -847,7 +847,7 @@ export default function FaturaScreen() {
       { scale: interpolate(scrollY.value, [0, morphRange * 0.9], [1, 0.73], Extrapolation.CLAMP) },
     ],
   }), [valorShiftX, morphRange, valorTop]);
-  /** ITENS: posição fixa final (top 111, respiro de 2 dentro) e
+  /** ITENS: posição fixa final (top 99, respiro de 2 dentro) e
    *  translateY que mantém a faixa encostada embaixo do conjunto
    *  expandido em repouso, subindo com a rolagem até travar na
    *  posição final — a mesma peça nos dois estados, sem duplicar
@@ -1244,7 +1244,7 @@ export default function FaturaScreen() {
               cena rolando junto com o conteúdo, sem recorte de
               altura animada segurando a geometria (o congelamento
               dos vídeos). Respiro inicial fixo só para o scroller
-              expandido (12 + 104 + 8); barra recolhida e ITENS
+              expandido (12 + 75 + 8); barra recolhida e ITENS
               moram no overlay em posição fixa final. */}
           <Animated.ScrollView
             ref={scrollRef as never}
@@ -1255,7 +1255,7 @@ export default function FaturaScreen() {
             onLayout={(e) => setListViewportH(e.nativeEvent.layout.height)}
             contentContainerStyle={{
               paddingHorizontal: 16,
-              paddingTop: 12 + 104 + 8,
+              paddingTop: 12 + 75 + 8,
               paddingBottom: 32,
               // Poucos itens (ex.: jan, 2 itens): a lista natural é curta
               // demais e a rolagem acabava antes do fim do recolhimento.
@@ -1264,7 +1264,7 @@ export default function FaturaScreen() {
               // com muitos itens a altura natural já passa disso e nada
               // muda. Voltar ao topo expande igual.
               minHeight: listViewportH > 0
-                ? listViewportH + 51 + headHeightPx - BAR_H
+                ? listViewportH + 34 + headHeightPx - BAR_H
                 : undefined,
             }}
           >
@@ -1307,19 +1307,19 @@ export default function FaturaScreen() {
             pointerEvents="box-none"
             style={{
               // Tela toda (box-none): o ITENS deslocado por
-              // translateY em repouso fica abaixo dos 161 finais e
+              // translateY em repouso fica abaixo dos 149 finais e
               // não pode nascer cortado pelos limites do pai.
               position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 2,
             }}
           >
-            {/* Faixa sólida até 111 (encosta no ITENS recolhido):
+            {/* Faixa sólida até 99 (encosta no ITENS recolhido):
                 do ITENS para cima é tela sólida de largura total,
                 nada da lista passa atrás (vídeo 2026-12-24 19:40).
-                Em repouso o conjunto nasce em 124, então os 7 a
+                Em repouso o conjunto nasce em 95, então os 4 a
                 mais são só fundo da página, sem cobrir nada. */}
             <View
               style={{
-                position: 'absolute', top: 0, left: 0, right: 0, height: 111,
+                position: 'absolute', top: 0, left: 0, right: 0, height: 99,
                 backgroundColor: '#f1f5f9', paddingTop: 12, paddingHorizontal: 16,
               }}
             >
@@ -1338,8 +1338,8 @@ export default function FaturaScreen() {
               por cima, sem número substituído (vídeo dele
               2026-12-25: "o preto ele não se transforma, ele é
               substituído, não quero essa gambiarra"). Nasce no
-              lugar do card (topo 124), sobe e encolhe até a barra
-              (73–111) acompanhando o dedo, encostada no ITENS o
+              lugar do card (topo 95), sobe e encolhe até a barra
+              (61–99) acompanhando o dedo, encostada no ITENS o
               caminho inteiro. box-none: o arrasto sobre ela rola
               a lista; só o Pagar fatura recebe toque. */}
           <Animated.View
@@ -1350,7 +1350,7 @@ export default function FaturaScreen() {
               if (w > 0 && Math.abs(w - headW) > 1) setHeadW(w);
             }}
             style={[{
-              position: 'absolute', top: 73, left: 16, right: 16,
+              position: 'absolute', top: 61, left: 16, right: 16,
               borderRadius: 16, overflow: 'hidden',
             }, morphCardStyle]}
           >
@@ -1602,7 +1602,7 @@ export default function FaturaScreen() {
               </Text>
             </Animated.View>
           </Animated.View>
-          {/* ITENS em posição fixa final (top 111 = barra 73–111,
+          {/* ITENS em posição fixa final (top 99 = barra 61–99,
               respiro de 2 dentro dos 38), fundo sólido de LARGURA
               TOTAL (vídeo 2026-12-24 19:40: "tem que ser como se
               fosse a tela dali para cima" — com left/right 16 os
@@ -1621,7 +1621,7 @@ export default function FaturaScreen() {
               if (Math.abs(w - itensFaixaW) > 1) setItensFaixaW(w);
             }}
             style={[{
-              position: 'absolute', top: 111, left: 0, right: 0,
+              position: 'absolute', top: 99, left: 0, right: 0,
               height: HEAD_GAP + ITENS_H, paddingTop: HEAD_GAP,
               paddingHorizontal: 16,
               backgroundColor: '#f1f5f9',
