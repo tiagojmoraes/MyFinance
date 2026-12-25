@@ -20,12 +20,18 @@
  *    um lado apagado, seta da ponta apagada).
  *  - Arrastar a peça (alcina, vizinhos ou título) passa mês a
  *    mês, cruzando o ano; arrasto longo/giro passa mais de um.
- *  - Segurar o título por 1,2s vira ano: a barrinha âmbar
- *    enche embaixo do título ACOMPANHANDO o dedo e os rótulos
- *    trocam aos poucos (meses sobem e somem, anos sobem de
- *    baixo), sem comer número nenhum. Soltou antes, volta
- *    proporcional pelo mesmo caminho. Tocar num ano volta
- *    leve pelo caminho inverso.
+ *  - Segurar o título por 1,2s vira ano: sem barrinha
+ *    (vídeo aprovado 2026-12-25) — nasce uma pílula areia
+ *    atrás SÓ do nome do mês (o ano fica fora dela, a pílula
+ *    acompanha o nome: Dezembro/Setembro longas, Maio curta)
+ *    enchendo de âmbar forte da esquerda para a direita,
+ *    igual ao botão Falta Pagar, com o nome clareando onde a
+ *    cor já passou. O mês fica legível até perto do fim e
+ *    só então os rótulos trocam (meses sobem e somem, anos
+ *    sobem de baixo), sem comer número nenhum. Soltou antes,
+ *    a cor volta proporcional pelo mesmo caminho, sem
+ *    piscada. Completou, vira ano e a pílula some. Tocar num
+ *    ano volta leve pelo caminho inverso.
  *  - Dois toques no título voltam ao mês atual, nos dois modos.
  *  - Ano de referência do vizinho: só some quando vizinho E
  *    centro estão no ano corrente (dez/2026: Novembro sem ano,
@@ -89,7 +95,7 @@ import { monthOf, todaySP, monthAdd, type Ym } from '../lib/dates';
 // cabeçalho das versões anteriores: timer JS/Pressable perdia
 // a primeira segurada disputando com a barra e com a carga).
 const HOLD_MS = 1200;
-// O visual do segurar (barrinha + rótulos virando ano) só arma
+// O visual do segurar (pílula enchendo + rótulos virando ano) só arma
 // depois disto com o dedo parado: toque de double clique dura
 // menos que isso e não pode esmaecer o título — era a confusão
 // que o Tiago apontou em 2026-12-25 ("confundindo o double
@@ -305,7 +311,10 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   // terminar de carregar o mês. `value` é o mês já comitado.
   const [localMonth, setLocalMonth] = React.useState<Ym>(value);
   const [yearCursor, setYearCursor] = React.useState(parseInt(value.slice(0, 4), 10));
-  const [barVisible, setBarVisible] = React.useState(false);
+  const [pillVisible, setPillVisible] = React.useState(false);
+  // Largura real do nome do mês (onTextLayout): a pílula do
+  // segurar acompanha o nome, o ano fica fora dela.
+  const [monthNameW, setMonthNameW] = React.useState(0);
 
   // Refs espelho síncronos: toque repetido avança a cada toque
   // mesmo sem render no meio.
@@ -318,8 +327,13 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   limitsRef.current = { minMonth, maxMonth };
 
   // Progresso do segurar: 0 = meses, 1 = anos. É o MESMO valor
-  // que enche a barrinha e cruza as camadas de rótulos.
+  // que enche a pílula atrás do nome do mês e cruza as
+  // camadas de rótulos.
   const holdProgress = React.useRef(new Animated.Value(0)).current;
+  // Opacidade da pílula: cheia segurando/voltando; ao completar
+  // e virar ano ela some desvanecendo (vídeo aprovado), sem
+  // sumir de uma vez sobre o ano que acabou de nascer.
+  const pillOpacity = React.useRef(new Animated.Value(1)).current;
   // Deslize horizontal dos rótulos (arrasto seguindo o dedo e
   // entrada do mês/ano novo ao trocar).
   const slideX = React.useRef(new Animated.Value(0)).current;
@@ -444,8 +458,10 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
     holdPhaseRef.current = { kind: 'idle' };
     holdProgress.stopAnimation();
     holdProgress.setValue(modeRef.current === 'year' ? 1 : 0);
-    setBarVisible(false);
-  }, [holdProgress]);
+    pillOpacity.stopAnimation();
+    pillOpacity.setValue(1);
+    setPillVisible(false);
+  }, [holdProgress, pillOpacity]);
 
   // Soltou antes de completar (ou arrastou/seta interrompeu):
   // os rótulos voltam pelo mesmo caminho, proporcional.
@@ -473,7 +489,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
     }).start(({ finished }) => {
       if (finished && holdPhaseRef.current.kind === 'returning') {
         holdPhaseRef.current = { kind: 'idle' };
-        setBarVisible(false);
+        setPillVisible(false);
       }
     });
   }, [holdProgress, holdProgressNow, resetHold]);
@@ -482,7 +498,9 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   // meses entram de cima e anos saem para baixo.
   const startReturnTransition = React.useCallback(() => {
     holdPhaseRef.current = { kind: 'returning', startedAt: Date.now(), from: 1, duration: RETURN_MS, smooth: true };
-    setBarVisible(false);
+    pillOpacity.stopAnimation();
+    pillOpacity.setValue(1);
+    setPillVisible(false);
     holdProgress.stopAnimation();
     holdProgress.setValue(1);
     Animated.timing(holdProgress, {
@@ -495,7 +513,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
         holdPhaseRef.current = { kind: 'idle' };
       }
     });
-  }, [holdProgress]);
+  }, [holdProgress, pillOpacity]);
 
   // Segurar o título por 1,2s vira ANO: ao completar, os
   // rótulos já são os anos — trocar de modo é o mesmo desenho.
@@ -509,12 +527,23 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
     holdPhaseRef.current = { kind: 'idle' };
     holdProgress.stopAnimation();
     holdProgress.setValue(1);
-    setBarVisible(false);
+    // Completou: virou ano e a pílula some desvanecendo sobre
+    // ele (vídeo aprovado), sem piscada.
+    pillOpacity.stopAnimation();
+    pillOpacity.setValue(1);
+    Animated.timing(pillOpacity, {
+      toValue: 0, duration: 500, easing: Easing.out(Easing.cubic), useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) {
+        setPillVisible(false);
+        pillOpacity.setValue(1);
+      }
+    });
     modeRef.current = 'year';
     setMode('year');
-  }, [holdProgress]);
+  }, [holdProgress, pillOpacity]);
 
-  // Dedo parado no título: barrinha e rótulos andam juntos. A
+  // Dedo parado no título: pílula e rótulos andam juntos. A
   // camada de anos nasce no ano do mês do centro. O progresso
   // nasce onde o relógio já está (o visual arma com atraso, o
   // gesto conta do pouso) e a animação dura só o restante.
@@ -525,7 +554,9 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
     yearCursorRef.current = year;
     setYearCursor(year);
     const from = Math.max(holdProgressNow(), Math.min(1, elapsedMs / HOLD_MS));
-    setBarVisible(true);
+    pillOpacity.stopAnimation();
+    pillOpacity.setValue(1);
+    setPillVisible(true);
     holdPhaseRef.current = { kind: 'holding', startedAt: Date.now(), from };
     holdProgress.stopAnimation();
     holdProgress.setValue(from);
@@ -535,7 +566,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
       easing: Easing.linear,
       useNativeDriver: true,
     }).start();
-  }, [holdProgress, holdProgressNow]);
+  }, [holdProgress, holdProgressNow, pillOpacity]);
 
   // Dedo pousou: agenda o visual. Soltou antes (toque/double
   // clique) ou arrastou, o cancelHold desarma e nada esmaece.
@@ -753,21 +784,29 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   // Camadas mês × ano cruzando no progresso do segurar:
   // meses sobem e somem, anos sobem de baixo (odômetro leve),
   // card, setas e divisória parados.
+  // Cruzamento do vídeo aprovado: o mês fica legível dentro
+  // da pílula até perto do fim (some entre 72% e 90% do
+  // segurar) e o ano só nasce no trecho final (82%→100%).
   const monthLayerOpacity = holdProgress.interpolate({
-    inputRange: [0, 0.5, 1], outputRange: [1, 0.2, 0], extrapolate: 'clamp',
+    inputRange: [0, 0.72, 0.9, 1], outputRange: [1, 1, 0, 0], extrapolate: 'clamp',
   });
   const monthLayerY = holdProgress.interpolate({
-    inputRange: [0, 1], outputRange: [0, -8], extrapolate: 'clamp',
+    inputRange: [0, 0.72, 1], outputRange: [0, 0, -8], extrapolate: 'clamp',
   });
   const yearLayerOpacity = holdProgress.interpolate({
-    inputRange: [0, 0.4, 1], outputRange: [0, 0.1, 1], extrapolate: 'clamp',
+    inputRange: [0, 0.82, 1], outputRange: [0, 0, 1], extrapolate: 'clamp',
   });
   const yearLayerY = holdProgress.interpolate({
-    inputRange: [0, 1], outputRange: [8, 0], extrapolate: 'clamp',
+    inputRange: [0, 0.82, 1], outputRange: [8, 8, 0], extrapolate: 'clamp',
   });
-  const barOpacity = holdProgress.interpolate({
-    inputRange: [0, 0.08, 0.85, 1], outputRange: [0, 1, 1, 0], extrapolate: 'clamp',
+  // Recorte do nome claro sobre a parte já enchida da pílula:
+  // o recipiente encolhe com o progresso e o texto dentro
+  // compensa na mesma proporção — o nome não deforma, só é
+  // revelado onde o âmbar forte já passou (driver nativo).
+  const pillClipScale = holdProgress.interpolate({
+    inputRange: [0, 1], outputRange: [0.02, 1], extrapolate: 'clamp',
   });
+  const pillClipInnerScale = Animated.divide(1, pillClipScale);
 
   // Recolhimento ao rolar (v48): só altura/opacidade/escala na
   // thread nativa — nenhum layout da lista, nenhum estado novo.
@@ -855,6 +894,10 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
     </Text>
   );
 
+  // Pílula do segurar: nome do mês + respiro de 8 de cada
+  // lado, o ano fora dela (vídeo aprovado 2026-12-25).
+  const pillW = (monthNameW > 0 ? monthNameW : 93) + 16;
+
   return (
     <View style={{ paddingTop: 3 }}>
       <Reanimated.View
@@ -888,6 +931,38 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
                 transformOrigin: 'left center',
               }, titleCollapseStyle]}
             >
+            {/* Pílula do segurar atrás SÓ do nome do mês (ano
+                fora dela): areia parada, enchendo de âmbar forte
+                da esquerda para a direita com o progresso, igual
+                ao botão Falta Pagar. Parado, não existe. Não
+                cruza com os rótulos: fica cheia até completar e
+                some desvanecendo sobre o ano. */}
+            {pillVisible ? (
+              <Animated.View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute', left: -8, top: -2, width: pillW, height: 31,
+                  borderRadius: 999, backgroundColor: '#FEF3C7', overflow: 'hidden',
+                  opacity: Animated.multiply(labelOpacity, pillOpacity),
+                  transform: [{ translateX: slideX }],
+                }}
+              >
+                <Animated.View
+                  style={{
+                    position: 'absolute', left: 0, top: 0, bottom: 0, width: pillW,
+                    transformOrigin: 'left center',
+                    transform: [{ scaleX: holdProgress }],
+                  }}
+                >
+                  <LinearGradient
+                    colors={['#92400E', '#D97706']}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={{ flex: 1 }}
+                  />
+                </Animated.View>
+              </Animated.View>
+            ) : null}
             <Animated.View
               pointerEvents="none"
               style={{
@@ -896,19 +971,65 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
                 transform: [{ translateX: slideX }, { translateY: monthLayerY }],
               }}
             >
-              {/* Com o botão Data, mês de nome longo (Fevereiro)
-                  encolhe um fio em vez de cortar o ano; sem
-                  botão (mês sem fatura), título como sempre. */}
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit={!!onToggleSort}
-                minimumFontScale={0.82}
-                style={titleStyle}
-              >
-                {fullMonthLabel(localMonth)}
-                <Text style={titleYearStyle}>{`  ${localYear}`}</Text>
-              </Text>
+              {/* Nome e ano em textos irmãos na mesma linha de
+                  base: a largura real do nome (onTextLayout)
+                  manda no tamanho da pílula, o ano fica fora
+                  dela. Com o botão Data, mês de nome longo
+                  (Fevereiro) encolhe um fio em vez de cortar o
+                  ano; sem botão (mês sem fatura), como sempre. */}
+              <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit={!!onToggleSort}
+                  minimumFontScale={0.82}
+                  onTextLayout={(e) => {
+                    const w = e.nativeEvent.lines[0]?.width ?? 0;
+                    if (w > 0 && Math.abs(w - monthNameW) > 0.5) setMonthNameW(w);
+                  }}
+                  style={{ ...titleStyle, flexShrink: 1 }}
+                >
+                  {fullMonthLabel(localMonth)}
+                </Text>
+                <Text numberOfLines={1} style={{ ...titleYearStyle, marginLeft: 6, flexShrink: 0 }}>
+                  {String(localYear)}
+                </Text>
+              </View>
             </Animated.View>
+            {/* Nome claro recortado onde o âmbar já passou:
+                mesmo lugar e tamanho do nome escuro, revelado
+                pelo progresso sem deformar. */}
+            {pillVisible ? (
+              <Animated.View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute', left: -8, top: -2, width: pillW, height: 31,
+                  overflow: 'hidden',
+                  opacity: Animated.multiply(
+                    Animated.multiply(labelOpacity, pillOpacity),
+                    monthLayerOpacity,
+                  ),
+                  transformOrigin: 'left center',
+                  transform: [{ translateX: slideX }, { scaleX: pillClipScale }],
+                }}
+              >
+                <Animated.View
+                  style={{
+                    width: pillW, height: 31, justifyContent: 'center', paddingLeft: 8,
+                    transformOrigin: 'left center',
+                    transform: [{ scaleX: pillClipInnerScale }],
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit={!!onToggleSort}
+                    minimumFontScale={0.82}
+                    style={{ ...titleStyle, color: '#FFFBEB' }}
+                  >
+                    {fullMonthLabel(localMonth)}
+                  </Text>
+                </Animated.View>
+              </Animated.View>
+            ) : null}
             <Animated.View
               pointerEvents="none"
               style={{
@@ -919,27 +1040,6 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
             >
               <Text numberOfLines={1} style={titleStyle}>{String(yearCursor)}</Text>
             </Animated.View>
-            {/* Barrinha do segurar, embaixo do título: é o
-                próprio progresso da troca mês→ano. */}
-            {barVisible ? (
-              <Animated.View
-                pointerEvents="none"
-                style={{
-                  position: 'absolute', left: 1, top: 25, width: 150, height: 3,
-                  borderRadius: 99, backgroundColor: '#fde68a',
-                  opacity: Animated.multiply(barOpacity, 0.55), overflow: 'hidden',
-                }}
-              >
-                <Animated.View
-                  style={{
-                    width: 150, height: 3, borderRadius: 99, backgroundColor: '#f59e0b',
-                    opacity: barOpacity,
-                    transformOrigin: 'left center',
-                    transform: [{ scaleX: holdProgress }],
-                  }}
-                />
-              </Animated.View>
-            ) : null}
             </Reanimated.View>
             {/* Dona do toque no título: segurar vira ano, dois
                 toques voltam ao mês atual, toque no ano entra
