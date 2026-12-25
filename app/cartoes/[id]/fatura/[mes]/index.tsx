@@ -19,19 +19,20 @@
  *    foi paga — na prática, só a 1ª parcela, antes de pagar, tem o botão.
  *    À vista não muda nada.
  *  · Pagamento mora dentro do card preto, síntese sem histórico
- *    (print aprovado 2026-12-25): parcial mostra o em aberto em
- *    destaque ("Falta pagar") e "Fatura: R$ [cheio]" embaixo, sem
- *    quanto pagou; paga total, selinho "✓ Paga: dd/mm" ao lado do
- *    Vence. Exclusão do pagamento: SEGURAR 3 SEGUNDOS o selinho
- *    (paga) ou a área Falta pagar/Fatura (parcial) → alerta de
- *    "Exclusão" → confirmado, o pagamento é apagado do banco e todo o
+ *    (vídeo aprovado 2026-12-25): um botão só, a cor conta o
+ *    estado — verde "Pagar Fatura", âmbar "Falta Pagar" na parcial
+ *    (valor grande é a falta, card continua fino), selinho
+ *    "✓ Paga: dd/mm" na paga total. Toque curto no âmbar paga o
+ *    que falta; SEGURAR 1,5 SEGUNDO enche o próprio botão de cor
+ *    (sem barrinha embaixo) e abre "Excluir R$ [valor]" →
+ *    confirmado, o pagamento é apagado do banco e todo o
  *    movimento vinculado é ESTORNADO (conta e status da fatura voltam).
  *  · SEM alertas de sucesso (v10): ações concluem em silêncio e a tela se
  *    atualiza sozinha.
  */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, TextInput, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, Modal, StyleSheet, TextInput, Animated as NativeAnimated, Easing as NativeEasing, type ScrollViewInstance } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Extrapolation, interpolate, useAnimatedScrollHandler,
@@ -176,65 +177,93 @@ const FIXED_SYMBOL_STYLE = {
   alignItems: 'center' as const, justifyContent: 'center' as const,
 } as const;
 
-/** Pagamento dentro do card preto, síntese sem histórico (print
- *  aprovado 2026-12-25): o card separado "Pagamento confirmado"
- *  saiu de vez. Excluir/estornar segurando 1,5 s (era 3 s,
- *  encurtado a pedido dele em 2026-12-25) — agora
- *  sobre o selinho "Paga: dd/mm" (paga total) ou sobre a área
- *  "Falta pagar / Fatura:" (parcial): a barrinha âmbar só aparece
- *  segurando, enche na base da área e libera excluir com estorno;
- *  soltou antes, cancela. Com 2+ pagamentos, segurar exclui o
- *  último (repetir exclui os anteriores, um a um). Mesmo mecanismo
- *  de sempre (scaleX no driver nativo, sem thread JS). */
+/** Ciclo do botão da fatura (vídeo aprovado 2026-12-25): um
+ *  botão só, a cor conta o estado — verde "Pagar Fatura" (aberta),
+ *  âmbar "Falta Pagar" (parcial), selinho "✓ Paga:" (paga total).
+ *  Toque curto no âmbar abre Registrar Pagamento já com a falta;
+ *  SEGURAR 1,5 s enche o PRÓPRIO botão de cor mais forte, da
+ *  esquerda pra direita, sem barrinha embaixo e sem espaço novo —
+ *  encheu, abre a exclusão; soltou antes, a cor volta e NÃO abre
+ *  pagamento nenhum (toque só vale toque curto, até 400 ms e sem
+ *  arrastar). Com 2+ pagamentos, segurar exclui o último (repetir
+ *  exclui os anteriores, um a um) e o ×quantidade diminui. Mesmo
+ *  mecanismo de sempre (scaleX no driver nativo, sem thread JS). */
 const HOLD_MS = 1500;
+const TAP_MAX_MS = 400;
 
-function PaymentHoldArea({ pay, onExclude, accessibilityLabel, style, barStyle, children }: {
-  pay: Detail['payments'][number];
-  onExclude: (paymentId: string, label: string) => void;
+function HoldFillButton({ onTap, onHoldComplete, accessibilityLabel, buttonStyle, fillColors, badge, children }: {
+  onTap?: () => void;
+  onHoldComplete: () => void;
   accessibilityLabel: string;
-  style?: object;
-  barStyle?: object;
-  children: React.ReactNode;
+  buttonStyle: object;
+  fillColors: [string, string];
+  badge?: string;
+  children: (textLight: boolean) => React.ReactNode;
 }) {
   const holdProgress = React.useRef(new NativeAnimated.Value(0)).current;
   const [holding, setHolding] = React.useState(false);
-  const cancelHold = React.useCallback(() => {
+  const [textLight, setTextLight] = React.useState(false);
+  const pressStartRef = React.useRef(0);
+  const pressPosRef = React.useRef({ x: 0, y: 0 });
+  const longFiredRef = React.useRef(false);
+  const lightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearLightTimer = React.useCallback(() => {
+    if (lightTimerRef.current) { clearTimeout(lightTimerRef.current); lightTimerRef.current = null; }
+  }, []);
+  const resetFill = React.useCallback((animated: boolean) => {
+    clearLightTimer();
     holdProgress.stopAnimation();
-    holdProgress.setValue(0);
-    setHolding(false);
-  }, [holdProgress]);
-  const armHold = React.useCallback(() => {
-    setHolding(true);
-    holdProgress.stopAnimation();
-    holdProgress.setValue(0);
-    NativeAnimated.timing(holdProgress, {
-      toValue: 1,
-      duration: HOLD_MS,
-      easing: NativeEasing.linear,
-      useNativeDriver: true,
-    }).start();
-  }, [holdProgress]);
+    if (animated) {
+      // Soltou antes de encher: a cor volta (vídeo aprovado).
+      NativeAnimated.timing(holdProgress, {
+        toValue: 0, duration: 200, easing: NativeEasing.out(NativeEasing.quad), useNativeDriver: true,
+      }).start(() => { setHolding(false); setTextLight(false); });
+    } else {
+      holdProgress.setValue(0);
+      setHolding(false);
+      setTextLight(false);
+    }
+  }, [holdProgress, clearLightTimer]);
   return (
     <Pressable
-      onPressIn={armHold}
-      onPressOut={cancelHold}
-      onLongPress={() => { cancelHold(); onExclude(pay.id, formatBRL(pay.amount_cents)); }}
+      onPressIn={(e) => {
+        pressStartRef.current = Date.now();
+        pressPosRef.current = { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY };
+        longFiredRef.current = false;
+        setHolding(true);
+        holdProgress.stopAnimation();
+        holdProgress.setValue(0);
+        NativeAnimated.timing(holdProgress, {
+          toValue: 1, duration: HOLD_MS, easing: NativeEasing.linear, useNativeDriver: true,
+        }).start();
+        // Texto clareia quando o enchimento passa da metade, pra
+        // continuar legível com o botão cheio (print aprovado).
+        clearLightTimer();
+        lightTimerRef.current = setTimeout(() => setTextLight(true), HOLD_MS * 0.45);
+      }}
+      onPressOut={(e) => {
+        if (longFiredRef.current) return;
+        const duration = Date.now() - pressStartRef.current;
+        const moved = Math.hypot(
+          e.nativeEvent.locationX - pressPosRef.current.x,
+          e.nativeEvent.locationY - pressPosRef.current.y,
+        );
+        resetFill(true);
+        // Toque só vale toque curto: segurou um pouco e soltou,
+        // cancela e não abre pagamento nenhum (vídeo aprovado).
+        if (onTap && duration <= TAP_MAX_MS && moved <= 12) onTap();
+      }}
+      onLongPress={() => { longFiredRef.current = true; resetFill(false); onHoldComplete(); }}
       delayLongPress={HOLD_MS}
+      hitSlop={{ top: 5, bottom: 5 }}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      style={style}
+      style={{ position: 'relative', flexShrink: 0 }}
     >
-      {children}
-      {holding ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute', left: 0, bottom: -7, width: 96, height: 5,
-            borderRadius: 99, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.18)',
-            ...barStyle,
-          }}
-        >
+      <View style={{ borderRadius: 999, overflow: 'hidden', height: 27, justifyContent: 'center', ...buttonStyle }}>
+        {holding ? (
           <NativeAnimated.View
+            pointerEvents="none"
             style={{
               position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
               transformOrigin: 'left center',
@@ -242,12 +271,28 @@ function PaymentHoldArea({ pay, onExclude, accessibilityLabel, style, barStyle, 
             }}
           >
             <LinearGradient
-              colors={['#D97706', '#F59E0B']}
+              colors={fillColors}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
-              style={{ flex: 1, borderTopRightRadius: 99, borderBottomRightRadius: 99 }}
+              style={{ flex: 1, borderTopRightRadius: 999, borderBottomRightRadius: 999 }}
             />
           </NativeAnimated.View>
+        ) : null}
+        {children(textLight)}
+      </View>
+      {badge ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute', top: -7, right: -4, zIndex: 2,
+            backgroundColor: '#FFFBEB', borderWidth: 1.5, borderColor: '#F59E0B',
+            borderRadius: 999, height: 16, paddingHorizontal: 5,
+            alignItems: 'center', justifyContent: 'center',
+          }}
+        >
+          <Text style={{ fontSize: 9.5, lineHeight: 12, fontWeight: '900', color: '#92400E' }} numberOfLines={1}>
+            {badge}
+          </Text>
         </View>
       ) : null}
     </Pressable>
@@ -773,21 +818,18 @@ export default function FaturaScreen() {
       ? Math.max(detail.invoice.total_cents - detail.invoice.credit_from_prev_cents, 0)
       : detail.dueCents)
     : 0;
-  /** Parcial (print aprovado 2026-12-25): o número grande é o
-   *  valor em aberto em destaque âmbar, "Falta pagar" acima e
-   *  "Fatura: R$ [cheio]" pequeno embaixo — quanto pagou não
-   *  aparece, ali é síntese, não histórico. */
+  /** Parcial (vídeo aprovado 2026-12-25): o número grande é a
+   *  falta em âmbar e o mesmo botão fica âmbar "Falta Pagar" —
+   *  sem "Fatura: cheio" no card e sem inchar: 88dp igual à
+   *  aberta. Quanto pagou não aparece, ali é síntese. */
   const invoicePartial = detail?.liveStatus === 'PARTIALLY_PAID';
-  const faturaTotalCents = detail
-    ? Math.max(detail.invoice.total_cents - detail.invoice.credit_from_prev_cents, 0)
-    : 0;
   /** Último pagamento: é ele que o segurar exclui/estorna. */
   const lastPayment = detail?.payments.reduce<Detail['payments'][number] | null>(
     (acc, pay) => (!acc || (pay.paid_on ?? '') >= (acc.paid_on ?? '') ? pay : acc), null
   ) ?? null;
-  /** Topo do valor dentro da peça: na parcial o rótulo "Falta
-   *  pagar" empurra o número um fio para baixo. */
-  const valorTop = invoicePartial ? 39 : 25;
+  const paymentsCount = detail?.payments.length ?? 0;
+  /** Topo do valor dentro da peça, igual em todos os estados. */
+  const valorTop = 25;
   const valorShiftX = headW > 0 && valorW > 0
     ? Math.max(headW - 24 - valorW * 0.73, 0)
     : 0;
@@ -1388,43 +1430,11 @@ export default function FaturaScreen() {
               </Animated.View>
               <View pointerEvents="box-none" className="flex-row" style={{ marginTop: 2, gap: 9 }}>
                 <View pointerEvents="box-none" style={detail.card?.limit_cents ? { flexBasis: 188, flexShrink: 0 } : { flex: 1 }}>
-                  {invoicePartial ? (
-                    /* Parcial: "Falta pagar" acima do número grande
-                       (o em aberto, em âmbar) e "Fatura: R$ [cheio]"
-                       pequeno embaixo. Segurar esta área exclui/
-                       estorna o último pagamento. */
-                    <Animated.View pointerEvents="box-none" style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
-                      {lastPayment ? (
-                        <PaymentHoldArea
-                          pay={lastPayment}
-                          onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
-                          accessibilityLabel={`Falta pagar ${formatBRL(valorExibidoCents)}. Fatura de ${formatBRL(faturaTotalCents)}. Segure 1,5 segundo para excluir o último pagamento.`}
-                        >
-                          <Text style={{ fontSize: 11.5, lineHeight: 14, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
-                            Falta pagar
-                          </Text>
-                          <View style={{ height: 23 }} />
-                          <Text style={{ fontSize: 12, lineHeight: 14, fontWeight: '600', color: '#94A3B8', marginBottom: 4 }} numberOfLines={1}>
-                            Fatura: {formatBRL(faturaTotalCents)}
-                          </Text>
-                        </PaymentHoldArea>
-                      ) : (
-                        <>
-                          <Text style={{ fontSize: 11.5, lineHeight: 14, fontWeight: '800', letterSpacing: 0.6, color: '#FBBF24', textTransform: 'uppercase' }} numberOfLines={1}>
-                            Falta pagar
-                          </Text>
-                          <View style={{ height: 23 }} />
-                          <Text style={{ fontSize: 12, lineHeight: 14, fontWeight: '600', color: '#94A3B8', marginBottom: 4 }} numberOfLines={1}>
-                            Fatura: {formatBRL(faturaTotalCents)}
-                          </Text>
-                        </>
-                      )}
-                    </Animated.View>
-                  ) : (
-                    /* Lugar do valor: o texto é o último filho da
-                        peça, por cima de tudo, viajando ao rolar. */
-                    <View style={{ height: 23, marginBottom: 4 }} />
-                  )}
+                  {/* Lugar do valor: o texto é o último filho da
+                      peça, por cima de tudo, viajando ao rolar.
+                      Igual em todos os estados — parcial não
+                      incha o card (vídeo aprovado 2026-12-25). */}
+                  <View style={{ height: 23, marginBottom: 4 }} />
                   <Animated.View pointerEvents="box-none" style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
                     <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: 8, flexWrap: 'nowrap' }}>
                       {/* Vence com dois pontos, destaque e um
@@ -1449,12 +1459,19 @@ export default function FaturaScreen() {
                           </Text>
                         </Text>
                       </View>
-                      {/* Pagar só quando ainda falta pagar. */}
-                      {detail.dueCents > 0 ? (
+                      {/* Um botão só, a cor conta o estado (vídeo
+                          aprovado 2026-12-25): verde "Pagar Fatura"
+                          sem pagamento; âmbar "Falta Pagar" na
+                          parcial — toque curto paga o que falta,
+                          segurar enche o botão e exclui; selinho
+                          "✓ Paga:" na paga total, segurar exclui
+                          enchendo de verde mais forte. */}
+                      {detail.dueCents > 0 && !invoicePartial ? (
                         <Pressable
                           onPress={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
                           accessibilityRole="button"
                           accessibilityLabel="Pagar Fatura"
+                          hitSlop={{ top: 5, bottom: 5 }}
                           style={({ pressed }) => ({
                             flexShrink: 0, opacity: pressed ? 0.85 : 1,
                           })}
@@ -1462,7 +1479,7 @@ export default function FaturaScreen() {
                           <View
                             style={{
                               backgroundColor: '#059669', borderRadius: 999,
-                              paddingHorizontal: 6, paddingVertical: 5,
+                              height: 27, justifyContent: 'center', paddingHorizontal: 7,
                             }}
                           >
                             <Text
@@ -1473,41 +1490,51 @@ export default function FaturaScreen() {
                             </Text>
                           </View>
                         </Pressable>
-                      ) : invoicePaid ? (
-                        /* Paga total: selinho "✓ Paga: dd/mm" ao lado
-                           do Vence, sem histórico. Segurar o selinho
-                           exclui/estorna o pagamento (confirmado por
-                           ele 2026-12-25). */
-                        lastPayment ? (
-                          <PaymentHoldArea
-                            pay={lastPayment}
-                            onExclude={(paymentId, label) => setConfirm({ kind: 'pagamento', paymentId, label })}
-                            accessibilityLabel={`Paga${lastPaidOn ? ` em ${ymdToBr(lastPaidOn)}` : ''}. Segure 1,5 segundo para excluir o pagamento.`}
-                            style={{ flexShrink: 0 }}
-                            barStyle={{ left: 0, right: 0, width: undefined, bottom: -7 }}
-                          >
-                            <View
-                              style={{
-                                borderWidth: 1.5, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
-                                backgroundColor: 'rgba(5,150,105,0.22)',
-                                paddingHorizontal: 3, paddingVertical: 4,
-                              }}
+                      ) : invoicePartial && detail.dueCents > 0 ? (
+                        <HoldFillButton
+                          onTap={() => router.push(`/cartoes/${id}/fatura/${mes}/pagamento`)}
+                          onHoldComplete={() => { if (lastPayment) setConfirm({ kind: 'pagamento', paymentId: lastPayment.id, label: formatBRL(lastPayment.amount_cents) }); }}
+                          accessibilityLabel={`Falta Pagar ${formatBRL(valorExibidoCents)}. Toque para pagar o que falta. Segure 1,5 segundo para excluir o pagamento.`}
+                          buttonStyle={{ backgroundColor: '#F59E0B', paddingHorizontal: 7 }}
+                          fillColors={['#92400E', '#B45309']}
+                          badge={paymentsCount >= 2 ? `×${paymentsCount}` : undefined}
+                        >
+                          {(textLight) => (
+                            <Text
+                              style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: textLight ? '#FFFBEB' : '#451A03' }}
+                              numberOfLines={1}
                             >
+                              Falta Pagar
+                            </Text>
+                          )}
+                        </HoldFillButton>
+                      ) : invoicePaid ? (
+                        lastPayment ? (
+                          <HoldFillButton
+                            onHoldComplete={() => setConfirm({ kind: 'pagamento', paymentId: lastPayment.id, label: formatBRL(lastPayment.amount_cents) })}
+                            accessibilityLabel={`Paga${lastPaidOn ? ` em ${ymdToBr(lastPaidOn)}` : ''}. Segure 1,5 segundo para excluir o pagamento.`}
+                            buttonStyle={{
+                              borderWidth: 1.5, borderColor: 'rgba(52,211,153,0.55)',
+                              backgroundColor: 'rgba(5,150,105,0.22)', paddingHorizontal: 6,
+                            }}
+                            fillColors={['#065F46', '#059669']}
+                          >
+                            {(textLight) => (
                               <Text
-                                style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#A7F3D0' }}
+                                style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: textLight ? '#FFFFFF' : '#A7F3D0' }}
                                 numberOfLines={1}
                               >
                                 {ICONS.check} Paga{lastPaidOn ? `: ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}
                               </Text>
-                            </View>
-                          </PaymentHoldArea>
+                            )}
+                          </HoldFillButton>
                         ) : (
                           <View
                             pointerEvents="none"
                             style={{
                               borderWidth: 1.5, borderColor: 'rgba(52,211,153,0.55)', borderRadius: 999,
                               backgroundColor: 'rgba(5,150,105,0.22)',
-                              paddingHorizontal: 3, paddingVertical: 4, flexShrink: 0,
+                              height: 27, justifyContent: 'center', paddingHorizontal: 6, flexShrink: 0,
                             }}
                           >
                             <Text
@@ -1594,7 +1621,7 @@ export default function FaturaScreen() {
             >
               <Text
                 className="text-[22px] font-extrabold"
-                style={{ lineHeight: 23, letterSpacing: -0.4, color: invoicePartial ? '#FACC15' : '#FFFFFF' }}
+                style={{ lineHeight: 23, letterSpacing: -0.4, color: invoicePartial ? '#FBBF24' : '#FFFFFF' }}
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.7}
@@ -1706,16 +1733,60 @@ export default function FaturaScreen() {
         }
         onClose={() => setConfirm(null)}
       />
-      <ConfirmDialog
-        visible={confirm?.kind === 'pagamento'}
-        title="Excluir pagamento?"
-        message={confirm?.kind === 'pagamento' ? `O pagamento de ${confirm.label} será apagado e o movimento ESTORNADO (a fatura volta a dever; a conta recebe o valor de volta).` : undefined}
-        buttons={[
-          { label: 'Excluir pagamento (estorna)', color: 'red', onPress: () => { if (confirm?.kind === 'pagamento') doExcluirPagamento(confirm.paymentId); setConfirm(null); } },
-          { label: 'Cancelar', color: 'gray', onPress: () => setConfirm(null) },
-        ]}
-        onClose={() => setConfirm(null)}
-      />
+      {/* Excluir pagamento (vídeo aprovado 2026-12-25): mensagem
+          enxuta, sem texto explicativo — o botão vermelho cheio
+          diz o valor daquele pagamento. Cancelar à esquerda. */}
+      {confirm?.kind === 'pagamento' ? (
+        <Modal transparent visible animationType="fade" onRequestClose={() => setConfirm(null)}>
+          <Pressable
+            style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center', paddingHorizontal: 24 }}
+            onPress={() => setConfirm(null)}
+          >
+            <Pressable
+              style={{
+                backgroundColor: '#FFFFFF', borderRadius: 20,
+                paddingTop: 20, paddingHorizontal: 18, paddingBottom: 18,
+                shadowColor: '#0F172A', shadowOpacity: 0.35, shadowRadius: 32,
+                shadowOffset: { width: 0, height: 12 }, elevation: 12,
+              }}
+              onPress={() => {}}
+              accessibilityLabel="Excluir pagamento?"
+            >
+              <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '800', color: '#0F172A' }}>
+                Excluir pagamento?
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
+                <Pressable
+                  onPress={() => setConfirm(null)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancelar"
+                  style={({ pressed }) => ({
+                    flex: 1, height: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                    backgroundColor: pressed ? '#E2E8F0' : '#F1F5F9',
+                  })}
+                >
+                  <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#334155' }} numberOfLines={1}>
+                    Cancelar
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => { if (confirm?.kind === 'pagamento') doExcluirPagamento(confirm.paymentId); setConfirm(null); }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Excluir ${confirm.label}`}
+                  style={({ pressed }) => ({
+                    flex: 1.25, height: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                    paddingHorizontal: 14, backgroundColor: colors.expense, opacity: pressed ? 0.85 : 1,
+                  })}
+                >
+                  <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#FFFFFF' }} numberOfLines={1}>
+                    Excluir {confirm.label}
+                  </Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
       {/* v149: estorno — o usuário escolhe a fatura do crédito; a sugerida vem
           do fechamento do cartão, mas o banco pode demorar para lançar. */}
       <ConfirmDialog
