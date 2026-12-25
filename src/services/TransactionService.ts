@@ -325,16 +325,38 @@ export class TransactionService {
     //    ocorrência de fixa em conta, linha de consolidado, OFX);
     //  · parcela (installment_id) e pagamento de fatura (invoice_payment_id)
     //    têm data própria legítima — ficam fora.
-    await this.db.runAsync(
-      `UPDATE financial_moves
-          SET effective_date = (SELECT tx.occurred_on FROM transactions tx WHERE tx.id = financial_moves.transaction_id)
-        WHERE installment_id IS NULL AND invoice_payment_id IS NULL
-          AND status IN ('CONFIRMED','VOIDED')
-          AND effective_date != (SELECT tx2.occurred_on FROM transactions tx2 WHERE tx2.id = financial_moves.transaction_id)
-          AND EXISTS (SELECT 1 FROM transactions tx3
-                       WHERE tx3.id = financial_moves.transaction_id
-                         AND tx3.kind = 'SIMPLE' AND tx3.account_id IS NOT NULL)`
+    //
+    // Rodada 3 (2026-12-25): o reparo roda UMA VEZ por versão do esquema
+    // (marcador em app_settings, mesmo padrão do ANALYZE da rodada 1) —
+    // antes varria TODOS os movimentos em toda abertura mesmo sem nada
+    // divergido. As fontes que criavam divergência nova foram corrigidas
+    // na mesma rodada (filho de grupo, ocorrência de fixa e âncora de
+    // linha agora movem o movimento junto, inclusive VOIDED), então o
+    // reparo só precisa limpar o legado. Se um dia o reparo mudar, subir
+    // o sufixo do marcador para rodar de novo. Backup antigo restaurado
+    // não tem o marcador: o reparo roda na primeira promoção.
+    const schemaRow = await this.db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+    const reparoMarker = `${schemaRow?.user_version ?? 0}:1`;
+    const reparoFeito = await this.db.getFirstAsync<{ value: string | null }>(
+      "SELECT value FROM app_settings WHERE key = 'reparo_movimentos_schema'"
     );
+    if (reparoFeito?.value !== reparoMarker) {
+      await this.db.runAsync(
+        `UPDATE financial_moves
+            SET effective_date = (SELECT tx.occurred_on FROM transactions tx WHERE tx.id = financial_moves.transaction_id)
+          WHERE installment_id IS NULL AND invoice_payment_id IS NULL
+            AND status IN ('CONFIRMED','VOIDED')
+            AND effective_date != (SELECT tx2.occurred_on FROM transactions tx2 WHERE tx2.id = financial_moves.transaction_id)
+            AND EXISTS (SELECT 1 FROM transactions tx3
+                         WHERE tx3.id = financial_moves.transaction_id
+                           AND tx3.kind = 'SIMPLE' AND tx3.account_id IS NOT NULL)`
+      );
+      await this.db.runAsync(
+        `INSERT INTO app_settings (key, value) VALUES ('reparo_movimentos_schema', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [reparoMarker]
+      );
+    }
     const rows = await this.db.getAllAsync<{
       id: string; type: string; amount_cents: number; account_id: string | null; card_id: string | null; occurred_on: string;
     }>(
@@ -589,7 +611,9 @@ export class TransactionService {
         );
         const moves = await this.moves.getByTransaction(ch.id);
         for (const m of moves) {
-          if (m.status !== 'CONFIRMED') continue;
+          // VOIDED também (rodada 3): filho futuro do grupo carrega o
+          // Previsto no movimento — só CONFIRMED deixava a data velha e
+          // dependia do reparo global para realinhar depois.
           await this.moves.updateMove(m.id, { effective_date: newDate });
         }
       }

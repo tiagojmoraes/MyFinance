@@ -136,6 +136,11 @@ import {
   resumoMesHeight, resumoMesCap, type ResumoMesState,
 } from '../../src/lib/resumoMes';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
+import {
+  runMaintenanceOncePerDay,
+  maintenanceCoveredThrough,
+  markMaintenanceCovered,
+} from '../../src/lib/maintenanceGuard';
 
 // FlashList animada (Reanimated): handler de rolagem na thread
 // NATIVA, igual à Fatura — o progresso do Resumo é função contínua
@@ -1642,6 +1647,30 @@ export default function FluxoScreen() {
         coveredThrough.version === dataVersion &&
         coveredThrough.day === todaySP() &&
         month <= coveredThrough.month;
+      // Rodada 3 (2026-12-25): guarda ÚNICA com o arranque
+      // (maintenanceGuard) — promoção, recorrências vencidas e previsão
+      // da poupança rodam uma vez por dia, por quem chegar primeiro; o
+      // outro pula sem consultar o banco. Recorrências vencidas entram
+      // aqui também: com o arranque dentro da fila, se a carga do Fluxo
+      // pegar a fila antes, a fixa vencida precisa nascer antes da
+      // lista pintar, não depois. Falha não marca a guarda: o arranque
+      // (ou a próxima carga) tenta de novo.
+      const rodarGlobais = async (): Promise<boolean> => {
+        maintenanceCreated +=
+          (await runMaintenanceOncePerDay('recorrencias-vencidas', () => svc.recurrences.runDueRecurrences())
+            .catch(() => null))?.createdTransactions ?? 0;
+        if (!isCurrent()) return false;
+        maintenanceCreated +=
+          (await runMaintenanceOncePerDay('promocao-pendencias', () => svc.transactions.promoteDuePendings())
+            .catch(() => 0)) ?? 0;
+        if (!isCurrent()) return false;
+        // só roda se o módulo Poupança estiver ligado (a própria rotina é
+        // idempotente e filtra por planos ativos).
+        maintenanceCreated +=
+          (await runMaintenanceOncePerDay('previsao-poupanca', () => svc.savings.generateForecast())
+            .catch(() => 0)) ?? 0;
+        return isCurrent();
+      };
       if (!maintenanceRef.current.has(month) && !jaCoberto) {
         // SEQUENCIAL, não Promise.all (2026-12-17): o driver do aparelho
         // é síncrono — "paralelo" aqui só intercala microtasks sem ceder
@@ -1649,23 +1678,30 @@ export default function FluxoScreen() {
         // conexão (txDepth global). Uma rotina por vez, com o respiro
         // cooperativo do driver entre as consultas.
         if (!maintenanceGlobalRef.current) {
-          maintenanceCreated += (await svc.transactions.promoteDuePendings().catch(() => 0)) ?? 0;
-          if (!isCurrent()) return false;
+          if (!(await rodarGlobais())) return false;
         }
-        maintenanceCreated +=
-          (await svc.recurrences.ensureForecastThrough(month).catch(() => null))?.createdForecast ?? 0;
-        if (!isCurrent()) return false;
-        if (!maintenanceGlobalRef.current) {
-          // só roda se o módulo Poupança estiver ligado (a própria rotina é
-          // idempotente e filtra por planos ativos).
-          maintenanceCreated += (await svc.savings.generateForecast().catch(() => 0)) ?? 0;
+        // Arranque já materializou até além do mês visto e nada foi
+        // editado nesta sessão (dataVersion 0): previsão/ciclo/parcela
+        // não refazem. Com edição (versão > 0) vale a regra de sempre:
+        // refaz até o mês visto, porque a edição pode ter criado regra
+        // ou plano novo além do que o arranque cobriu.
+        const cobertoArranque = maintenanceCoveredThrough();
+        const arranqueJaCobriu =
+          dataVersion === 0 && cobertoArranque != null && cobertoArranque >= month;
+        if (!arranqueJaCobriu) {
+          const previsao = await svc.recurrences.ensureForecastThrough(month).catch(() => null);
+          maintenanceCreated += previsao?.createdForecast ?? 0;
           if (!isCurrent()) return false;
+          let ciclosOk = true;
+          maintenanceCreated += await svc.installments
+            .ensureYearlyCycles(month)
+            .then(async (ciclos) => ciclos + (await svc.installments.ensureThrough(month)))
+            .catch(() => { ciclosOk = false; return 0; });
+          if (!isCurrent()) return false;
+          // Cobertura compartilhada só com sucesso: falha aqui não pode
+          // fazer o arranque pular a materialização até o horizonte.
+          if (previsao != null && ciclosOk) markMaintenanceCovered(month);
         }
-        maintenanceCreated += await svc.installments
-          .ensureYearlyCycles(month)
-          .then(async (ciclos) => ciclos + (await svc.installments.ensureThrough(month)))
-          .catch(() => 0);
-        if (!isCurrent()) return false;
         maintenanceRef.current.add(month);
         maintenanceGlobalRef.current = true;
         const prevCovered = maintainedThroughRef.current;
@@ -1678,12 +1714,10 @@ export default function FluxoScreen() {
           day: todaySP(),
         };
       } else if (!maintenanceGlobalRef.current) {
-        // Mês já coberto, mas promoção/poupança globais ainda não rodaram
-        // nesta sessão/dia: rodam uma vez, sem refazer o resto.
-        maintenanceCreated += (await svc.transactions.promoteDuePendings().catch(() => 0)) ?? 0;
-        if (!isCurrent()) return false;
-        maintenanceCreated += (await svc.savings.generateForecast().catch(() => 0)) ?? 0;
-        if (!isCurrent()) return false;
+        // Mês já coberto, mas as globais ainda não rodaram nesta
+        // sessão/dia: rodam uma vez (guarda única com o arranque), sem
+        // refazer o resto.
+        if (!(await rodarGlobais())) return false;
         maintenanceGlobalRef.current = true;
       }
       if (!isCurrent()) return false;

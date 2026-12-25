@@ -25,6 +25,12 @@ import { WishlistService } from './WishlistService';
 import { ShoppingListService } from './ShoppingListService';
 import { MonthLedgerService } from './MonthLedgerService';
 import { monthOf, todaySP } from '../lib/dates';
+import { enqueueLoad } from '../lib/loadQueue';
+import {
+  runMaintenanceOncePerDay,
+  maintenanceCoveredThrough,
+  markMaintenanceCovered,
+} from '../lib/maintenanceGuard';
 import { StatementService } from './StatementService';
 /** v105: Open Finance gratuito (Meu Pluggy) — sem acesso ao banco local. */
 import { PluggyService } from './PluggyService';
@@ -185,8 +191,20 @@ let singleton: Services | null = null;
  * abertura ficava refém delas. Continuam idempotentes (ARQ-003) e o Fluxo as
  * reforça ao abrir (v50). Falha ISOLADA: antes as 4 compartilhavam um único
  * try/catch (a 1ª que falhasse pulava as demais); cada uma tem captura própria.
+ *
+ * Rodada 3 (2026-12-25): o arranque entra na FILA de cargas (antes rodava
+ * fora dela, concorrendo com a carga da tela na mesma conexão) e divide a
+ * guarda de manutenção com o Fluxo (maintenanceGuard): rotina que o Fluxo
+ * já fez hoje não repete aqui, e vice-versa. Chamar FORA da fila — quem
+ * já está numa carga e aguardar isto travaria a fila atrás de si mesmo.
  */
 export async function runStartupRoutines(
+  svc: Pick<Services, 'recurrences' | 'transactions' | 'savings' | 'installments'>
+): Promise<void> {
+  return enqueueLoad(() => runStartupRoutinesQueued(svc), 'arranque');
+}
+
+async function runStartupRoutinesQueued(
   svc: Pick<Services, 'recurrences' | 'transactions' | 'savings' | 'installments'>
 ): Promise<void> {
   // Ciclo anual roda UMA vez, dentro da poda (antes rodava de novo no
@@ -194,19 +212,49 @@ export async function runStartupRoutines(
   // falhou antes de chegar nele: mesma ordem e mesma falha isolada de
   // antes, sem a segunda leitura quando a primeira deu certo.
   let cicloAnualFeito = false;
+  // Cobertura do horizonte só é marcada no FIM, se previsão e ciclo
+  // deram certo: marcar antes faria o Fluxo pular a nova tentativa
+  // quando uma rotina do arranque falhasse no meio.
+  let previsaoFeita = false;
+  let parcelasFeitas = false;
+  const horizon = InstallmentService.horizonMonth();
   const rotinas: Array<[string, () => Promise<unknown>]> = [
-    // efetiva pendências vencidas (idempotente; guard v47 evita 2x no mesmo dia)
-    ['recorrências vencidas', () => svc.recurrences.runDueRecurrences()],
+    // efetiva pendências vencidas (idempotente; guarda única com o Fluxo)
+    ['recorrências vencidas', () => runMaintenanceOncePerDay('recorrencias-vencidas', () => svc.recurrences.runDueRecurrences())],
     // v9: propaga contas fixas (Fixo) para os MESES FUTUROS do Fluxo —
     // nascem como previsão (Não Pago/Não Recebido, status PENDING)
-    ['unificação: poda da janela física', async () => { await svc.installments.pruneMaterialized(); await svc.recurrences.pruneForecast(); await svc.installments.ensureYearlyCycles(); cicloAnualFeito = true; await svc.installments.ensureThrough(InstallmentService.horizonMonth()); }],
-    ['previsão das contas fixas', () => svc.recurrences.runForecast()],
+    ['unificação: poda da janela física', async () => {
+      // Fluxo já materializou ALÉM do horizonte nesta abertura (usuário
+      // navegou para mês futuro antes de o arranque pegar a fila): podar
+      // agora apagaria a previsão do mês que está na tela. A poda fica
+      // para o próximo arranque — estoque além da janela é regenerável.
+      const coberto = maintenanceCoveredThrough();
+      if (coberto != null && coberto > horizon) { cicloAnualFeito = true; parcelasFeitas = true; return; }
+      await svc.installments.pruneMaterialized();
+      await svc.recurrences.pruneForecast();
+      if (coberto == null || coberto < horizon) {
+        await svc.installments.ensureYearlyCycles();
+        await svc.installments.ensureThrough(horizon);
+        parcelasFeitas = true;
+      } else {
+        parcelasFeitas = true;
+      }
+      cicloAnualFeito = true;
+    }],
+    // previsão até o horizonte: se o Fluxo já materializou até lá (ou
+    // além), não refaz; senão gera e marca a cobertura para o Fluxo.
+    ['previsão das contas fixas', async () => {
+      const coberto = maintenanceCoveredThrough();
+      if (coberto != null && coberto >= horizon) { previsaoFeita = true; return; }
+      await svc.recurrences.runForecast();
+      previsaoFeita = true;
+    }],
     // v21 (bug 2): previsões à vista (data futura) vencidas viram efetivadas
-    ['promoção de pendências', () => svc.transactions.promoteDuePendings()],
+    ['promoção de pendências', () => runMaintenanceOncePerDay('promocao-pendencias', () => svc.transactions.promoteDuePendings())],
     // v42: gera/atualiza as PREVISÕES da poupança mensal (idempotente por plano/mês)
-    ['previsão da poupança', () => svc.savings.generateForecast()],
+    ['previsão da poupança', () => runMaintenanceOncePerDay('previsao-poupanca', () => svc.savings.generateForecast())],
     // parcelado anual: só se a poda não chegou nele (falha anterior)
-    ['ciclo anual do parcelado', async () => { if (!cicloAnualFeito) await svc.installments.ensureYearlyCycles(); }],
+    ['ciclo anual do parcelado', async () => { if (!cicloAnualFeito) { await svc.installments.ensureYearlyCycles(); cicloAnualFeito = true; } }],
   ];
   for (const [nome, rodar] of rotinas) {
     const t0 = Date.now();
@@ -221,6 +269,7 @@ export async function runStartupRoutines(
       console.warn(`[services] arranque: ${nome} falhou (segue):`, err);
     }
   }
+  if (previsaoFeita && cicloAnualFeito && parcelasFeitas) markMaintenanceCovered(horizon);
 }
 
 /** Singleton do app (lazy) — seguro de chamar em qualquer screen. */

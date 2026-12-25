@@ -108,29 +108,16 @@ export class RecurrenceService {
     const result: RunRecurrencesResult = { processedRules: 0, createdTransactions: 0, skippedMonths: 0 };
 
     const active = await this.rules.getActive();
-    // Em lote (2026-12-21): o estado existente e as exclusões de TODAS
-    // as regras em 2 consultas (antes 2 por regra = 45 idas ao banco
-    // em todo arranque, mesmo sem criar ocorrência nenhuma — medido
-    // no backup) e regra em conta grava multi-linha numa transação
-    // só, como o forecast. Regra em cartão segue o caminho da fatura,
-    // com transação própria por regra (falha isolada, como antes).
-    const [allExistingRows, allExcludedRows] = await Promise.all([
-      this.db.getAllAsync<{ id: string; external_ref_id: string | null; status: string; payment_hold: number | null }>(
-        `SELECT id, external_ref_id, status, payment_hold FROM transactions
-          WHERE recurrence_rule_id IS NOT NULL AND external_ref_id IS NOT NULL`
-      ),
-      this.db.getAllAsync<{ rule_id: string; occurred_month: string }>(
-        'SELECT rule_id, occurred_month FROM recurrence_exclusions'
-      ),
-    ]);
-    const existingByRef = new Map(allExistingRows.map((r) => [r.external_ref_id as string, r]));
-    const excludedByRule = new Map<string, Set<string>>();
-    for (const r of allExcludedRows) {
-      const set = excludedByRule.get(r.rule_id) ?? new Set<string>();
-      set.add(r.occurred_month);
-      excludedByRule.set(r.rule_id, set);
-    }
-    const batchRows: Array<{ rule: RecurrenceRuleRow; ymd: string; ref: string }> = [];
+    // Rodada 3 (2026-12-25): candidatos de TODAS as regras primeiro (só
+    // memória, como o runForecast já fazia); o estado existente e as
+    // exclusões são lidos depois, SÓ dos candidatos — antes lia TODAS
+    // as ocorrências de recorrência e TODAS as exclusões do banco em
+    // todo arranque, inclusive previsão futura e regra inativa. Regra
+    // em conta grava multi-linha numa transação só; regra em cartão
+    // segue o caminho da fatura, com transação própria por regra
+    // (falha isolada, como antes).
+    type Candidate = { month: string; ymd: string; ref: string; conta: boolean };
+    const candidatesByRule: Array<{ rule: RecurrenceRuleRow; candidates: Candidate[] }> = [];
     for (const rule of active) {
       if (!this.hasTarget(rule)) continue;
       result.processedRules++;
@@ -139,7 +126,7 @@ export class RecurrenceService {
       // ---------- 1) CANDIDATOS VENCIDOS (só memória) ----------
       // `conta` = candidato SEMANAL, que sempre contou skippedMonths quando
       // não criava nem promovia.
-      const candidates: Array<{ month: string; ymd: string; ref: string; conta: boolean }> = [];
+      const candidates: Candidate[] = [];
       if (stepDays) {
         let ymd = rule.start_date;
         let guard = 0;
@@ -176,12 +163,54 @@ export class RecurrenceService {
           month = monthAdd(month, 1);
         }
       }
-      if (candidates.length === 0) continue;
+      if (candidates.length > 0) candidatesByRule.push({ rule, candidates });
+    }
 
-      // ---------- 2) ESTADO EXISTENTE (lote lido antes do laço) ----------
+    // ---------- 2) ESTADO EXISTENTE (só candidatos/janela) ----------
+    const existingByRef = new Map<string, { id: string; status: string; payment_hold: number | null }>();
+    const excludedByRule = new Map<string, Set<string>>();
+    if (candidatesByRule.length > 0) {
+      const refs = candidatesByRule.flatMap(({ candidates }) => candidates.map((c) => c.ref));
+      for (let i = 0; i < refs.length; i += 400) {
+        const chunk = refs.slice(i, i + 400);
+        const rows = await this.db.getAllAsync<{ id: string; external_ref_id: string; status: string; payment_hold: number | null }>(
+          `SELECT id, external_ref_id, status, payment_hold FROM transactions
+            WHERE recurrence_rule_id IS NOT NULL
+              AND external_ref_id IN (${chunk.map(() => '?').join(',')})`,
+          chunk as never
+        );
+        for (const r of rows) existingByRef.set(r.external_ref_id, r);
+      }
+      // Exclusões só das regras com candidato e da janela deles: mês
+      // ('YYYY-MM') entre o primeiro e o último candidato, ou data
+      // semanal ('D:YYYY-MM-DD') entre a primeira e a última data.
+      const allCandidates = candidatesByRule.flatMap(({ candidates }) => candidates);
+      const minMonth = allCandidates.reduce((a, c) => (c.month < a ? c.month : a), allCandidates[0].month);
+      const maxMonth = allCandidates.reduce((a, c) => (c.month > a ? c.month : a), allCandidates[0].month);
+      const minYmd = allCandidates.reduce((a, c) => (c.ymd < a ? c.ymd : a), allCandidates[0].ymd);
+      const maxYmd = allCandidates.reduce((a, c) => (c.ymd > a ? c.ymd : a), allCandidates[0].ymd);
+      const ruleIds = candidatesByRule.map(({ rule }) => rule.id);
+      for (let i = 0; i < ruleIds.length; i += 400) {
+        const chunk = ruleIds.slice(i, i + 400);
+        const rows = await this.db.getAllAsync<{ rule_id: string; occurred_month: string }>(
+          `SELECT rule_id, occurred_month FROM recurrence_exclusions
+            WHERE rule_id IN (${chunk.map(() => '?').join(',')})
+              AND ((occurred_month >= ? AND occurred_month <= ?)
+                OR (occurred_month >= ? AND occurred_month <= ?))`,
+          [...chunk, minMonth, maxMonth, `D:${minYmd}`, `D:${maxYmd}`] as never
+        );
+        for (const r of rows) {
+          const set = excludedByRule.get(r.rule_id) ?? new Set<string>();
+          set.add(r.occurred_month);
+          excludedByRule.set(r.rule_id, set);
+        }
+      }
+    }
+
+    // ---------- 3) GRAVAÇÃO ----------
+    const batchRows: Array<{ rule: RecurrenceRuleRow; ymd: string; ref: string }> = [];
+    for (const { rule, candidates } of candidatesByRule) {
       const excluded = excludedByRule.get(rule.id) ?? new Set<string>();
-
-      // ---------- 3) GRAVAÇÃO ----------
       // v61 — NADA em CONTA é efetivado sozinho na data: a ocorrência da fixa
       // nasce como previsão (PENDING, sem movimento) e só vira saldo quando
       // o usuário marca. Fixa em CARTÃO segue entrando na fatura.
@@ -819,12 +848,13 @@ export class RecurrenceService {
           'UPDATE transactions SET occurred_on = ?, occurred_at = ? WHERE id = ?',
           [novoYmd, noonUtcIsoOf(novoYmd), cur.id]
         );
-        if (confirmed) {
-          await this.db.runAsync(
-            'UPDATE financial_moves SET effective_date = ? WHERE transaction_id = ?',
-            [novoYmd, cur.id]
-          );
-        }
+        // Movimento acompanha sempre (inclusive VOIDED de previsão
+        // desmarcada): era o reparo global do promoteDuePendings que
+        // realinhava depois, varrendo todos os movimentos (rodada 3).
+        await this.db.runAsync(
+          'UPDATE financial_moves SET effective_date = ? WHERE transaction_id = ?',
+          [novoYmd, cur.id]
+        );
       }
     }
 
@@ -886,6 +916,11 @@ export class RecurrenceService {
           await this.db.runAsync(
             'UPDATE transactions SET occurred_on = ?, occurred_at = ? WHERE id = ?',
             [novoYmd, noonUtcIsoOf(novoYmd), row.id]
+          );
+          // Movimento (se houver, ex.: VOIDED) acompanha a data nova.
+          await this.db.runAsync(
+            'UPDATE financial_moves SET effective_date = ? WHERE transaction_id = ?',
+            [novoYmd, row.id]
           );
         }
       }
@@ -1070,9 +1105,8 @@ export class RecurrenceService {
       }
       if (patch.date && patch.date !== row.occurred_on) {
         await this.db.runAsync('UPDATE transactions SET occurred_on = ?, occurred_at = ? WHERE id = ?', [patch.date, noonUtcIsoOf(patch.date), row.id]);
-        if (row.status === 'CONFIRMED') {
-          await this.db.runAsync('UPDATE financial_moves SET effective_date = ? WHERE transaction_id = ?', [patch.date, row.id]);
-        }
+        // Movimento acompanha sempre (inclusive VOIDED — rodada 3).
+        await this.db.runAsync('UPDATE financial_moves SET effective_date = ? WHERE transaction_id = ?', [patch.date, row.id]);
       }
       if (rule.card_id && (patch.amountCents != null || patch.date)) {
         await this.registerCardOccurrence(

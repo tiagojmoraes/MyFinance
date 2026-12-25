@@ -258,28 +258,44 @@ export class SavingsService {
   async generateForecast(today?: string): Promise<number> {
     const todayYmd = today ?? todaySP();
     const curMonth = monthOf(todayYmd);
-    const plans = await this.db.getAllAsync<{ id: string; amount_cents: number | null; day_of_month: number | null }>(
-      `SELECT id, amount_cents, day_of_month FROM savings_plans
+    // Rodada 3 (2026-12-25): em lote — contas vêm na mesma leitura dos
+    // planos e o que já existe na janela inteira vem em UMA consulta.
+    // Antes: 1 leitura de contas + 25 de existência POR PLANO, em toda
+    // abertura, mesmo sem criar previsão nenhuma. Mesma ordem de
+    // criação (plano a plano, mês a mês) e mesmo erro de plano sem
+    // conta de origem/destino, no mesmo ponto do laço de antes.
+    const plans = await this.db.getAllAsync<{
+      id: string; amount_cents: number | null; day_of_month: number | null;
+      source_account_id: string | null; target_account_id: string | null;
+    }>(
+      `SELECT id, amount_cents, day_of_month, source_account_id, target_account_id FROM savings_plans
         WHERE mode = 'MONTHLY' AND is_active = 1
           AND amount_cents IS NOT NULL AND day_of_month IS NOT NULL`
     );
+    const existing = new Set<string>();
+    if (plans.length > 0) {
+      const rows = await this.db.getAllAsync<{ plan_id: string; month: string }>(
+        `SELECT plan_id, month FROM savings_entries
+          WHERE kind = 'MONTHLY' AND month >= ? AND month <= ?
+            AND plan_id IN (${plans.map(() => '?').join(',')})`,
+        [curMonth, monthAdd(curMonth, FORECAST_MONTHS_AHEAD), ...plans.map((p) => p.id)] as never
+      );
+      for (const r of rows) existing.add(`${r.plan_id}|${r.month}`);
+    }
     let created = 0;
     for (const plan of plans) {
+      if (!plan.source_account_id || !plan.target_account_id)
+        throw new Error('Plano de poupança sem conta de origem/destino');
       const day = Math.min(31, Math.max(1, plan.day_of_month ?? 1));
-      const accounts = await this.planAccount(plan.id);
       for (let i = 0; i <= FORECAST_MONTHS_AHEAD; i++) {
         const month = monthAdd(curMonth, i);
         const date = dayInMonth(month, day);
         // v35 — data de inclusão: dia já passado no mês corrente não retroage.
         if (month === curMonth && date < todayYmd) continue;
-        const exists = await this.db.getFirstAsync<{ id: string }>(
-          `SELECT id FROM savings_entries WHERE plan_id = ? AND month = ? AND kind = 'MONTHLY'`,
-          [plan.id, month]
-        );
-        if (exists) continue;
+        if (existing.has(`${plan.id}|${month}`)) continue;
         const tx = await this.transactions.createTransfer({
-          fromAccountId: accounts.source_account_id,
-          toAccountId: accounts.target_account_id,
+          fromAccountId: plan.source_account_id!,
+          toAccountId: plan.target_account_id!,
           amountCents: plan.amount_cents!,
           date,
           description: 'Poupança mensal',
@@ -391,16 +407,6 @@ export class SavingsService {
       out.set(month, total);
     }
     return out;
-  }
-
-  private async planAccount(planId: string): Promise<{ source_account_id: string; target_account_id: string }> {
-    const row = await this.db.getFirstAsync<{ source_account_id: string; target_account_id: string }>(
-      'SELECT source_account_id, target_account_id FROM savings_plans WHERE id = ?',
-      [planId]
-    );
-    if (!row || !row.source_account_id || !row.target_account_id)
-      throw new Error('Plano de poupança sem conta de origem/destino');
-    return row;
   }
 
   // ------------------------------------------------ fechamento do mês ----

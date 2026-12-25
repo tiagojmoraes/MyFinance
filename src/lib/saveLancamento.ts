@@ -462,6 +462,16 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
                   'UPDATE transactions SET description = ?, category_id = ?, occurred_on = COALESCE(?, occurred_on) WHERE id = ?',
                   [l.description, l.categoryId, dateChanged ? date : null, l.persistedAnchorId]
                 );
+                // Movimento da âncora acompanha a data (rodada 3: sem
+                // isso, só o reparo global realinhava depois). Parcela
+                // e pagamento de fatura têm data própria — fora.
+                if (dateChanged) {
+                  await services.db.runAsync(
+                    `UPDATE financial_moves SET effective_date = ?
+                      WHERE transaction_id = ? AND installment_id IS NULL AND invoice_payment_id IS NULL`,
+                    [date, l.persistedAnchorId]
+                  );
+                }
               }
             }
           }
