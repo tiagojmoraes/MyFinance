@@ -53,6 +53,8 @@ import { formatBRL } from '../../../../../src/lib/money';
 import { ymdToBr, dayLabelExtenso, monthLabel, todaySP, monthAdd } from '../../../../../src/lib/dates';
 import { ICONS } from '../../../../../src/theme/icons';
 import { normalizeText } from '../../../../../src/lib/text';
+import { MonthSnapshotCache } from '../../../../../src/lib/monthSnapshotCache';
+import { marcarMaterializadoAlemDoHorizonte } from '../../../../../src/lib/maintenanceGuard';
 
 interface Detail {
   liveStatus: string;
@@ -77,6 +79,21 @@ interface Detail {
   }>;
   payments: Array<{ id: string; amount_cents: number; paid_on: string | null; account_name: string | null }>;
 }
+
+/** Foto completa de um mês já visitado (rodada 5, igual ao Fluxo):
+ *  detalhe + limites do carrossel, para pintar NA HORA ao voltar
+ *  sem tocar no banco (antes: 11 consultas a cada troca de mês,
+ *  inclusive voltando). A chave leva dataVersion + dia: qualquer
+ *  gravação dá bump e invalida, virada de dia idem — número velho
+ *  nunca volta. Mês sem fatura também fotografa (detail null). */
+interface FaturaSnapshot {
+  detail: Detail | null;
+  minMonth: string;
+  maxMonth: string | null;
+}
+const faturaSnapshotCache = new MonthSnapshotCache<FaturaSnapshot>(24);
+const faturaFotoKey = (cardId: string, mes: string, dataVersion: number) =>
+  MonthSnapshotCache.key(cardId, mes, dataVersion, todaySP());
 
 /** Cabeçalho do card do dia, igual ao Fluxo: "14 de dez • seg"
  *  (aprovado 2026-12-23) ou "Sem data". */
@@ -590,20 +607,26 @@ export default function FaturaScreen() {
   const { id, mes } = useLocalSearchParams<{ id: string; mes: string }>();
   const services = useServices();
   const bump = useAppStore((s) => s.bump);
-  const [detail, setDetail] = React.useState<Detail | null>(null);
+  /** Foto do mês já visitado nesta versão/dia (rodada 5): remontar
+   *  a tela pinta dela no primeiro quadro, sem banco. Sem foto,
+   *  nasce como antes e a carga monta. */
+  const [fotoInicial] = React.useState(() =>
+    faturaSnapshotCache.get(faturaFotoKey(id, mes, useAppStore.getState().dataVersion))
+  );
+  const [detail, setDetail] = React.useState<Detail | null>(fotoInicial?.detail ?? null);
   /** v164: a carga terminou (com fatura ou sem) — sem isso, mês sem fatura
    *  ficava preso no "Carregando..." para sempre. */
-  const [loaded, setLoaded] = React.useState(false);
+  const [loaded, setLoaded] = React.useState(fotoInicial !== undefined);
   /** v201.1 — busca nos itens da fatura (mesma lupa do Fluxo). */
   const [searchOpen, setSearchOpen] = React.useState(false);
   // v201.1 — carrossel começa na fatura mais antiga do cartão (MIN no banco,
   // sem ler todas as faturas a cada troca de mês).
-  const [minMonth, setMinMonth] = React.useState(mes);
+  const [minMonth, setMinMonth] = React.useState(fotoInicial?.minMonth ?? mes);
   // Carrossel travado nos meses com fatura (Tiago, vídeo 2026-12-21):
   // dez/26 e jan/27 com fatura, fev/27 sem — fev não aparece nem é
   // alcançável. undefined = ainda carregando; null = fixa no cartão
   // sem fim (todo mês futuro tem fatura, sem teto).
-  const [maxMonth, setMaxMonth] = React.useState<string | null | undefined>(undefined);
+  const [maxMonth, setMaxMonth] = React.useState<string | null | undefined>(fotoInicial?.maxMonth);
   const [query, setQuery] = React.useState('');
   /** Ordenar itens só por data (prints aprovados 2026-12-25):
    *  botão "⇅ Data" dentro do seletor de mês, igual ao Fluxo —
@@ -969,7 +992,25 @@ export default function FaturaScreen() {
   } | null;
   const [refund, setRefund] = React.useState<RefundState>(null);
 
+  /** Pinta a foto do mês num desenho só (detalhe + limites). */
+  const paintFoto = React.useCallback((foto: FaturaSnapshot) => {
+    setDetail(foto.detail);
+    setMinMonth(foto.minMonth);
+    setMaxMonth(foto.maxMonth);
+    setLoaded(true);
+  }, []);
+
   const load = React.useCallback(async (svc: Services, isCurrent: IsCurrent, dataVersion: number) => {
+    // Carga substituída (troca de mês/bump) nem começa: pintar foto
+    // de versão velha por cima da nova era número velho na tela.
+    if (!isCurrent() || useAppStore.getState().dataVersion !== dataVersion) return false;
+    // Foto do mês já visitado nesta versão/dia (rodada 5, igual ao
+    // Fluxo): pinta sem tocar no banco — nem manutenção, que já
+    // cobriu este mês quando a foto nasceu. Voltar ao mês: 0
+    // consultas (antes 11). Gravação dá bump e a chave muda;
+    // virada de dia idem.
+    const foto = faturaSnapshotCache.get(faturaFotoKey(id, mes, dataVersion));
+    if (foto) { paintFoto(foto); return true; }
     // Manutenção (parcelas + fixas até o mês) trava a pintura: rodava
     // as duas varreduras inteiras a CADA troca de mês/recarga, mesmo
     // sem nada a criar. Guarda igual à do Fluxo: mês já coberto nesta
@@ -994,10 +1035,23 @@ export default function FaturaScreen() {
         day: todaySP(),
       };
     }
-    const [d, extras, limit] = await Promise.all([
-      svc.invoices.getInvoiceDetailByCardMonth(id, mes),
-      // Mês mínimo + estornados/bloqueados só desta fatura.
-      svc.invoices.getInvoiceScreenExtras(id, mes),
+    // Materializou além do horizonte: a poda do arranque não pode
+    // apagar estes itens sem bump por baixo da foto (rodada 5).
+    if (mes > monthAdd(todaySP().slice(0, 7), 2)) marcarMaterializadoAlemDoHorizonte();
+    // Extras primeiro: limites + cartão são invariantes por
+    // versão/dia (mês frio seguinte não relê) e o cartão lido aqui
+    // é o mesmo do detalhe — uma leitura só por carga (antes duas).
+    const extras = await svc.invoices.getInvoiceScreenExtras(id, mes, dataVersion);
+    if (!isCurrent()) return false;
+    setMinMonth(extras.minMonth);
+    setMaxMonth(extras.maxMonth);
+    // Mês fora do intervalo com fatura (link antigo, mês vazio além da
+    // última fatura): volta para a ponta com fatura em vez de mostrar
+    // "Sem fatura neste mês" navegável para sempre.
+    if (mes < extras.minMonth) { router.setParams({ mes: extras.minMonth }); return false; }
+    if (extras.maxMonth && mes > extras.maxMonth) { router.setParams({ mes: extras.maxMonth }); return false; }
+    const [d, limit] = await Promise.all([
+      svc.invoices.getInvoiceDetailByCardMonth(id, mes, { knownCard: extras.card }),
       // Limite disponível no card preto (Tiago, 2026-12-23: a
       // informação tem que estar na fatura do mês, onde ele olha).
       // Aberta mostra o consumo de hoje; quitada, o retrato do
@@ -1005,20 +1059,12 @@ export default function FaturaScreen() {
       svc.invoices.getInvoiceLimitUsedCents(id, mes),
     ]);
     const { refundedKeys, refundBlockedInstallmentIds } = extras;
-    if (!isCurrent()) return;
-    setMinMonth(extras.minMonth);
-    setMaxMonth(extras.maxMonth);
-    // Mês fora do intervalo com fatura (link antigo, mês vazio além da
-    // última fatura): volta para a ponta com fatura em vez de mostrar
-    // "Sem fatura neste mês" navegável para sempre.
-    if (mes < extras.minMonth) { router.setParams({ mes: extras.minMonth }); return; }
-    if (extras.maxMonth && mes > extras.maxMonth) { router.setParams({ mes: extras.maxMonth }); return; }
+    if (!isCurrent()) return false;
     // v164: mês sem fatura (ainda não existe) — NÃO cria a fatura só por olhar
     // o mês; marca a carga como pronta para sair do "Carregando...".
     // v190: sem fatura no mês novo — só agora limpa o detalhe (para mostrar
     // "Sem fatura neste mês"); até aqui, a fatura do mês anterior seguia visível.
-    if (!d) { setDetail(null); setLoaded(true); return; }
-    setDetail({
+    const detail: Detail | null = !d ? null : {
       liveStatus: d.liveStatus,
       dueCents: d.dueCents,
       card: d.card ? { closing_day: d.card.closing_day, name: d.card.name, limit_cents: d.card.limit_cents } : null,
@@ -1044,9 +1090,17 @@ export default function FaturaScreen() {
         paid_on: p.paid_on,
         account_name: p.account_name ?? null,
       })),
-    });
-    setLoaded(true);
-  }, [id, mes]);
+    };
+    // Guarda a foto completa: voltar a este mês pinta sem banco.
+    const novaFoto: FaturaSnapshot = {
+      detail,
+      minMonth: extras.minMonth,
+      maxMonth: extras.maxMonth,
+    };
+    faturaSnapshotCache.set(faturaFotoKey(id, mes, dataVersion), novaFoto);
+    paintFoto(novaFoto);
+    return true;
+  }, [id, mes, paintFoto]);
 
   useDataEffect(load, [id, mes], 'fatura', 0);
 
@@ -1061,8 +1115,17 @@ export default function FaturaScreen() {
     // conteúdo do mês anterior por baixo do seletor novo).
     scrollY.value = 0;
     scrollRef.current?.scrollTo({ y: 0, animated: false });
+    // Mês já visitado nesta versão/dia pinta da foto já no toque
+    // (rodada 5, igual ao Fluxo); a carga que o useDataEffect
+    // dispara pela troca de mês acha a mesma foto e não toca no
+    // banco. Mês frio segue como antes: conteúdo velho não pinta
+    // sob o seletor novo (detailMatchesMonth).
+    const foto = faturaSnapshotCache.get(
+      faturaFotoKey(id, m, useAppStore.getState().dataVersion)
+    );
+    if (foto) paintFoto(foto);
     router.setParams({ mes: m });
-  }, [scrollY]);
+  }, [scrollY, id, paintFoto]);
   // Callbacks estáveis para a lista memoizada de itens (a lógica de
   // estorno mora no ref, sempre com detail/mes/services atuais).
   const openRefundRef = React.useRef<(item: InvoiceItem) => void>(() => undefined);
@@ -1390,13 +1453,15 @@ export default function FaturaScreen() {
               (61–99) acompanhando o dedo, encostada no ITENS o
               caminho inteiro. box-none: o arrasto sobre ela rola
               a lista; só o Pagar fatura recebe toque. */}
+          {/* Sem medidor de largura aqui (rodada 5): a altura desta
+              peça anima a cada frame da rolagem e o onLayout dela
+              chamava o JS por frame só para conferir a largura,
+              que não muda. A largura vem do espaço do card na
+              lista (mesma largura: padding 16 = left/right 16),
+              medido fora do morph. */}
           <Animated.View
             pointerEvents="box-none"
             collapsable={false}
-            onLayout={(e) => {
-              const w = e.nativeEvent.layout.width;
-              if (w > 0 && Math.abs(w - headW) > 1) setHeadW(w);
-            }}
             style={[{
               position: 'absolute', top: 61, left: 16, right: 16,
               borderRadius: 16, overflow: 'hidden',

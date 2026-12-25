@@ -30,6 +30,7 @@ import {
   runMaintenanceOncePerDay,
   maintenanceCoveredThrough,
   markMaintenanceCovered,
+  materializadoAlemDoHorizonte,
 } from '../lib/maintenanceGuard';
 import { StatementService } from './StatementService';
 /** v105: Open Finance gratuito (Meu Pluggy) — sem acesso ao banco local. */
@@ -230,8 +231,14 @@ async function runStartupRoutinesQueued(
       // para o próximo arranque — estoque além da janela é regenerável.
       const coberto = maintenanceCoveredThrough();
       if (coberto != null && coberto > horizon) { cicloAnualFeito = true; parcelasFeitas = true; return; }
-      await svc.installments.pruneMaterialized();
-      await svc.recurrences.pruneForecast();
+      // Rodada 5: Fatura que materializou além do horizonte nesta
+      // abertura — podar apagaria item da foto dela sem bump. A
+      // poda fica para o próximo arranque; ciclo/parcela do
+      // horizonte seguem normalmente abaixo.
+      if (!materializadoAlemDoHorizonte()) {
+        await svc.installments.pruneMaterialized();
+        await svc.recurrences.pruneForecast();
+      }
       if (coberto == null || coberto < horizon) {
         await svc.installments.ensureYearlyCycles();
         await svc.installments.ensureThrough(horizon);

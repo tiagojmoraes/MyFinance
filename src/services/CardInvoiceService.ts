@@ -21,6 +21,7 @@ import type { TransactionRow } from '../repos/finance';
 import type { InvoiceRow } from '../repos/invoices';
 import type { CardRow } from '../repos/accounts';
 import { CardRepo } from '../repos/accounts';
+import { VersionedCache } from '../lib/versionedCache';
 
 export type InvoiceStatusView = 'OPEN' | 'CLOSED' | 'PARTIALLY_PAID' | 'PAID' | 'OVERDUE';
 
@@ -32,6 +33,16 @@ export class CardInvoiceService {
   private installments: InstallmentRepo;
   private cards: CardRepo;
   private transactions: TransactionRepo;
+  /** Extras invariantes da tela da fatura (limites do carrossel +
+   *  cartão) por versão dos dados + dia — rodada 5: trocar de mês
+   *  não relê o que não muda por mês. Qualquer gravação dá bump e
+   *  invalida; sem versão (testes), sempre recalcula. */
+  private screenInvariantCache = new VersionedCache<{
+    minMonth: string | null;
+    maxMonth: string | null;
+    unlimited: boolean;
+    card: CardRow | null;
+  }>();
 
   constructor(private db: DbDriver) {
     this.invoices = new InvoiceRepo(db);
@@ -233,12 +244,63 @@ export class CardInvoiceService {
     return rows.map((r) => r.external_ref_id.replace('REFUND:', ''));
   }
 
-  /** Extras da tela da fatura escopados ao mês visto: mês mínimo do
-   *  carrossel + estornados/bloqueados só dos itens desta fatura. Antes a
-   *  tela lia todas as faturas, todos os estornos e todas as parcelas dos
-   *  planos pagos do cartão a cada troca de mês. */
-  async getInvoiceScreenExtras(cardId: string, referenceMonth: string) {
-    const [boundsRow, plans, recurrences, card, refunded, blocked] = await Promise.all([
+  /** Extras da tela da fatura: limites do carrossel + cartão são
+   *  INVARIANTES por mês (rodada 5: guardados por versão+dia, trocar
+   *  de mês não relê); estornados/bloqueados são só dos itens desta
+   *  fatura e leem a cada mês frio. O cartão volta junto para a tela
+   *  passar ao detalhe — antes ele era lido duas vezes por carga
+   *  (aqui e no detalhe). Sem `dataVersion` (testes), nada é
+   *  guardado: recalcula tudo, como antes. */
+  async getInvoiceScreenExtras(cardId: string, referenceMonth: string, dataVersion?: number) {
+    const [invariant, refunded, blocked] = await Promise.all([
+      this.screenInvariantCache.get(
+        `${cardId}|${todaySP()}`,
+        dataVersion,
+        () => this.loadInvoiceScreenInvariant(cardId)
+      ),
+      this.db.getAllAsync<{ external_ref_id: string }>(
+        `SELECT t.external_ref_id
+           FROM transactions t
+           JOIN invoices inv ON inv.card_id = t.card_id AND inv.reference_month = ?
+           JOIN invoice_items ii ON ii.invoice_id = inv.id
+            AND t.external_ref_id = 'REFUND:' || CASE
+                  WHEN ii.transaction_id IS NOT NULL THEN 'TX:' || ii.transaction_id
+                  ELSE 'INST:' || ii.installment_id END
+          WHERE t.card_id = ? AND t.source_system = 'MANUAL'
+            AND t.external_ref_id LIKE 'REFUND:%' AND t.status != 'VOIDED'`,
+        [referenceMonth, cardId]
+      ),
+      this.db.getAllAsync<{ id: string }>(
+        `SELECT ii.installment_id AS id
+           FROM invoice_items ii
+           JOIN invoices inv ON inv.id = ii.invoice_id
+           JOIN installments i ON i.id = ii.installment_id
+          WHERE inv.card_id = ? AND inv.reference_month = ?
+            AND EXISTS (
+              SELECT 1 FROM installments paid
+               WHERE paid.plan_id = i.plan_id AND paid.status = 'PAID'
+            )`,
+        [cardId, referenceMonth]
+      ),
+    ]);
+    return {
+      minMonth: invariant.minMonth ?? referenceMonth,
+      maxMonth: invariant.unlimited ? null : (invariant.maxMonth ?? referenceMonth),
+      refundedKeys: refunded.map((r) => r.external_ref_id.replace('REFUND:', '')),
+      refundBlockedInstallmentIds: blocked.map((r) => r.id),
+      card: invariant.card,
+    };
+  }
+
+  /** Parte invariante dos extras: limites do carrossel + cartão.
+   *  Não depende do mês visto — só de gravação (bump invalida) e do
+   *  dia (materialização da manutenção nasce com o dia). A
+   *  manutenção de um mês mais longe não muda estes limites sem
+   *  bump: o teto já antecipa a última parcela/fixa pela regra, e
+   *  o piso só nasce de fatura que a manutenção até o mês visto já
+   *  materializou. */
+  private async loadInvoiceScreenInvariant(cardId: string) {
+    const [boundsRow, plans, recurrences, card] = await Promise.all([
       // Só fatura com item ou pagamento conta como mês navegável: linha
       // vazia que sobrou de exclusão não vira mês no carrossel.
       this.db.getFirstAsync<{ min_month: string | null; max_month: string | null }>(
@@ -268,30 +330,6 @@ export class CardInvoiceService {
         [cardId]
       ),
       this.cards.getById(cardId),
-      this.db.getAllAsync<{ external_ref_id: string }>(
-        `SELECT t.external_ref_id
-           FROM transactions t
-           JOIN invoices inv ON inv.card_id = t.card_id AND inv.reference_month = ?
-           JOIN invoice_items ii ON ii.invoice_id = inv.id
-            AND t.external_ref_id = 'REFUND:' || CASE
-                  WHEN ii.transaction_id IS NOT NULL THEN 'TX:' || ii.transaction_id
-                  ELSE 'INST:' || ii.installment_id END
-          WHERE t.card_id = ? AND t.source_system = 'MANUAL'
-            AND t.external_ref_id LIKE 'REFUND:%' AND t.status != 'VOIDED'`,
-        [referenceMonth, cardId]
-      ),
-      this.db.getAllAsync<{ id: string }>(
-        `SELECT ii.installment_id AS id
-           FROM invoice_items ii
-           JOIN invoices inv ON inv.id = ii.invoice_id
-           JOIN installments i ON i.id = ii.installment_id
-          WHERE inv.card_id = ? AND inv.reference_month = ?
-            AND EXISTS (
-              SELECT 1 FROM installments paid
-               WHERE paid.plan_id = i.plan_id AND paid.status = 'PAID'
-            )`,
-        [cardId, referenceMonth]
-      ),
     ]);
     let maxMonth: string | null = boundsRow?.max_month ?? null;
     const raiseMax = (ym: string | null | undefined) => {
@@ -317,10 +355,10 @@ export class CardInvoiceService {
       else raiseMax(monthAdd(monthOf(rule.end_date), rule.invoice_month_offset ?? 0));
     }
     return {
-      minMonth: boundsRow?.min_month ?? referenceMonth,
-      maxMonth: unlimited ? null : (maxMonth ?? referenceMonth),
-      refundedKeys: refunded.map((r) => r.external_ref_id.replace('REFUND:', '')),
-      refundBlockedInstallmentIds: blocked.map((r) => r.id),
+      minMonth: boundsRow?.min_month ?? null,
+      maxMonth,
+      unlimited,
+      card,
     };
   }
 
@@ -782,14 +820,22 @@ export class CardInvoiceService {
     });
   }
 
-  /** Detalhe completo da fatura (tela de fatura). */
-  async getInvoiceDetail(invoiceId: string, knownInvoice?: InvoiceRow) {
+  /** Detalhe completo da fatura (tela de fatura). `knownCard`
+   *  presente (mesmo null) = cartão já lido nesta carga (extras
+   *  invariantes da rodada 5): não lê de novo. */
+  async getInvoiceDetail(
+    invoiceId: string,
+    knownInvoice?: InvoiceRow,
+    opts?: { knownCard?: CardRow | null }
+  ) {
     const invoice = knownInvoice ?? await this.invoices.getById(invoiceId);
     if (!invoice) return null;
     const [items, payments, card] = await Promise.all([
       this.items.getByInvoice(invoiceId),
       this.payments.getByInvoice(invoiceId),
-      this.cards.getById(invoice.card_id),
+      opts && 'knownCard' in opts
+        ? Promise.resolve(opts.knownCard ?? null)
+        : this.cards.getById(invoice.card_id),
     ]);
     const due = Math.max(0, invoice.total_cents - invoice.credit_from_prev_cents - invoice.paid_cents);
     return {
@@ -804,10 +850,14 @@ export class CardInvoiceService {
   }
 
   /** Detalhe por (cartão, mês de referência) — helper para a tela de fatura. */
-  async getInvoiceDetailByCardMonth(cardId: string, referenceMonth: string) {
+  async getInvoiceDetailByCardMonth(
+    cardId: string,
+    referenceMonth: string,
+    opts?: { knownCard?: CardRow | null }
+  ) {
     const invoice = await this.invoices.getByCardAndMonth(cardId, referenceMonth);
     if (!invoice) return null;
-    return this.getInvoiceDetail(invoice.id, invoice);
+    return this.getInvoiceDetail(invoice.id, invoice, opts);
   }
 
   /** Resumo leve para Registrar Pagamento: só a fatura, sem itens/pagamentos. */

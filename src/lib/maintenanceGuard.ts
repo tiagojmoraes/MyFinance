@@ -65,3 +65,22 @@ export function markMaintenanceCovered(month: string): void {
     cobertura = { month, day };
   }
 }
+
+/**
+ * Rodada 5: a Fatura materializa parcela/fixa até o mês visto sem
+ * marcar a cobertura acima (ela não faz ciclo anual — marcar faria
+ * o Fluxo pular o ciclo). Sem esta marca, a poda do arranque
+ * (previsão além do horizonte) podia apagar, sem bump, item que a
+ * Fatura acabou de materializar e fotografar — número velho na
+ * foto. Com a marca, a poda fica para o próximo arranque, igual à
+ * guarda do Fluxo que materializou além do horizonte.
+ */
+let alemDoHorizonteDay: string | null = null;
+
+export function marcarMaterializadoAlemDoHorizonte(): void {
+  alemDoHorizonteDay = todaySP();
+}
+
+export function materializadoAlemDoHorizonte(): boolean {
+  return alemDoHorizonteDay === todaySP();
+}
