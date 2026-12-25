@@ -2812,6 +2812,34 @@ WHERE parent_id IS NULL AND name = 'Produto de Limpeza' AND archived_at IS NULL
         }
       },
     },
+    // Reparo imediato da regra da madrugada (2026-12-24): os dois itens já
+    // importados e conferidos no retorno real corrigem ao abrir o app, sem
+    // esperar a próxima sincronização. Casamento exato (descrição, valor,
+    // data crua, cartão, origem da integração) e só se ainda estiverem na
+    // data crua — data já corrigida na mão ou pela sincronização não é
+    // tocada. A fatura de jan/2027 e os valores não mudam; só o dia da
+    // compra: TikTok Shop R$ 108,30 de 22/12 -> 21/12 e Calça - 2UN
+    // R$ 100,81 de 17/12 -> 16/12.
+    {
+      version: 101,
+      name: 'v101_madrugada_cartao_ja_importado',
+      sql: `
+UPDATE transactions
+   SET occurred_on = '2026-12-21',
+       occurred_at = '2026-12-21T12:00:00.000Z'
+ WHERE kind = 'SIMPLE' AND type = 'EXPENSE' AND card_id IS NOT NULL
+   AND source_system = 'OFX_CARD'
+   AND description = 'TIKTOK SHOP  MISSELKFA SAO PAULO     BRA'
+   AND amount_cents = 10830 AND occurred_on = '2026-12-22';
+UPDATE transactions
+   SET occurred_on = '2026-12-16',
+       occurred_at = '2026-12-16T12:00:00.000Z'
+ WHERE kind = 'SIMPLE' AND type = 'EXPENSE' AND card_id IS NOT NULL
+   AND source_system = 'OFX_CARD'
+   AND description = 'Calça - 2UN'
+   AND amount_cents = 10081 AND occurred_on = '2026-12-17';
+`,
+    },
 ];
 
 /**
