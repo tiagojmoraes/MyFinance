@@ -38,6 +38,8 @@ import { loadCategories } from '../../src/lib/formOptions';
 import { ICONS } from '../../src/theme/icons';
 import { SETTING_KEYS } from '../../src/services/SettingsService';
 import { getCapturedBankNotifications } from '../../src/lib/bankNotifications';
+import { enqueueLoad } from '../../src/lib/loadQueue';
+import { createFocusGate } from '../../src/lib/focusGate';
 import type { Services } from '../../src/services';
 import type { AccountBalance } from '../../src/services/BalanceService';
 import type { PluggyReviewItem } from '../../src/services/PluggyService';
@@ -46,6 +48,14 @@ import { RESERVA_ACCOUNT_NAME } from '../../src/services/WishlistService';
 // v173 — marca de sessão (módulo): a sincronização automática roda uma vez
 // por abertura do app; fechar e reabrir recarrega o módulo e zera a marca.
 let autoSyncDoneThisSession = false;
+
+// Rodada 6 (2026-12-25) — Visão Geral quieta no foco: voltar para a aba
+// dentro de 5 min, sem escrita e no mesmo dia, não refaz categorias +
+// revisão + ingestão + contagem (a bolinha pode atrasar até o prazo,
+// decisão do plano). Escrita (dataVersion) ou virada de dia fura o prazo
+// na hora: número velho depois de gravar, nunca. Marca de módulo: vale
+// mesmo se a tela remontar na mesma sessão.
+const homeFocusGate = createFocusGate();
 
 /** v173 — itens esperando decisão na revisão: novos + ambíguos. */
 function countPending(items: PluggyReviewItem[]): number {
@@ -217,7 +227,7 @@ export default function HomeScreen() {
   // v173 — atualiza só a contagem da bolinha, sem refazer a sincronização
   // completa (a Revisão já sincronizou ao abrir); sem internet ou com erro,
   // a bolinha fica com o último valor.
-  const refreshPendingCount = React.useCallback((svc: Services): Promise<void> => {
+  const refreshPendingCount = React.useCallback((svc: Services, versionAtStart?: number): Promise<void> => {
     if (badgeRefreshRef.current) return badgeRefreshRef.current;
     const run = (async () => {
       // Sincronização automática em andamento já conta as bolinhas
@@ -227,8 +237,13 @@ export default function HomeScreen() {
         const cats = await loadCategories(svc.db);
         const dateTo = todaySP();
         const review = await svc.pluggy.fetchReview(addDays(dateTo, -30), dateTo, cats);
+        const undecided = await svc.pluggy.countUndecided().catch(() => 0);
+        // Rodada 6: escrita durante a conferência invalida esta contagem —
+        // pintar por cima do número novo, nunca; o próximo foco fura o
+        // prazo (dataVersion mudou) e conta de novo.
+        if (versionAtStart != null && useAppStore.getState().dataVersion !== versionAtStart) return;
         setPendingCount(countPending(review.items));
-        setUndecidedCount(await svc.pluggy.countUndecided().catch(() => 0));
+        setUndecidedCount(undecided);
       } catch {
         // v173 — sem internet ou com erro: mantém a última contagem.
       }
@@ -310,53 +325,66 @@ export default function HomeScreen() {
     }
   }, [homePrefsVersion]);
 
-  // Bolinhas (sincronizar + Mensagens) atualizam toda vez que a Visão Geral
-  // ganha foco. O useDataEffect pula a carga quando dataVersion não mudou,
-  // então voltar para a tela não atualizava as contagens e a bolinha ficava
-  // em branco mesmo com pendência.
-  // v201 — guarda de corrida: o refresh roda fora da fila de cargas do
-  // useDataEffect, então duas leituras podem voltar fora de ordem; só a
-  // leitura mais recente pode escrever no estado, senão uma leitura velha
-  // (ex.: feita antes de uma mensagem ser resolvida) sobrescreve a nova e
-  // a bolinha some mesmo com mensagem pendente.
+  // Bolinhas (sincronizar + Mensagens) atualizam quando a Visão Geral ganha
+  // foco. O useDataEffect pula a carga quando dataVersion não mudou, então
+  // voltar para a tela não atualizava as contagens e a bolinha ficava em
+  // branco mesmo com pendência.
+  // Rodada 6 (2026-12-25) — quieta no foco: dentro do prazo de 5 min, sem
+  // escrita e no mesmo dia, voltar não faz trabalho nenhum (a bolinha pode
+  // atrasar até o prazo — decisão do plano autorizado). Escrita ou virada
+  // de dia fura o prazo na hora, então número velho depois de gravar não
+  // acontece. A ingestão das notificações vai em lote (ingestNew, igual à
+  // tela Mensagens) e DENTRO da fila de cargas, serializada com as cargas
+  // das telas na mesma conexão; a contagem lê depois dela, na mesma fila.
+  // v201 — guarda de corrida: só a leitura mais recente escreve no estado,
+  // senão uma leitura velha sobrescreve a nova e a bolinha some mesmo com
+  // mensagem pendente. Rodada 6 soma: se houve escrita no meio, esta
+  // contagem nem pinta (a carga da escrita já contou / o próximo foco
+  // fura o prazo e conta de novo).
   const badgeRefreshRun = React.useRef(0);
   useFocusEffect(
     React.useCallback(() => {
+      const now = Date.now();
+      const version = useAppStore.getState().dataVersion;
+      const day = todaySP();
+      if (!homeFocusGate.tryAcquire(now, version, day)) return;
       // refreshPendingCount já conta pendentes + sem-decisão:
       // a chamada solta de countUndecided daqui dobrava a leitura.
-      void refreshPendingCount(services);
+      void refreshPendingCount(services, version);
       const run = ++badgeRefreshRun.current;
       // v201 — a bolinha do Mensagens tem que mostrar quantas mensagens
       // ele ainda não resolveu, mesmo antes de abrir a tela: importa
       // primeiro as notificações capturadas com valor (ex.: Pix recebido)
       // para a lista, igual ao auto-import da tela Mensagens; sem valor
-      // (promo) não entra. O dedupe do ingest evita duplicar.
-      void (async () => {
+      // (promo) não entra. O dedupe do ingestNew evita duplicar.
+      void enqueueLoad(async () => {
         try {
           const caps = getCapturedBankNotifications();
-          for (const c of caps) {
-            if (!c?.body) continue;
-            try {
-              await services.bankMessages.ingest(
-                c.appName ?? c.appPackage,
-                c.body,
-                c.postTime ? new Date(c.postTime).toISOString() : undefined,
-                c.title
-              );
-            } catch {
-              // sem valor ou erro: fica só no grid, sem entrar na lista.
-            }
-          }
+          await services.bankMessages.ingestNew(
+            caps.filter((c) => c?.body).map((c) => ({
+              sender: c.appName ?? c.appPackage,
+              body: c.body,
+              receivedAt: c.postTime ? new Date(c.postTime).toISOString() : undefined,
+              title: c.title,
+            }))
+          );
         } catch {
-          // sem captura: segue só com a contagem do banco.
+          // sem captura ou erro na ingestão: segue só com a contagem.
         }
         try {
           const n = await services.bankMessages.countPending();
-          if (badgeRefreshRun.current === run) setMsgCount(n);
+          if (
+            badgeRefreshRun.current === run &&
+            useAppStore.getState().dataVersion === version
+          ) {
+            setMsgCount(n);
+          }
         } catch {
-          // mantém a última contagem.
+          // Contagem falhou: solta o prazo para o próximo foco tentar,
+          // em vez de ficar 5 min com a bolinha velha.
+          homeFocusGate.release(now, version, day);
         }
-      })();
+      }, 'inicio-bolinhas');
     }, [services, refreshPendingCount])
   );
 

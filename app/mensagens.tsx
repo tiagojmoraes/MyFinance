@@ -188,6 +188,9 @@ export default function MensagensScreen() {
     if (!deleting) return;
     try {
       await services.bankMessages.discard(deleting.id);
+      // Rodada 6: escrita sinalizada — sem o bump, a bolinha da Visão
+      // Geral (quieta no foco por 5 min) ficava com a contagem velha.
+      bump();
       // A notificação continua na barra do Android — sem tirar daqui, ela
       // voltava para o grid na próxima recarga. Tira dos dois lugares.
       const corpo = (deleting.body ?? '').trim();

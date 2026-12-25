@@ -17,6 +17,7 @@ import {
   firstDayOf, lastDayOfMonth, type Ym,
 } from '../lib/dates';
 import { ICONS } from '../theme/icons';
+import { rollingClock } from '../lib/rollingClock';
 
 /** Telas "raiz" (rodapé + início): não mostram o botão Voltar. */
 const MAIN_SCREENS = ['/', '/lancamento', '/fluxo', '/cadastro', '/ajustes'];
@@ -1015,13 +1016,17 @@ export function HeaderAction({ children, onPress, accessibilityLabel }: {
 /** Numero correndo (aprovado 2026-12-24): ao revelar pelo olho, o valor
  *  sobe de zero ate o real em ~1,15s (rapido no comeco, pousando macio);
  *  ja visivel e o valor mudando (sincronizacao), corre do antigo ao novo
- *  sem voltar ao zero. Cada valor anima sozinho (rAF proprio), entao a
- *  tela nao repinta inteira a cada quadro. Oculto, nao anima nada. */
+ *  sem voltar ao zero. Rodada 6 (2026-12-25): um relogio so para todos os
+ *  valores (rollingClock) e sem redesenhar quando o valor arredondado nao
+ *  mudou — mesmo desenho e duracao. Oculto, nao anima nada. */
 export function useRollingCents(cents: number, active: boolean): number {
   const [display, setDisplay] = React.useState(active ? 0 : cents);
   const [prevActive, setPrevActive] = React.useState(active);
   const wasActiveRef = React.useRef(false);
   const prevCentsRef = React.useRef(cents);
+  // O que esta desenhado agora: o relogio nao entrega valor igual a ele.
+  const displayRef = React.useRef(display);
+  displayRef.current = display;
   // Revelou agora: zera antes de pintar, para nao piscar o valor final.
   if (active !== prevActive) {
     setPrevActive(active);
@@ -1041,17 +1046,13 @@ export function useRollingCents(cents: number, active: boolean): number {
       setDisplay(cents);
       return;
     }
-    let raf = 0;
-    let start: number | null = null;
-    const step = (now: number) => {
-      if (start == null) start = now;
-      const p = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - p, 3);
-      setDisplay(Math.round(from + (cents - from) * eased));
-      if (p < 1) raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    return rollingClock.subscribe({
+      from,
+      to: cents,
+      duration,
+      last: displayRef.current,
+      onValue: setDisplay,
+    });
   }, [active, cents]);
   return display;
 }
