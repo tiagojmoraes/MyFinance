@@ -537,7 +537,10 @@ const DOTTED_VERTICAL_DOTS = Array.from({ length: 40 }, (_, i) => (
  *  por Tiago em 2026-12-23): separa o Devido do Vence no card preto. */
 export const DottedVerticalDivider = React.memo(function DottedVerticalDivider({ style }: { style?: ViewStyle }) {
   return (
-    <View pointerEvents="none" style={[{ width: 3, alignSelf: 'stretch' }, style]}>
+    // flex: 1 porque o invólucro é coluna: sem isso a altura era
+    // zero (conteúdo absoluto) e ponto nenhum pintava — a linha
+    // sumiu do card da fatura (vídeo dele 2026-12-25).
+    <View pointerEvents="none" style={[{ width: 3, flex: 1 }, style]}>
       <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, overflow: 'hidden', gap: 5 }}>
         {DOTTED_VERTICAL_DOTS}
       </View>
@@ -556,7 +559,8 @@ export const DottedVerticalDivider = React.memo(function DottedVerticalDivider({
  *  aprovado em 2026-12-23) o bloco inteiro vai em cinza — é o
  *  retrato da época do fechamento, saldo já restabelecido;
  *  colorido só no que está em aberto consumindo o limite. `suffix`
- *  diz de quando é o número ("· hoje" / "· 12/12"). */
+ *  diz de quando é o número na quitada ("· 12/12"); na aberta
+ *  é só "Limite disponível", sem "hoje" (vídeo dele 2026-12-25). */
 export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limitCents, usedCents, grey = false, suffix }: {
   limitCents: number | null | undefined;
   usedCents: number;

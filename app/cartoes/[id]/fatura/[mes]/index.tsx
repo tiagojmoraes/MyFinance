@@ -720,12 +720,26 @@ export default function FaturaScreen() {
       opacity: interpolate(scrollY.value, [r * 0.85, r], [1, 0], Extrapolation.CLAMP),
     };
   });
+  // Fundo da barra recolhida: nasce cedo (40–60% do caminho), sem
+  // translate, encostado no card preto que ainda aparece abaixo da
+  // faixa sólida — os dois pretos se emendam e o valor viaja por
+  // cima de preto o caminho inteiro, nunca sobre fundo claro nem
+  // com uma barra cinza surgindo por cima (vídeo dele 2026-12-25:
+  // "não é um número que vai pra lá, você faz algo aparecer ali").
   const headBarStyle = useAnimatedStyle(() => {
     const r = headRange();
     return {
-      opacity: interpolate(scrollY.value, [r * 0.55, r], [0, 1], Extrapolation.CLAMP),
+      opacity: interpolate(scrollY.value, [r * 0.4, r * 0.6], [0, 1], Extrapolation.CLAMP),
+    };
+  });
+  // Status/vencimento da barra: entra no fim, quando o valor já
+  // está pousando à direita — sem competir com o número viajando.
+  const headBarStatusStyle = useAnimatedStyle(() => {
+    const r = headRange();
+    return {
+      opacity: interpolate(scrollY.value, [r * 0.65, r * 0.9], [0, 1], Extrapolation.CLAMP),
       transform: [{
-        translateY: interpolate(scrollY.value, [r * 0.55, r], [8, 0], Extrapolation.CLAMP),
+        translateX: interpolate(scrollY.value, [r * 0.65, r * 0.9], [-8, 0], Extrapolation.CLAMP),
       }],
     };
   });
@@ -797,16 +811,18 @@ export default function FaturaScreen() {
   const cardValorStyle = useAnimatedStyle(() => {
     const r = headRange();
     return {
-      // Some só quando a barra recolhida já mostra o mesmo valor
-      // no mesmo lugar (últimos 10% da faixa).
-      opacity: interpolate(scrollY.value, [r * 0.9, r], [1, 0], Extrapolation.CLAMP),
+      // UM número só do começo ao fim: ele nunca some nem é
+      // substituído por outro dentro da barra (a barra não tem
+      // valor próprio — o número que pousa à direita é este).
+      // Caminho em duas fases: primeiro sobe devagar dentro do
+      // card preto ainda visível abaixo da faixa sólida (topo
+      // 160 → 123 em 45% do caminho), viajando para a direita e
+      // diminuindo; depois, com o fundo da barra já nascido,
+      // sobe o resto até o centro dela (73–123) e pousa em 85%.
       transform: [
-        // Viaja para a direita na segunda metade do caminho.
-        { translateX: interpolate(scrollY.value, [r * 0.3, r], [0, valorShiftX], Extrapolation.CLAMP) },
-        // Sobe da posição de repouso (topo 160 na camada fixa)
-        // até pousar no centro da barra recolhida (73–123).
-        { translateY: interpolate(scrollY.value, [0, r], [0, -73], Extrapolation.CLAMP) },
-        { scale: interpolate(scrollY.value, [0, r], [1, 0.74], Extrapolation.CLAMP) },
+        { translateX: interpolate(scrollY.value, [r * 0.1, r * 0.85], [0, valorShiftX], Extrapolation.CLAMP) },
+        { translateY: interpolate(scrollY.value, [0, r * 0.45, r * 0.85], [0, -37, -73], Extrapolation.CLAMP) },
+        { scale: interpolate(scrollY.value, [0, r * 0.85], [1, 0.74], Extrapolation.CLAMP) },
       ],
     };
   }, [valorShiftX]);
@@ -1251,19 +1267,23 @@ export default function FaturaScreen() {
                   <View style={{ height: 29, marginBottom: 7 }} />
                   <Animated.View style={[{ transformOrigin: 'left center' }, cardVencePagarStyle]}>
                     <View className="flex-row items-center" style={{ gap: 6 }}>
+                      {/* Vence: com dois pontos e mais destaque
+                          (vídeo dele 2026-12-25: "eu quero Vence,
+                          dois pontos e a data, tá muito apagado"). */}
                       <View
                         style={{
-                          borderWidth: 1, borderColor: '#475569', borderRadius: 999,
-                          paddingHorizontal: 8, paddingVertical: 4, flexShrink: 1,
+                          borderWidth: 1, borderColor: '#64748B', borderRadius: 999,
+                          backgroundColor: 'rgba(255,255,255,0.08)',
+                          paddingHorizontal: 9, paddingVertical: 5, flexShrink: 1,
                         }}
                       >
                         <Text
-                          style={{ fontSize: 11.5, lineHeight: 14, fontWeight: '700', color: '#CBD5E1' }}
+                          style={{ fontSize: 12, lineHeight: 15, fontWeight: '800', color: '#E2E8F0' }}
                           numberOfLines={1}
                           adjustsFontSizeToFit
                           minimumFontScale={0.85}
                         >
-                          Vence{' '}
+                          Vence:{' '}
                           <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
                             {detail.invoice.due_date ? ymdToBr(detail.invoice.due_date).slice(0, 5) : '—'}
                           </Text>
@@ -1320,7 +1340,7 @@ export default function FaturaScreen() {
                         grey={detail.limitSettled}
                         suffix={detail.limitSettled && detail.invoice.period_end && detail.invoice.period_end < todaySP()
                           ? `· ${ymdToBr(detail.invoice.period_end).slice(0, 5)}`
-                          : '· hoje'}
+                          : undefined}
                       />
                     </Animated.View>
                   </>
@@ -1479,27 +1499,28 @@ export default function FaturaScreen() {
               paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center',
             }, headBarStyle]}
           >
-            <Text
-              numberOfLines={1}
-              style={{ flex: 1, fontSize: 13, fontWeight: '700', color: invoicePaid ? '#e2e8f0' : '#CBD5E1' }}
-            >
-              {detail.liveStatus === 'PAID'
-                ? `Paga${lastPaidOn ? ` em ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}`
-                : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial'
-                : detail.liveStatus === 'CLOSED' ? 'Fechada'
-                : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}
-              {detail.invoice.due_date ? (
-                <Text>{' · vence '}<Text style={{ color: '#fff', fontWeight: '800' }}>{ymdToBr(detail.invoice.due_date).slice(0, 5)}</Text></Text>
-              ) : null}
-            </Text>
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.7}
-              style={{ fontSize: 19, fontWeight: '800', letterSpacing: -0.3, color: '#fff', marginLeft: 12 }}
-            >
-              {formatBRL(valorExibidoCents)}
-            </Text>
+            {/* Sem valor próprio: o número à direita é o mesmo do
+                card, que viajou até pousar aqui (vídeo dele
+                2026-12-25: "o número que tem que ir pra lá, não
+                ser substituído"). A reserva à direita é o espaço
+                dele já pousado. */}
+            <Animated.View style={[{ flex: 1, marginRight: valorW > 0 ? valorW * 0.74 + 12 : 90 }, headBarStatusStyle]}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+                style={{ fontSize: 13, fontWeight: '700', color: invoicePaid ? '#e2e8f0' : '#CBD5E1' }}
+              >
+                {detail.liveStatus === 'PAID'
+                  ? `Paga${lastPaidOn ? ` em ${ymdToBr(lastPaidOn).slice(0, 5)}` : ''}`
+                  : detail.liveStatus === 'PARTIALLY_PAID' ? 'Pagamento parcial'
+                  : detail.liveStatus === 'CLOSED' ? 'Fechada'
+                  : detail.liveStatus === 'OVERDUE' ? 'Vencida' : 'Aberta'}
+                {detail.invoice.due_date ? (
+                  <Text>{' · Vence: '}<Text style={{ color: '#fff', fontWeight: '800' }}>{ymdToBr(detail.invoice.due_date).slice(0, 5)}</Text></Text>
+                ) : null}
+              </Text>
+            </Animated.View>
           </Animated.View>
           {/* ITENS em posição fixa final (top 123 = barra 73–123,
               respiro de 2 dentro dos 38), fundo sólido de LARGURA
