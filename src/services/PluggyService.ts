@@ -193,6 +193,35 @@ export function pluggyDateToYmd(iso: string): string {
   return spDateOfIso(iso);
 }
 
+/** Regra da madrugada do cartão (aprovada por Tiago em 2026-12-24,
+ *  conferida lançamento a lançamento no retorno real): compra à vista
+ *  no cartão que a integração entrega antes das 06:00 de São Paulo é
+ *  processamento da madrugada — a compra foi no dia anterior (ex.:
+ *  TikTok Shop entregue 22/12 às 04:06, compra de 21/12 no app do
+ *  banco; Calça entregue 17/12 às 05:12, compra de 16/12). A partir
+ *  das 06:00 fica o dia entregue (vizinhos conferidos: estorno 06:57
+ *  e compras 07:46/07:57 já estavam no dia certo). Só cartão à vista:
+ *  parcela tem data de ciclo da fatura, não de compra. */
+export function pluggyCardDateToYmd(iso: string): string {
+  const ymd = spDateOfIso(iso);
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return ymd;
+  let hour: number;
+  try {
+    hour = parseInt(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        hourCycle: 'h23',
+      }).format(d),
+      10
+    );
+  } catch {
+    hour = new Date(d.getTime() - 3 * 3600 * 1000).getUTCHours();
+  }
+  return hour < 6 ? addDays(ymd, -1) : ymd;
+}
+
 /** v174 — 'YYYY-MM' -> 'dez/2026' (rótulo curto do mês no motivo do
  *  casamento com o total do grupo). */
 export function monthShortSlash(ym: string): string {
@@ -1196,7 +1225,15 @@ export class PluggyService {
 
       for (const tx of txs) {
         const amountCents = pluggyTxToCents(tx.amount);
-        const date = pluggyDateToYmd(tx.date);
+        const rawDate = pluggyDateToYmd(tx.date);
+        // Madrugada do cartão (ver pluggyCardDateToYmd): só compra à
+        // vista; parcela mantém a data do ciclo que a integração manda.
+        const meta = tx.creditCardMetadata;
+        const isCardSingle =
+          link.kind === 'card' &&
+          meta?.paymentType !== 'INSTALLMENT' &&
+          !(meta?.installmentNumber && (meta?.totalInstallments ?? 0) > 1);
+        const date = isCardSingle ? pluggyCardDateToYmd(tx.date) : rawDate;
         if (!tx.id || !amountCents || !date) continue;
         const signed = tx.type === 'DEBIT' ? -amountCents : amountCents;
         const base: PluggyReviewItem = {
@@ -1230,6 +1267,28 @@ export class PluggyService {
           importedByRef.get(`${pluggySourceFor(link.kind)}|${pluggyRef(tx.id)}`) ??
           importedByRef.get(`PLUGGY|${tx.id}`);
         if (alreadyId) {
+          // Já importado antes da regra da madrugada, ainda na data crua
+          // da integração: corrige para o dia da compra. Se a data
+          // gravada é outra (ele corrigiu na mão), não mexe. O mês da
+          // fatura continua o que a integração previu (billForecastDate).
+          if (date !== rawDate) {
+            try {
+              const stored = await this.transactionsRepo.getById(alreadyId);
+              if (
+                stored &&
+                stored.kind === 'SIMPLE' &&
+                stored.card_id === link.localId &&
+                stored.occurred_on === rawDate
+              ) {
+                await this.transactions.updateSimple(alreadyId, {
+                  date,
+                  referenceMonth: meta?.billForecastDate ?? undefined,
+                });
+              }
+            } catch {
+              // Não quebra a sincronização por isso: na próxima, tenta de novo.
+            }
+          }
           items.push({ ...base, status: 'ALREADY_IMPORTED', matchedTxId: alreadyId, reason: 'Já importado antes' });
           continue;
         }
