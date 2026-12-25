@@ -459,7 +459,10 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
     holdProgress.stopAnimation();
     holdProgress.setValue(modeRef.current === 'year' ? 1 : 0);
     pillOpacity.stopAnimation();
-    pillOpacity.setValue(1);
+    // Sem restaurar a opacidade aqui: a pílula ainda está
+    // montada até o render seguinte e voltaria âmbar por um
+    // frame (a piscada ao soltar, vídeo 2026-12-25 18:32).
+    // Quem arma o próximo segurar restaura antes de mostrar.
     setPillVisible(false);
   }, [holdProgress, pillOpacity]);
 
@@ -499,7 +502,7 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
   const startReturnTransition = React.useCallback(() => {
     holdPhaseRef.current = { kind: 'returning', startedAt: Date.now(), from: 1, duration: RETURN_MS, smooth: true };
     pillOpacity.stopAnimation();
-    pillOpacity.setValue(1);
+    // Idem resetHold: nada de opacidade 1 com a pílula montada.
     setPillVisible(false);
     holdProgress.stopAnimation();
     holdProgress.setValue(1);
@@ -534,10 +537,11 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
     Animated.timing(pillOpacity, {
       toValue: 0, duration: 500, easing: Easing.out(Easing.cubic), useNativeDriver: true,
     }).start(({ finished }) => {
-      if (finished) {
-        setPillVisible(false);
-        pillOpacity.setValue(1);
-      }
+      // Só desmonta, sem restaurar a opacidade: restaurar com
+      // a pílula ainda montada fazia ela voltar âmbar por um
+      // frame ao soltar (piscada do vídeo 2026-12-25 18:32).
+      // O próximo segurar restaura antes de mostrar de novo.
+      if (finished) setPillVisible(false);
     });
     modeRef.current = 'year';
     setMode('year');
