@@ -513,11 +513,12 @@ const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid,
  *  empilhados no mesmo card (busca nunca esconde resultado); a fatura
  *  mantém a faixa mesmo sem paginar, pelo botão âmbar. */
 const GROUP_PAGE_SIZE = 5;
-/** Carta aberta recolhe sozinha em 1,5s parado (Tiago, 2026-12-24:
- *  "um vírgula cinco no máximo"); tocar dentro dela segura o tempo
- *  enquanto o dedo está pousado e renova ao soltar. A animação de
- *  encolher continua 280ms — 1,5s é a espera, não o movimento. */
-const CARTA_IDLE_MS = 1500;
+/** Carta aberta recolhe sozinha em 2,5s parado (Tiago, 2026-12-24:
+ *  depois de testar 1,5s, "talvez dois segundos e meio melhor");
+ *  tocar dentro dela segura o tempo enquanto o dedo está pousado e
+ *  renova ao soltar. A animação de encolher continua 280ms — 2,5s
+ *  é a espera, não o movimento. */
+const CARTA_IDLE_MS = 2500;
 /** Memoizado por conteúdo: flowRows remonta o array de itens a cada
  *  tecla/expansão alheia, mas filho é o mesmo objeto — carta aberta
  *  não repinta os 5-10 filhos por redesenho da tela. */
@@ -530,7 +531,7 @@ const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items,
   onCloseDone: () => void;
   /** Dedo pousou dentro da carta: segura o recolhimento automático. */
   onHold?: (cardId: string) => void;
-  /** Dedo soltou / paginou: renova os 1,5s parados. */
+  /** Dedo soltou / paginou: renova os 2,5s parados. */
   onRenew?: (cardId: string) => void;
   pageWidth: number;
   itemHeight?: number;
@@ -2591,7 +2592,7 @@ export default function FluxoScreen() {
     }));
   }, [resumoProgress, resumoScrollY, scrollerProgress, hideNameBalloon]);
   // Recolher da carta (vídeo 2026-12-24): toque e timer parado de
-  // 1,5s só MARCAM closing — a carta encolhe em 280ms dentro do
+  // 2,5s só MARCAM closing — a carta encolhe em 280ms dentro do
   // PagedChildrenCard e expanded cai no fim (onCloseDone). O
   // timeout de segurança fecha mesmo se a célula reciclar no meio
   // da animação e o callback não voltar.
@@ -2618,7 +2619,7 @@ export default function FluxoScreen() {
     if (closingTimers.current[`i:${id}`]) clearTimeout(closingTimers.current[`i:${id}`]);
     closingTimers.current[`i:${id}`] = setTimeout(() => finishCloseInv(id), 420);
   }, [finishCloseInv]);
-  // 1,5s parado recolhe; dedo dentro da carta segura (onHold limpa)
+  // 2,5s parado recolhe; dedo dentro da carta segura (onHold limpa)
   // e ao soltar/paginar renova (onRenew rearma) — consolidado e
   // fatura inline, mesma carta, mesmo tempo.
   const armGroupTimer = React.useCallback((id: string) => {
@@ -2647,7 +2648,7 @@ export default function FluxoScreen() {
     }
     const willOpen = !expanded[tx.id];
     if (willOpen) {
-      // Grupo aberto recolhe sozinho em 1,5s parado; tocar dentro
+      // Grupo aberto recolhe sozinho em 2,5s parado; tocar dentro
       // segura e renova (Tiago, 2026-12-24).
       armGroupTimer(tx.id);
       setExpanded((cur) => ({ ...cur, [tx.id]: true }));
