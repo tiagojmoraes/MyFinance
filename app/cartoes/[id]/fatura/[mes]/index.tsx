@@ -737,11 +737,20 @@ export default function FaturaScreen() {
    *  encolhem e saem (cortados pela faixa sólida de cima, sem
    *  esmaecer por cima da lista); o valor sobe diminuindo e viaja
    *  para a direita até o lugar dele na barra recolhida, que
-   *  termina de nascer por cima no mesmo ponto — um número só.
-   *  Na fatura paga o valor do card é o devido zerado e a barra
-   *  mostra o total: sem viagem, o conjunto esmaece no trecho
-   *  final como antes e a barra cinza nasce. */
-  const valorTravels = !invoicePaid;
+   *  termina de nascer por cima no mesmo ponto — um número só,
+   *  em todos os estados (paga inclusive: o valor é o total). */
+  // Valor exibido e fonte unica do card e da barra recolhida:
+  // paga mostra o total da fatura (nunca o devido zerado, o
+  // "zero zero" do video dele 2026-12-25); parcial mostra a
+  // falta; aberta/fechada/vencida, o devido. Sendo o mesmo
+  // numero nos dois lugares, o valor viaja em TODOS os estados
+  // com o mesmo movimento — antes, na paga, ele ficava parado
+  // na camada fixa e sobrepunha o pagamento confirmado.
+  const valorExibidoCents = detail
+    ? (invoicePaid
+      ? Math.max(detail.invoice.total_cents - detail.invoice.credit_from_prev_cents, 0)
+      : detail.dueCents)
+    : 0;
   const valorShiftX = headW > 0 && valorW > 0
     ? Math.max(headW - 16 - valorW * 0.74 - 14, 0)
     : 0;
@@ -787,12 +796,6 @@ export default function FaturaScreen() {
   });
   const cardValorStyle = useAnimatedStyle(() => {
     const r = headRange();
-    if (!valorTravels) {
-      return {
-        opacity: interpolate(scrollY.value, [r * 0.85, r], [1, 0], Extrapolation.CLAMP),
-        transform: [{ translateX: 0 }, { translateY: 0 }, { scale: 1 }],
-      };
-    }
     return {
       // Some só quando a barra recolhida já mostra o mesmo valor
       // no mesmo lugar (últimos 10% da faixa).
@@ -806,7 +809,7 @@ export default function FaturaScreen() {
         { scale: interpolate(scrollY.value, [0, r], [1, 0.74], Extrapolation.CLAMP) },
       ],
     };
-  }, [valorTravels, valorShiftX]);
+  }, [valorShiftX]);
   /** ITENS: posição fixa final (top 123, respiro de 2 dentro) e
    *  translateY que mantém a faixa encostada embaixo do conjunto
    *  expandido em repouso, subindo com a rolagem até travar na
@@ -1273,21 +1276,29 @@ export default function FaturaScreen() {
                           accessibilityRole="button"
                           accessibilityLabel="Pagar fatura"
                           style={({ pressed }) => ({
-                            backgroundColor: '#059669', borderRadius: 999,
-                            paddingHorizontal: 11, paddingVertical: 5, flexShrink: 1,
-                            opacity: pressed ? 0.85 : 1,
-                            shadowColor: '#059669', shadowOpacity: 0.45, shadowRadius: 8,
-                            shadowOffset: { width: 0, height: 2 }, elevation: 3,
+                            flexShrink: 1, opacity: pressed ? 0.85 : 1,
                           })}
                         >
-                          <Text
-                            style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#FFFFFF' }}
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                            minimumFontScale={0.85}
+                          {/* Fundo verde numa View interna: no
+                              aparelho, o fundo do Pressable com
+                              sombra/elevation nao pintava e sobrava
+                              texto solto, sem cara de botao (video
+                              dele 2026-12-25). */}
+                          <View
+                            style={{
+                              backgroundColor: '#059669', borderRadius: 999,
+                              paddingHorizontal: 12, paddingVertical: 6,
+                            }}
                           >
-                            Pagar fatura
-                          </Text>
+                            <Text
+                              style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '800', color: '#FFFFFF' }}
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.85}
+                            >
+                              Pagar fatura
+                            </Text>
+                          </View>
                         </Pressable>
                       ) : null}
                     </View>
@@ -1444,7 +1455,7 @@ export default function FaturaScreen() {
                 adjustsFontSizeToFit
                 minimumFontScale={0.7}
               >
-                {formatBRL(detail.dueCents)}
+                {formatBRL(valorExibidoCents)}
               </Text>
             </Animated.View>
           ) : null}
@@ -1487,9 +1498,7 @@ export default function FaturaScreen() {
               minimumFontScale={0.7}
               style={{ fontSize: 19, fontWeight: '800', letterSpacing: -0.3, color: '#fff', marginLeft: 12 }}
             >
-              {formatBRL(invoicePaid
-                ? Math.max(detail.invoice.total_cents - detail.invoice.credit_from_prev_cents, 0)
-                : detail.dueCents)}
+              {formatBRL(valorExibidoCents)}
             </Text>
           </Animated.View>
           {/* ITENS em posição fixa final (top 123 = barra 73–123,
