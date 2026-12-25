@@ -43,7 +43,11 @@
  *    o card preto da Fatura com menos informação): expandido
  *    72, fininho 38 — a mesma altura da barra recolhida da
  *    Fatura; título 20 (18 no fininho), Data 26, flechas 27 com
- *    toque na altura toda da faixa;
+ *    toque na altura toda da faixa; grupo Data + flechas 2dp
+ *    para o canto (print aprovado 2026-12-25): a borda direita
+ *    do círculo da flecha alinha com o fim do ano do vizinho
+ *    direito ("Janeiro 2027"), sem o respiro da área de toque
+ *    (31) em volta do círculo (27) desalinhar os dois;
  *    voltando, abre de novo pelo mesmo caminho. Quem manda o
  *    progresso (0 = inteiro, 1 = fininho) é a tela, num shared
  *    value da rolagem dela — a peça mora em overlay sobre a
@@ -960,26 +964,34 @@ function MonthScrollerBase({ value, onChange, minMonth, maxMonth, collapseProgre
               />
             </GestureDetector>
           </View>
-          {onToggleSort ? (
-            // Sem encolher no fininho, igual às flechas: mesma
-            // linha, mesmo eixo, sempre à mão rolando.
-            <View style={{ marginRight: 6 }}>
-              <ScrollerDataButton onToggle={onToggleSort} sortStore={sortStore} />
+          {/* Grupo Data + flechas 2dp para o canto (print
+              aprovado 2026-12-25): o círculo da flecha (27)
+              centrado na área de toque (31) terminava 2dp antes
+              do fim do ano do vizinho direito; andando o grupo,
+              a borda direita do círculo alinha com o último
+              número. Área de toque mantida, título sem apertar. */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: -2 }}>
+            {onToggleSort ? (
+              // Sem encolher no fininho, igual às flechas: mesma
+              // linha, mesmo eixo, sempre à mão rolando.
+              <View style={{ marginRight: 6 }}>
+                <ScrollerDataButton onToggle={onToggleSort} sortStore={sortStore} />
+              </View>
+            ) : null}
+            <View style={{ flexDirection: 'row' }}>
+              <ScrollerArrow
+                dir={-1}
+                label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
+                dimmed={prevDimmed}
+                onNudge={nudge}
+              />
+              <ScrollerArrow
+                dir={1}
+                label={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
+                dimmed={nextDimmed}
+                onNudge={nudge}
+              />
             </View>
-          ) : null}
-          <View style={{ flexDirection: 'row' }}>
-            <ScrollerArrow
-              dir={-1}
-              label={mode === 'year' ? 'Ano anterior' : 'Mês anterior'}
-              dimmed={prevDimmed}
-              onNudge={nudge}
-            />
-            <ScrollerArrow
-              dir={1}
-              label={mode === 'year' ? 'Próximo ano' : 'Próximo mês'}
-              dimmed={nextDimmed}
-              onNudge={nudge}
-            />
           </View>
         </View>
         <Reanimated.View style={[{ height: 1, backgroundColor: '#e6edf3', marginHorizontal: -13 }, dividerCollapseStyle]} />
