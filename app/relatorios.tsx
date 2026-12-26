@@ -22,7 +22,7 @@
  *  pelas categorias dos itens. Fatia principal só com 10% ou mais
  *  da base rosa; abaixo disso agrupa em "Outras categorias" (selo
  *  com a quantidade, toque expande cada uma com valor, tags e selo
- *  de subcategorias) — compromisso bege abaixo de 10% agrupa igual
+ *  de subcategorias) — compromisso abaixo de 10% agrupa igual, em linha normal sem fundo bege nem negrito de destaque (pedido dele 2026-12-26)
  *  (fatia da fatura só nome + valor líquido que falta + tags/selo
  *  quantidade, sem selo "falta" nem vencimento na frente — pedido
  *  dele 2026-12-26; total/pago/falta e vencimento ficam no detalhe
@@ -500,8 +500,7 @@ export default function RelatoriosScreen() {
   // Agrupamento abaixo de 10% (pedido dele 2026-12-26): fatia
   // principal só com 10% ou mais da base rosa (comprometido na
   // Competência, despesa no Caixa, receita no lado Receita);
-  // abaixo disso vai pra "Outras categorias", inclusive compromisso
-  // bege. Uma só abaixo de 10% não inventa Outras — fica na lista;
+  // abaixo disso vai pra "Outras categorias", inclusive compromisso. Uma só abaixo de 10% não inventa Outras — fica na lista;
   // se tudo está abaixo de 10%, Outras seria a pizza inteira, então
   // também não agrupa. No nível Receita×Despesa não agrupa.
   const agrupamento = React.useMemo(() => {
@@ -644,7 +643,7 @@ export default function RelatoriosScreen() {
     const box = indent ? 'ml-6 mb-2' : 'mb-2';
     if (s.compromisso) {
       return (
-        <View className={`${box} rounded-2xl px-3.5 py-2`} style={{ backgroundColor: '#fff8ec', borderWidth: 1, borderColor: '#f3e2bb' }}>
+        <View className={`${box} bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2`}>
           {s.compromisso === 'ORCAMENTO' ? (
             kpi.orcamentoItens.map((item) => {
               const metaTotal = kpi.orcamentoItens.reduce((a, x) => a + x.cents, 0);
@@ -971,11 +970,10 @@ export default function RelatoriosScreen() {
                   <Pressable
                     onPress={() => onSlice(s)}
                     className="py-2.5 border-t border-slate-100"
-                    style={s.compromisso && s.compromisso !== 'FATURA' ? { backgroundColor: '#fff8ec', borderRadius: 14, paddingHorizontal: 8, marginHorizontal: -8 } : undefined}
                   >
                     <View className="flex-row items-center gap-2.5">
                       <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: s.color }} />
-                      <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded || (s.compromisso && s.compromisso !== 'FATURA') ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
+                      <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
                         {s.name}
                       </Text>
                       <CountBadge count={s.count} open={expanded} />
@@ -1013,7 +1011,7 @@ export default function RelatoriosScreen() {
                 {expanded && s.id === '__outros__' ? (
                   /* Outras categorias aberta: cada agrupada com valor,
                      tags nas mesmas bases e selo de subcategorias;
-                     compromisso só nome, valor líquido e tags; fatura em linha normal, sem fundo bege.
+                     compromisso só nome, valor líquido e tags, em linha normal sem fundo bege.
                      Tocar numa agrupada desce pra
                      subcategoria. */
                   <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1">
@@ -1025,10 +1023,9 @@ export default function RelatoriosScreen() {
                           <Pressable
                             onPress={() => setOutrosDrill((cur) => (cur?.id === row.id ? null : { id: row.id, name: row.name }))}
                             className="py-2 border-t border-slate-200"
-                            style={row.compromisso && row.compromisso !== 'FATURA' ? { backgroundColor: '#fff8ec', borderRadius: 12, paddingHorizontal: 8, marginHorizontal: -8 } : undefined}
                           >
                             <View className="flex-row items-center gap-2.5">
-                              <Text numberOfLines={1} className={`text-[15px] flex-1 ${nestedOpen || (row.compromisso && row.compromisso !== 'FATURA') ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
+                              <Text numberOfLines={1} className={`text-[15px] flex-1 ${nestedOpen ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
                                 {row.name}
                               </Text>
                               <CountBadge count={row.count} open={nestedOpen} />
