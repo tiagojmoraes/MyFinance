@@ -266,6 +266,9 @@ export default function AjustesScreen() {
       copyFile: async (from, to) => {
         await FileSystem.copyAsync({ from, to });
       },
+      writeFile: async (p, content) => {
+        await FileSystem.writeAsStringAsync(p, content);
+      },
       deleteFile: async (p) => {
         await FileSystem.deleteAsync(p, { idempotent: true });
       },
@@ -330,6 +333,31 @@ export default function AjustesScreen() {
     if (!createdBackupPath) return;
     try {
       await Sharing.shareAsync(createdBackupPath, { mimeType: 'application/x-sqlite3', dialogTitle: 'Backup do MyFinance' });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  /** Estrutura 2026-12-25: backup fora do aparelho sem integração nova —
+   *  compartilhar o último backup pelo Android (Drive, OneDrive etc.) e
+   *  exportação legível completa em JSON, também pelo compartilhar. */
+  const shareLastBackup = async () => {
+    const last = latestBackupName(backups);
+    if (!last) return;
+    try {
+      await Sharing.shareAsync(`${FileSystem.documentDirectory}backups/${last}`, {
+        mimeType: 'application/x-sqlite3',
+        dialogTitle: 'Backup do MyFinance',
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  const exportData = async () => {
+    try {
+      const path = await makeBackupService(services).exportReadable();
+      await Sharing.shareAsync(path, { mimeType: 'application/json', dialogTitle: 'Dados do MyFinance' });
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -556,6 +584,7 @@ export default function AjustesScreen() {
       >
         <Text className="text-[12.5px] text-slate-600 leading-[18px] mt-3">
           Uma cópia dos seus dados, guardada no aparelho. Criar um novo apaga o anterior.
+          Compartilhe para o Drive ou OneDrive para guardar fora do aparelho.
         </Text>
         <View className="flex-row gap-[9px] mt-3">
           <View className="flex-1">
@@ -564,6 +593,12 @@ export default function AjustesScreen() {
           <View className="flex-1">
             <Button label="Restaurar" variant="outline" onPress={restore} />
           </View>
+        </View>
+        <View className="gap-[9px] mt-[9px]">
+          {lastBackup ? (
+            <Button label="Compartilhar último backup" variant="outline" onPress={shareLastBackup} />
+          ) : null}
+          <Button label="Exportar dados legíveis (JSON)" variant="outline" onPress={exportData} />
         </View>
         <Text className="text-[11.5px] text-slate-500 leading-4 mt-[9px]">
           Restaurar troca os dados atuais pelos do arquivo escolhido. Depois, feche e reabra o app.

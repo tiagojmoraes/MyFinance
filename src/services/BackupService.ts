@@ -24,6 +24,8 @@ export interface BackupServiceDeps {
   validateFile?: (path: string) => Promise<boolean>;
   /** Alternativa barata de validação: assinatura "SQLite format 3". */
   readSignature?: (path: string) => Promise<string>;
+  /** Grava texto (exportação legível). */
+  writeFile?: (path: string, content: string) => Promise<void>;
 }
 
 export interface RestoreResult {
@@ -62,6 +64,34 @@ export class BackupService {
         // best effort
       }
     }
+    return target;
+  }
+
+  /**
+   * Exportação legível completa (2026-12-25, estrutura): JSON com todas as
+   * tabelas de dados, para ler daqui a anos mesmo sem o app. Fora, de
+   * propósito: app_settings (configuração/segredo não é dado do usuário),
+   * caches derivados do livro (month_ledger*) e tabelas internas do SQLite.
+   * Dinheiro continua em centavos, como no banco (campo *_cents).
+   */
+  async exportReadable(): Promise<string> {
+    if (!this.deps.writeFile) throw new Error('Filesystem não configurado para exportar');
+    const tables = await this.db.getAllAsync<{ name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'table'
+        AND name NOT LIKE 'sqlite_%' AND name != 'app_settings'
+        AND name NOT LIKE 'month_ledger%' ORDER BY name`
+    );
+    const dados: Record<string, unknown[]> = {};
+    for (const { name } of tables) {
+      dados[name] = await this.db.getAllAsync(`SELECT * FROM "${name.replace(/"/g, '""')}"`);
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    if (this.deps.ensureDir) await this.deps.ensureDir(this.deps.backupsDir);
+    const target = `${this.deps.backupsDir}myfinance-dados-${stamp}.json`;
+    await this.deps.writeFile(
+      target,
+      JSON.stringify({ app: 'MyFinance', exportadoEm: new Date().toISOString(), tabelas: dados }, null, 1)
+    );
     return target;
   }
 
