@@ -22,8 +22,9 @@
  *  pelas categorias dos itens. Fatia principal só com 10% ou mais
  *  da base rosa; abaixo disso agrupa em "Outras categorias" (selo
  *  com a quantidade, toque expande cada uma com valor, tags e selo
- *  de subcategorias) — compromisso bege abaixo de 10% agrupa igual,
- *  com a etiqueta "separar" visível ao expandir. Reconciliação
+ *  de subcategorias) — compromisso bege abaixo de 10% agrupa igual
+ *  (bege + selo falta/vencimento já dizem; sem etiqueta "separar",
+ *  pedido dele 2026-12-26: tem que pagar a conta). Reconciliação
  *  fecha com o saldo do Fluxo (abertura + entrou − saiu +
  *  orçamento/poupança/programação
  *  e demais movimentos = fechamento). */
@@ -475,18 +476,18 @@ export default function RelatoriosScreen() {
       if (active.compromissoOrcamento > 0) rows.push({
         id: '__orcamento__', name: period === 'MES' ? 'Orçamento do mês' : 'Orçamento do período',
         cents: active.compromissoOrcamento, count: Math.max(1, active.orcamentoCount),
-        compromisso: 'ORCAMENTO', etiqueta: 'separar',
+        compromisso: 'ORCAMENTO',
       });
       if (active.compromissoFatura > 0) rows.push({
         id: '__fatura_cartao__', name: 'Fatura do cartão',
         cents: active.compromissoFatura, count: 1,
         compromisso: 'FATURA', seloFalta: true,
-        etiqueta: active.faturaVence ? `separar · ${active.faturaVence}` : 'separar',
+        etiqueta: active.faturaVence ?? undefined,
       });
       if (active.compromissoDemais > 0) rows.push({
         id: '__demais_compromissos__', name: 'Demais compromissos',
         cents: active.compromissoDemais, count: 1,
-        compromisso: 'DEMAIS', etiqueta: 'separar',
+        compromisso: 'DEMAIS',
       });
     }
     return rows.sort((a, b) => b.cents - a.cents);
@@ -1010,8 +1011,9 @@ export default function RelatoriosScreen() {
                 {expanded && s.id === '__outros__' ? (
                   /* Outras categorias aberta: cada agrupada com valor,
                      tags nas mesmas bases e selo de subcategorias;
-                     compromisso bege mantém a etiqueta "separar".
-                     Tocar numa agrupada desce pra subcategoria. */
+                     compromisso bege sem etiqueta, só selo falta/
+                     vencimento. Tocar numa agrupada desce pra
+                     subcategoria. */
                   <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1">
                     {outrosRows.map((row, rowIdx) => {
                       const nestedOpen = outrosDrill?.id === row.id;
