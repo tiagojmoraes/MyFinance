@@ -18,7 +18,10 @@ import { groupMonthTotals, type FlowTx } from '../src/lib/flowModel';
 type Period = 'MES' | 'ANO' | '12M';
 type Basis = 'COMPETENCIA' | 'CAIXA';
 interface Slice { id: string; name: string; cents: number; color: string }
-const COLORS = ['#e11d48', '#f59e0b', '#0ea5e9', '#8b5cf6', '#94a3b8'];
+/** Paleta do modelo v2 aprovado (2026-12-26). */
+const COLORS_DESPESA = ['#c2185b', '#f2b705', '#087a55', '#7c3aed', '#0ea5e9'];
+const COLORS_RECEITA = ['#087a55', '#38bdf8', '#f2b705', '#7c3aed', '#c2185b'];
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
 /** Percentuais inteiros fechando 100% (maior resto). */
 function percents(slices: Slice[], total: number): number[] {
@@ -31,44 +34,46 @@ function percents(slices: Slice[], total: number): number[] {
   return out;
 }
 
+/** Rosca do modelo v2: centrada, toque na fatia desce de nível. */
 function Donut({ slices, total, centerLabel, onSlice }: {
   slices: Slice[]; total: number; centerLabel: string; onSlice: (s: Slice) => void;
 }) {
+  const wedges: Array<Slice & { start: number; sweep: number }> = [];
   let acc = 0;
-  const wedges = slices.map((s) => {
+  for (const s of slices) {
     const start = total > 0 ? (acc / total) * 360 : 0;
     acc += s.cents;
-    const sweep = total > 0 ? (s.cents / total) * 360 : 0;
-    return { ...s, start, sweep };
-  });
-  const pct = percents(slices, total);
+    wedges.push({ ...s, start, sweep: total > 0 ? (s.cents / total) * 360 : 0 });
+  }
+  const onPress = (e: { nativeEvent: { locationX: number; locationY: number } }) => {
+    if (total <= 0) return;
+    const dx = e.nativeEvent.locationX - 105;
+    const dy = e.nativeEvent.locationY - 105;
+    if (Math.hypot(dx, dy) < 58) return;
+    const angle = ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
+    const hit = wedges.find((w) => angle >= w.start && angle < w.start + w.sweep) ?? wedges[wedges.length - 1];
+    if (hit) onSlice(hit);
+  };
   return (
-    <View className="flex-row items-center gap-4">
-      <View className="w-[128px] h-[128px] rounded-full overflow-hidden bg-slate-100">
-        {Array.from({ length: 72 }, (_, k) => {
-          const mid = ((k + 0.5) / 72) * total;
-          let a = 0; let color = '#e2e8f0';
-          for (const w of wedges) { if (mid < a + w.cents) { color = w.color; break; } a += w.cents; }
-          return (
-            <View key={k} className="absolute left-1/2 top-1/2 w-[64px] h-[6px]"
-              style={{ backgroundColor: color, transform: [{ translateX: -32 }, { translateY: -3 }, { rotate: `${k * 5}deg` }, { translateX: 32 }] }} />
-          );
-        })}
-        <View className="absolute inset-[22px] rounded-full bg-white items-center justify-center">
-          <Text className="text-[11px] text-slate-500">{centerLabel}</Text>
-          <Text className="text-sm font-black text-slate-900">{formatBRL(total)}</Text>
-        </View>
+    <Pressable onPress={onPress} className="self-center w-[210px] h-[210px] rounded-full overflow-hidden bg-slate-100">
+      {Array.from({ length: 90 }, (_, k) => {
+        const mid = ((k + 0.5) / 90) * total;
+        let a = 0; let color = '#e6eeea';
+        for (const w of wedges) { if (mid < a + w.cents) { color = w.color; break; } a += w.cents; }
+        return (
+          <View key={k}
+            style={{
+              position: 'absolute', left: 105, top: 105, width: 105, height: 9,
+              backgroundColor: color,
+              transform: [{ translateX: -52.5 }, { translateY: -4.5 }, { rotate: `${k * 4 - 90}deg` }, { translateX: 52.5 }],
+            }} />
+        );
+      })}
+      <View className="absolute inset-[30px] rounded-full bg-white items-center justify-center px-3">
+        <Text numberOfLines={1} adjustsFontSizeToFit className="text-xl font-black text-slate-900">{centerLabel}</Text>
+        <Text className="text-xs text-slate-500 mt-0.5">toque numa fatia</Text>
       </View>
-      <View className="flex-1 gap-1.5">
-        {wedges.map((w, idx) => (
-          <Pressable key={w.id} onPress={() => onSlice(w)} className="flex-row items-center gap-2 py-0.5">
-            <View className="w-[11px] h-[11px] rounded-[3px]" style={{ backgroundColor: w.color }} />
-            <Text className="text-sm text-slate-700 flex-1">{w.name}</Text>
-            <Text className="text-sm font-bold text-slate-900">{pct[idx]}%</Text>
-          </Pressable>
-        ))}
-      </View>
-    </View>
+    </Pressable>
   );
 }
 const DonutMemo = React.memo(Donut);
@@ -298,58 +303,71 @@ export default function RelatoriosScreen() {
 
   const active = dados ? (basis === 'COMPETENCIA' ? dados.competencia : dados.caixa) : null;
 
-  const slices = React.useMemo<Slice[]>(() => {
+  // Categorias do nível atual (Receita×Despesa ou categorias do lado
+  // escolhido), ordenadas. A descida pra subcategoria é expansão
+  // inline na lista (modelo v2): a rosca continua nas categorias.
+  const catRowsFull = React.useMemo<Array<{ id: string; name: string; cents: number }>>(() => {
     if (!active) return [];
-    let catRows: Array<{ id: string; name: string; cents: number }>;
     if (!kind) {
-      catRows = [
+      return [
         { id: '__receita__', name: 'Receita', cents: active.entrou },
         { id: '__despesa__', name: 'Despesa', cents: active.saiu },
       ].filter((c) => c.cents > 0);
-    } else if (drill && active.cats.has(drill.id)) {
-      const agg = active.cats.get(drill.id)!;
-      const target = Math.abs(agg.signed);
-      // Partes assinadas rateadas até o líquido da categoria: estorno
-      // abate, nenhuma fatia negativa, soma = categoria.
-      const signedParts = Array.from(agg.parts, ([id, p]) => ({ id, name: p.name, signed: p.signed }));
-      const gross = signedParts.reduce((a, p) => a + Math.abs(p.signed), 0);
-      if (drill.name === 'Compra Mensal' && compraSub && compraSub.length > 0 && kind === 'DESPESA') {
-        const somaSub = compraSub.reduce((a, b) => a + b.cents, 0);
-        catRows = somaSub > 0
-          ? compraSub.map((s) => ({ id: s.name, name: s.name, cents: Math.round((target * s.cents) / somaSub) }))
-          : [{ id: drill.id, name: drill.name, cents: target }];
-        const diff = target - catRows.reduce((a, c) => a + c.cents, 0);
-        if (catRows.length > 0) catRows[0].cents += diff;
-      } else if (gross > 0 && target > 0) {
-        catRows = signedParts
-          .map((p) => ({ id: p.id, name: p.name, cents: Math.round((target * Math.abs(p.signed)) / gross) }))
-          .filter((c) => c.cents > 0)
-          .sort((a, b) => b.cents - a.cents);
-        const diff = target - catRows.reduce((a, c) => a + c.cents, 0);
-        if (catRows.length > 0) catRows[0].cents += diff;
-      } else {
-        catRows = [{ id: drill.id, name: drill.name, cents: target }];
-      }
-    } else {
-      catRows = Array.from(active.cats.values())
-        .filter((agg) => (kind === 'RECEITA' ? agg.signed > 0 : agg.signed < 0))
-        .map((agg) => ({ id: agg.id, name: agg.name, cents: Math.abs(agg.signed) }))
-        .sort((a, b) => b.cents - a.cents);
     }
-    const top = catRows.slice(0, 4);
-    const rest = catRows.slice(4).reduce((sum, c) => sum + c.cents, 0);
-    const all = rest > 0 ? [...top, { id: '__outros__', name: 'Outros', cents: rest }] : top;
-    return all.map((c, idx) => ({
-      ...c,
-      color: !kind ? (c.name === 'Receita' ? '#059669' : '#e11d48') : COLORS[idx],
-    }));
-  }, [active, kind, drill, compraSub]);
+    return Array.from(active.cats.values())
+      .filter((agg) => (kind === 'RECEITA' ? agg.signed > 0 : agg.signed < 0))
+      .map((agg) => ({ id: agg.id, name: agg.name, cents: Math.abs(agg.signed) }))
+      .sort((a, b) => b.cents - a.cents);
+  }, [active, kind]);
 
-  const totalSlices = slices.reduce((s, x) => s + x.cents, 0);
+  const slices = React.useMemo<Slice[]>(() => {
+    const top = catRowsFull.slice(0, 5);
+    const rest = catRowsFull.slice(5).reduce((sum, c) => sum + c.cents, 0);
+    const all = rest > 0 ? [...top, { id: '__outros__', name: 'Outras categorias', cents: rest }] : top;
+    const palette = kind === 'RECEITA' ? COLORS_RECEITA : COLORS_DESPESA;
+    let colored = 0;
+    return all.map((c) => {
+      let color: string;
+      if (!kind) color = c.name === 'Receita' ? '#087a55' : '#c2185b';
+      else if (c.id === SEM_CAT) color = '#94a3b8';
+      else if (c.id === '__outros__') color = '#38bdf8';
+      else { color = palette[colored % palette.length]; colored += 1; }
+      return { ...c, color };
+    });
+  }, [catRowsFull, kind]);
+
+  // Subcategorias da categoria expandida: partes assinadas rateadas
+  // até o líquido da categoria (estorno abate, soma = categoria).
+  const subRows = React.useMemo<Array<{ id: string; name: string; cents: number }>>(() => {
+    if (!active || !kind || !drill) return [];
+    if (drill.id === '__outros__') return catRowsFull.slice(5);
+    const agg = active.cats.get(drill.id);
+    if (!agg) return [];
+    const target = Math.abs(agg.signed);
+    if (drill.name === 'Compra Mensal' && compraSub && compraSub.length > 0 && kind === 'DESPESA') {
+      const somaSub = compraSub.reduce((a, b) => a + b.cents, 0);
+      if (somaSub <= 0) return [{ id: drill.id, name: drill.name, cents: target }];
+      const rows = compraSub.map((x) => ({ id: x.name, name: x.name, cents: Math.round((target * x.cents) / somaSub) }));
+      rows[0].cents += target - rows.reduce((a, c) => a + c.cents, 0);
+      return rows.filter((c) => c.cents > 0);
+    }
+    const signedParts = Array.from(agg.parts, ([id, part]) => ({ id, name: part.name, signed: part.signed }));
+    const gross = signedParts.reduce((a, x) => a + Math.abs(x.signed), 0);
+    if (gross === 0 || target === 0) return [{ id: drill.id, name: drill.name, cents: target }];
+    const rows = signedParts
+      .map((x) => ({ id: x.id, name: x.name, cents: Math.round((target * Math.abs(x.signed)) / gross) }))
+      .filter((c) => c.cents > 0)
+      .sort((a, b) => b.cents - a.cents);
+    if (rows.length > 0) rows[0].cents += target - rows.reduce((a, c) => a + c.cents, 0);
+    return rows;
+  }, [active, kind, drill, compraSub, catRowsFull]);
+
+  const totalSlices = slices.reduce((sum, x) => sum + x.cents, 0);
+  const pctSlices = percents(slices, totalSlices);
   const onSlice = React.useCallback((s: Slice) => {
-    if (!kind) setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA');
-    else if (!drill && s.id !== '__outros__') setDrill({ id: s.id, name: s.name });
-  }, [kind, drill]);
+    if (!kind) { setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA'); setDrill(null); }
+    else setDrill((cur) => (cur?.id === s.id ? null : { id: s.id, name: s.name }));
+  }, [kind]);
 
   const hero = (
     <View>
@@ -358,6 +376,29 @@ export default function RelatoriosScreen() {
     </View>
   );
   const kpi = active ?? { entrou: 0, saiu: 0, faturaTotal: 0, faturaPago: 0, faturaFalta: 0, abertura: 0, fechamento: 0, ajuste: 0 };
+  const sobrou = kpi.entrou - kpi.saiu;
+  const periodoNome = period === 'MES' ? 'mês' : period === 'ANO' ? 'ano' : 'período';
+  const fechNeg = kpi.fechamento < 0;
+  const fraseFechamento = fechNeg
+    ? (sobrou > 0 ? `O ${periodoNome} fecha faltando, mesmo sobrando no movimento.` : `O ${periodoNome} fecha faltando.`)
+    : (sobrou < 0 ? `O ${periodoNome} fecha no positivo, mesmo faltando no movimento.` : `O ${periodoNome} fecha sobrando.`);
+  const faturaTitulo = period === 'MES'
+    ? `Fatura de ${MESES[Number(selMonth.slice(5, 7)) - 1]}`
+    : 'Faturas do período';
+  const eqRows: Array<{ label: string; cents: number; signed?: boolean; total?: boolean }> = [
+    { label: `Começou o ${periodoNome} com`, cents: kpi.abertura },
+    { label: sobrou >= 0 ? 'Sobrou do movimento' : 'Faltou no movimento', cents: sobrou, signed: true },
+    ...(kpi.ajuste !== 0
+      ? [{
+          label: basis === 'COMPETENCIA'
+            ? (kpi.ajuste < 0 ? 'Reservado · orçamento e demais' : 'Liberado · orçamento e demais')
+            : 'Demais movimentos',
+          cents: kpi.ajuste, signed: true,
+        }]
+      : []),
+    { label: `Fecha o ${periodoNome} com`, cents: kpi.fechamento, total: true },
+  ];
+  const signedBRL = (cents: number) => (cents > 0 ? `+${formatBRL(cents)}` : formatBRL(cents));
   return (
     <Screen hero={hero}>
       <Segmented<Period>
@@ -375,8 +416,8 @@ export default function RelatoriosScreen() {
           value={basis}
           onChange={(v) => { setBasis(v); setDrill(null); setKind(null); }}
           options={[
-            { value: 'COMPETENCIA', label: 'Competência (previsto)' },
-            { value: 'CAIXA', label: 'Caixa (efetivado)' },
+            { value: 'COMPETENCIA', label: 'Competência · previsto' },
+            { value: 'CAIXA', label: 'Caixa · efetivado' },
           ]}
           activeBg="bg-emerald-800"
         />
@@ -392,72 +433,155 @@ export default function RelatoriosScreen() {
           <Text className="text-xl font-bold text-emerald-800">›</Text>
         </Pressable>
       </View>
-      <View className="flex-row gap-2 mt-3">
+
+      {/* Fechamento protagonista + conta de padaria (modelo v2). */}
+      <View
+        className="mt-3 bg-white rounded-3xl p-5 border border-slate-200"
+        style={{ borderLeftWidth: 8, borderLeftColor: fechNeg ? '#d81b60' : '#087a55', elevation: 2 }}
+      >
+        <Text className="text-xs font-extrabold uppercase tracking-widest text-slate-500">
+          Fechamento {basis === 'COMPETENCIA' ? 'previsto' : 'efetivado'} do {periodoNome}
+        </Text>
+        <Text
+          numberOfLines={1} adjustsFontSizeToFit
+          className="text-[40px] leading-[46px] font-black mt-1"
+          style={{ color: fechNeg ? '#c2185b' : '#087a55' }}
+        >
+          {formatBRL(kpi.fechamento)}
+        </Text>
+        <Text className="text-base text-slate-700">{fraseFechamento}</Text>
+        <View className="mt-4 pt-3 border-t border-slate-200 gap-2">
+          {eqRows.map((r) => (
+            <View key={r.label} className={`flex-row justify-between items-center ${r.total ? 'border-t border-slate-200 pt-2.5' : ''}`}>
+              <Text className={`text-[15px] flex-1 pr-2 ${r.total ? 'font-extrabold text-slate-900' : 'text-slate-600'}`}>{r.label}</Text>
+              <Text
+                className={`text-[15px] font-bold ${r.total ? 'font-extrabold' : ''}`}
+                style={{ color: r.cents < 0 ? '#c2185b' : r.signed && r.cents > 0 ? '#087a55' : '#0f172a' }}
+              >
+                {r.signed ? signedBRL(r.cents) : formatBRL(r.cents)}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      <View className="flex-row gap-3 mt-3">
         {[
-          { label: 'Entrou', cents: kpi.entrou, cls: 'text-emerald-600' },
-          { label: 'Saiu', cents: kpi.saiu, cls: 'text-rose-600' },
-          { label: 'Sobrou', cents: kpi.entrou - kpi.saiu, cls: 'text-slate-900' },
+          { label: 'Entrou', cents: kpi.entrou, color: '#087a55' },
+          { label: 'Saiu', cents: kpi.saiu, color: '#c2185b' },
         ].map((k) => (
-          <Card key={k.label} className="flex-1 !p-3">
-            <Text className="text-[11px] font-bold uppercase text-slate-500">{k.label}</Text>
-            <Text numberOfLines={1} adjustsFontSizeToFit className={`text-base font-black mt-0.5 ${k.cls}`}>{formatBRL(k.cents)}</Text>
+          <Card key={k.label} className="flex-1">
+            <Text className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500">{k.label}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit className="text-[22px] font-black mt-1" style={{ color: k.color }}>
+              {formatBRL(k.cents)}
+            </Text>
           </Card>
         ))}
       </View>
 
-      <Card className="mt-3">
-        {kind ? (
-          <Pressable onPress={() => { if (drill) setDrill(null); else setKind(null); }}>
-            <Text className="text-sm font-bold text-emerald-800">
-              ‹ {kind === 'RECEITA' ? 'Receita' : 'Despesa'}
-              {drill ? <Text className="text-slate-400"> › {drill.name}</Text> : null}
-            </Text>
-          </Pressable>
+      {/* Fatura em síntese: uma linha + selo Paga; três linhas só com falta. */}
+      <View className="mt-3 bg-[#eef6f1] border border-[#cfe3d7] rounded-3xl px-5 py-4">
+        {kpi.faturaTotal <= 0 ? (
+          <>
+            <Text className="text-base font-bold text-slate-900">{faturaTitulo}</Text>
+            <Text className="text-sm text-slate-500 mt-0.5">Sem fatura no período</Text>
+          </>
+        ) : kpi.faturaFalta <= 0 ? (
+          <View className="flex-row items-center justify-between gap-3">
+            <View className="flex-1">
+              <Text className="text-base font-bold text-slate-900">{faturaTitulo}</Text>
+              <Text className="text-sm text-slate-500 mt-0.5">{formatBRL(kpi.faturaTotal)} · falta {formatBRL(0)}</Text>
+            </View>
+            <View className="bg-[#087a55] rounded-full px-3.5 py-1.5">
+              <Text className="text-sm font-extrabold text-white">✓ Paga</Text>
+            </View>
+          </View>
         ) : (
-          <Text className="text-[11px] font-bold uppercase text-slate-500">Receita × Despesa · {basis === 'COMPETENCIA' ? 'Competência' : 'Caixa'}</Text>
+          <>
+            <Text className="text-base font-bold text-slate-900">{faturaTitulo}</Text>
+            {[
+              { label: 'Total', cents: kpi.faturaTotal, color: '#0f172a' },
+              { label: basis === 'COMPETENCIA' ? 'Já pago' : 'Pago no período', cents: kpi.faturaPago, color: '#0f172a' },
+              { label: 'Falta pagar', cents: kpi.faturaFalta, color: '#c2185b' },
+            ].map((r) => (
+              <View key={r.label} className="flex-row justify-between mt-1.5">
+                <Text className="text-sm text-slate-600">{r.label}</Text>
+                <Text className="text-sm font-bold" style={{ color: r.color }}>{formatBRL(r.cents)}</Text>
+              </View>
+            ))}
+          </>
         )}
+      </View>
+
+      {/* Gráfico navegável: Receita×Despesa → categoria → subcategoria. */}
+      <Card className="mt-3">
+        <Text className="text-xs font-extrabold uppercase tracking-widest text-slate-500">
+          Receita × Despesa · {basis === 'COMPETENCIA' ? 'Competência' : 'Caixa'}
+        </Text>
+        {kind ? (
+          <View className="flex-row items-center gap-2 mt-3">
+            <Pressable
+              onPress={() => { setKind(null); setDrill(null); }}
+              className="border border-[#cfe3d7] rounded-full px-3.5 py-1.5 bg-white"
+            >
+              <Text className="text-sm font-bold text-slate-600">Receita × Despesa</Text>
+            </Pressable>
+            <Text className="text-slate-400 font-bold">›</Text>
+            <Pressable
+              onPress={() => setDrill(null)}
+              className="rounded-full px-3.5 py-1.5"
+              style={{ backgroundColor: kind === 'DESPESA' ? '#c2185b' : '#087a55' }}
+            >
+              <Text className="text-sm font-extrabold text-white">{kind === 'DESPESA' ? 'Despesa' : 'Receita'}</Text>
+            </Pressable>
+          </View>
+        ) : null}
         <View className="mt-3">
           <DonutMemo
             slices={slices}
             total={totalSlices}
-            centerLabel={drill?.name ?? (kind === 'RECEITA' ? 'Receita' : kind === 'DESPESA' ? 'Despesa' : 'Total')}
+            centerLabel={kind === 'RECEITA' ? 'Receita' : kind === 'DESPESA' ? 'Despesa' : 'Total'}
             onSlice={onSlice}
           />
         </View>
-      </Card>
-
-      <Card className="mt-3">
-        <Text className="text-[11px] font-bold uppercase text-slate-500">Fatura do período</Text>
-        {[
-          { label: 'Total', cents: kpi.faturaTotal },
-          { label: basis === 'COMPETENCIA' ? 'Já pago' : 'Pago no período', cents: kpi.faturaPago },
-          { label: 'Falta pagar', cents: kpi.faturaFalta },
-        ].map((r) => (
-          <View key={r.label} className="flex-row justify-between mt-1.5">
-            <Text className="text-sm text-slate-600">{r.label}</Text>
-            <Text className="text-sm font-bold text-slate-900">{formatBRL(r.cents)}</Text>
+        <View className="mt-2">
+          {slices.map((s, idx) => {
+            const expanded = kind !== null && drill?.id === s.id;
+            return (
+              <View key={s.id}>
+                <Pressable
+                  onPress={() => onSlice(s)}
+                  className="flex-row items-center gap-2.5 py-2.5 border-t border-slate-100"
+                >
+                  <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: s.color }} />
+                  <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
+                    {s.name}
+                  </Text>
+                  <Text className="text-[15px] font-bold text-slate-900">{formatBRL(s.cents)}</Text>
+                  <Text className="text-sm font-bold text-slate-500 w-11 text-right">{pctSlices[idx]}%</Text>
+                  <Text className="text-lg font-extrabold text-emerald-800 w-4 text-center">{expanded ? '⌄' : '›'}</Text>
+                </Pressable>
+                {expanded ? (
+                  <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1.5">
+                    {subRows.map((sub) => (
+                      <View key={sub.id} className="flex-row justify-between items-center py-1.5">
+                        <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1 pr-2">{sub.name}</Text>
+                        <Text className="text-[15px] font-bold text-slate-900">{formatBRL(sub.cents)}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+        {kind ? (
+          <View className="mt-3 bg-[#eef6f1] rounded-2xl py-3 px-4">
+            <Text className="text-center text-[15px] font-bold text-emerald-900">
+              {kind === 'DESPESA' ? 'Despesa' : 'Receita'} › categoria › subcategoria
+            </Text>
           </View>
-        ))}
-      </Card>
-
-      <Card className="mt-3">
-        <Text className="text-[11px] font-bold uppercase text-slate-500">
-          Reconciliação com o Fluxo · {basis === 'COMPETENCIA' ? 'Previsto' : 'Efetivado'}
-        </Text>
-        {[
-          { label: 'Abertura', cents: kpi.abertura },
-          { label: 'Entrou', cents: kpi.entrou },
-          { label: 'Saiu', cents: -kpi.saiu },
-          ...(kpi.ajuste !== 0
-            ? [{ label: 'Orçamento, poupança, programação e demais movimentos', cents: kpi.ajuste }]
-            : []),
-          { label: 'Fechamento', cents: kpi.fechamento },
-        ].map((r) => (
-          <View key={r.label} className="flex-row justify-between mt-1.5">
-            <Text className="text-sm text-slate-600 flex-1 pr-2">{r.label}</Text>
-            <Text className="text-sm font-bold text-slate-900">{formatBRL(r.cents)}</Text>
-          </View>
-        ))}
+        ) : null}
       </Card>
     </Screen>
   );
