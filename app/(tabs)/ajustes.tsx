@@ -214,6 +214,11 @@ export default function AjustesScreen() {
     () => getDriveProgress()
   );
   const [nowMs, setNowMs] = React.useState(() => Date.now());
+  /** Card Backup enxuto (2026-12-26): frente só estado + restaurar da
+   *  nuvem; manual/compartilhar/JSON moram em Opções avançadas recolhido,
+   *  e o campo de senha só aparece ao restaurar (ou ao conectar). */
+  const [backupAdvancedOpen, setBackupAdvancedOpen] = React.useState(false);
+  const [restoreOpen, setRestoreOpen] = React.useState(false);
 
   React.useEffect(
     () =>
@@ -418,6 +423,7 @@ export default function AjustesScreen() {
       const res = await restoreDriveBackup(services, drivePassword || undefined);
       if (res.ok) {
         setDrivePassword('');
+        setRestoreOpen(false);
         showToast('Restauração concluída — feche e reabra o app (banco anterior guardado)');
       } else {
         showToast(res.error ?? 'Não foi possível restaurar da nuvem', 'err');
@@ -629,87 +635,131 @@ export default function AjustesScreen() {
         </Text>
       </Group>
 
-      {/* BACKUP (2026-12-24, Tiago): sem pílula de quantidade — o "50" não
-          dizia nada e acumular backup no aparelho não faz sentido (criar um
-          novo apaga o anterior, ver BackupService). O resumo mostra só o
-          que importa: quando foi o último. Dentro: explicação curta,
-          botões de uma linha só e o aviso do restaurar embaixo. */}
+      {/* BACKUP enxuto (2026-12-26, Tiago): uma rotina só — a cópia
+          automática criptografada sobe sozinha e o JSON legível vai na
+          mesma rotina (mensal, também criptografado). Frente do card:
+          estado com carimbo/andamento + Restaurar da nuvem. Manual,
+          compartilhar, exportar e fazer cópia agora moram em Opções
+          avançadas recolhido; senha só aparece ao restaurar/conectar.
+          Nenhuma função apagada, só aglutinada. */}
       <Group
         icon={<Feather name="download" size={21} color="#92600A" />}
         title="Backup"
-        summary={lastBackup ? `Último em ${formatBackupName(lastBackup)}` : 'Nenhum backup ainda'}
+        summary={
+          driveState?.connected && driveState.lastOkIso
+            ? `Cópia em ${new Date(driveState.lastOkIso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
+            : lastBackup
+              ? `Último em ${formatBackupName(lastBackup)}`
+              : 'Nenhum backup ainda'
+        }
       >
-        <Text className="text-[12.5px] text-slate-600 leading-[18px] mt-3">
-          Cópia automática no seu Google Drive, criptografada com a sua senha.
-          Segurança em camadas: digital do app, conta Google e senha da cópia —
-          restaurar pede as três.
+        <Text className="text-[12.5px] font-semibold text-slate-700 mt-3">
+          {driveProgressLabel ??
+            (driveState?.connected
+              ? driveState.lastOkIso
+                ? `Cópia automática: ${new Date(driveState.lastOkIso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ✓`
+                : 'Cópia automática ligada — primeira cópia pendente'
+              : driveState && !driveState.nativeAvailable
+                ? 'Cópia automática: aguardando a APK nova'
+                : 'Cópia automática: não ligada')}
         </Text>
-        <Text className="text-[12.5px] font-semibold text-slate-700 mt-2">
-          {driveState?.connected
-            ? driveState.lastOkIso
-              ? `Cópia automática: ${new Date(driveState.lastOkIso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ✓`
-              : 'Cópia automática ligada — primeira cópia pendente'
-            : driveState && !driveState.nativeAvailable
-              ? 'Cópia automática: aguardando a APK nova'
-              : 'Cópia automática: não ligada'}
-        </Text>
-        {driveState?.lastError ? (
+        {driveState?.lastError && !driveProgress ? (
           <Text className="text-[11.5px] leading-4 mt-1" style={{ color: '#92600A' }}>
             Última tentativa: {driveState.lastError}
           </Text>
         ) : null}
-        <TextInput
-          className="border border-slate-200 rounded-xl px-3 py-2.5 mt-3 text-slate-900"
-          value={drivePassword}
-          onChangeText={setDrivePassword}
-          placeholder={driveState?.connected ? 'Senha da cópia (só para restaurar em aparelho novo)' : 'Crie a senha da cópia'}
-          placeholderTextColor="#94a3b8"
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          accessibilityLabel="Senha da cópia automática"
-        />
-        <View className="gap-[9px] mt-[9px]">
-          {!driveState?.connected ? (
-            <Button
-              label={driveProgressLabel ?? 'Conectar Google Drive'}
-              onPress={connectDrive}
-              busy={driveAction !== null || driveProgress !== null}
+        {!driveState?.connected ? (
+          <>
+            <Text className="text-[12.5px] text-slate-600 leading-[18px] mt-2">
+              Cópia automática no seu Google Drive, criptografada com a sua
+              senha. Restaurar pede digital, conta Google e senha.
+            </Text>
+            <TextInput
+              className="border border-slate-200 rounded-xl px-3 py-2.5 mt-3 text-slate-900"
+              value={drivePassword}
+              onChangeText={setDrivePassword}
+              placeholder="Crie a senha da cópia"
+              placeholderTextColor="#94a3b8"
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Senha da cópia automática"
             />
-          ) : (
-            <Button
-              label={driveProgressLabel ?? 'Fazer cópia agora'}
-              onPress={driveCopyNow}
-              busy={driveAction !== null || driveProgress !== null}
-            />
-          )}
+            <View className="mt-[9px]">
+              <Button
+                label={driveProgressLabel ?? 'Conectar Google Drive'}
+                onPress={connectDrive}
+                busy={driveAction !== null || driveProgress !== null}
+              />
+            </View>
+          </>
+        ) : null}
+        <View className="mt-[9px]">
           <Button
-            label={driveAction === 'restore' ? 'Restaurando…' : 'Restaurar da nuvem'}
+            label={restoreOpen ? 'Cancelar restauração' : 'Restaurar da nuvem'}
             variant="outline"
-            onPress={restoreDrive}
-            busy={driveAction !== null || driveProgress !== null}
+            onPress={() => setRestoreOpen((v) => !v)}
+            busy={driveAction === 'restore' || driveProgress !== null}
           />
         </View>
-        <Text className="text-[12.5px] text-slate-600 leading-[18px] mt-3">
-          Cópia manual no aparelho: criar um novo apaga o anterior.
-        </Text>
-        <View className="flex-row gap-[9px] mt-3">
-          <View className="flex-1">
-            <Button label="Criar backup" onPress={backupNow} />
-          </View>
-          <View className="flex-1">
-            <Button label="Restaurar" variant="outline" onPress={restore} />
-          </View>
+        {restoreOpen ? (
+          <>
+            <TextInput
+              className="border border-slate-200 rounded-xl px-3 py-2.5 mt-3 text-slate-900"
+              value={drivePassword}
+              onChangeText={setDrivePassword}
+              placeholder="Senha da cópia (aparelho novo)"
+              placeholderTextColor="#94a3b8"
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Senha da cópia automática"
+            />
+            <View className="mt-[9px]">
+              <Button
+                label={driveAction === 'restore' ? 'Restaurando…' : 'Confirmar restauração'}
+                onPress={restoreDrive}
+                busy={driveAction !== null || driveProgress !== null}
+              />
+            </View>
+          </>
+        ) : null}
+        <View className="mt-[9px]">
+          <Button
+            label={backupAdvancedOpen ? 'Fechar opções avançadas' : 'Opções avançadas'}
+            variant="ghost"
+            onPress={() => setBackupAdvancedOpen((v) => !v)}
+          />
         </View>
-        <View className="gap-[9px] mt-[9px]">
-          {lastBackup ? (
-            <Button label="Compartilhar último backup" variant="outline" onPress={shareLastBackup} />
-          ) : null}
-          <Button label="Exportar dados legíveis (JSON)" variant="outline" onPress={exportData} />
-        </View>
-        <Text className="text-[11.5px] text-slate-500 leading-4 mt-[9px]">
-          Restaurar troca os dados atuais pelos do arquivo escolhido. Depois, feche e reabra o app.
-        </Text>
+        {backupAdvancedOpen ? (
+          <View className="gap-[9px] mt-[9px]">
+            {driveState?.connected ? (
+              <Button
+                label={driveProgressLabel ?? 'Fazer cópia agora'}
+                variant="outline"
+                onPress={driveCopyNow}
+                busy={driveAction !== null || driveProgress !== null}
+              />
+            ) : null}
+            <View className="flex-row gap-[9px]">
+              <View className="flex-1">
+                <Button label="Criar backup" variant="outline" onPress={backupNow} />
+              </View>
+              <View className="flex-1">
+                <Button label="Restaurar de arquivo" variant="outline" onPress={restore} />
+              </View>
+            </View>
+            {lastBackup ? (
+              <Button label="Compartilhar último backup" variant="outline" onPress={shareLastBackup} />
+            ) : null}
+            <Button label="Exportar dados legíveis (JSON)" variant="outline" onPress={exportData} />
+            <Text className="text-[11.5px] text-slate-500 leading-4">
+              Emergência: cópia manual no aparelho (criar um novo apaga o
+              anterior) e restauração de arquivo. Restaurar troca os dados
+              atuais; depois, feche e reabra o app.
+            </Text>
+          </View>
+        ) : null}
       </Group>
 
       {/* v68/v69 — DADOS: limpeza com confirmação.
