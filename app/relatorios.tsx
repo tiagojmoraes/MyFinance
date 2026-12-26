@@ -135,6 +135,8 @@ export default function RelatoriosScreen() {
   };
   React.useEffect(() => () => { if (panelTimer.current) clearTimeout(panelTimer.current); }, []);
   const [compraSub, setCompraSub] = React.useState<Array<{ name: string; cents: number }> | null>(null);
+  // ? da legenda dos dois percentuais (modelo aprovado 2026-12-26).
+  const [showPctHelp, setShowPctHelp] = React.useState(false);
 
   const from = period === 'MES' ? `${selMonth}-01`
     : period === 'ANO' ? `${selMonth.slice(0, 4)}-01-01`
@@ -448,6 +450,12 @@ export default function RelatoriosScreen() {
 
   const totalSlices = slices.reduce((sum, x) => sum + x.cents, 0);
   const pctSlices = percents(slices, totalSlices);
+  // Tag verde (modelo dois percentuais): quanto a categoria de
+  // despesa consome da receita do período, uma casa decimal.
+  const pctReceita = (cents: number) => {
+    const v = active && active.entrou > 0 ? (cents / active.entrou) * 100 : 0;
+    return `${v.toFixed(1).replace('.', ',')}%`;
+  };
   // % de cada subcategoria sobre o LÍQUIDO da categoria expandida
   // (modelo aprovado 2026-12-26, conta honesta do valor cheio):
   // maior resto, crédito com % negativo, soma fecha 100%.
@@ -663,23 +671,97 @@ export default function RelatoriosScreen() {
             onSlice={onSlice}
           />
         </View>
+        {kind ? (
+          <>
+            {/* Legenda das duas bases + ? (modelo dois percentuais):
+                rosa = % da despesa, verde = % da receita. No lado
+                Receita, uma tag só: % da receita da própria categoria. */}
+            <View className="flex-row items-center gap-2 mt-3.5 mb-1">
+              {kind === 'DESPESA' ? (
+                <View className="rounded-full px-3 py-1.5" style={{ backgroundColor: '#fde7f0' }}>
+                  <Text className="text-sm font-extrabold" style={{ color: '#c2185b' }}>% da despesa</Text>
+                </View>
+              ) : null}
+              <View className="rounded-full px-3 py-1.5" style={{ backgroundColor: '#e2f2e9' }}>
+                <Text className="text-sm font-extrabold" style={{ color: '#087a55' }}>% da receita</Text>
+              </View>
+              <Pressable
+                onPress={() => setShowPctHelp((cur) => !cur)}
+                hitSlop={8}
+                className="ml-auto w-[30px] h-[30px] rounded-full bg-white items-center justify-center"
+                style={{ borderWidth: 2, borderColor: '#cfe3d7' }}
+              >
+                <Text className="text-[17px] font-extrabold" style={{ color: '#087a55' }}>?</Text>
+              </Pressable>
+            </View>
+            {showPctHelp ? (
+              <View
+                className="rounded-2xl px-3.5 py-3 mt-2"
+                style={{ borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#9db3a8', backgroundColor: '#f7faf8' }}
+              >
+                {kind === 'DESPESA' ? (
+                  <Text className="text-[15px] leading-[21px] text-slate-700">
+                    <Text className="font-extrabold" style={{ color: '#c2185b' }}>Rosa, % da despesa:</Text>
+                    {' de cada R$ 100 que saíram, quantos foram pra essa categoria.\n'}
+                    <Text className="font-extrabold" style={{ color: '#087a55' }}>Verde, % da receita:</Text>
+                    {' de cada R$ 100 que entraram, quantos essa categoria consumiu.'}
+                  </Text>
+                ) : (
+                  <Text className="text-[15px] leading-[21px] text-slate-700">
+                    <Text className="font-extrabold" style={{ color: '#087a55' }}>Verde, % da receita:</Text>
+                    {' de cada R$ 100 que entraram, quantos vieram dessa categoria.'}
+                  </Text>
+                )}
+              </View>
+            ) : null}
+          </>
+        ) : null}
         <View className="mt-2">
           {slices.map((s, idx) => {
             const expanded = kind !== null && drill?.id === s.id;
             return (
               <View key={s.id}>
-                <Pressable
-                  onPress={() => onSlice(s)}
-                  className="flex-row items-center gap-2.5 py-2.5 border-t border-slate-100"
-                >
-                  <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: s.color }} />
-                  <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
-                    {s.name}
-                  </Text>
-                  <Text className="text-[15px] font-bold text-slate-900">{formatBRL(s.cents)}</Text>
-                  <Text className="text-sm font-bold text-slate-500 w-11 text-right">{pctSlices[idx]}%</Text>
-                  <CountBadge count={s.count} open={expanded} />
-                </Pressable>
+                {kind ? (
+                  /* Linha em dois andares (modelo dois percentuais):
+                     nome inteiro + selo em cima; valor + tags embaixo. */
+                  <Pressable onPress={() => onSlice(s)} className="py-2.5 border-t border-slate-100">
+                    <View className="flex-row items-center gap-2.5">
+                      <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: s.color }} />
+                      <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
+                        {s.name}
+                      </Text>
+                      <CountBadge count={s.count} open={expanded} />
+                    </View>
+                    <View className="flex-row items-center gap-2 mt-1" style={{ paddingLeft: 24 }}>
+                      <Text className="text-[15px] font-bold text-slate-900">{formatBRL(s.cents)}</Text>
+                      <View className="flex-row items-center gap-2 ml-auto">
+                        {kind === 'DESPESA' ? (
+                          <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#fde7f0' }}>
+                            <Text className="text-sm font-extrabold" style={{ color: '#c2185b' }}>{pctSlices[idx]}%</Text>
+                          </View>
+                        ) : null}
+                        <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#e2f2e9' }}>
+                          <Text className="text-sm font-extrabold" style={{ color: '#087a55' }}>
+                            {kind === 'DESPESA' ? pctReceita(s.cents) : `${pctSlices[idx]}%`}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={() => onSlice(s)}
+                    className="flex-row items-center gap-2.5 py-2.5 border-t border-slate-100"
+                  >
+                    <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: s.color }} />
+                    <Text numberOfLines={1} className="text-[15px] flex-1 text-slate-700">
+                      {s.name}
+                    </Text>
+                    <Text className="text-[15px] font-bold text-slate-900">{formatBRL(s.cents)}</Text>
+                    <Text className="text-sm font-bold text-slate-500 w-11 text-right">{pctSlices[idx]}%</Text>
+                    <CountBadge count={s.count} open={false} />
+                  </Pressable>
+                )}
                 {expanded ? (
                   <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1.5">
                     {subRows.map((sub, idx) => (
