@@ -658,12 +658,23 @@ export class DriveBackupService {
   async backupFile(
     path: string,
     password: string,
-    opts?: { interactive?: boolean; name?: string; rotate?: boolean }
+    opts?: {
+      interactive?: boolean;
+      name?: string;
+      rotate?: boolean;
+      /** Etapa atual, para a tela mostrar andamento com número (2026-12-26:
+       *  spinner sem número não diz se está acontecendo). O fetch do
+       *  aparelho não expõe bytes enviados, então a etapa é o sinal honesto. */
+      onStage?: (stage: 'autorizando' | 'criptografando' | 'enviando' | 'organizando') => void;
+    }
   ): Promise<{ id: string; name: string; size: number; rotated?: RotateResult; rotateError?: string }> {
+    opts?.onStage?.('autorizando');
     const accessToken = await this.token(opts?.interactive ?? false);
+    opts?.onStage?.('criptografando');
     const plain = base64ToBytes(await this.deps.readFileBase64(path));
     const blob = await encryptBytesAsync(plain, password, { randomBytes: this.deps.randomBytes });
     const name = opts?.name ?? autoCopyName(this.hoje());
+    opts?.onStage?.('enviando');
     const id = await this.uploadEncrypted(accessToken, name, blob);
     const out: { id: string; name: string; size: number; rotated?: RotateResult; rotateError?: string } = {
       id,
@@ -671,6 +682,7 @@ export class DriveBackupService {
       size: blob.length,
     };
     if (opts?.rotate ?? true) {
+      opts?.onStage?.('organizando');
       try {
         out.rotated = await this.rotate(accessToken);
       } catch (err) {

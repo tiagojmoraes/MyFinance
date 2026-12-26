@@ -207,10 +207,109 @@ export interface DriveRunResult {
 }
 
 /**
+ * Andamento da cópia em curso, para o card Backup mostrar número em vez
+ * de spinner mudo (pedido dele em 2026-12-26: "copiado cinco, dez,
+ * quinze por cento... senão não sei se está acontecendo"). O fetch do
+ * aparelho não expõe bytes enviados, então a % é por etapa concluída —
+ * honesta, sem fingir precisão de upload. Vale para a cópia manual e
+ * para a automática da abertura: quem estiver olhando o card vê.
+ */
+export type DriveStage =
+  | 'preparando'
+  | 'autorizando'
+  | 'criptografando'
+  | 'enviando'
+  | 'organizando'
+  | 'dados'
+  | 'concluida';
+
+export interface DriveProgress {
+  stage: DriveStage;
+  label: string;
+  percent: number;
+  startedAt: number;
+}
+
+const STAGE_INFO: Record<DriveStage, { label: string; percent: number }> = {
+  preparando: { label: 'Preparando a cópia', percent: 5 },
+  autorizando: { label: 'Autorizando o Google', percent: 20 },
+  criptografando: { label: 'Criptografando', percent: 45 },
+  enviando: { label: 'Enviando ao Google Drive', percent: 75 },
+  organizando: { label: 'Organizando cópias antigas', percent: 90 },
+  dados: { label: 'Dados legíveis do mês', percent: 95 },
+  concluida: { label: 'Cópia enviada ✓', percent: 100 },
+};
+
+let currentProgress: DriveProgress | null = null;
+let progressStartedAt = 0;
+let clearProgressTimer: ReturnType<typeof setTimeout> | undefined;
+const progressListeners = new Set<(p: DriveProgress | null) => void>();
+
+export function getDriveProgress(): DriveProgress | null {
+  return currentProgress;
+}
+
+export function subscribeDriveProgress(
+  listener: (p: DriveProgress | null) => void
+): () => void {
+  progressListeners.add(listener);
+  return () => {
+    progressListeners.delete(listener);
+  };
+}
+
+function emitProgress(stage: DriveStage | null): void {
+  if (clearProgressTimer) {
+    clearTimeout(clearProgressTimer);
+    clearProgressTimer = undefined;
+  }
+  if (stage === null) {
+    currentProgress = null;
+  } else {
+    // Cópia nova depois do 100% da anterior recomeça do zero.
+    if (!currentProgress || (currentProgress.stage === 'concluida' && stage !== 'concluida')) {
+      progressStartedAt = Date.now();
+      currentProgress = null;
+    }
+    // Nunca anda para trás: conectar autoriza (20%) antes de preparar (5%).
+    const percent = Math.max(currentProgress?.percent ?? 0, STAGE_INFO[stage].percent);
+    currentProgress = { stage, label: STAGE_INFO[stage].label, percent, startedAt: progressStartedAt };
+    if (stage === 'concluida') {
+      // 100% fica um instante na tela; depois o carimbo assume.
+      clearProgressTimer = setTimeout(() => emitProgress(null), 2000);
+    }
+  }
+  for (const listener of progressListeners) listener(currentProgress);
+}
+
+let inFlightRun: Promise<DriveRunResult> | null = null;
+
+/**
  * Roda a cópia automática se devida (ou forçada). Nunca lança: erro vira
  * estado para a linha do card Backup e a próxima abertura tenta de novo.
+ * Cópia já em andamento (automática da abertura × botão manual) é uma
+ * só: quem chega depois acompanha a mesma, com o mesmo andamento.
  */
 export async function runDriveBackup(
+  services: Services,
+  opts: { force?: boolean; interactive?: boolean } = {}
+): Promise<DriveRunResult> {
+  if (inFlightRun) {
+    if (currentProgress) return inFlightRun;
+    // Ainda só conferindo se é devida: espera e decide com estado fresco.
+    await inFlightRun.catch(() => {});
+    if (inFlightRun && currentProgress) return inFlightRun;
+  }
+  const run = runDriveBackupOnce(services, opts);
+  inFlightRun = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightRun === run) inFlightRun = null;
+  }
+}
+
+async function runDriveBackupOnce(
   services: Services,
   opts: { force?: boolean; interactive?: boolean } = {}
 ): Promise<DriveRunResult> {
@@ -232,11 +331,16 @@ export async function runDriveBackup(
       }
     }
 
+    emitProgress('preparando');
     const localPath = await localBackup(services).createBackup();
     const drive = driveService();
-    await drive.backupFile(localPath, password, { interactive: !!opts.interactive });
+    await drive.backupFile(localPath, password, {
+      interactive: !!opts.interactive,
+      onStage: emitProgress,
+    });
 
     // JSON legível do mês, também criptografado, uma vez por mês.
+    emitProgress('dados');
     try {
       const { dados } = await drive.listMyCopies(false);
       const monthName = monthlyJsonName(todaySP()).replace(/\.json$/, '.enc');
@@ -259,8 +363,10 @@ export async function runDriveBackup(
 
     await store.setItemAsync(KEY_LAST_OK, new Date().toISOString());
     await recordError(null);
+    emitProgress('concluida');
     return { ok: true };
   } catch (err) {
+    emitProgress(null);
     const message = err instanceof Error ? err.message : String(err);
     await recordError(message).catch(() => {});
     return { ok: false, error: message };
@@ -282,8 +388,10 @@ export async function connectDriveBackup(
   if (password.trim().length < 6) {
     return { ok: false, error: 'A senha da cópia precisa de pelo menos 6 caracteres.' };
   }
+  emitProgress('autorizando');
   const res = await authorizeWithTimeout(auth, true);
   if (res.status !== 'granted') {
+    emitProgress(null);
     return {
       ok: false,
       error:
@@ -297,6 +405,7 @@ export async function connectDriveBackup(
     await store.setItemAsync(KEY_PASSWORD, password);
     await store.setItemAsync(KEY_CONNECTED, '1');
   } catch (err) {
+    emitProgress(null);
     return {
       ok: false,
       error: err instanceof Error ? err.message : String(err),

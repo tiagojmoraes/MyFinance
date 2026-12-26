@@ -37,7 +37,10 @@ import {
   connectDriveBackup,
   runDriveBackup,
   restoreDriveBackup,
+  getDriveProgress,
+  subscribeDriveProgress,
   type DriveBackupState,
+  type DriveProgress,
 } from '../../src/lib/driveBackup';
 
 /** v39.2: versão 100% DINÂMICA — número e etiqueta derivados SEMPRE do app.json
@@ -205,6 +208,33 @@ export default function AjustesScreen() {
   const [driveAction, setDriveAction] = React.useState<
     'connect' | 'copy' | 'restore' | null
   >(null);
+  /** Andamento da cópia (manual ou automática): etapa + % + segundos no
+   *  botão, nunca spinner sem número (pedido dele em 2026-12-26). */
+  const [driveProgress, setDriveProgress] = React.useState<DriveProgress | null>(
+    () => getDriveProgress()
+  );
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+
+  React.useEffect(
+    () =>
+      subscribeDriveProgress((p) => {
+        setDriveProgress(p);
+        // Terminou (100% ou erro): carimbo/erro da linha de estado atualiza.
+        if (!p || p.percent === 100) {
+          void getDriveBackupState()
+            .then(setDriveState)
+            .catch(() => {});
+        }
+      }),
+    []
+  );
+
+  React.useEffect(() => {
+    if (!driveProgress || driveProgress.percent === 100) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [driveProgress]);
 
   const load = React.useCallback(async () => {
     const backupSvc = makeBackupService(services);
@@ -528,6 +558,14 @@ export default function AjustesScreen() {
   const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, relatoriosOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn].filter(Boolean).length;
   const lastBackup = latestBackupName(backups);
 
+  /** Rótulo do botão da cópia durante o envio: etapa, % e segundos
+   *  correndo — prova de que está acontecendo, sem spinner mudo. */
+  const driveProgressLabel = driveProgress
+    ? driveProgress.percent === 100
+      ? `${driveProgress.label} 100%`
+      : `${driveProgress.label}… ${driveProgress.percent}% · ${Math.max(0, Math.floor((nowMs - driveProgress.startedAt) / 1000))}s`
+    : null;
+
   // Hero verde-escuro do esboço aprovado (mesmo do Catálogo/Cadastro).
   const hero = (
     <View>
@@ -634,25 +672,22 @@ export default function AjustesScreen() {
         <View className="gap-[9px] mt-[9px]">
           {!driveState?.connected ? (
             <Button
-              label="Conectar Google Drive"
+              label={driveProgressLabel ?? 'Conectar Google Drive'}
               onPress={connectDrive}
-              loading={driveAction === 'connect'}
-              disabled={driveAction !== null && driveAction !== 'connect'}
+              busy={driveAction !== null || driveProgress !== null}
             />
           ) : (
             <Button
-              label="Fazer cópia agora"
+              label={driveProgressLabel ?? 'Fazer cópia agora'}
               onPress={driveCopyNow}
-              loading={driveAction === 'copy'}
-              disabled={driveAction !== null && driveAction !== 'copy'}
+              busy={driveAction !== null || driveProgress !== null}
             />
           )}
           <Button
-            label="Restaurar da nuvem"
+            label={driveAction === 'restore' ? 'Restaurando…' : 'Restaurar da nuvem'}
             variant="outline"
             onPress={restoreDrive}
-            loading={driveAction === 'restore'}
-            disabled={driveAction !== null && driveAction !== 'restore'}
+            busy={driveAction !== null || driveProgress !== null}
           />
         </View>
         <Text className="text-[12.5px] text-slate-600 leading-[18px] mt-3">

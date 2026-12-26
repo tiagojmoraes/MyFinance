@@ -179,12 +179,15 @@ export function SectionTitle({ children, large = false }: { children: React.Reac
   );
 }
 
-export function Button({ label, onPress, variant = 'primary', disabled, loading, bg, outlineClass, outlineTextClass, compact }: {
+export function Button({ label, onPress, variant = 'primary', disabled, loading, busy, bg, outlineClass, outlineTextClass, compact }: {
   label: string;
   onPress: () => void;
   variant?: 'primary' | 'outline' | 'danger' | 'ghost';
   disabled?: boolean;
   loading?: boolean;
+  /** Ocupado mostrando andamento no próprio rótulo (etapa + %): trava o
+   *  toque sem apagar o texto nem trocar por spinner mudo (2026-12-26). */
+  busy?: boolean;
   /** Botão um pouco mais fino (ex.: Pagar fatura, pedido dele). */
   compact?: boolean;
   /** Override da classe bg-* do variant primary (tema por tipo — v7.0.3). */
@@ -219,7 +222,7 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
       onPress={onPress}
       onPressIn={() => setPressed(true)}
       onPressOut={() => setPressed(false)}
-      disabled={disabled || loading}
+      disabled={disabled || loading || busy}
       // v138 (item 64): altura mínima de 48 px.
       style={{
         opacity: disabled ? 0.5 : pressed && !darkens ? 0.6 : 1,
