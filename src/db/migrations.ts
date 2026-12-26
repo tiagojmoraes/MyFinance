@@ -3257,6 +3257,22 @@ UPDATE recurrence_rules
    AND group_transaction_id IN (SELECT id FROM transactions WHERE description LIKE 'Financiamento • Dr%');
 `,
     },
+    // Rebatismo aprovado por Tiago (2026-12-26): o guarda-chuva
+    // provisório "Custo Fixo" da v105 ganha o nome bom que ele
+    // prometeu — "Despesas Residenciais". Só o nome da categoria
+    // muda: id, subcategorias, regras/templates e orçamento ficam
+    // intactos, nenhum número se mexe.
+    {
+      version: 107,
+      name: 'v107_despesas_residenciais',
+      sql: `
+UPDATE categories
+   SET name = 'Despesas Residenciais'
+ WHERE name = 'Custo Fixo' AND parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories
+                    WHERE name = 'Despesas Residenciais' AND parent_id IS NULL);
+`,
+    },
 ];
 
 /**
