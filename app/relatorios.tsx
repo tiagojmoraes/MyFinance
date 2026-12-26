@@ -135,8 +135,9 @@ export default function RelatoriosScreen() {
   };
   React.useEffect(() => () => { if (panelTimer.current) clearTimeout(panelTimer.current); }, []);
   const [compraSub, setCompraSub] = React.useState<Array<{ name: string; cents: number }> | null>(null);
-  // ? da legenda dos dois percentuais (modelo aprovado 2026-12-26).
-  const [showPctHelp, setShowPctHelp] = React.useState(false);
+  // ? dentro de cada tag da legenda (ajuste dele 2026-12-26): tocar
+  // numa tag abre a explicação só daquela base; tocar de novo fecha.
+  const [pctHelp, setPctHelp] = React.useState<'DESPESA' | 'RECEITA' | null>(null);
 
   const from = period === 'MES' ? `${selMonth}-01`
     : period === 'ANO' ? `${selMonth.slice(0, 4)}-01-01`
@@ -461,7 +462,7 @@ export default function RelatoriosScreen() {
   // maior resto, crédito com % negativo, soma fecha 100%.
   const pctSubRows = percents(subRows, subRows.reduce((sum, x) => sum + x.cents, 0));
   const onSlice = React.useCallback((s: Slice) => {
-    if (!kind) { setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA'); setDrill(null); }
+    if (!kind) { setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA'); setDrill(null); setPctHelp(null); }
     else setDrill((cur) => (cur?.id === s.id ? null : { id: s.id, name: s.name }));
   }, [kind]);
 
@@ -647,7 +648,7 @@ export default function RelatoriosScreen() {
         {kind ? (
           <View className="flex-row items-center gap-2 mt-3">
             <Pressable
-              onPress={() => { setKind(null); setDrill(null); }}
+              onPress={() => { setKind(null); setDrill(null); setPctHelp(null); }}
               className="border border-[#cfe3d7] rounded-full px-3.5 py-1.5 bg-white"
             >
               <Text className="text-sm font-bold text-slate-600">Receita × Despesa</Text>
@@ -673,43 +674,57 @@ export default function RelatoriosScreen() {
         </View>
         {kind ? (
           <>
-            {/* Legenda das duas bases + ? (modelo dois percentuais):
-                rosa = % da despesa, verde = % da receita. No lado
-                Receita, uma tag só: % da receita da própria categoria. */}
+            {/* Legenda das duas bases, ? dentro de cada tag (ajuste dele
+                2026-12-26): rosa = % da despesa, verde = % da receita.
+                Tocar numa tag explica só aquela base. No lado Receita,
+                uma tag só: % da receita da própria categoria. */}
             <View className="flex-row items-center gap-2 mt-3.5 mb-1">
               {kind === 'DESPESA' ? (
-                <View className="rounded-full px-3 py-1.5" style={{ backgroundColor: '#fde7f0' }}>
+                <Pressable
+                  onPress={() => setPctHelp((cur) => (cur === 'DESPESA' ? null : 'DESPESA'))}
+                  hitSlop={6}
+                  className="flex-row items-center gap-1.5 rounded-full pl-3 pr-1.5 py-1.5"
+                  style={{ backgroundColor: '#fde7f0' }}
+                >
                   <Text className="text-sm font-extrabold" style={{ color: '#c2185b' }}>% da despesa</Text>
-                </View>
+                  <View className="w-[20px] h-[20px] rounded-full bg-white items-center justify-center">
+                    <Text className="text-[13px] font-extrabold" style={{ color: '#c2185b' }}>?</Text>
+                  </View>
+                </Pressable>
               ) : null}
-              <View className="rounded-full px-3 py-1.5" style={{ backgroundColor: '#e2f2e9' }}>
-                <Text className="text-sm font-extrabold" style={{ color: '#087a55' }}>% da receita</Text>
-              </View>
               <Pressable
-                onPress={() => setShowPctHelp((cur) => !cur)}
-                hitSlop={8}
-                className="ml-auto w-[30px] h-[30px] rounded-full bg-white items-center justify-center"
-                style={{ borderWidth: 2, borderColor: '#cfe3d7' }}
+                onPress={() => setPctHelp((cur) => (cur === 'RECEITA' ? null : 'RECEITA'))}
+                hitSlop={6}
+                className="flex-row items-center gap-1.5 rounded-full pl-3 pr-1.5 py-1.5"
+                style={{ backgroundColor: '#e2f2e9' }}
               >
-                <Text className="text-[17px] font-extrabold" style={{ color: '#087a55' }}>?</Text>
+                <Text className="text-sm font-extrabold" style={{ color: '#087a55' }}>% da receita</Text>
+                <View className="w-[20px] h-[20px] rounded-full bg-white items-center justify-center">
+                  <Text className="text-[13px] font-extrabold" style={{ color: '#087a55' }}>?</Text>
+                </View>
               </Pressable>
             </View>
-            {showPctHelp ? (
+            {pctHelp ? (
               <View
                 className="rounded-2xl px-3.5 py-3 mt-2"
-                style={{ borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#9db3a8', backgroundColor: '#f7faf8' }}
+                style={{
+                  borderWidth: 1.5,
+                  borderStyle: 'dashed',
+                  borderColor: pctHelp === 'DESPESA' ? '#e5a9c4' : '#9db3a8',
+                  backgroundColor: pctHelp === 'DESPESA' ? '#fdf5f8' : '#f7faf8',
+                }}
               >
-                {kind === 'DESPESA' ? (
+                {pctHelp === 'DESPESA' ? (
                   <Text className="text-[15px] leading-[21px] text-slate-700">
                     <Text className="font-extrabold" style={{ color: '#c2185b' }}>Rosa, % da despesa:</Text>
-                    {' de cada R$ 100 que saíram, quantos foram pra essa categoria.\n'}
-                    <Text className="font-extrabold" style={{ color: '#087a55' }}>Verde, % da receita:</Text>
-                    {' de cada R$ 100 que entraram, quantos essa categoria consumiu.'}
+                    {' de cada R$ 100 que saíram, quantos foram pra essa categoria.'}
                   </Text>
                 ) : (
                   <Text className="text-[15px] leading-[21px] text-slate-700">
                     <Text className="font-extrabold" style={{ color: '#087a55' }}>Verde, % da receita:</Text>
-                    {' de cada R$ 100 que entraram, quantos vieram dessa categoria.'}
+                    {kind === 'DESPESA'
+                      ? ' de cada R$ 100 que entraram, quantos essa categoria consumiu.'
+                      : ' de cada R$ 100 que entraram, quantos vieram dessa categoria.'}
                   </Text>
                 )}
               </View>
