@@ -8,7 +8,7 @@
  *  saiu + orçamento/poupança/programação e demais movimentos =
  *  fechamento). */
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, useWindowDimensions } from 'react-native';
 import { Screen, Card, Segmented } from '../src/components/ui';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
@@ -34,10 +34,13 @@ function percents(slices: Array<{ cents: number }>, total: number): number[] {
   return out;
 }
 
-/** Rosca do modelo v2: centrada, toque na fatia desce de nível. */
-function Donut({ slices, total, centerLabel, onSlice }: {
-  slices: Slice[]; total: number; centerLabel: string; onSlice: (s: Slice) => void;
+/** Rosca do modelo compacto aprovado (2026-12-26): 300dp, anel 42dp,
+ *  travando no espaço disponível; toque na fatia desce de nível. */
+function Donut({ slices, total, centerLabel, onSlice, size }: {
+  slices: Slice[]; total: number; centerLabel: string; onSlice: (s: Slice) => void; size: number;
 }) {
+  const radius = size / 2;
+  const ring = Math.round((size * 42) / 300);
   const wedges: Array<Slice & { start: number; sweep: number }> = [];
   let acc = 0;
   for (const s of slices) {
@@ -47,15 +50,15 @@ function Donut({ slices, total, centerLabel, onSlice }: {
   }
   const onPress = (e: { nativeEvent: { locationX: number; locationY: number } }) => {
     if (total <= 0) return;
-    const dx = e.nativeEvent.locationX - 105;
-    const dy = e.nativeEvent.locationY - 105;
-    if (Math.hypot(dx, dy) < 58) return;
+    const dx = e.nativeEvent.locationX - radius;
+    const dy = e.nativeEvent.locationY - radius;
+    if (Math.hypot(dx, dy) < radius - ring) return;
     const angle = ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
     const hit = wedges.find((w) => angle >= w.start && angle < w.start + w.sweep) ?? wedges[wedges.length - 1];
     if (hit) onSlice(hit);
   };
   return (
-    <Pressable onPress={onPress} className="self-center w-[210px] h-[210px] rounded-full overflow-hidden bg-slate-100">
+    <Pressable onPress={onPress} className="self-center rounded-full overflow-hidden bg-slate-100" style={{ width: size, height: size }}>
       {Array.from({ length: 90 }, (_, k) => {
         const mid = ((k + 0.5) / 90) * total;
         let a = 0; let color = '#e6eeea';
@@ -63,15 +66,15 @@ function Donut({ slices, total, centerLabel, onSlice }: {
         return (
           <View key={k}
             style={{
-              position: 'absolute', left: 105, top: 105, width: 105, height: 9,
+              position: 'absolute', left: radius, top: radius, width: radius, height: Math.ceil(size / 23),
               backgroundColor: color,
-              transform: [{ translateX: -52.5 }, { translateY: -4.5 }, { rotate: `${k * 4 - 90}deg` }, { translateX: 52.5 }],
+              transform: [{ translateX: -radius / 2 }, { translateY: -Math.ceil(size / 23) / 2 }, { rotate: `${k * 4 - 90}deg` }, { translateX: radius / 2 }],
             }} />
         );
       })}
-      <View className="absolute inset-[30px] rounded-full bg-white items-center justify-center px-3">
-        <Text numberOfLines={1} adjustsFontSizeToFit className="text-xl font-black text-slate-900">{centerLabel}</Text>
-        <Text className="text-xs text-slate-500 mt-0.5">toque numa fatia</Text>
+      <View className="absolute rounded-full bg-white items-center justify-center px-3" style={{ top: ring, left: ring, right: ring, bottom: ring }}>
+        <Text numberOfLines={1} adjustsFontSizeToFit className="text-[28px] leading-[34px] font-black text-slate-900">{centerLabel}</Text>
+        <Text className="text-sm text-slate-500 mt-0.5">toque numa fatia</Text>
       </View>
     </Pressable>
   );
@@ -103,6 +106,25 @@ export default function RelatoriosScreen() {
   const [selMonth, setSelMonth] = React.useState(todaySP().slice(0, 7));
   const [kind, setKind] = React.useState<'DESPESA' | 'RECEITA' | null>(null);
   const [dados, setDados] = React.useState<DadosPeriodo | null>(null);
+  // Aglutinado do modelo compacto: conta/fatura atrás de selo, abre
+  // dentro do card e recolhe sozinho em 2,5s (padrão aprovado).
+  const [openPanel, setOpenPanel] = React.useState<'conta' | 'fatura' | null>(null);
+  const panelTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { width: windowWidth } = useWindowDimensions();
+  const donutSize = Math.min(300, windowWidth - 64);
+  const togglePanel = (panel: 'conta' | 'fatura') => {
+    if (panelTimer.current) clearTimeout(panelTimer.current);
+    setOpenPanel((cur) => {
+      const next = cur === panel ? null : panel;
+      if (next) panelTimer.current = setTimeout(() => setOpenPanel(null), 2500);
+      return next;
+    });
+  };
+  const renewPanel = () => {
+    if (panelTimer.current) clearTimeout(panelTimer.current);
+    panelTimer.current = setTimeout(() => setOpenPanel(null), 2500);
+  };
+  React.useEffect(() => () => { if (panelTimer.current) clearTimeout(panelTimer.current); }, []);
   const [compraSub, setCompraSub] = React.useState<Array<{ name: string; cents: number }> | null>(null);
 
   const from = period === 'MES' ? `${selMonth}-01`
@@ -406,7 +428,7 @@ export default function RelatoriosScreen() {
     <Screen hero={hero}>
       <Segmented<Period>
         value={period}
-        onChange={(v) => { setPeriod(v); setDrill(null); setKind(null); }}
+        onChange={(v) => { setPeriod(v); setDrill(null); setKind(null); setOpenPanel(null); }}
         options={[
           { value: 'MES', label: 'Mês' },
           { value: 'ANO', label: 'Ano' },
@@ -417,7 +439,7 @@ export default function RelatoriosScreen() {
       <View className="mt-2">
         <Segmented<Basis>
           value={basis}
-          onChange={(v) => { setBasis(v); setDrill(null); setKind(null); }}
+          onChange={(v) => { setBasis(v); setDrill(null); setKind(null); setOpenPanel(null); }}
           options={[
             { value: 'COMPETENCIA', label: 'Competência · previsto' },
             { value: 'CAIXA', label: 'Caixa · efetivado' },
@@ -426,18 +448,18 @@ export default function RelatoriosScreen() {
         />
       </View>
       <View className="flex-row items-center justify-between mt-3 px-1">
-        <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? -12 : -1)); setDrill(null); }} hitSlop={10}>
+        <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? -12 : -1)); setDrill(null); setOpenPanel(null); }} hitSlop={10}>
           <Text className="text-xl font-bold text-emerald-800">‹</Text>
         </Pressable>
         <Text className="text-sm font-bold text-slate-700">
           {period === 'ANO' ? selMonth.slice(0, 4) : `${selMonth.slice(5, 7)}/${selMonth.slice(0, 4)}`}
         </Text>
-        <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? 12 : 1)); setDrill(null); }} hitSlop={10}>
+        <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? 12 : 1)); setDrill(null); setOpenPanel(null); }} hitSlop={10}>
           <Text className="text-xl font-bold text-emerald-800">›</Text>
         </Pressable>
       </View>
 
-      {/* Fechamento protagonista + conta de padaria (modelo v2). */}
+      {/* Fechamento enxuto protagonista + aglutinado (modelo compacto). */}
       <View
         className="mt-3 bg-white rounded-3xl p-5 border border-slate-200"
         style={{ borderLeftWidth: 8, borderLeftColor: fechNeg ? '#d81b60' : '#087a55', elevation: 2 }}
@@ -453,19 +475,83 @@ export default function RelatoriosScreen() {
           {formatBRL(kpi.fechamento)}
         </Text>
         <Text className="text-base text-slate-700">{fraseFechamento}</Text>
-        <View className="mt-4 pt-3 border-t border-slate-200 gap-2">
-          {eqRows.map((r) => (
-            <View key={r.label} className={`flex-row justify-between items-center ${r.total ? 'border-t border-slate-200 pt-2.5' : ''}`}>
-              <Text className={`text-[15px] flex-1 pr-2 ${r.total ? 'font-extrabold text-slate-900' : 'text-slate-600'}`}>{r.label}</Text>
-              <Text
-                className={`text-[15px] font-bold ${r.total ? 'font-extrabold' : ''}`}
-                style={{ color: r.cents < 0 ? '#c2185b' : r.signed && r.cents > 0 ? '#087a55' : '#0f172a' }}
-              >
-                {r.signed ? signedBRL(r.cents) : formatBRL(r.cents)}
-              </Text>
+        {/* Aglutinado sem flechinha (modelo compacto): selo com número
+            abre dentro do card; recolhe sozinho em 2,5s. */}
+        <View className="flex-row flex-wrap gap-2.5 mt-4">
+          <Pressable
+            onPress={() => togglePanel('conta')}
+            className="flex-row items-center gap-2 bg-[#eef6f1] border border-[#cfe3d7] rounded-full pl-4 pr-2 py-2"
+          >
+            <Text className="text-[15px] font-bold text-slate-800">Como fecha</Text>
+            <View className="bg-[#087a55] rounded-full min-w-[26px] h-[26px] px-1.5 items-center justify-center">
+              <Text className="text-sm font-extrabold text-white">{eqRows.length - 1}</Text>
             </View>
-          ))}
+          </Pressable>
+          <Pressable
+            onPress={() => togglePanel('fatura')}
+            className="flex-row items-center gap-2 bg-[#eef6f1] border border-[#cfe3d7] rounded-full pl-4 pr-2 py-2"
+          >
+            <Text className="text-[15px] font-bold text-slate-800">Fatura</Text>
+            {kpi.faturaTotal > 0 && kpi.faturaFalta > 0 ? (
+              <View className="bg-[#d97706] rounded-full px-2.5 h-[26px] items-center justify-center">
+                <Text className="text-sm font-extrabold text-white">falta {formatBRL(kpi.faturaFalta)}</Text>
+              </View>
+            ) : (
+              <View className={`rounded-full min-w-[26px] h-[26px] px-1.5 items-center justify-center ${kpi.faturaTotal > 0 ? 'bg-[#087a55]' : 'bg-slate-400'}`}>
+                <Text className="text-sm font-extrabold text-white">{kpi.faturaTotal > 0 ? '✓' : '—'}</Text>
+              </View>
+            )}
+          </Pressable>
         </View>
+        {openPanel === 'conta' ? (
+          <Pressable onPress={renewPanel} className="mt-4 pt-3 border-t border-slate-200 gap-2">
+            {eqRows.map((r) => (
+              <View key={r.label} className={`flex-row justify-between items-center ${r.total ? 'border-t border-slate-200 pt-2.5' : ''}`}>
+                <Text className={`text-[15px] flex-1 pr-2 ${r.total ? 'font-extrabold text-slate-900' : 'text-slate-600'}`}>{r.label}</Text>
+                <Text
+                  className={`text-[15px] font-bold ${r.total ? 'font-extrabold' : ''}`}
+                  style={{ color: r.cents < 0 ? '#c2185b' : r.signed && r.cents > 0 ? '#087a55' : '#0f172a' }}
+                >
+                  {r.signed ? signedBRL(r.cents) : formatBRL(r.cents)}
+                </Text>
+              </View>
+            ))}
+          </Pressable>
+        ) : null}
+        {openPanel === 'fatura' ? (
+          <Pressable onPress={renewPanel} className="mt-4 pt-3 border-t border-slate-200">
+            {kpi.faturaTotal <= 0 ? (
+              <>
+                <Text className="text-base font-bold text-slate-900">{faturaTitulo}</Text>
+                <Text className="text-sm text-slate-500 mt-0.5">Sem fatura no período</Text>
+              </>
+            ) : kpi.faturaFalta <= 0 ? (
+              <View className="flex-row items-center justify-between gap-3">
+                <View className="flex-1">
+                  <Text className="text-base font-bold text-slate-900">{faturaTitulo}</Text>
+                  <Text className="text-sm text-slate-500 mt-0.5">{formatBRL(kpi.faturaTotal)} · falta {formatBRL(0)}</Text>
+                </View>
+                <View className="bg-[#087a55] rounded-full px-3.5 py-1.5">
+                  <Text className="text-sm font-extrabold text-white">✓ Paga</Text>
+                </View>
+              </View>
+            ) : (
+              <>
+                <Text className="text-base font-bold text-slate-900">{faturaTitulo}</Text>
+                {[
+                  { label: 'Total', cents: kpi.faturaTotal, color: '#0f172a' },
+                  { label: basis === 'COMPETENCIA' ? 'Já pago' : 'Pago no período', cents: kpi.faturaPago, color: '#0f172a' },
+                  { label: 'Falta pagar', cents: kpi.faturaFalta, color: '#c2185b' },
+                ].map((r) => (
+                  <View key={r.label} className="flex-row justify-between mt-1.5">
+                    <Text className="text-sm text-slate-600">{r.label}</Text>
+                    <Text className="text-sm font-bold" style={{ color: r.color }}>{formatBRL(r.cents)}</Text>
+                  </View>
+                ))}
+              </>
+            )}
+          </Pressable>
+        ) : null}
       </View>
 
       <View className="flex-row gap-3 mt-3">
@@ -480,40 +566,6 @@ export default function RelatoriosScreen() {
             </Text>
           </Card>
         ))}
-      </View>
-
-      {/* Fatura em síntese: uma linha + selo Paga; três linhas só com falta. */}
-      <View className="mt-3 bg-[#eef6f1] border border-[#cfe3d7] rounded-3xl px-5 py-4">
-        {kpi.faturaTotal <= 0 ? (
-          <>
-            <Text className="text-base font-bold text-slate-900">{faturaTitulo}</Text>
-            <Text className="text-sm text-slate-500 mt-0.5">Sem fatura no período</Text>
-          </>
-        ) : kpi.faturaFalta <= 0 ? (
-          <View className="flex-row items-center justify-between gap-3">
-            <View className="flex-1">
-              <Text className="text-base font-bold text-slate-900">{faturaTitulo}</Text>
-              <Text className="text-sm text-slate-500 mt-0.5">{formatBRL(kpi.faturaTotal)} · falta {formatBRL(0)}</Text>
-            </View>
-            <View className="bg-[#087a55] rounded-full px-3.5 py-1.5">
-              <Text className="text-sm font-extrabold text-white">✓ Paga</Text>
-            </View>
-          </View>
-        ) : (
-          <>
-            <Text className="text-base font-bold text-slate-900">{faturaTitulo}</Text>
-            {[
-              { label: 'Total', cents: kpi.faturaTotal, color: '#0f172a' },
-              { label: basis === 'COMPETENCIA' ? 'Já pago' : 'Pago no período', cents: kpi.faturaPago, color: '#0f172a' },
-              { label: 'Falta pagar', cents: kpi.faturaFalta, color: '#c2185b' },
-            ].map((r) => (
-              <View key={r.label} className="flex-row justify-between mt-1.5">
-                <Text className="text-sm text-slate-600">{r.label}</Text>
-                <Text className="text-sm font-bold" style={{ color: r.color }}>{formatBRL(r.cents)}</Text>
-              </View>
-            ))}
-          </>
-        )}
       </View>
 
       {/* Gráfico navegável: Receita×Despesa → categoria → subcategoria. */}
@@ -541,6 +593,7 @@ export default function RelatoriosScreen() {
         ) : null}
         <View className="mt-3">
           <DonutMemo
+            size={donutSize}
             slices={slices}
             total={totalSlices}
             centerLabel={kind === 'RECEITA' ? 'Receita' : kind === 'DESPESA' ? 'Despesa' : 'Total'}
