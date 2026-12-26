@@ -3,8 +3,12 @@
  *  da COMPRA (parcela pelo mês do ciclo) — mês de competência e mês
  *  de pagamento são coisas diferentes e a fatura não joga a despesa
  *  pra frente nem conta de novo ao pagar; Caixa = efetivado (fatura
- *  pelo pagamento no mês pago). A fatura na Competência é só linha
- *  de síntese (total/pago/falta no selo, pelo vencimento). KPI, pizza
+ *  pelo pagamento no mês pago). Na Competência a pizza é o total
+ *  COMPROMETIDO do período (modelo aprovado 2026-12-26): despesa de
+ *  competência + fatura do cartão a pagar (falta, pelo vencimento) +
+ *  orçamento do período + demais compromissos do ajuste — nada por
+ *  fora da pizza, nada criado: começou + entrou − comprometido
+ *  (+ liberado, quando há) = fechamento. KPI, pizza
  *  e lista saem da MESMA agregação assinada por
  *  categoria (identidade, não nome). Regra estrutural do Tiago
  *  (2026-12-26): consolidado fica tudo dentro da mesma categoria,
@@ -28,7 +32,7 @@ import { groupMonthTotals, type FlowTx } from '../src/lib/flowModel';
 
 type Period = 'MES' | 'ANO' | '12M';
 type Basis = 'COMPETENCIA' | 'CAIXA';
-interface Slice { id: string; name: string; cents: number; color: string; count: number }
+interface Slice { id: string; name: string; cents: number; color: string; count: number; compromisso?: 'ORCAMENTO' | 'FATURA' | 'DEMAIS'; etiqueta?: string; seloFalta?: boolean }
 /** Paleta do modelo v2 aprovado (2026-12-26). */
 const COLORS_DESPESA = ['#c2185b', '#f2b705', '#087a55', '#7c3aed', '#0ea5e9'];
 const COLORS_RECEITA = ['#087a55', '#38bdf8', '#f2b705', '#7c3aed', '#c2185b'];
@@ -49,8 +53,8 @@ function percents(slices: Array<{ cents: number }>, total: number): number[] {
 
 /** Rosca do modelo compacto aprovado (2026-12-26): 300dp, anel 42dp,
  *  travando no espaço disponível; toque na fatia desce de nível. */
-function Donut({ slices, total, centerLabel, onSlice, size }: {
-  slices: Slice[]; total: number; centerLabel: string; onSlice: (s: Slice) => void; size: number;
+function Donut({ slices, total, centerLabel, centerSub, onSlice, size }: {
+  slices: Slice[]; total: number; centerLabel: string; centerSub?: string; onSlice: (s: Slice) => void; size: number;
 }) {
   const radius = size / 2;
   const ring = Math.round((size * 42) / 300);
@@ -87,7 +91,7 @@ function Donut({ slices, total, centerLabel, onSlice, size }: {
       })}
       <View className="absolute rounded-full bg-white items-center justify-center px-3" style={{ top: ring, left: ring, right: ring, bottom: ring }}>
         <Text numberOfLines={1} adjustsFontSizeToFit className="text-[28px] leading-[34px] font-black text-slate-900">{centerLabel}</Text>
-        <Text className="text-sm text-slate-500 mt-0.5">toque numa fatia</Text>
+        <Text className="text-sm text-slate-500 mt-0.5 text-center">{centerSub ?? 'toque numa fatia'}</Text>
       </View>
     </Pressable>
   );
@@ -104,6 +108,14 @@ interface BasisData {
   cats: Map<string, CatAgg>;
   faturaTotal: number; faturaPago: number; faturaFalta: number;
   abertura: number; fechamento: number; ajuste: number;
+  /** Pizza do comprometido (só Competência): despesa + fatura a
+   *  pagar + orçamento + demais compromissos do ajuste. */
+  comprometido: number;
+  compromissoFatura: number; compromissoOrcamento: number; compromissoDemais: number;
+  liberado: number;
+  faturaVence: string | null;
+  orcamentoCount: number;
+  orcamentoItens: Array<{ name: string; cents: number }>;
 }
 interface DadosPeriodo { competencia: BasisData; caixa: BasisData }
 const dadosCache = new Map<string, DadosPeriodo>();
@@ -159,6 +171,20 @@ export default function RelatoriosScreen() {
 
     const aux = await svc.panel.reportAux(from.slice(0, 7), to.slice(0, 7));
     const catById = new Map(aux.catRowsDb.map((c) => [c.id, c]));
+    // Orçamento do período pra fatia do comprometido: meta mensal dos
+    // orçamentos ativos (subitem de pai também orçado não soma de
+    // novo) × meses do período; módulo desligado, fatia zero.
+    const [budgetRows, budgetsOn] = await Promise.all([
+      svc.budgets.list().catch(() => []),
+      svc.settings.getBool('orcamentos_ativado').catch(() => false),
+    ]);
+    const activeBudgets = budgetRows.filter((b) => b.is_active === 1);
+    const budgetedCatIds = new Set(activeBudgets.map((b) => b.category_id));
+    const topBudgets = activeBudgets.filter((b) => {
+      const parentId = catById.get(b.category_id)?.parentId;
+      return !parentId || !budgetedCatIds.has(parentId);
+    });
+    const orcamentoMetaMensal = budgetsOn ? topBudgets.reduce((a, b) => a + b.amount_cents, 0) : 0;
     const planCat = new Map(aux.planCats.map((r) => [r.planId, r]));
 
     // Agregação assinada por categoria-mãe (identidade). Parte =
@@ -360,13 +386,42 @@ export default function RelatoriosScreen() {
       }
       const abertura = b === 'COMPETENCIA' ? (ledgerFirst?.openingPrevCents ?? stmtFirst?.openingPrevisto ?? 0) : (stmtFirst?.openingEfetivado ?? 0);
       const fechamento = b === 'COMPETENCIA' ? (ledgerLast?.closingPrevCents ?? lastOf(stmtLast?.previsto)) : lastOf(stmtLast?.efetivado);
+      const ajuste = fechamento - abertura - (entrou - saiu);
+      const faturaFalta = Math.max(0, faturaTotalComp - aux.invDue.paidCents);
+      // Pizza do comprometido (modelo aprovado 2026-12-26): tudo que
+      // tem dono no período dentro da pizza, nada por fora. O extra
+      // além da despesa de competência é o que o ajuste reserva
+      // (−ajuste): primeiro a fatura a pagar, depois o orçamento até
+      // a meta do período, o resto é demais compromissos (poupança,
+      // programação, transitória). Assim começou + entrou −
+      // comprometido (+ liberado) = fechamento em qualquer mês —
+      // fatura paga/sem fatura não vira fatia, mês passado sem
+      // reserva não inventa orçamento, ano/12 meses pela mesma conta.
+      // Caixa intacto: compromisso nenhum, pizza é o que saiu.
+      const extra = b === 'COMPETENCIA' ? -ajuste : 0;
+      const compromissoFatura = b === 'COMPETENCIA' ? faturaFalta : 0;
+      const orcamentoMetaPeriodo = orcamentoMetaMensal * months.length;
+      const compromissoOrcamento = b === 'COMPETENCIA'
+        ? Math.min(orcamentoMetaPeriodo, Math.max(0, extra - compromissoFatura))
+        : 0;
+      const compromissoDemais = b === 'COMPETENCIA'
+        ? Math.max(0, extra - compromissoFatura - compromissoOrcamento)
+        : 0;
+      const liberado = b === 'COMPETENCIA'
+        ? Math.max(0, ajuste + compromissoFatura + compromissoOrcamento + compromissoDemais)
+        : 0;
+      const faturaAberta = aux.invDueRows.find((r) => r.totalCents - r.creditCents - r.paidCents > 0);
       return {
         entrou, saiu, cats,
         faturaTotal: faturaTotalComp,
         faturaPago: b === 'COMPETENCIA' ? aux.invDue.paidCents : faturaPagoCaixa,
-        faturaFalta: Math.max(0, faturaTotalComp - aux.invDue.paidCents),
-        abertura, fechamento,
-        ajuste: fechamento - abertura - (entrou - saiu),
+        faturaFalta,
+        abertura, fechamento, ajuste,
+        comprometido: saiu + compromissoFatura + compromissoOrcamento + compromissoDemais,
+        compromissoFatura, compromissoOrcamento, compromissoDemais, liberado,
+        faturaVence: faturaAberta ? `${faturaAberta.dueDate.slice(8, 10)}/${faturaAberta.dueDate.slice(5, 7)}` : null,
+        orcamentoCount: topBudgets.length,
+        orcamentoItens: topBudgets.map((x) => ({ name: x.category_name, cents: x.amount_cents * months.length })),
       };
     };
     const resultado: DadosPeriodo = { competencia: finalize('COMPETENCIA'), caixa: finalize('CAIXA') };
@@ -390,7 +445,8 @@ export default function RelatoriosScreen() {
   // Categorias do nível atual (Receita×Despesa ou categorias do lado
   // escolhido), ordenadas. A descida pra subcategoria é expansão
   // inline na lista (modelo v2): a rosca continua nas categorias.
-  const catRowsFull = React.useMemo<Array<{ id: string; name: string; cents: number; count: number }>>(() => {
+  type CatRow = { id: string; name: string; cents: number; count: number; compromisso?: Slice['compromisso']; etiqueta?: string; seloFalta?: boolean };
+  const catRowsFull = React.useMemo<CatRow[]>(() => {
     if (!active) return [];
     if (!kind) {
       const cats = Array.from(active.cats.values());
@@ -399,24 +455,54 @@ export default function RelatoriosScreen() {
         { id: '__despesa__', name: 'Despesa', cents: active.saiu, count: cats.filter((a) => a.signed < 0).length },
       ].filter((c) => c.cents > 0);
     }
-    return Array.from(active.cats.values())
+    const rows: CatRow[] = Array.from(active.cats.values())
       .filter((agg) => (kind === 'RECEITA' ? agg.signed > 0 : agg.signed < 0))
       .map((agg) => ({
         id: agg.id, name: agg.name, cents: Math.abs(agg.signed),
         count: Math.max(1, Array.from(agg.parts.values()).filter((p) => p.signed !== 0).length),
-      }))
-      .sort((a, b) => b.cents - a.cents);
-  }, [active, kind]);
+      }));
+    // Compromissos dentro da pizza (só Despesa/Competência; no Caixa
+    // os valores são zero e nenhuma fatia nasce).
+    if (kind === 'DESPESA') {
+      if (active.compromissoOrcamento > 0) rows.push({
+        id: '__orcamento__', name: period === 'MES' ? 'Orçamento do mês' : 'Orçamento do período',
+        cents: active.compromissoOrcamento, count: Math.max(1, active.orcamentoCount),
+        compromisso: 'ORCAMENTO', etiqueta: 'separar',
+      });
+      if (active.compromissoFatura > 0) rows.push({
+        id: '__fatura_cartao__', name: 'Fatura do cartão',
+        cents: active.compromissoFatura, count: 1,
+        compromisso: 'FATURA', seloFalta: true,
+        etiqueta: active.faturaVence ? `separar · ${active.faturaVence}` : 'separar',
+      });
+      if (active.compromissoDemais > 0) rows.push({
+        id: '__demais_compromissos__', name: 'Demais compromissos',
+        cents: active.compromissoDemais, count: 1,
+        compromisso: 'DEMAIS', etiqueta: 'separar',
+      });
+    }
+    return rows.sort((a, b) => b.cents - a.cents);
+  }, [active, kind, period]);
 
   const slices = React.useMemo<Slice[]>(() => {
-    const top = catRowsFull.slice(0, 5);
-    const rest = catRowsFull.slice(5).reduce((sum, c) => sum + c.cents, 0);
-    const all = rest > 0 ? [...top, { id: '__outros__', name: 'Outras categorias', cents: rest, count: catRowsFull.length - 5 }] : top;
+    // Compromisso nunca cai em "Outras categorias": fatia própria
+    // sempre, na ordem decrescente junto das categorias (modelo).
+    const compromissos = catRowsFull.filter((c) => c.compromisso);
+    const cats = catRowsFull.filter((c) => !c.compromisso);
+    const top = cats.slice(0, 5);
+    const rest = cats.slice(5).reduce((sum, c) => sum + c.cents, 0);
+    const outros: CatRow[] = rest > 0
+      ? [{ id: '__outros__', name: 'Outras categorias', cents: rest, count: cats.length - 5 }]
+      : [];
+    const all = [...top, ...compromissos].sort((a, b) => b.cents - a.cents).concat(outros);
     const palette = kind === 'RECEITA' ? COLORS_RECEITA : COLORS_DESPESA;
     let colored = 0;
     return all.map((c) => {
       let color: string;
       if (!kind) color = c.name === 'Receita' ? '#087a55' : '#c2185b';
+      else if (c.compromisso === 'ORCAMENTO') color = '#0e9594';
+      else if (c.compromisso === 'FATURA') color = '#e67e22';
+      else if (c.compromisso === 'DEMAIS') color = '#a16207';
       else if (c.id === SEM_CAT) color = '#94a3b8';
       else if (c.id === '__outros__') color = '#38bdf8';
       else { color = palette[colored % palette.length]; colored += 1; }
@@ -429,7 +515,7 @@ export default function RelatoriosScreen() {
   // abatendo; a soma das linhas é o líquido da categoria.
   const subRows = React.useMemo<Array<{ id: string; name: string; cents: number }>>(() => {
     if (!active || !kind || !drill) return [];
-    if (drill.id === '__outros__') return catRowsFull.slice(5);
+    if (drill.id === '__outros__') return catRowsFull.filter((c) => !c.compromisso).slice(5);
     const agg = active.cats.get(drill.id);
     if (!agg) return [];
     const target = Math.abs(agg.signed);
@@ -472,29 +558,44 @@ export default function RelatoriosScreen() {
       <Text className="text-sm text-white/70 mt-0.5">Visão gerencial · {period === 'MES' ? 'este mês' : period === 'ANO' ? 'este ano' : 'últimos 12 meses'}</Text>
     </View>
   );
-  const kpi = active ?? { entrou: 0, saiu: 0, faturaTotal: 0, faturaPago: 0, faturaFalta: 0, abertura: 0, fechamento: 0, ajuste: 0 };
+  const kpi = active ?? {
+    entrou: 0, saiu: 0, faturaTotal: 0, faturaPago: 0, faturaFalta: 0, abertura: 0, fechamento: 0, ajuste: 0,
+    comprometido: 0, compromissoFatura: 0, compromissoOrcamento: 0, compromissoDemais: 0, liberado: 0,
+    faturaVence: null, orcamentoCount: 0, orcamentoItens: [],
+  };
   const sobrou = kpi.entrou - kpi.saiu;
   const periodoNome = period === 'MES' ? 'mês' : period === 'ANO' ? 'ano' : 'período';
   const fechNeg = kpi.fechamento < 0;
-  const fraseFechamento = fechNeg
-    ? (sobrou > 0 ? `O ${periodoNome} fecha faltando, mesmo sobrando no movimento.` : `O ${periodoNome} fecha faltando.`)
-    : (sobrou < 0 ? `O ${periodoNome} fecha no positivo, mesmo faltando no movimento.` : `O ${periodoNome} fecha sobrando.`);
+  const separarPartes = [
+    ...(kpi.compromissoFatura > 0 ? ['a fatura do cartão'] : []),
+    ...(kpi.compromissoOrcamento > 0 ? ['o orçamento'] : []),
+    ...(kpi.compromissoDemais > 0 ? ['os demais compromissos'] : []),
+  ];
+  const fraseFechamento = fechNeg && basis === 'COMPETENCIA' && separarPartes.length > 0
+    ? `O ${periodoNome} fecha faltando depois de separar ${separarPartes.join(' e ')}.`
+    : fechNeg
+      ? (sobrou > 0 ? `O ${periodoNome} fecha faltando, mesmo sobrando no movimento.` : `O ${periodoNome} fecha faltando.`)
+      : (sobrou < 0 ? `O ${periodoNome} fecha no positivo, mesmo faltando no movimento.` : `O ${periodoNome} fecha sobrando.`);
   const faturaTitulo = period === 'MES'
     ? `Fatura de ${MESES[Number(selMonth.slice(5, 7)) - 1]}`
     : 'Faturas do período';
-  const eqRows: Array<{ label: string; cents: number; signed?: boolean; total?: boolean }> = [
-    { label: `Começou o ${periodoNome} com`, cents: kpi.abertura },
-    { label: sobrou >= 0 ? 'Sobrou do movimento' : 'Faltou no movimento', cents: sobrou, signed: true },
-    ...(kpi.ajuste !== 0
-      ? [{
-          label: basis === 'COMPETENCIA'
-            ? (kpi.ajuste < 0 ? 'Reservado · orçamento e demais' : 'Liberado · orçamento e demais')
-            : 'Demais movimentos',
-          cents: kpi.ajuste, signed: true,
-        }]
-      : []),
-    { label: `Fecha o ${periodoNome} com`, cents: kpi.fechamento, total: true },
-  ];
+  // Conta do fechamento: na Competência é a pizza inteira que fecha
+  // o mês (começou + entrou − comprometido + liberado = fecha);
+  // no Caixa, movimento + demais movimentos, como já era.
+  const eqRows: Array<{ label: string; cents: number; signed?: boolean; total?: boolean }> = basis === 'COMPETENCIA'
+    ? [
+        { label: `Começou o ${periodoNome} com`, cents: kpi.abertura },
+        { label: 'Entrou', cents: kpi.entrou, signed: true },
+        { label: 'Comprometido · pizza inteira', cents: -kpi.comprometido, signed: true },
+        ...(kpi.liberado > 0 ? [{ label: 'Liberado · demais movimentos', cents: kpi.liberado, signed: true }] : []),
+        { label: `Fecha o ${periodoNome} com`, cents: kpi.fechamento, total: true },
+      ]
+    : [
+        { label: `Começou o ${periodoNome} com`, cents: kpi.abertura },
+        { label: sobrou >= 0 ? 'Sobrou do movimento' : 'Faltou no movimento', cents: sobrou, signed: true },
+        ...(kpi.ajuste !== 0 ? [{ label: 'Demais movimentos', cents: kpi.ajuste, signed: true }] : []),
+        { label: `Fecha o ${periodoNome} com`, cents: kpi.fechamento, total: true },
+      ];
   const signedBRL = (cents: number) => (cents > 0 ? `+${formatBRL(cents)}` : formatBRL(cents));
   return (
     <Screen hero={hero}>
@@ -559,6 +660,7 @@ export default function RelatoriosScreen() {
               <Text className="text-sm font-extrabold text-white">{eqRows.length - 1}</Text>
             </View>
           </Pressable>
+          {basis === 'CAIXA' || kpi.compromissoFatura <= 0 ? (
           <Pressable
             onPress={() => togglePanel('fatura')}
             className="flex-row items-center gap-2 bg-[#eef6f1] border border-[#cfe3d7] rounded-full pl-4 pr-2 py-2"
@@ -574,6 +676,7 @@ export default function RelatoriosScreen() {
               </View>
             )}
           </Pressable>
+          ) : null}
         </View>
         {openPanel === 'conta' ? (
           <Pressable onPress={renewPanel} className="mt-4 pt-3 border-t border-slate-200 gap-2">
@@ -668,16 +771,22 @@ export default function RelatoriosScreen() {
             size={donutSize}
             slices={slices}
             total={totalSlices}
-            centerLabel={kind === 'RECEITA' ? 'Receita' : kind === 'DESPESA' ? 'Despesa' : 'Total'}
+            centerLabel={kind === 'DESPESA' && basis === 'COMPETENCIA'
+              ? formatBRL(kpi.comprometido)
+              : kind === 'RECEITA' ? 'Receita' : kind === 'DESPESA' ? 'Despesa' : 'Total'}
+            centerSub={kind === 'DESPESA' && basis === 'COMPETENCIA'
+              ? `comprometido ${period === 'MES' ? `em ${MESES[Number(selMonth.slice(5, 7)) - 1]}` : 'no período'}\n${pctReceita(kpi.comprometido)} da receita`
+              : undefined}
             onSlice={onSlice}
           />
         </View>
         {kind ? (
           <>
             {/* Legenda das duas bases, ? dentro de cada tag (ajuste dele
-                2026-12-26): rosa = % da despesa, verde = % da receita.
-                Tocar numa tag explica só aquela base. No lado Receita,
-                uma tag só: % da receita da própria categoria. */}
+                2026-12-26): rosa = % do comprometido na Competência
+                (% da despesa no Caixa), verde = % da receita. Tocar
+                numa tag explica só aquela base. No lado Receita, uma
+                tag só: % da receita da própria categoria. */}
             <View className="flex-row items-center gap-2 mt-3.5 mb-1">
               {kind === 'DESPESA' ? (
                 <Pressable
@@ -686,7 +795,9 @@ export default function RelatoriosScreen() {
                   className="flex-row items-center gap-1.5 rounded-full pl-3 pr-1.5 py-1.5"
                   style={{ backgroundColor: '#fde7f0' }}
                 >
-                  <Text className="text-sm font-extrabold" style={{ color: '#c2185b' }}>% da despesa</Text>
+                  <Text className="text-sm font-extrabold" style={{ color: '#c2185b' }}>
+                    {basis === 'COMPETENCIA' ? '% do comprometido' : '% da despesa'}
+                  </Text>
                   <View className="w-[20px] h-[20px] rounded-full bg-white items-center justify-center">
                     <Text className="text-[13px] font-extrabold" style={{ color: '#c2185b' }}>?</Text>
                   </View>
@@ -716,8 +827,12 @@ export default function RelatoriosScreen() {
               >
                 {pctHelp === 'DESPESA' ? (
                   <Text className="text-[15px] leading-[21px] text-slate-700">
-                    <Text className="font-extrabold" style={{ color: '#c2185b' }}>Rosa, % da despesa:</Text>
-                    {' de cada R$ 100 que saíram, quantos foram pra essa categoria.'}
+                    <Text className="font-extrabold" style={{ color: '#c2185b' }}>
+                      {basis === 'COMPETENCIA' ? 'Rosa, % do comprometido:' : 'Rosa, % da despesa:'}
+                    </Text>
+                    {basis === 'COMPETENCIA'
+                      ? ' de cada R$ 100 que têm dono no período — despesa, fatura a pagar e orçamento — quantos são dessa fatia.'
+                      : ' de cada R$ 100 que saíram, quantos foram pra essa categoria.'}
                   </Text>
                 ) : (
                   <Text className="text-[15px] leading-[21px] text-slate-700">
@@ -739,13 +854,28 @@ export default function RelatoriosScreen() {
                 {kind ? (
                   /* Linha em dois andares (modelo dois percentuais):
                      nome inteiro + selo em cima; valor + tags embaixo. */
-                  <Pressable onPress={() => onSlice(s)} className="py-2.5 border-t border-slate-100">
+                  <Pressable
+                    onPress={() => onSlice(s)}
+                    className="py-2.5 border-t border-slate-100"
+                    style={s.compromisso ? { backgroundColor: '#fff8ec', borderRadius: 14, paddingHorizontal: 8, marginHorizontal: -8 } : undefined}
+                  >
                     <View className="flex-row items-center gap-2.5">
                       <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: s.color }} />
-                      <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
+                      <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded || s.compromisso ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
                         {s.name}
                       </Text>
-                      <CountBadge count={s.count} open={expanded} />
+                      {s.etiqueta ? (
+                        <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: '#fdeecd' }}>
+                          <Text className="text-xs font-extrabold" style={{ color: '#9a6a12' }}>{s.etiqueta}</Text>
+                        </View>
+                      ) : null}
+                      {s.seloFalta ? (
+                        <View className="rounded-full px-2.5 items-center justify-center" style={{ height: 24, backgroundColor: '#f5b301' }}>
+                          <Text className="text-xs font-extrabold" style={{ color: '#4a3503' }}>falta</Text>
+                        </View>
+                      ) : (
+                        <CountBadge count={s.count} open={expanded} />
+                      )}
                     </View>
                     <View className="flex-row items-center gap-2 mt-1" style={{ paddingLeft: 24 }}>
                       <Text className="text-[15px] font-bold text-slate-900">{formatBRL(s.cents)}</Text>
@@ -777,7 +907,42 @@ export default function RelatoriosScreen() {
                     <CountBadge count={s.count} open={false} />
                   </Pressable>
                 )}
-                {expanded ? (
+                {expanded && s.compromisso ? (
+                  <View className="ml-6 mb-2 rounded-2xl px-3.5 py-2" style={{ backgroundColor: '#fff8ec', borderWidth: 1, borderColor: '#f3e2bb' }}>
+                    {s.compromisso === 'ORCAMENTO' ? (
+                      kpi.orcamentoItens.map((item) => {
+                        const metaTotal = kpi.orcamentoItens.reduce((a, x) => a + x.cents, 0);
+                        const cents = metaTotal > 0 ? Math.round((s.cents * item.cents) / metaTotal) : item.cents;
+                        return (
+                          <View key={item.name} className="flex-row items-center gap-3 py-1.5">
+                            <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{item.name}</Text>
+                            <Text className="text-[15px] font-bold text-slate-900">{formatBRL(cents)}</Text>
+                          </View>
+                        );
+                      })
+                    ) : s.compromisso === 'FATURA' ? (
+                      <>
+                        {[
+                          { label: 'Total da fatura', cents: kpi.faturaTotal },
+                          { label: 'Já pago', cents: kpi.faturaPago },
+                          { label: kpi.faturaVence ? `Falta pagar · vence ${kpi.faturaVence}` : 'Falta pagar', cents: kpi.faturaFalta },
+                        ].map((r) => (
+                          <View key={r.label} className="flex-row items-center gap-3 py-1.5">
+                            <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{r.label}</Text>
+                            <Text className="text-[15px] font-bold text-slate-900">{formatBRL(r.cents)}</Text>
+                          </View>
+                        ))}
+                        <Text className="text-sm text-slate-500 py-1">
+                          Os itens já contaram no mês da compra; aqui é só separar o dinheiro pra pagar.
+                        </Text>
+                      </>
+                    ) : (
+                      <Text className="text-sm text-slate-600 py-1">
+                        Reserva do período além da fatura e do orçamento — poupança, programação e transitória que o fechamento já desconta.
+                      </Text>
+                    )}
+                  </View>
+                ) : expanded ? (
                   <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1.5">
                     {subRows.map((sub, idx) => (
                       <View key={sub.id} className="flex-row items-center gap-3 py-1.5">
@@ -802,6 +967,17 @@ export default function RelatoriosScreen() {
             );
           })}
         </View>
+        {kind === 'DESPESA' && basis === 'COMPETENCIA' ? (
+          <View className="flex-row items-center gap-2 mt-1 pt-3" style={{ borderTopWidth: 2, borderTopColor: '#d8e2dc' }}>
+            <Text className="text-[15px] font-extrabold text-slate-900 flex-1">Total comprometido</Text>
+            <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#fde7f0' }}>
+              <Text className="text-sm font-extrabold" style={{ color: '#c2185b' }}>100%</Text>
+            </View>
+            <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#e2f2e9' }}>
+              <Text className="text-sm font-extrabold" style={{ color: '#087a55' }}>{pctReceita(kpi.comprometido)}</Text>
+            </View>
+          </View>
+        ) : null}
         {kind ? (
           <View className="mt-3 bg-[#eef6f1] rounded-2xl py-3 px-4">
             <Text className="text-center text-[15px] font-bold text-emerald-900">

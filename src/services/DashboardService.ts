@@ -57,7 +57,7 @@ export class PanelQueries {
   async reportAux(fromMonth: string, toMonth: string) {
     const fromDate = `${fromMonth}-01`;
     const toDate = `${toMonth}-01`;
-    const [catRowsDb, planCats, invCats, invDue, invPayments, invPaidItems] = await Promise.all([
+    const [catRowsDb, planCats, invCats, invDue, invDueRows, invPayments, invPaidItems] = await Promise.all([
       this.db.getAllAsync<{ id: string; name: string; parentId: string | null; parent: string | null }>(
         `SELECT c.id AS id, c.name AS name, c.parent_id AS parentId, cp.name AS parent
            FROM categories c LEFT JOIN categories cp ON cp.id = c.parent_id`),
@@ -94,6 +94,14 @@ export class PanelQueries {
                 COALESCE(SUM(credit_from_prev_cents),0) AS creditCents,
                 COALESCE(SUM(paid_cents),0) AS paidCents
            FROM invoices WHERE due_date >= ? AND due_date < ?`, [fromDate, toDate]),
+      // Faturas vencendo no período, uma a uma: a fatia "Fatura do
+      // cartão" da pizza do comprometido mostra o vencimento da que
+      // ainda falta pagar (modelo aprovado 2026-12-26).
+      this.db.getAllAsync<{ dueDate: string; totalCents: number; creditCents: number; paidCents: number }>(
+        `SELECT due_date AS dueDate, total_cents AS totalCents,
+                credit_from_prev_cents AS creditCents, paid_cents AS paidCents
+           FROM invoices WHERE due_date >= ? AND due_date < ?
+          ORDER BY due_date`, [fromDate, toDate]),
       // Caixa da fatura: pagamento conta no mês em que foi pago.
       this.db.getAllAsync<{ invoiceId: string; paidCents: number }>(
         `SELECT invoice_id AS invoiceId, SUM(amount_cents) AS paidCents
@@ -118,7 +126,7 @@ export class PanelQueries {
           GROUP BY inv.id, c.id, c.name, inv.total_cents, inv.credit_from_prev_cents`,
         [fromDate, toDate]),
     ]);
-    return { catRowsDb, planCats, invCats, invDue: invDue[0], invPayments, invPaidItems };
+    return { catRowsDb, planCats, invCats, invDue: invDue[0], invDueRows, invPayments, invPaidItems };
   }
   async compraMensalDrill(from: string, to: string) {
     return this.db.getAllAsync<{ name: string; cents: number }>(
