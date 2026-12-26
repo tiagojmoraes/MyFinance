@@ -55,16 +55,21 @@ export class PanelQueries {
     return { contas, cartoes, cats, prods };
   }
   async reportAux(fromMonth: string, toMonth: string) {
-    const [catRowsDb, planCats, invCats] = await Promise.all([
-      this.db.getAllAsync<{ name: string; parent: string | null }>(
-        `SELECT c.name AS name, cp.name AS parent FROM categories c
-           LEFT JOIN categories cp ON cp.id = c.parent_id`),
-      this.db.getAllAsync<{ planId: string; name: string | null }>(
-        `SELECT p.id AS planId, c.name AS name FROM installment_plans p
+    const fromDate = `${fromMonth}-01`;
+    const toDate = `${toMonth}-01`;
+    const [catRowsDb, planCats, invCats, invDue, invPayments, invPaidItems] = await Promise.all([
+      this.db.getAllAsync<{ id: string; name: string; parentId: string | null; parent: string | null }>(
+        `SELECT c.id AS id, c.name AS name, c.parent_id AS parentId, cp.name AS parent
+           FROM categories c LEFT JOIN categories cp ON cp.id = c.parent_id`),
+      this.db.getAllAsync<{ planId: string; categoryId: string | null; name: string | null }>(
+        `SELECT p.id AS planId, c.id AS categoryId, c.name AS name FROM installment_plans p
            LEFT JOIN transactions a ON a.id = p.original_transaction_id
            LEFT JOIN categories c ON c.id = a.category_id`),
-      this.db.getAllAsync<{ month: string; name: string | null; cents: number }>(
-        `SELECT substr(inv.due_date, 1, 7) AS month, c.name AS name, SUM(ii.amount_cents) AS cents
+      // Competência da fatura: itens assinados (estorno negativo) no mês
+      // do vencimento, categoria por identidade.
+      this.db.getAllAsync<{ month: string; categoryId: string | null; name: string | null; cents: number }>(
+        `SELECT substr(inv.due_date, 1, 7) AS month, c.id AS categoryId, c.name AS name,
+                SUM(ii.amount_cents) AS cents
            FROM invoice_items ii
            JOIN invoices inv ON inv.id = ii.invoice_id
            LEFT JOIN transactions t ON t.id = ii.transaction_id
@@ -72,10 +77,38 @@ export class PanelQueries {
            LEFT JOIN installment_plans p ON p.id = i.plan_id
            LEFT JOIN transactions a ON a.id = p.original_transaction_id
            LEFT JOIN categories c ON c.id = COALESCE(t.category_id, a.category_id)
-          WHERE substr(inv.due_date, 1, 7) >= ? AND substr(inv.due_date, 1, 7) < ?
-          GROUP BY month, c.name`, [fromMonth, toMonth]),
+          WHERE inv.due_date >= ? AND inv.due_date < ?
+          GROUP BY month, c.id, c.name`, [fromDate, toDate]),
+      this.db.getAllAsync<{ totalCents: number; creditCents: number; paidCents: number }>(
+        `SELECT COALESCE(SUM(total_cents),0) AS totalCents,
+                COALESCE(SUM(credit_from_prev_cents),0) AS creditCents,
+                COALESCE(SUM(paid_cents),0) AS paidCents
+           FROM invoices WHERE due_date >= ? AND due_date < ?`, [fromDate, toDate]),
+      // Caixa da fatura: pagamento conta no mês em que foi pago.
+      this.db.getAllAsync<{ invoiceId: string; paidCents: number }>(
+        `SELECT invoice_id AS invoiceId, SUM(amount_cents) AS paidCents
+           FROM invoice_payments
+          WHERE status = 'CONFIRMED' AND paid_on >= ? AND paid_on < ?
+          GROUP BY invoice_id`, [fromDate, toDate]),
+      this.db.getAllAsync<{ invoiceId: string; categoryId: string | null; name: string | null; cents: number; invoiceTotalCents: number; creditCents: number }>(
+        `SELECT inv.id AS invoiceId, c.id AS categoryId, c.name AS name,
+                SUM(ii.amount_cents) AS cents,
+                inv.total_cents AS invoiceTotalCents,
+                inv.credit_from_prev_cents AS creditCents
+           FROM invoices inv
+           JOIN invoice_items ii ON ii.invoice_id = inv.id
+           LEFT JOIN transactions t ON t.id = ii.transaction_id
+           LEFT JOIN installments i ON i.id = ii.installment_id
+           LEFT JOIN installment_plans p ON p.id = i.plan_id
+           LEFT JOIN transactions a ON a.id = p.original_transaction_id
+           LEFT JOIN categories c ON c.id = COALESCE(t.category_id, a.category_id)
+          WHERE inv.id IN (
+            SELECT invoice_id FROM invoice_payments
+             WHERE status = 'CONFIRMED' AND paid_on >= ? AND paid_on < ?)
+          GROUP BY inv.id, c.id, c.name, inv.total_cents, inv.credit_from_prev_cents`,
+        [fromDate, toDate]),
     ]);
-    return { catRowsDb, planCats, invCats };
+    return { catRowsDb, planCats, invCats, invDue: invDue[0], invPayments, invPaidItems };
   }
   async compraMensalDrill(from: string, to: string) {
     return this.db.getAllAsync<{ name: string; cents: number }>(

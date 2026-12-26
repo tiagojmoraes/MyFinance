@@ -1,6 +1,12 @@
-/** Relatórios — visão gerencial (Tiago, 2026-12-13): período, entrou/saiu/
- *  sobrou, saldo previsto × efetivado, pizza por categoria com drill-down
- *  para subcategoria. */
+/** Relatórios — duas bases rotuladas, nunca misturadas (correção
+ *  2026-12-26): Competência = previsto do período (fatura pelo total
+ *  no vencimento); Caixa = efetivado (fatura pelo pagamento no mês
+ *  pago). KPI, pizza e lista saem da MESMA agregação assinada por
+ *  categoria (identidade, não nome): estorno abate a categoria e
+ *  categoria com líquido negativo vira receita, nunca fatia negativa.
+ *  Reconciliação fecha com o saldo do Fluxo (abertura + entrou −
+ *  saiu + orçamento/poupança/programação e demais movimentos =
+ *  fechamento). */
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { Screen, Card, Segmented } from '../src/components/ui';
@@ -10,13 +16,24 @@ import { todaySP, monthAdd } from '../src/lib/dates';
 import { groupMonthTotals, type FlowTx } from '../src/lib/flowModel';
 
 type Period = 'MES' | 'ANO' | '12M';
-interface Slice { name: string; cents: number; color: string }
+type Basis = 'COMPETENCIA' | 'CAIXA';
+interface Slice { id: string; name: string; cents: number; color: string }
 const COLORS = ['#e11d48', '#f59e0b', '#0ea5e9', '#8b5cf6', '#94a3b8'];
+
+/** Percentuais inteiros fechando 100% (maior resto). */
+function percents(slices: Slice[], total: number): number[] {
+  if (total <= 0) return slices.map(() => 0);
+  const raw = slices.map((s) => (s.cents / total) * 100);
+  const out = raw.map(Math.floor);
+  let rest = 100 - out.reduce((a, b) => a + b, 0);
+  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac);
+  for (const o of order) { if (rest <= 0) break; out[o.i] += 1; rest -= 1; }
+  return out;
+}
 
 function Donut({ slices, total, centerLabel, onSlice }: {
   slices: Slice[]; total: number; centerLabel: string; onSlice: (s: Slice) => void;
 }) {
-  // Fatias como semicírculos girados dentro de um círculo recortado.
   let acc = 0;
   const wedges = slices.map((s) => {
     const start = total > 0 ? (acc / total) * 360 : 0;
@@ -24,6 +41,7 @@ function Donut({ slices, total, centerLabel, onSlice }: {
     const sweep = total > 0 ? (s.cents / total) * 360 : 0;
     return { ...s, start, sweep };
   });
+  const pct = percents(slices, total);
   return (
     <View className="flex-row items-center gap-4">
       <View className="w-[128px] h-[128px] rounded-full overflow-hidden bg-slate-100">
@@ -42,43 +60,43 @@ function Donut({ slices, total, centerLabel, onSlice }: {
         </View>
       </View>
       <View className="flex-1 gap-1.5">
-        {wedges.map((w) => (
-          <Pressable key={w.name} onPress={() => onSlice(w)} className="flex-row items-center gap-2 py-0.5">
+        {wedges.map((w, idx) => (
+          <Pressable key={w.id} onPress={() => onSlice(w)} className="flex-row items-center gap-2 py-0.5">
             <View className="w-[11px] h-[11px] rounded-[3px]" style={{ backgroundColor: w.color }} />
             <Text className="text-sm text-slate-700 flex-1">{w.name}</Text>
-            <Text className="text-sm font-bold text-slate-900">
-              {total > 0 ? Math.round((w.cents / total) * 100) : 0}%
-            </Text>
+            <Text className="text-sm font-bold text-slate-900">{pct[idx]}%</Text>
           </Pressable>
         ))}
       </View>
     </View>
   );
 }
-
-// Memo: as 72 fatias só remontam quando fatias/total/rótulo mudam —
-// render da tela por outro motivo não redesenha a pizza.
 const DonutMemo = React.memo(Donut);
 
-type DadosPeriodo = {
+/** Categoria agregada com sinal: + receita líquida, − despesa líquida. */
+interface CatAgg {
+  id: string; name: string; signed: number;
+  parts: Map<string, { name: string; signed: number }>;
+}
+interface BasisData {
   entrou: number; saiu: number;
-  saldoCats: Map<string, number>; receitaCats: Map<string, number>;
-  saldoParts: Map<string, Map<string, number>>; receitaParts: Map<string, Map<string, number>>;
-};
-// Cache por período+mês+versão dos dados: ir e voltar (Mês→Ano→Mês,
-// sair e reentrar) não refaz a carga inteira; qualquer gravação
-// (bump → dataVersion nova) invalida pela chave. Poucas entradas.
+  cats: Map<string, CatAgg>;
+  faturaTotal: number; faturaPago: number; faturaFalta: number;
+  abertura: number; fechamento: number; ajuste: number;
+}
+interface DadosPeriodo { competencia: BasisData; caixa: BasisData }
 const dadosCache = new Map<string, DadosPeriodo>();
+
+const SEM_CAT = '__sem_categoria__';
+const FATURA_SEM_ITEM = '__fatura_sem_item__';
 
 export default function RelatoriosScreen() {
   const services = useServices();
   const [period, setPeriod] = React.useState<Period>('MES');
-  const [drill, setDrill] = React.useState<string | null>(null);
+  const [basis, setBasis] = React.useState<Basis>('COMPETENCIA');
+  const [drill, setDrill] = React.useState<{ id: string; name: string } | null>(null);
   const [selMonth, setSelMonth] = React.useState(todaySP().slice(0, 7));
   const [kind, setKind] = React.useState<'DESPESA' | 'RECEITA' | null>(null);
-  const [kpi, setKpi] = React.useState({ entrou: 0, saiu: 0 });
-  // Dados do período guardados: clicar na pizza (kind/drill) deriva as
-  // fatias em memória, sem refazer a carga inteira do período.
   const [dados, setDados] = React.useState<DadosPeriodo | null>(null);
   const [compraSub, setCompraSub] = React.useState<Array<{ name: string; cents: number }> | null>(null);
 
@@ -92,115 +110,184 @@ export default function RelatoriosScreen() {
   useDataEffect(async (svc, _isCurrent, dataVersion) => {
     const cacheKey = `${period}|${selMonth}|${dataVersion}`;
     const cached = dadosCache.get(cacheKey);
-    if (cached) {
-      setDados(cached);
-      setKpi({ entrou: cached.entrou, saiu: cached.saiu });
-      return;
-    }
-    // Futuro: projeta fixas e ciclos anuais até o mês olhado, igual ao
-    // Fluxo — sem isso a receita futura some e o sobrou fica negativo.
+    if (cached) { setDados(cached); return; }
     await svc.recurrences.ensureForecastThrough(to.slice(0, 7)).catch(() => undefined);
     await svc.installments.ensureYearlyCycles(to.slice(0, 7)).then(() => svc.installments.ensureThrough(monthAdd(to.slice(0, 7), -1))).catch(() => undefined);
-    // KPI na MESMA conta do Fluxo: cada card do mês entra pelo saldo
-    // líquido do grupo (salário líquido, não bruto+descontos separados).
-    let entrou = 0; let saiu = 0;
-    // Categorias, categoria dos planos e categorias das faturas da
-    // FAIXA inteira em paralelo — a fatura era 1 consulta por mês
-    // (12 no Ano/12M) e o total por categoria é o mesmo somando a
-    // faixa de uma vez (a pizza acumula o período todo).
-    const { catRowsDb, planCats, invCats } = await svc.panel.reportAux(from.slice(0, 7), to.slice(0, 7));
-    const invCatsByMonth = new Map<string, typeof invCats>();
-    for (const r of invCats) {
-      const list = invCatsByMonth.get(r.month) ?? [];
-      list.push(r);
-      invCatsByMonth.set(r.month, list);
-    }
-    const parentOf = new Map(catRowsDb.map((c) => [c.name, c.parent]));
-    const planCat = new Map(planCats.map((r) => [r.planId, r.name]));
-    const saldoCats = new Map<string, number>();
-    const receitaCats = new Map<string, number>();
-    const receitaParts = new Map<string, Map<string, number>>();
-    const saldoParts = new Map<string, Map<string, number>>();
-    // Pizza por categoria, clique expande subcategoria — sempre saldo
-    // do consolidado, nunca despesa aberta.
-    const addTo = (cats: Map<string, number>, parts: Map<string, Map<string, number>>, catName: string, cents: number, part?: string) => {
-      const parent = parentOf.get(catName);
-      const name = parent ?? catName;
-      const sub = parent ? catName : (part ?? catName);
-      cats.set(name, (cats.get(name) ?? 0) + cents);
-      const m = parts.get(name) ?? new Map<string, number>();
-      m.set(sub, (m.get(sub) ?? 0) + cents);
-      parts.set(name, m);
+
+    const aux = await svc.panel.reportAux(from.slice(0, 7), to.slice(0, 7));
+    const catById = new Map(aux.catRowsDb.map((c) => [c.id, c]));
+    const planCat = new Map(aux.planCats.map((r) => [r.planId, r]));
+
+    // Agregação assinada por categoria-mãe (identidade). Parte =
+    // subcategoria ou descrição, também assinada.
+    const makeLedger = () => new Map<string, CatAgg>();
+    const ledgers: Record<Basis, Map<string, CatAgg>> = { COMPETENCIA: makeLedger(), CAIXA: makeLedger() };
+    const addSigned = (b: Basis, categoryId: string | null, categoryName: string | null, signed: number, partName?: string) => {
+      if (signed === 0) return;
+      const cat = categoryId ? catById.get(categoryId) : undefined;
+      const rootId = cat?.parentId ?? categoryId ?? SEM_CAT;
+      const rootName = cat?.parent ?? categoryName ?? 'Sem categoria';
+      const ledger = ledgers[b];
+      const agg = ledger.get(rootId) ?? { id: rootId, name: rootName, signed: 0, parts: new Map() };
+      agg.signed += signed;
+      const partKey = categoryId ?? partName ?? rootName;
+      const partLabel = cat?.parentId ? cat.name : (partName ?? categoryName ?? rootName);
+      const part = agg.parts.get(partKey) ?? { name: partLabel, signed: 0 };
+      part.signed += signed;
+      agg.parts.set(partKey, part);
+      ledger.set(rootId, agg);
     };
-    const addSaldo = (catName: string, cents: number, part?: string) => addTo(saldoCats, saldoParts, catName, cents, part);
-    const addReceita = (catName: string, cents: number, part?: string) => addTo(receitaCats, receitaParts, catName, cents, part);
+    // Lançamento simples/grupo entra nas duas bases conforme o estado:
+    // competência sempre; caixa só efetivado/pago.
+    const addEntry = (categoryId: string | null, categoryName: string | null, signed: number, done: boolean, partName?: string) => {
+      addSigned('COMPETENCIA', categoryId, categoryName, signed, partName);
+      if (done) addSigned('CAIXA', categoryId, categoryName, signed, partName);
+    };
+
+    // Distribui um líquido (grupo consolidado ou fatura) pelas
+    // categorias do mesmo sinal, maior resto: desconto/estorno abate
+    // o líquido, nunca infla o outro lado. Soma = líquido exato.
+    const addAllocated = (
+      b: Basis,
+      comps: Array<{ catId: string | null; catName: string | null; signed: number; part?: string }>,
+      totalSigned: number,
+      fallback: { catId: string | null; catName: string | null; part?: string },
+    ) => {
+      if (totalSigned === 0) return;
+      const same = comps.filter((c) => (totalSigned > 0 ? c.signed > 0 : c.signed < 0));
+      const gross = same.reduce((a, c) => a + Math.abs(c.signed), 0);
+      if (same.length === 0 || gross === 0) {
+        addSigned(b, fallback.catId, fallback.catName, totalSigned, fallback.part);
+        return;
+      }
+      const target = Math.abs(totalSigned);
+      const shares = same.map((c) => (target * Math.abs(c.signed)) / gross);
+      const alloc = shares.map(Math.floor);
+      let rest = target - alloc.reduce((a, x) => a + x, 0);
+      const order = shares.map((x, i) => ({ i, frac: x - Math.floor(x) })).sort((a, z) => z.frac - a.frac);
+      for (const o of order) { if (rest <= 0) break; alloc[o.i] += 1; rest -= 1; }
+      same.forEach((c, i) => addSigned(b, c.catId, c.catName, totalSigned > 0 ? alloc[i] : -alloc[i], c.part));
+    };
+
     const months: string[] = [];
     for (let m = from.slice(0, 7); m < to.slice(0, 7); m = monthAdd(m, 1)) months.push(m);
     for (const month of months) {
-      const [rows, invRows, instRows] = await Promise.all([
+      const [rows, instRows] = await Promise.all([
         svc.transactions.listFlow(month),
-        svc.invoices.listInvoicesDueInMonth(month),
         svc.installments.listAccountInstallmentsDueInMonth(month),
       ]);
       const allRows = rows as unknown as FlowTx[];
       const built = await svc.flow.buildGroupMonths(month, allRows);
       const grouped = new Set<string>([...built.occIds, ...built.instIds]);
-      for (const grp of Object.values(built.gm)) {
+      for (const [gid, grp] of Object.entries(built.gm)) {
+        // Componentes assinados por categoria; o líquido do grupo é a
+        // verdade (consolidado com consolidado) e o resíduo fecha na
+        // categoria do cabeçalho — soma das categorias = líquido.
+        const comps: Array<{ catId: string | null; catName: string | null; signed: number; done: boolean; part: string }> = [];
+        for (const o of grp.occurrences) {
+          comps.push({ catId: o.category_id, catName: o.category_name, signed: o.type === 'INCOME' ? o.amount_cents : -o.amount_cents, done: o.status === 'CONFIRMED', part: o.description });
+        }
+        for (const i of grp.installments) {
+          const pc = planCat.get(i.planId);
+          comps.push({ catId: pc?.categoryId ?? null, catName: pc?.name ?? null, signed: i.type === 'INCOME' ? i.amountCents : -i.amountCents, done: i.status === 'PAID', part: i.description });
+        }
+        if (grp.isHeaderMonth) {
+          for (const child of built.childrenByGroup[gid] ?? []) {
+            comps.push({ catId: child.category_id, catName: child.category_name, signed: child.type === 'INCOME' ? child.amount_cents : -child.amount_cents, done: child.status === 'CONFIRMED', part: child.description });
+          }
+        }
         const t = groupMonthTotals(grp);
         const net = t.credits - t.debits;
-        if (net >= 0) {
-          entrou += net;
-          const byCat = new Map<string, number>();
-          const addPart = (cat: string | null, signed: number) =>
-            byCat.set(cat ?? 'Sem categoria', (byCat.get(cat ?? 'Sem categoria') ?? 0) + signed);
-          for (const o of grp.occurrences) addPart(o.category_name, o.type === 'INCOME' ? o.amount_cents : -o.amount_cents);
-          for (const i of grp.installments) addPart(planCat.get(i.planId) ?? null, i.type === 'INCOME' ? i.amountCents : -i.amountCents);
-          let distributed = 0;
-          for (const [cat, cents] of byCat) if (cents > 0) { addReceita(cat, cents); distributed += cents; }
-          if (distributed !== net) addReceita(grp.header.category_name ?? 'Sem categoria', net - distributed, grp.header.description);
-        }
-        else {
-          saiu += -net;
-          // Saldo do grupo distribuído pelas categorias dos componentes.
-          const byCat = new Map<string, number>();
-          const addPart = (cat: string | null, signed: number) =>
-            byCat.set(cat ?? 'Sem categoria', (byCat.get(cat ?? 'Sem categoria') ?? 0) + signed);
-          for (const o of grp.occurrences) addPart(o.category_name, o.type === 'INCOME' ? -o.amount_cents : o.amount_cents);
-          for (const i of grp.installments) addPart(planCat.get(i.planId) ?? null, i.type === 'INCOME' ? -i.amountCents : i.amountCents);
-          if (grp.isHeaderMonth) {
-            const hd = (grp.header.group_debits_cents ?? 0) - (grp.header.group_credits_cents ?? 0);
-            if (hd !== 0) addPart(grp.header.category_name, hd);
-          }
-          let distributed = 0;
-          for (const [cat, cents] of byCat) if (cents > 0) { addSaldo(cat, cents); distributed += cents; }
-          if (distributed !== -net) addSaldo(grp.header.category_name ?? 'Sem categoria', -net - distributed, grp.header.description);
-        }
+        const fallback = { catId: grp.header.category_id, catName: grp.header.category_name, part: grp.header.description };
+        addAllocated('COMPETENCIA', comps, net, fallback);
+        const doneComps = comps.filter((c) => c.done);
+        addAllocated('CAIXA', doneComps, doneComps.reduce((a, c) => a + c.signed, 0), fallback);
       }
       for (const r of allRows) {
-        if (r.kind === 'CONSOLIDATED' || grouped.has(r.id) || r.card_id) continue; // cartão entra pela fatura
-        if (r.type === 'INCOME') { entrou += r.amount_cents; addReceita(r.category_name ?? 'Sem categoria', r.amount_cents, r.description); }
-        else if (r.type === 'EXPENSE') { saiu += r.amount_cents; addSaldo(r.category_name ?? 'Sem categoria', r.amount_cents, r.description); }
-      }
-      for (const inv of invRows) saiu += inv.dueCents;
-      if (invRows.length > 0) {
-        for (const r of invCatsByMonth.get(month) ?? []) if (r.cents > 0) addSaldo(r.name ?? 'Sem categoria', r.cents);
+        if (r.kind === 'CONSOLIDATED' || grouped.has(r.id) || r.card_id) continue;
+        if (r.type !== 'INCOME' && r.type !== 'EXPENSE') continue;
+        addEntry(r.category_id, r.category_name, r.type === 'INCOME' ? r.amount_cents : -r.amount_cents, r.status === 'CONFIRMED', r.description);
       }
       for (const inst of instRows) {
         if (grouped.has(inst.installmentId)) continue;
-        if (inst.type === 'INCOME') { entrou += inst.amountCents; addReceita(planCat.get(inst.planId) ?? 'Sem categoria', inst.amountCents, inst.description); }
-        else { saiu += inst.amountCents; addSaldo(planCat.get(inst.planId) ?? 'Sem categoria', inst.amountCents, inst.description); }
+        const pc = planCat.get(inst.planId);
+        addEntry(pc?.categoryId ?? null, pc?.name ?? null, inst.type === 'INCOME' ? inst.amountCents : -inst.amountCents, inst.status === 'PAID', inst.description);
       }
     }
-    const resultado: DadosPeriodo = { entrou, saiu, saldoCats, receitaCats, saldoParts, receitaParts };
+
+    // Fatura — Competência: total líquido de crédito no vencimento,
+    // itens assinados por categoria; diferença item×total fecha em
+    // linha própria, nunca some.
+    const faturaTotalComp = aux.invDue.totalCents - aux.invDue.creditCents;
+    addAllocated(
+      'COMPETENCIA',
+      aux.invCats.map((r) => ({ catId: r.categoryId, catName: r.name, signed: -r.cents })),
+      -faturaTotalComp,
+      { catId: FATURA_SEM_ITEM, catName: 'Fatura sem item classificado', part: 'Fatura sem item classificado' },
+    );
+    // Fatura — Caixa: pagamento no mês pago, rateado pelas categorias
+    // dos itens da fatura com maior resto (soma = pago, centavo a centavo).
+    const paidByInvoice = new Map(aux.invPayments.map((p) => [p.invoiceId, p.paidCents]));
+    const itemsByInvoice = new Map<string, typeof aux.invPaidItems>();
+    for (const r of aux.invPaidItems) {
+      const list = itemsByInvoice.get(r.invoiceId) ?? [];
+      list.push(r);
+      itemsByInvoice.set(r.invoiceId, list);
+    }
+    let faturaPagoCaixa = 0;
+    for (const [invoiceId, paid] of paidByInvoice) {
+      faturaPagoCaixa += paid;
+      const items = itemsByInvoice.get(invoiceId) ?? [];
+      addAllocated(
+        'CAIXA',
+        items.map((r) => ({ catId: r.categoryId, catName: r.name, signed: -r.cents })),
+        -paid,
+        { catId: FATURA_SEM_ITEM, catName: 'Fatura sem item classificado', part: 'Fatura sem item classificado' },
+      );
+    }
+
+    // Reconciliação com o Fluxo: Competência abre/fecha pelo livro
+    // (Previsto com orçamento/poupança/programação); Caixa pela base
+    // pura Efetivada do extrato.
+    const firstMonth = from.slice(0, 7);
+    const lastMonth = monthAdd(to.slice(0, 7), -1);
+    const [ledgerFirst, ledgerLast, stmtFirst, stmtLast] = await Promise.all([
+      svc.monthLedger.getMonthLedgerSummary(firstMonth).catch(() => null),
+      svc.monthLedger.getMonthLedgerSummary(lastMonth).catch(() => null),
+      svc.statement.getDailyBalancesDual(firstMonth).catch(() => null),
+      svc.statement.getDailyBalancesDual(lastMonth).catch(() => null),
+    ]);
+    const lastOf = (rec?: Record<string, number>) => {
+      if (!rec) return 0;
+      const keys = Object.keys(rec).sort();
+      return keys.length ? rec[keys[keys.length - 1]] : 0;
+    };
+
+    const finalize = (b: Basis): BasisData => {
+      const cats = ledgers[b];
+      let entrou = 0; let saiu = 0;
+      for (const agg of cats.values()) {
+        if (agg.signed > 0) entrou += agg.signed; else saiu += -agg.signed;
+      }
+      const abertura = b === 'COMPETENCIA' ? (ledgerFirst?.openingPrevCents ?? stmtFirst?.openingPrevisto ?? 0) : (stmtFirst?.openingEfetivado ?? 0);
+      const fechamento = b === 'COMPETENCIA' ? (ledgerLast?.closingPrevCents ?? lastOf(stmtLast?.previsto)) : lastOf(stmtLast?.efetivado);
+      return {
+        entrou, saiu, cats,
+        faturaTotal: faturaTotalComp,
+        faturaPago: b === 'COMPETENCIA' ? aux.invDue.paidCents : faturaPagoCaixa,
+        faturaFalta: Math.max(0, faturaTotalComp - aux.invDue.paidCents),
+        abertura, fechamento,
+        ajuste: fechamento - abertura - (entrou - saiu),
+      };
+    };
+    const resultado: DadosPeriodo = { competencia: finalize('COMPETENCIA'), caixa: finalize('CAIXA') };
     dadosCache.set(cacheKey, resultado);
     if (dadosCache.size > 8) dadosCache.delete(dadosCache.keys().next().value as string);
     setDados(resultado);
-    setKpi({ entrou, saiu });
   }, [period, selMonth]);
 
-  // Drill Compra Mensal: subcategorias moram no produto (itens das notas).
   React.useEffect(() => {
-    if (drill !== 'Compra Mensal') { setCompraSub(null); return; }
+    if (drill?.name !== 'Compra Mensal') { setCompraSub(null); return; }
     let alive = true;
     void services.panel.compraMensalDrill(from, to)
       .then((sub) => { if (alive) setCompraSub(sub); })
@@ -209,40 +296,59 @@ export default function RelatoriosScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drill, period, selMonth, services]);
 
+  const active = dados ? (basis === 'COMPETENCIA' ? dados.competencia : dados.caixa) : null;
+
   const slices = React.useMemo<Slice[]>(() => {
-    if (!dados) return [];
-    const { entrou, saiu, saldoCats, receitaCats, saldoParts, receitaParts } = dados;
-    const activeCats = kind === 'RECEITA' ? receitaCats : saldoCats;
-    const activeParts = kind === 'RECEITA' ? receitaParts : saldoParts;
-    let catRows = !kind
-      ? [
-          { name: 'Receita', cents: entrou },
-          { name: 'Despesa', cents: saiu },
-        ]
-      : drill && activeParts.has(drill)
-        ? Array.from(activeParts.get(drill)!, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents)
-        : Array.from(activeCats, ([name, cents]) => ({ name, cents })).sort((a, b) => b.cents - a.cents);
-    if (drill === 'Compra Mensal' && compraSub && compraSub.length > 0) {
-      const fatia = saldoCats.get('Compra Mensal') ?? 0;
-      const somaSub = compraSub.reduce((a, b) => a + b.cents, 0);
-      catRows = fatia > somaSub
-        ? [...compraSub, { name: 'Não classificado', cents: fatia - somaSub }]
-        : compraSub;
+    if (!active) return [];
+    let catRows: Array<{ id: string; name: string; cents: number }>;
+    if (!kind) {
+      catRows = [
+        { id: '__receita__', name: 'Receita', cents: active.entrou },
+        { id: '__despesa__', name: 'Despesa', cents: active.saiu },
+      ].filter((c) => c.cents > 0);
+    } else if (drill && active.cats.has(drill.id)) {
+      const agg = active.cats.get(drill.id)!;
+      const target = Math.abs(agg.signed);
+      // Partes assinadas rateadas até o líquido da categoria: estorno
+      // abate, nenhuma fatia negativa, soma = categoria.
+      const signedParts = Array.from(agg.parts, ([id, p]) => ({ id, name: p.name, signed: p.signed }));
+      const gross = signedParts.reduce((a, p) => a + Math.abs(p.signed), 0);
+      if (drill.name === 'Compra Mensal' && compraSub && compraSub.length > 0 && kind === 'DESPESA') {
+        const somaSub = compraSub.reduce((a, b) => a + b.cents, 0);
+        catRows = somaSub > 0
+          ? compraSub.map((s) => ({ id: s.name, name: s.name, cents: Math.round((target * s.cents) / somaSub) }))
+          : [{ id: drill.id, name: drill.name, cents: target }];
+        const diff = target - catRows.reduce((a, c) => a + c.cents, 0);
+        if (catRows.length > 0) catRows[0].cents += diff;
+      } else if (gross > 0 && target > 0) {
+        catRows = signedParts
+          .map((p) => ({ id: p.id, name: p.name, cents: Math.round((target * Math.abs(p.signed)) / gross) }))
+          .filter((c) => c.cents > 0)
+          .sort((a, b) => b.cents - a.cents);
+        const diff = target - catRows.reduce((a, c) => a + c.cents, 0);
+        if (catRows.length > 0) catRows[0].cents += diff;
+      } else {
+        catRows = [{ id: drill.id, name: drill.name, cents: target }];
+      }
+    } else {
+      catRows = Array.from(active.cats.values())
+        .filter((agg) => (kind === 'RECEITA' ? agg.signed > 0 : agg.signed < 0))
+        .map((agg) => ({ id: agg.id, name: agg.name, cents: Math.abs(agg.signed) }))
+        .sort((a, b) => b.cents - a.cents);
     }
     const top = catRows.slice(0, 4);
     const rest = catRows.slice(4).reduce((sum, c) => sum + c.cents, 0);
-    const all = rest > 0 ? [...top, { name: 'Outros', cents: rest }] : top;
+    const all = rest > 0 ? [...top, { id: '__outros__', name: 'Outros', cents: rest }] : top;
     return all.map((c, idx) => ({
       ...c,
       color: !kind ? (c.name === 'Receita' ? '#059669' : '#e11d48') : COLORS[idx],
     }));
-  }, [dados, kind, drill, compraSub]);
+  }, [active, kind, drill, compraSub]);
 
   const totalSlices = slices.reduce((s, x) => s + x.cents, 0);
-  // Estável entre renders: sem isso o memo do Donut nunca acertava.
   const onSlice = React.useCallback((s: Slice) => {
     if (!kind) setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA');
-    else if (!drill && s.name !== 'Outros') setDrill(s.name);
+    else if (!drill && s.id !== '__outros__') setDrill({ id: s.id, name: s.name });
   }, [kind, drill]);
 
   const hero = (
@@ -251,11 +357,12 @@ export default function RelatoriosScreen() {
       <Text className="text-sm text-white/70 mt-0.5">Visão gerencial · {period === 'MES' ? 'este mês' : period === 'ANO' ? 'este ano' : 'últimos 12 meses'}</Text>
     </View>
   );
+  const kpi = active ?? { entrou: 0, saiu: 0, faturaTotal: 0, faturaPago: 0, faturaFalta: 0, abertura: 0, fechamento: 0, ajuste: 0 };
   return (
     <Screen hero={hero}>
       <Segmented<Period>
         value={period}
-        onChange={(v) => { setPeriod(v); setDrill(null); }}
+        onChange={(v) => { setPeriod(v); setDrill(null); setKind(null); }}
         options={[
           { value: 'MES', label: 'Mês' },
           { value: 'ANO', label: 'Ano' },
@@ -263,6 +370,17 @@ export default function RelatoriosScreen() {
         ]}
         activeBg="bg-emerald-800"
       />
+      <View className="mt-2">
+        <Segmented<Basis>
+          value={basis}
+          onChange={(v) => { setBasis(v); setDrill(null); setKind(null); }}
+          options={[
+            { value: 'COMPETENCIA', label: 'Competência (previsto)' },
+            { value: 'CAIXA', label: 'Caixa (efetivado)' },
+          ]}
+          activeBg="bg-emerald-800"
+        />
+      </View>
       <View className="flex-row items-center justify-between mt-3 px-1">
         <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? -12 : -1)); setDrill(null); }} hitSlop={10}>
           <Text className="text-xl font-bold text-emerald-800">‹</Text>
@@ -292,22 +410,55 @@ export default function RelatoriosScreen() {
           <Pressable onPress={() => { if (drill) setDrill(null); else setKind(null); }}>
             <Text className="text-sm font-bold text-emerald-800">
               ‹ {kind === 'RECEITA' ? 'Receita' : 'Despesa'}
-              {drill ? <Text className="text-slate-400"> › {drill}</Text> : null}
+              {drill ? <Text className="text-slate-400"> › {drill.name}</Text> : null}
             </Text>
           </Pressable>
         ) : (
-          <Text className="text-[11px] font-bold uppercase text-slate-500">Receita × Despesa</Text>
+          <Text className="text-[11px] font-bold uppercase text-slate-500">Receita × Despesa · {basis === 'COMPETENCIA' ? 'Competência' : 'Caixa'}</Text>
         )}
         <View className="mt-3">
           <DonutMemo
             slices={slices}
             total={totalSlices}
-            centerLabel={drill ?? (kind === 'RECEITA' ? 'Receita' : kind === 'DESPESA' ? 'Despesa' : 'Total')}
+            centerLabel={drill?.name ?? (kind === 'RECEITA' ? 'Receita' : kind === 'DESPESA' ? 'Despesa' : 'Total')}
             onSlice={onSlice}
           />
         </View>
       </Card>
 
+      <Card className="mt-3">
+        <Text className="text-[11px] font-bold uppercase text-slate-500">Fatura do período</Text>
+        {[
+          { label: 'Total', cents: kpi.faturaTotal },
+          { label: basis === 'COMPETENCIA' ? 'Já pago' : 'Pago no período', cents: kpi.faturaPago },
+          { label: 'Falta pagar', cents: kpi.faturaFalta },
+        ].map((r) => (
+          <View key={r.label} className="flex-row justify-between mt-1.5">
+            <Text className="text-sm text-slate-600">{r.label}</Text>
+            <Text className="text-sm font-bold text-slate-900">{formatBRL(r.cents)}</Text>
+          </View>
+        ))}
+      </Card>
+
+      <Card className="mt-3">
+        <Text className="text-[11px] font-bold uppercase text-slate-500">
+          Reconciliação com o Fluxo · {basis === 'COMPETENCIA' ? 'Previsto' : 'Efetivado'}
+        </Text>
+        {[
+          { label: 'Abertura', cents: kpi.abertura },
+          { label: 'Entrou', cents: kpi.entrou },
+          { label: 'Saiu', cents: -kpi.saiu },
+          ...(kpi.ajuste !== 0
+            ? [{ label: 'Orçamento, poupança, programação e demais movimentos', cents: kpi.ajuste }]
+            : []),
+          { label: 'Fechamento', cents: kpi.fechamento },
+        ].map((r) => (
+          <View key={r.label} className="flex-row justify-between mt-1.5">
+            <Text className="text-sm text-slate-600 flex-1 pr-2">{r.label}</Text>
+            <Text className="text-sm font-bold text-slate-900">{formatBRL(r.cents)}</Text>
+          </View>
+        ))}
+      </Card>
     </Screen>
   );
 }

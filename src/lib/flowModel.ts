@@ -33,6 +33,7 @@ export interface FlowTx {
   child_count: number;
   group_debits_cents: number;
   group_credits_cents: number;
+  category_id: string | null;
   category_name: string | null;
   /** Pictograma da categoria (v70: ícone à esquerda da linha do Fluxo). */
   category_icon: string | null;
