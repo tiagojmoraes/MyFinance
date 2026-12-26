@@ -202,7 +202,9 @@ export default function AjustesScreen() {
   /** Backup automático Google Drive (2026-12-25): estado + senha da cópia. */
   const [driveState, setDriveState] = React.useState<DriveBackupState | null>(null);
   const [drivePassword, setDrivePassword] = React.useState('');
-  const [driveBusy, setDriveBusy] = React.useState(false);
+  const [driveAction, setDriveAction] = React.useState<
+    'connect' | 'copy' | 'restore' | null
+  >(null);
 
   const load = React.useCallback(async () => {
     const backupSvc = makeBackupService(services);
@@ -346,7 +348,7 @@ export default function AjustesScreen() {
     setDriveState(await getDriveBackupState().catch(() => null));
 
   const connectDrive = async () => {
-    setDriveBusy(true);
+    setDriveAction('connect');
     try {
       const res = await connectDriveBackup(services, drivePassword);
       if (res.ok) {
@@ -355,29 +357,33 @@ export default function AjustesScreen() {
       } else {
         showToast(res.error ?? 'Não foi possível ligar a cópia automática', 'err');
       }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
-      setDriveBusy(false);
+      setDriveAction(null);
       void refreshDriveState();
     }
   };
 
   const driveCopyNow = async () => {
-    setDriveBusy(true);
+    setDriveAction('copy');
     try {
       const res = await runDriveBackup(services, { force: true, interactive: true });
       showToast(
         res.ok ? 'Cópia enviada ao Google Drive ✓' : res.error ?? 'Cópia não enviada',
         res.ok ? undefined : 'err'
       );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
-      setDriveBusy(false);
+      setDriveAction(null);
       void refreshDriveState();
     }
   };
 
   const restoreDrive = async () => {
     if (!(await confirmWithFingerprint('Confirme sua digital para restaurar da nuvem'))) return;
-    setDriveBusy(true);
+    setDriveAction('restore');
     try {
       const res = await restoreDriveBackup(services, drivePassword || undefined);
       if (res.ok) {
@@ -386,8 +392,10 @@ export default function AjustesScreen() {
       } else {
         showToast(res.error ?? 'Não foi possível restaurar da nuvem', 'err');
       }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
     } finally {
-      setDriveBusy(false);
+      setDriveAction(null);
       void refreshDriveState();
     }
   };
@@ -625,11 +633,27 @@ export default function AjustesScreen() {
         />
         <View className="gap-[9px] mt-[9px]">
           {!driveState?.connected ? (
-            <Button label="Conectar Google Drive" onPress={connectDrive} loading={driveBusy} />
+            <Button
+              label="Conectar Google Drive"
+              onPress={connectDrive}
+              loading={driveAction === 'connect'}
+              disabled={driveAction !== null && driveAction !== 'connect'}
+            />
           ) : (
-            <Button label="Fazer cópia agora" onPress={driveCopyNow} loading={driveBusy} />
+            <Button
+              label="Fazer cópia agora"
+              onPress={driveCopyNow}
+              loading={driveAction === 'copy'}
+              disabled={driveAction !== null && driveAction !== 'copy'}
+            />
           )}
-          <Button label="Restaurar da nuvem" variant="outline" onPress={restoreDrive} loading={driveBusy} />
+          <Button
+            label="Restaurar da nuvem"
+            variant="outline"
+            onPress={restoreDrive}
+            loading={driveAction === 'restore'}
+            disabled={driveAction !== null && driveAction !== 'restore'}
+          />
         </View>
         <Text className="text-[12.5px] text-slate-600 leading-[18px] mt-3">
           Cópia manual no aparelho: criar um novo apaga o anterior.

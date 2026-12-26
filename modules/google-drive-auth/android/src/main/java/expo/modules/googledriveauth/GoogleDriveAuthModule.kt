@@ -2,6 +2,8 @@ package expo.modules.googledriveauth
 
 import android.app.Activity
 import android.content.IntentSender
+import android.os.Handler
+import android.os.Looper
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
@@ -23,6 +25,16 @@ private const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.a
 private const val REQUEST_CODE_AUTHORIZE = 0x7A11
 
 /**
+ * Prazo máximo da autorização: se o Play Services não responder (nem
+ * tela de consentimento, nem erro), a promise resolve unavailable e a
+ * pendência limpa — sem isso os botões do card Backup giram para
+ * sempre e toda nova tentativa bate em "já existe uma em andamento"
+ * (visto no aparelho em 2026-12-26).
+ */
+private const val AUTHORIZE_TIMEOUT_INTERACTIVE_MS = 90_000L
+private const val AUTHORIZE_TIMEOUT_QUIET_MS = 20_000L
+
+/**
  * GoogleDriveAuthModule — ponte JS ↔ Google Identity AuthorizationClient
  * (Play Services), escopo drive.appdata, sem redirect/custom scheme.
  *
@@ -41,6 +53,50 @@ class GoogleDriveAuthModule : Module() {
   /** Promise aguardando o retorno da tela de consentimento (interactive). */
   private var pendingPromise: Promise? = null
 
+  /** Promise da autorização em curso, do início ao desfecho (prazo). */
+  private var activePromise: Promise? = null
+
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private var timeoutRunnable: Runnable? = null
+
+  /** Arma o prazo: estourando sem desfecho, resolve e limpa a pendência. */
+  private fun armTimeout(promise: Promise, interactive: Boolean) {
+    disarmTimeout()
+    val runnable = Runnable {
+      if (activePromise === promise) {
+        if (pendingPromise === promise) pendingPromise = null
+        resolveUnavailable(
+          promise,
+          "O Google não respondeu à autorização. Feche e reabra o app e tente de novo."
+        )
+      }
+    }
+    timeoutRunnable = runnable
+    mainHandler.postDelayed(
+      runnable,
+      if (interactive) AUTHORIZE_TIMEOUT_INTERACTIVE_MS
+      else AUTHORIZE_TIMEOUT_QUIET_MS
+    )
+  }
+
+  private fun disarmTimeout() {
+    timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+    timeoutRunnable = null
+  }
+
+  /** Resolve uma única vez: desfecho tardio (após o prazo) é ignorado. */
+  private fun resolveOnce(promise: Promise, value: Map<String, Any?>) {
+    if (activePromise !== promise) return
+    activePromise = null
+    if (pendingPromise === promise) pendingPromise = null
+    disarmTimeout()
+    try {
+      promise.resolve(value)
+    } catch (_: Exception) {
+      // app em teardown — nada a fazer
+    }
+  }
+
   /** Último token entregue — usado só para limpar o cache no revoke(). */
   private var lastAccessToken: String? = null
 
@@ -49,8 +105,7 @@ class GoogleDriveAuthModule : Module() {
 
     OnDestroy {
       // Não deixar promise pendurada se o módulo morrer com a tela aberta.
-      val promise = pendingPromise
-      pendingPromise = null
+      val promise = activePromise
       if (promise != null) {
         resolveUnavailable(promise, "Autorização interrompida.")
       }
@@ -68,10 +123,22 @@ class GoogleDriveAuthModule : Module() {
     }
 
     AsyncFunction("authorize") { interactive: Boolean, promise: Promise ->
-      if (pendingPromise != null) {
-        resolveUnavailable(promise, "Já existe uma autorização em andamento.")
+      if (activePromise != null) {
+        // Outra autorização em curso: esta resolve já, sem virar a ativa.
+        try {
+          promise.resolve(
+            mapOf<String, Any?>(
+              "status" to "unavailable",
+              "message" to "Já existe uma autorização em andamento."
+            )
+          )
+        } catch (_: Exception) {
+          // app em teardown — nada a fazer
+        }
         return@AsyncFunction
       }
+      activePromise = promise
+      armTimeout(promise, interactive)
       val activity = appContext.currentActivity
       val ctx = activity ?: appContext.reactContext
       if (ctx == null) {
@@ -135,7 +202,6 @@ class GoogleDriveAuthModule : Module() {
         return@OnActivityResult
       }
       val promise = pendingPromise ?: return@OnActivityResult
-      pendingPromise = null
 
       if (payload.resultCode != Activity.RESULT_OK) {
         // Usuário cancelou/fechou a tela de consentimento.
@@ -193,10 +259,8 @@ class GoogleDriveAuthModule : Module() {
         0
       )
     } catch (e: IntentSender.SendIntentException) {
-      pendingPromise = null
       resolveUnavailable(promise, e.message)
     } catch (e: Exception) {
-      pendingPromise = null
       resolveUnavailable(promise, e.message)
     }
   }
@@ -209,7 +273,8 @@ class GoogleDriveAuthModule : Module() {
       return
     }
     lastAccessToken = token
-    promise.resolve(
+    resolveOnce(
+      promise,
       mapOf<String, Any?>(
         "status" to "granted",
         "accessToken" to token
@@ -232,7 +297,7 @@ class GoogleDriveAuthModule : Module() {
   }
 
   private fun resolveNeedsConsent(promise: Promise) {
-    promise.resolve(mapOf<String, Any?>("status" to "needsConsent"))
+    resolveOnce(promise, mapOf<String, Any?>("status" to "needsConsent"))
   }
 
   private fun resolveUnavailable(promise: Promise, message: String?) {
@@ -240,11 +305,7 @@ class GoogleDriveAuthModule : Module() {
     if (!message.isNullOrEmpty()) {
       out["message"] = message
     }
-    try {
-      promise.resolve(out)
-    } catch (_: Exception) {
-      // app em teardown — nada a fazer
-    }
+    resolveOnce(promise, out)
   }
 
   /** Limpa o token do cache local do Play Services (best-effort). */

@@ -52,6 +52,47 @@ type NativeAuth = {
   revoke: () => Promise<boolean>;
 };
 
+type AuthResult = Awaited<ReturnType<NativeAuth['authorize']>>;
+
+/**
+ * A autorização nativa é o único passo sem prazo próprio: se o Play
+ * Services não responder (nem tela de consentimento, nem erro), a
+ * promise nunca resolve e os botões do card ficam girando para sempre
+ * (visto no aparelho em 2026-12-26). Prazo aqui garante desfecho com
+ * mensagem, em qualquer aparelho/APK — o nativo também tem prazo e
+ * limpa a autorização pendente para a nova tentativa não travar.
+ */
+async function authorizeWithTimeout(
+  auth: NativeAuth,
+  interactive: boolean
+): Promise<AuthResult> {
+  const timeoutMs = interactive ? 100_000 : 25_000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      auth.authorize(interactive),
+      new Promise<AuthResult>((resolve) => {
+        timer = setTimeout(
+          () =>
+            resolve({
+              status: 'unavailable',
+              message:
+                'O Google não respondeu à autorização. Feche e reabra o app e tente de novo.',
+            }),
+          timeoutMs
+        );
+      }),
+    ]);
+  } catch (err) {
+    return {
+      status: 'unavailable',
+      message: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 let nativeCache: NativeAuth | null | undefined;
 function nativeAuth(): NativeAuth | null {
   if (nativeCache !== undefined) return nativeCache;
@@ -121,7 +162,7 @@ function driveService(): DriveBackupService {
     getAccessToken: async (interactive) => {
       const auth = nativeAuth();
       if (!auth) return null;
-      const res = await auth.authorize(interactive);
+      const res = await authorizeWithTimeout(auth, interactive);
       return res.status === 'granted' ? res.accessToken : null;
     },
     readFileBase64: (path) =>
@@ -204,7 +245,7 @@ export async function runDriveBackup(
         const json = await FileSystem.readAsStringAsync(jsonPath, {
           encoding: FileSystem.EncodingType.UTF8,
         });
-        const tokenRes = await nativeAuth()!.authorize(false);
+        const tokenRes = await authorizeWithTimeout(nativeAuth()!, false);
         if (tokenRes.status === 'granted') {
           const blob = await encryptBytesAsync(utf8ToBytes(json), password);
           await drive.uploadEncrypted(tokenRes.accessToken, monthName, blob);
@@ -241,7 +282,7 @@ export async function connectDriveBackup(
   if (password.trim().length < 6) {
     return { ok: false, error: 'A senha da cópia precisa de pelo menos 6 caracteres.' };
   }
-  const res = await auth.authorize(true);
+  const res = await authorizeWithTimeout(auth, true);
   if (res.status !== 'granted') {
     return {
       ok: false,
@@ -251,9 +292,16 @@ export async function connectDriveBackup(
           : 'Autorização do Google não concluída.',
     };
   }
-  const store = secureStore();
-  await store.setItemAsync(KEY_PASSWORD, password);
-  await store.setItemAsync(KEY_CONNECTED, '1');
+  try {
+    const store = secureStore();
+    await store.setItemAsync(KEY_PASSWORD, password);
+    await store.setItemAsync(KEY_CONNECTED, '1');
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
   return runDriveBackup(services, { force: true, interactive: true });
 }
 
