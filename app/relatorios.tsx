@@ -971,11 +971,11 @@ export default function RelatoriosScreen() {
                   <Pressable
                     onPress={() => onSlice(s)}
                     className="py-2.5 border-t border-slate-100"
-                    style={s.compromisso ? { backgroundColor: '#fff8ec', borderRadius: 14, paddingHorizontal: 8, marginHorizontal: -8 } : undefined}
+                    style={s.compromisso && s.compromisso !== 'FATURA' ? { backgroundColor: '#fff8ec', borderRadius: 14, paddingHorizontal: 8, marginHorizontal: -8 } : undefined}
                   >
                     <View className="flex-row items-center gap-2.5">
                       <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: s.color }} />
-                      <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded || s.compromisso ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
+                      <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded || (s.compromisso && s.compromisso !== 'FATURA') ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
                         {s.name}
                       </Text>
                       <CountBadge count={s.count} open={expanded} />
@@ -1013,7 +1013,7 @@ export default function RelatoriosScreen() {
                 {expanded && s.id === '__outros__' ? (
                   /* Outras categorias aberta: cada agrupada com valor,
                      tags nas mesmas bases e selo de subcategorias;
-                     compromisso bege só nome, valor líquido e tags.
+                     compromisso só nome, valor líquido e tags; fatura em linha normal, sem fundo bege.
                      Tocar numa agrupada desce pra
                      subcategoria. */
                   <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1">
@@ -1025,10 +1025,10 @@ export default function RelatoriosScreen() {
                           <Pressable
                             onPress={() => setOutrosDrill((cur) => (cur?.id === row.id ? null : { id: row.id, name: row.name }))}
                             className="py-2 border-t border-slate-200"
-                            style={row.compromisso ? { backgroundColor: '#fff8ec', borderRadius: 12, paddingHorizontal: 8, marginHorizontal: -8 } : undefined}
+                            style={row.compromisso && row.compromisso !== 'FATURA' ? { backgroundColor: '#fff8ec', borderRadius: 12, paddingHorizontal: 8, marginHorizontal: -8 } : undefined}
                           >
                             <View className="flex-row items-center gap-2.5">
-                              <Text numberOfLines={1} className={`text-[15px] flex-1 ${nestedOpen || row.compromisso ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
+                              <Text numberOfLines={1} className={`text-[15px] flex-1 ${nestedOpen || (row.compromisso && row.compromisso !== 'FATURA') ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
                                 {row.name}
                               </Text>
                               <CountBadge count={row.count} open={nestedOpen} />
