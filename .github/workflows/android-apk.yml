@@ -1,0 +1,42 @@
+name: Android APK (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Prebuild Android
+        run: npx expo prebuild --platform android --clean
+      - name: Conferir assinatura (SHA-1 da APK instalada)
+        run: |
+          SHA1=$(keytool -list -v -keystore android/app/debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -i 'SHA1:' | head -1 | sed 's/.*SHA1: //' | tr -d ' \r')
+          echo "SHA-1 da chave: $SHA1"
+          test "$SHA1" = "5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25"
+      - name: Build APK
+        run: cd android && ./gradlew assembleRelease
+      - name: Conferir assinatura da APK gerada
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | grep -i 'SHA-1 digest'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
