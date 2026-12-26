@@ -24,7 +24,7 @@ const COLORS_RECEITA = ['#087a55', '#38bdf8', '#f2b705', '#7c3aed', '#c2185b'];
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
 /** Percentuais inteiros fechando 100% (maior resto). */
-function percents(slices: Slice[], total: number): number[] {
+function percents(slices: Array<{ cents: number }>, total: number): number[] {
   if (total <= 0) return slices.map(() => 0);
   const raw = slices.map((s) => (s.cents / total) * 100);
   const out = raw.map(Math.floor);
@@ -364,6 +364,9 @@ export default function RelatoriosScreen() {
 
   const totalSlices = slices.reduce((sum, x) => sum + x.cents, 0);
   const pctSlices = percents(slices, totalSlices);
+  // % de cada subcategoria DENTRO da categoria expandida (modelo
+  // aprovado 2026-12-26): maior resto, fecha 100% na categoria.
+  const pctSubRows = percents(subRows, subRows.reduce((sum, x) => sum + x.cents, 0));
   const onSlice = React.useCallback((s: Slice) => {
     if (!kind) { setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA'); setDrill(null); }
     else setDrill((cur) => (cur?.id === s.id ? null : { id: s.id, name: s.name }));
@@ -563,10 +566,11 @@ export default function RelatoriosScreen() {
                 </Pressable>
                 {expanded ? (
                   <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1.5">
-                    {subRows.map((sub) => (
-                      <View key={sub.id} className="flex-row justify-between items-center py-1.5">
-                        <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1 pr-2">{sub.name}</Text>
+                    {subRows.map((sub, idx) => (
+                      <View key={sub.id} className="flex-row items-center gap-3 py-1.5">
+                        <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{sub.name}</Text>
                         <Text className="text-[15px] font-bold text-slate-900">{formatBRL(sub.cents)}</Text>
+                        <Text className="text-sm font-bold text-slate-500 w-[46px] text-right">{pctSubRows[idx]}%</Text>
                       </View>
                     ))}
                   </View>
