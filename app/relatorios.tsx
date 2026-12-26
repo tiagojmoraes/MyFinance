@@ -19,8 +19,13 @@
  *  a categoria entra pelo líquido e o % da subcategoria é sobre o
  *  líquido (crédito com % negativo, soma fecha 100%). Exceção
  *  matemática: fatura no Caixa com pagamento parcial rateia o pago
- *  pelas categorias dos itens. Reconciliação fecha com o saldo do
- *  Fluxo (abertura + entrou − saiu + orçamento/poupança/programação
+ *  pelas categorias dos itens. Fatia principal só com 10% ou mais
+ *  da base rosa; abaixo disso agrupa em "Outras categorias" (selo
+ *  com a quantidade, toque expande cada uma com valor, tags e selo
+ *  de subcategorias) — compromisso bege abaixo de 10% agrupa igual,
+ *  com a etiqueta "separar" visível ao expandir. Reconciliação
+ *  fecha com o saldo do Fluxo (abertura + entrou − saiu +
+ *  orçamento/poupança/programação
  *  e demais movimentos = fechamento). */
 import React from 'react';
 import { View, Text, Pressable, useWindowDimensions } from 'react-native';
@@ -128,6 +133,9 @@ export default function RelatoriosScreen() {
   const [period, setPeriod] = React.useState<Period>('MES');
   const [basis, setBasis] = React.useState<Basis>('COMPETENCIA');
   const [drill, setDrill] = React.useState<{ id: string; name: string } | null>(null);
+  // Categoria agrupada em "Outras categorias" aberta por dentro
+  // (descida categoria → subcategoria continua valendo agrupada).
+  const [outrosDrill, setOutrosDrill] = React.useState<{ id: string; name: string } | null>(null);
   const [selMonth, setSelMonth] = React.useState(todaySP().slice(0, 7));
   const [kind, setKind] = React.useState<'DESPESA' | 'RECEITA' | null>(null);
   const [dados, setDados] = React.useState<DadosPeriodo | null>(null);
@@ -431,14 +439,14 @@ export default function RelatoriosScreen() {
   }, [period, selMonth]);
 
   React.useEffect(() => {
-    if (drill?.name !== 'Compra Mensal') { setCompraSub(null); return; }
+    if (drill?.name !== 'Compra Mensal' && outrosDrill?.name !== 'Compra Mensal') { setCompraSub(null); return; }
     let alive = true;
     void services.panel.compraMensalDrill(from, to)
       .then((sub) => { if (alive) setCompraSub(sub); })
       .catch(() => { if (alive) setCompraSub(null); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drill, period, selMonth, services]);
+  }, [drill, outrosDrill, period, selMonth, services]);
 
   const active = dados ? (basis === 'COMPETENCIA' ? dados.competencia : dados.caixa) : null;
 
@@ -484,17 +492,31 @@ export default function RelatoriosScreen() {
     return rows.sort((a, b) => b.cents - a.cents);
   }, [active, kind, period]);
 
+  // Agrupamento abaixo de 10% (pedido dele 2026-12-26): fatia
+  // principal só com 10% ou mais da base rosa (comprometido na
+  // Competência, despesa no Caixa, receita no lado Receita);
+  // abaixo disso vai pra "Outras categorias", inclusive compromisso
+  // bege. Uma só abaixo de 10% não inventa Outras — fica na lista;
+  // se tudo está abaixo de 10%, Outras seria a pizza inteira, então
+  // também não agrupa. No nível Receita×Despesa não agrupa.
+  const agrupamento = React.useMemo(() => {
+    const total = catRowsFull.reduce((sum, c) => sum + c.cents, 0);
+    if (!kind || total <= 0) return { principais: catRowsFull, agrupadas: [] as CatRow[], total };
+    const abaixo = catRowsFull.filter((c) => c.cents * 10 < total);
+    const principais = catRowsFull.filter((c) => c.cents * 10 >= total);
+    if (abaixo.length <= 1 || principais.length === 0) {
+      return { principais: catRowsFull, agrupadas: [] as CatRow[], total };
+    }
+    return { principais, agrupadas: abaixo, total };
+  }, [catRowsFull, kind]);
+  const outrosRows = agrupamento.agrupadas;
+
   const slices = React.useMemo<Slice[]>(() => {
-    // Compromisso nunca cai em "Outras categorias": fatia própria
-    // sempre, na ordem decrescente junto das categorias (modelo).
-    const compromissos = catRowsFull.filter((c) => c.compromisso);
-    const cats = catRowsFull.filter((c) => !c.compromisso);
-    const top = cats.slice(0, 5);
-    const rest = cats.slice(5).reduce((sum, c) => sum + c.cents, 0);
+    const rest = outrosRows.reduce((sum, c) => sum + c.cents, 0);
     const outros: CatRow[] = rest > 0
-      ? [{ id: '__outros__', name: 'Outras categorias', cents: rest, count: cats.length - 5 }]
+      ? [{ id: '__outros__', name: 'Outras categorias', cents: rest, count: outrosRows.length }]
       : [];
-    const all = [...top, ...compromissos].sort((a, b) => b.cents - a.cents).concat(outros);
+    const all = [...agrupamento.principais].sort((a, b) => b.cents - a.cents).concat(outros);
     const palette = kind === 'RECEITA' ? COLORS_RECEITA : COLORS_DESPESA;
     let colored = 0;
     return all.map((c) => {
@@ -508,20 +530,19 @@ export default function RelatoriosScreen() {
       else { color = palette[colored % palette.length]; colored += 1; }
       return { ...c, color };
     });
-  }, [catRowsFull, kind]);
+  }, [agrupamento, outrosRows, kind]);
 
   // Subcategorias da categoria expandida: valor CHEIO de cada linha,
   // igual ao Fluxo. Crédito dentro da categoria aparece negativo
   // abatendo; a soma das linhas é o líquido da categoria.
-  const subRows = React.useMemo<Array<{ id: string; name: string; cents: number }>>(() => {
-    if (!active || !kind || !drill) return [];
-    if (drill.id === '__outros__') return catRowsFull.filter((c) => !c.compromisso).slice(5);
-    const agg = active.cats.get(drill.id);
+  const subRowsFor = React.useCallback((row: { id: string; name: string }): Array<{ id: string; name: string; cents: number }> => {
+    if (!active || !kind) return [];
+    const agg = active.cats.get(row.id);
     if (!agg) return [];
     const target = Math.abs(agg.signed);
-    if (drill.name === 'Compra Mensal' && compraSub && compraSub.length > 0 && kind === 'DESPESA') {
+    if (row.name === 'Compra Mensal' && compraSub && compraSub.length > 0 && kind === 'DESPESA') {
       const somaSub = compraSub.reduce((a, b) => a + b.cents, 0);
-      if (somaSub <= 0) return [{ id: drill.id, name: drill.name, cents: target }];
+      if (somaSub <= 0) return [{ id: row.id, name: row.name, cents: target }];
       const rows = compraSub.map((x) => ({ id: x.name, name: x.name, cents: Math.round((target * x.cents) / somaSub) }));
       rows[0].cents += target - rows.reduce((a, c) => a + c.cents, 0);
       return rows.filter((c) => c.cents > 0);
@@ -532,22 +553,32 @@ export default function RelatoriosScreen() {
     }))
       .filter((c) => c.cents !== 0)
       .sort((a, b) => b.cents - a.cents);
-    return rows.length > 0 ? rows : [{ id: drill.id, name: drill.name, cents: target }];
-  }, [active, kind, drill, compraSub, catRowsFull]);
+    return rows.length > 0 ? rows : [{ id: row.id, name: row.name, cents: target }];
+  }, [active, kind, compraSub]);
 
   const totalSlices = slices.reduce((sum, x) => sum + x.cents, 0);
   const pctSlices = percents(slices, totalSlices);
+  // % rosa/verde de cada agrupada dentro de Outras: maior resto
+  // repartindo o % da fatia Outras, pra soma das agrupadas fechar
+  // exatamente no % que a fatia mostra.
+  const pctAgrupadas = (() => {
+    const outrosIdx = slices.findIndex((s) => s.id === '__outros__');
+    if (outrosIdx < 0 || agrupamento.total <= 0) return [] as number[];
+    const raw = outrosRows.map((r) => (r.cents / agrupamento.total) * 100);
+    const out = raw.map(Math.floor);
+    let rest = pctSlices[outrosIdx] - out.reduce((a, b) => a + b, 0);
+    const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac);
+    for (const o of order) { if (rest <= 0) break; out[o.i] += 1; rest -= 1; }
+    return out;
+  })();
   // Tag verde (modelo dois percentuais): quanto a categoria de
   // despesa consome da receita do período, uma casa decimal.
   const pctReceita = (cents: number) => {
     const v = active && active.entrou > 0 ? (cents / active.entrou) * 100 : 0;
     return `${v.toFixed(1).replace('.', ',')}%`;
   };
-  // % de cada subcategoria sobre o LÍQUIDO da categoria expandida
-  // (modelo aprovado 2026-12-26, conta honesta do valor cheio):
-  // maior resto, crédito com % negativo, soma fecha 100%.
-  const pctSubRows = percents(subRows, subRows.reduce((sum, x) => sum + x.cents, 0));
   const onSlice = React.useCallback((s: Slice) => {
+    setOutrosDrill(null);
     if (!kind) { setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA'); setDrill(null); setPctHelp(null); }
     else setDrill((cur) => (cur?.id === s.id ? null : { id: s.id, name: s.name }));
   }, [kind]);
@@ -597,11 +628,80 @@ export default function RelatoriosScreen() {
         { label: `Fecha o ${periodoNome} com`, cents: kpi.fechamento, total: true },
       ];
   const signedBRL = (cents: number) => (cents > 0 ? `+${formatBRL(cents)}` : formatBRL(cents));
+
+  // Detalhe expandido de uma categoria/compromisso — mesmo desenho
+  // na fatia principal e dentro de "Outras categorias".
+  const renderDetalhe = (s: CatRow, indent: boolean) => {
+    const box = indent ? 'ml-6 mb-2' : 'mb-2';
+    if (s.compromisso) {
+      return (
+        <View className={`${box} rounded-2xl px-3.5 py-2`} style={{ backgroundColor: '#fff8ec', borderWidth: 1, borderColor: '#f3e2bb' }}>
+          {s.compromisso === 'ORCAMENTO' ? (
+            kpi.orcamentoItens.map((item) => {
+              const metaTotal = kpi.orcamentoItens.reduce((a, x) => a + x.cents, 0);
+              const cents = metaTotal > 0 ? Math.round((s.cents * item.cents) / metaTotal) : item.cents;
+              return (
+                <View key={item.name} className="flex-row items-center gap-3 py-1.5">
+                  <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{item.name}</Text>
+                  <Text className="text-[15px] font-bold text-slate-900">{formatBRL(cents)}</Text>
+                </View>
+              );
+            })
+          ) : s.compromisso === 'FATURA' ? (
+            <>
+              {[
+                { label: 'Total da fatura', cents: kpi.faturaTotal },
+                { label: 'Já pago', cents: kpi.faturaPago },
+                { label: kpi.faturaVence ? `Falta pagar · vence ${kpi.faturaVence}` : 'Falta pagar', cents: kpi.faturaFalta },
+              ].map((r) => (
+                <View key={r.label} className="flex-row items-center gap-3 py-1.5">
+                  <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{r.label}</Text>
+                  <Text className="text-[15px] font-bold text-slate-900">{formatBRL(r.cents)}</Text>
+                </View>
+              ))}
+              <Text className="text-sm text-slate-500 py-1">
+                Os itens já contaram no mês da compra; aqui é só separar o dinheiro pra pagar.
+              </Text>
+            </>
+          ) : (
+            <Text className="text-sm text-slate-600 py-1">
+              Reserva do período além da fatura e do orçamento — poupança, programação e transitória que o fechamento já desconta.
+            </Text>
+          )}
+        </View>
+      );
+    }
+    const subs = subRowsFor(s);
+    // % de cada subcategoria sobre o LÍQUIDO da categoria expandida:
+    // maior resto, crédito com % negativo, soma fecha 100%.
+    const pctSubs = percents(subs, subs.reduce((sum, x) => sum + x.cents, 0));
+    return (
+      <View className={`${box} bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1.5`}>
+        {subs.map((sub, idx) => (
+          <View key={sub.id} className="flex-row items-center gap-3 py-1.5">
+            <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{sub.name}</Text>
+            <Text
+              className="text-[15px] font-bold"
+              style={{ color: sub.cents < 0 ? '#087a55' : '#0f172a' }}
+            >
+              {sub.cents < 0 ? `−${formatBRL(-sub.cents)}` : formatBRL(sub.cents)}
+            </Text>
+            <Text
+              className="text-sm font-bold w-[52px] text-right"
+              style={{ color: pctSubs[idx] < 0 ? '#087a55' : '#64748b' }}
+            >
+              {pctSubs[idx]}%
+            </Text>
+          </View>
+        ))}
+      </View>
+    );
+  };
   return (
     <Screen hero={hero}>
       <Segmented<Period>
         value={period}
-        onChange={(v) => { setPeriod(v); setDrill(null); setKind(null); setOpenPanel(null); }}
+        onChange={(v) => { setPeriod(v); setDrill(null); setOutrosDrill(null); setKind(null); setOpenPanel(null); }}
         options={[
           { value: 'MES', label: 'Mês' },
           { value: 'ANO', label: 'Ano' },
@@ -612,7 +712,7 @@ export default function RelatoriosScreen() {
       <View className="mt-2">
         <Segmented<Basis>
           value={basis}
-          onChange={(v) => { setBasis(v); setDrill(null); setKind(null); setOpenPanel(null); }}
+          onChange={(v) => { setBasis(v); setDrill(null); setOutrosDrill(null); setKind(null); setOpenPanel(null); }}
           options={[
             { value: 'COMPETENCIA', label: 'Competência · previsto' },
             { value: 'CAIXA', label: 'Caixa · efetivado' },
@@ -621,13 +721,13 @@ export default function RelatoriosScreen() {
         />
       </View>
       <View className="flex-row items-center justify-between mt-3 px-1">
-        <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? -12 : -1)); setDrill(null); setOpenPanel(null); }} hitSlop={10}>
+        <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? -12 : -1)); setDrill(null); setOutrosDrill(null); setOpenPanel(null); }} hitSlop={10}>
           <Text className="text-xl font-bold text-emerald-800">‹</Text>
         </Pressable>
         <Text className="text-sm font-bold text-slate-700">
           {period === 'ANO' ? selMonth.slice(0, 4) : `${selMonth.slice(5, 7)}/${selMonth.slice(0, 4)}`}
         </Text>
-        <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? 12 : 1)); setDrill(null); setOpenPanel(null); }} hitSlop={10}>
+        <Pressable onPress={() => { setSelMonth(monthAdd(selMonth, period === 'ANO' ? 12 : 1)); setDrill(null); setOutrosDrill(null); setOpenPanel(null); }} hitSlop={10}>
           <Text className="text-xl font-bold text-emerald-800">›</Text>
         </Pressable>
       </View>
@@ -751,14 +851,14 @@ export default function RelatoriosScreen() {
         {kind ? (
           <View className="flex-row items-center gap-2 mt-3">
             <Pressable
-              onPress={() => { setKind(null); setDrill(null); setPctHelp(null); }}
+              onPress={() => { setKind(null); setDrill(null); setOutrosDrill(null); setPctHelp(null); }}
               className="border border-[#cfe3d7] rounded-full px-3.5 py-1.5 bg-white"
             >
               <Text className="text-sm font-bold text-slate-600">Receita × Despesa</Text>
             </Pressable>
             <Text className="text-slate-400 font-bold">›</Text>
             <Pressable
-              onPress={() => setDrill(null)}
+              onPress={() => { setDrill(null); setOutrosDrill(null); }}
               className="rounded-full px-3.5 py-1.5"
               style={{ backgroundColor: kind === 'DESPESA' ? '#c2185b' : '#087a55' }}
             >
@@ -907,62 +1007,60 @@ export default function RelatoriosScreen() {
                     <CountBadge count={s.count} open={false} />
                   </Pressable>
                 )}
-                {expanded && s.compromisso ? (
-                  <View className="ml-6 mb-2 rounded-2xl px-3.5 py-2" style={{ backgroundColor: '#fff8ec', borderWidth: 1, borderColor: '#f3e2bb' }}>
-                    {s.compromisso === 'ORCAMENTO' ? (
-                      kpi.orcamentoItens.map((item) => {
-                        const metaTotal = kpi.orcamentoItens.reduce((a, x) => a + x.cents, 0);
-                        const cents = metaTotal > 0 ? Math.round((s.cents * item.cents) / metaTotal) : item.cents;
-                        return (
-                          <View key={item.name} className="flex-row items-center gap-3 py-1.5">
-                            <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{item.name}</Text>
-                            <Text className="text-[15px] font-bold text-slate-900">{formatBRL(cents)}</Text>
-                          </View>
-                        );
-                      })
-                    ) : s.compromisso === 'FATURA' ? (
-                      <>
-                        {[
-                          { label: 'Total da fatura', cents: kpi.faturaTotal },
-                          { label: 'Já pago', cents: kpi.faturaPago },
-                          { label: kpi.faturaVence ? `Falta pagar · vence ${kpi.faturaVence}` : 'Falta pagar', cents: kpi.faturaFalta },
-                        ].map((r) => (
-                          <View key={r.label} className="flex-row items-center gap-3 py-1.5">
-                            <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{r.label}</Text>
-                            <Text className="text-[15px] font-bold text-slate-900">{formatBRL(r.cents)}</Text>
-                          </View>
-                        ))}
-                        <Text className="text-sm text-slate-500 py-1">
-                          Os itens já contaram no mês da compra; aqui é só separar o dinheiro pra pagar.
-                        </Text>
-                      </>
-                    ) : (
-                      <Text className="text-sm text-slate-600 py-1">
-                        Reserva do período além da fatura e do orçamento — poupança, programação e transitória que o fechamento já desconta.
-                      </Text>
-                    )}
+                {expanded && s.id === '__outros__' ? (
+                  /* Outras categorias aberta: cada agrupada com valor,
+                     tags nas mesmas bases e selo de subcategorias;
+                     compromisso bege mantém a etiqueta "separar".
+                     Tocar numa agrupada desce pra subcategoria. */
+                  <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1">
+                    {outrosRows.map((row, rowIdx) => {
+                      const nestedOpen = outrosDrill?.id === row.id;
+                      const pctBase = pctAgrupadas[rowIdx] ?? 0;
+                      return (
+                        <View key={row.id}>
+                          <Pressable
+                            onPress={() => setOutrosDrill((cur) => (cur?.id === row.id ? null : { id: row.id, name: row.name }))}
+                            className="py-2 border-t border-slate-200"
+                            style={row.compromisso ? { backgroundColor: '#fff8ec', borderRadius: 12, paddingHorizontal: 8, marginHorizontal: -8 } : undefined}
+                          >
+                            <View className="flex-row items-center gap-2.5">
+                              <Text numberOfLines={1} className={`text-[15px] flex-1 ${nestedOpen || row.compromisso ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
+                                {row.name}
+                              </Text>
+                              {row.etiqueta ? (
+                                <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: '#fdeecd' }}>
+                                  <Text className="text-xs font-extrabold" style={{ color: '#9a6a12' }}>{row.etiqueta}</Text>
+                                </View>
+                              ) : null}
+                              {row.seloFalta ? (
+                                <View className="rounded-full px-2.5 items-center justify-center" style={{ height: 24, backgroundColor: '#f5b301' }}>
+                                  <Text className="text-xs font-extrabold" style={{ color: '#4a3503' }}>falta</Text>
+                                </View>
+                              ) : null}
+                              <CountBadge count={row.count} open={nestedOpen} />
+                            </View>
+                            <View className="flex-row items-center gap-2 mt-1">
+                              <Text className="text-[15px] font-bold text-slate-900">{formatBRL(row.cents)}</Text>
+                              <View className="flex-row items-center gap-2 ml-auto">
+                                {kind === 'DESPESA' ? (
+                                  <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#fde7f0' }}>
+                                    <Text className="text-sm font-extrabold" style={{ color: '#c2185b' }}>{pctBase}%</Text>
+                                  </View>
+                                ) : null}
+                                <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#e2f2e9' }}>
+                                  <Text className="text-sm font-extrabold" style={{ color: '#087a55' }}>
+                                    {kind === 'DESPESA' ? pctReceita(row.cents) : `${pctBase}%`}
+                                  </Text>
+                                </View>
+                              </View>
+                            </View>
+                          </Pressable>
+                          {nestedOpen ? renderDetalhe(row, false) : null}
+                        </View>
+                      );
+                    })}
                   </View>
-                ) : expanded ? (
-                  <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1.5">
-                    {subRows.map((sub, idx) => (
-                      <View key={sub.id} className="flex-row items-center gap-3 py-1.5">
-                        <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{sub.name}</Text>
-                        <Text
-                          className="text-[15px] font-bold"
-                          style={{ color: sub.cents < 0 ? '#087a55' : '#0f172a' }}
-                        >
-                          {sub.cents < 0 ? `−${formatBRL(-sub.cents)}` : formatBRL(sub.cents)}
-                        </Text>
-                        <Text
-                          className="text-sm font-bold w-[52px] text-right"
-                          style={{ color: pctSubRows[idx] < 0 ? '#087a55' : '#64748b' }}
-                        >
-                          {pctSubRows[idx]}%
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
+                ) : expanded ? renderDetalhe(s, true) : null}
               </View>
             );
           })}
