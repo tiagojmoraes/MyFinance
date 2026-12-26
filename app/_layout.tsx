@@ -23,6 +23,7 @@ import { NfceWebEngineView } from '../src/components/NfceWebEngineView';
 // boundary global montado na raiz, cobre a carga E a árvore de telas.
 import { GlobalErrorBoundary } from '../src/components/ErrorBoundary';
 import { Footer } from '../src/components/Footer';
+import { runDriveBackup } from '../src/lib/driveBackup';
 
 export default function RootLayout() {
   const services = getServices();
@@ -86,6 +87,19 @@ export default function RootLayout() {
   }, []);
 
   const handleUnlocked = React.useCallback(() => setLock('open'), []);
+
+  // Backup automático Google Drive: depois da digital e da tela pintada,
+  // em segundo plano, uma vez por abertura. Falha é silenciosa aqui (fica
+  // registrada na linha de estado do card Backup) e nunca trava o app.
+  const driveBackupRanRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!ready || lock !== 'open' || driveBackupRanRef.current) return;
+    driveBackupRanRef.current = true;
+    const timer = setTimeout(() => {
+      void runDriveBackup(services).catch(() => {});
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [ready, lock, services]);
   const handleBioNotAvailable = React.useCallback(() => {
     setLock('open');
     showToast('Nenhuma digital cadastrada — cadastre uma nas configurações do celular para o bloqueio valer');

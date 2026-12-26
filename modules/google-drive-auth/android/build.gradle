@@ -1,0 +1,31 @@
+apply plugin: 'com.android.library'
+
+group = 'expo.modules.googledriveauth'
+version = '1.0.0'
+
+def expoModulesCorePlugin = new File(project(":expo-modules-core").projectDir.absolutePath, "ExpoModulesCorePlugin.gradle")
+apply from: expoModulesCorePlugin
+applyKotlinExpoModulesCorePlugin()
+useCoreDependencies()
+
+android {
+  namespace "expo.modules.googledriveauth"
+
+  compileSdkVersion safeExtGet("compileSdkVersion", 35)
+  defaultConfig {
+    minSdkVersion safeExtGet("minSdkVersion", 24)
+    targetSdkVersion safeExtGet("targetSdkVersion", 34)
+    versionCode 1
+    versionName "1.0.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  // Google Identity AuthorizationClient (consentimento nativo do Play Services,
+  // sem redirect/custom scheme). 22.0.0 é a estável atual (ago/2026): removeu as
+  // APIs antigas de Google Sign-In e manteve o AuthorizationClient.
+  implementation 'com.google.android.gms:play-services-auth:22.0.0'
+}

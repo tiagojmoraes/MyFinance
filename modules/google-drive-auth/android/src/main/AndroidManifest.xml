@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- GOOGLE DRIVE AUTH — AuthorizationClient do Play Services.
+         Nenhuma permissão, activity ou intent-filter próprios: a tela de
+         consentimento é do Play Services e volta pelo onActivityResult da
+         activity do app. Sem redirect e sem custom scheme. -->
+</manifest>

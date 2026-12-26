@@ -18,7 +18,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, Switch } from 'react-native';
+import { View, Text, Pressable, Switch, TextInput } from 'react-native';
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -32,6 +32,13 @@ import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { showToast } from '../../lib/toast';
 import { SETTING_KEYS } from '../../src/services/SettingsService';
+import {
+  getDriveBackupState,
+  connectDriveBackup,
+  runDriveBackup,
+  restoreDriveBackup,
+  type DriveBackupState,
+} from '../../src/lib/driveBackup';
 
 /** v39.2: versão 100% DINÂMICA — número e etiqueta derivados SEMPRE do app.json
  *  (expo-constants). Subiu a versão no app.json? O SOBRE acompanha sozinho,
@@ -192,6 +199,10 @@ export default function AjustesScreen() {
    *  (antes abria o compartilhar sozinho, sem dizer que o backup foi criado). */
   const [backupCreatedOpen, setBackupCreatedOpen] = React.useState(false);
   const [createdBackupPath, setCreatedBackupPath] = React.useState<string | null>(null);
+  /** Backup automático Google Drive (2026-12-25): estado + senha da cópia. */
+  const [driveState, setDriveState] = React.useState<DriveBackupState | null>(null);
+  const [drivePassword, setDrivePassword] = React.useState('');
+  const [driveBusy, setDriveBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
     const backupSvc = makeBackupService(services);
@@ -222,6 +233,7 @@ export default function AjustesScreen() {
     setWishlistOn(wishlistOn);
     setSincronizarBancoOn(sincronizarBancoOn);
     setBiometricOn(biometricOn);
+    setDriveState(await getDriveBackupState().catch(() => null));
   }, [services]);
 
   useDataEffect(load);
@@ -324,6 +336,59 @@ export default function AjustesScreen() {
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
+    }
+  };
+
+  /** Backup automático: conectar = conta Google + senha da cópia; a
+   *  primeira cópia já sobe para provar. Restaurar pede digital antes,
+   *  conta Google e senha (segurança em camadas, pedido dele). */
+  const refreshDriveState = async () =>
+    setDriveState(await getDriveBackupState().catch(() => null));
+
+  const connectDrive = async () => {
+    setDriveBusy(true);
+    try {
+      const res = await connectDriveBackup(services, drivePassword);
+      if (res.ok) {
+        setDrivePassword('');
+        showToast('Cópia automática ligada — primeira cópia no Google Drive ✓');
+      } else {
+        showToast(res.error ?? 'Não foi possível ligar a cópia automática', 'err');
+      }
+    } finally {
+      setDriveBusy(false);
+      void refreshDriveState();
+    }
+  };
+
+  const driveCopyNow = async () => {
+    setDriveBusy(true);
+    try {
+      const res = await runDriveBackup(services, { force: true, interactive: true });
+      showToast(
+        res.ok ? 'Cópia enviada ao Google Drive ✓' : res.error ?? 'Cópia não enviada',
+        res.ok ? undefined : 'err'
+      );
+    } finally {
+      setDriveBusy(false);
+      void refreshDriveState();
+    }
+  };
+
+  const restoreDrive = async () => {
+    if (!(await confirmWithFingerprint('Confirme sua digital para restaurar da nuvem'))) return;
+    setDriveBusy(true);
+    try {
+      const res = await restoreDriveBackup(services, drivePassword || undefined);
+      if (res.ok) {
+        setDrivePassword('');
+        showToast('Restauração concluída — feche e reabra o app (banco anterior guardado)');
+      } else {
+        showToast(res.error ?? 'Não foi possível restaurar da nuvem', 'err');
+      }
+    } finally {
+      setDriveBusy(false);
+      void refreshDriveState();
     }
   };
 
@@ -529,8 +594,45 @@ export default function AjustesScreen() {
         summary={lastBackup ? `Último em ${formatBackupName(lastBackup)}` : 'Nenhum backup ainda'}
       >
         <Text className="text-[12.5px] text-slate-600 leading-[18px] mt-3">
-          Uma cópia dos seus dados, guardada no aparelho. Criar um novo apaga o anterior.
-          Compartilhe para o Drive ou OneDrive para guardar fora do aparelho.
+          Cópia automática no seu Google Drive, criptografada com a sua senha.
+          Segurança em camadas: digital do app, conta Google e senha da cópia —
+          restaurar pede as três.
+        </Text>
+        <Text className="text-[12.5px] font-semibold text-slate-700 mt-2">
+          {driveState?.connected
+            ? driveState.lastOkIso
+              ? `Cópia automática: ${new Date(driveState.lastOkIso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ✓`
+              : 'Cópia automática ligada — primeira cópia pendente'
+            : driveState && !driveState.nativeAvailable
+              ? 'Cópia automática: aguardando a APK nova'
+              : 'Cópia automática: não ligada'}
+        </Text>
+        {driveState?.lastError ? (
+          <Text className="text-[11.5px] leading-4 mt-1" style={{ color: '#92600A' }}>
+            Última tentativa: {driveState.lastError}
+          </Text>
+        ) : null}
+        <TextInput
+          className="border border-slate-200 rounded-xl px-3 py-2.5 mt-3 text-slate-900"
+          value={drivePassword}
+          onChangeText={setDrivePassword}
+          placeholder={driveState?.connected ? 'Senha da cópia (só para restaurar em aparelho novo)' : 'Crie a senha da cópia'}
+          placeholderTextColor="#94a3b8"
+          secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+          accessibilityLabel="Senha da cópia automática"
+        />
+        <View className="gap-[9px] mt-[9px]">
+          {!driveState?.connected ? (
+            <Button label="Conectar Google Drive" onPress={connectDrive} loading={driveBusy} />
+          ) : (
+            <Button label="Fazer cópia agora" onPress={driveCopyNow} loading={driveBusy} />
+          )}
+          <Button label="Restaurar da nuvem" variant="outline" onPress={restoreDrive} loading={driveBusy} />
+        </View>
+        <Text className="text-[12.5px] text-slate-600 leading-[18px] mt-3">
+          Cópia manual no aparelho: criar um novo apaga o anterior.
         </Text>
         <View className="flex-row gap-[9px] mt-3">
           <View className="flex-1">
