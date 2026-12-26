@@ -17,8 +17,7 @@ export class AutoBackupService {
    *  Depois: VACUUM INTO arquivo (driver já tem vacuumInto) — sem string gigante.
    */
   async exportViaVacuum(targetPath: string): Promise<string> {
-    // @ts-ignore driver tem vacuumInto
-    if (typeof (this.db as any).vacuumInto === 'function') await (this.db as any).vacuumInto(targetPath);
+    await this.db.vacuumInto(targetPath);
     return targetPath;
   }
   async exportJson(): Promise<string> {

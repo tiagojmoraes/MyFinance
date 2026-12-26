@@ -25,4 +25,10 @@ export interface DbDriver {
   transactionAsync<T>(fn: () => Promise<T>): Promise<T>;
   /** Fecha a conexão (usado antes do restore de backup). */
   closeAsync(): Promise<void>;
+  /** Cópia consistente do banco para arquivo (backup). Contrato completo
+   *  2026-12-25: antes era método fora da interface, acessado por cast. */
+  vacuumInto(targetPath: string): Promise<void>;
+  /** Valida arquivo candidato à restauração SEM tocar no banco atual:
+   *  SQLite íntegro (quick_check) com as tabelas do MyFinance. */
+  validateDatabaseFile(path: string): Promise<boolean>;
 }

@@ -23,7 +23,6 @@ import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
-import * as SQLite from 'expo-sqlite';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { router } from 'expo-router';
 import { Screen, Button, KeyValue } from '../../src/components/ui';
@@ -250,38 +249,7 @@ export default function AjustesScreen() {
       deleteFile: async (p) => {
         await FileSystem.deleteAsync(p, { idempotent: true });
       },
-      /**
-       * v87 (BUG ALTA): valida o arquivo escolhido ANTES de tocar no banco.
-       * Sem isso, restaurar um PDF/foto por engano APAGAVA o banco e deixava
-       * o arquivo inválido no lugar (perda total). Aqui o arquivo é aberto
-       * numa conexão separada: tem que ser SQLite íntegro E ter as tabelas
-       * do MyFinance.
-       */
-      validateFile: async (p) => {
-        const raw = p.replace('file://', '');
-        const cut = raw.lastIndexOf('/');
-        const dir = raw.slice(0, cut);
-        const name = raw.slice(cut + 1);
-        let probe: SQLite.SQLiteDatabase | null = null;
-        try {
-          probe = await SQLite.openDatabaseAsync(name, {}, dir);
-          const check = await probe.getAllAsync<{ quick_check: string }>('PRAGMA quick_check');
-          if (!check[0] || check[0].quick_check !== 'ok') return false;
-          const tables = await probe.getAllAsync<{ name: string }>(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-          );
-          const names = tables.map((t) => t.name);
-          return names.includes('transactions') && names.includes('accounts');
-        } catch {
-          return false;
-        } finally {
-          try {
-            await probe?.closeAsync();
-          } catch {
-            // best effort
-          }
-        }
-      },
+      // Validação do arquivo de restauração: método do driver (makeBackup).
     });
 
   /** v139 (item 56): criar o backup mostra "Backup criado" com as opções

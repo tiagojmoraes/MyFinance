@@ -78,9 +78,10 @@ class DeferredDriver implements DbDriver {
    *  driver real — sem repassar o `vacuumInto`, o app dizia "Driver não suporta
    *  VACUUM INTO" mesmo com o driver suportando. */
   vacuumInto(targetPath: string): Promise<void> {
-    const real = this.d() as DbDriver & { vacuumInto?: (p: string) => Promise<void> };
-    if (typeof real.vacuumInto !== 'function') throw new Error('Driver não suporta VACUUM INTO');
-    return real.vacuumInto(targetPath);
+    return this.d().vacuumInto(targetPath);
+  }
+  validateDatabaseFile(path: string): Promise<boolean> {
+    return this.d().validateDatabaseFile(path);
   }
 }
 
@@ -221,13 +222,14 @@ export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsSto
   const panel = new PanelQueries(db);
   const data = { resetUserData: () => resetUserData(db), clearLancamentos: () => clearLancamentos(db) };
   const makeBackup: Services['makeBackup'] = (deps) => new BackupService(db, {
+    validateFile: (path: string) => db.validateDatabaseFile(path),
     ...deps,
     vacuumInto: deps.vacuumInto ?? (async (target: string) => {
       // documentDirectory vem como file:// codificado; SQLite quer caminho comum.
       let destino = target;
       try { destino = decodeURIComponent(target); } catch { /* mantém */ }
       try {
-        await (db as DbDriver & { vacuumInto: (p: string) => Promise<void> }).vacuumInto(destino);
+        await db.vacuumInto(destino);
       } catch (e) {
         throw new Error(`${e instanceof Error ? e.message : String(e)} [destino: ${destino}]`);
       }

@@ -110,4 +110,23 @@ export class BetterSQLiteDriver implements DbDriver {
   async vacuumInto(targetPath: string): Promise<void> {
     this.db.exec(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`);
   }
+
+  async validateDatabaseFile(path: string): Promise<boolean> {
+    let probe: Database.Database | null = null;
+    try {
+      probe = new Database(path.replace('file://', ''), { readonly: true });
+      const check = probe.prepare('PRAGMA quick_check').get() as { quick_check?: string } | undefined;
+      if (!check || check.quick_check !== 'ok') return false;
+      const names = (probe.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>).map((t) => t.name);
+      return names.includes('transactions') && names.includes('accounts');
+    } catch {
+      return false;
+    } finally {
+      try {
+        probe?.close();
+      } catch {
+        // best effort
+      }
+    }
+  }
 }

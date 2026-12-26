@@ -155,4 +155,31 @@ export class OpSQLiteDriver implements DbDriver {
       this.db.execute(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`)
     );
   }
+
+  /** Segunda conexão só de leitura do arquivo candidato (antes morava na
+   *  tela de Ajustes com outro motor; agora é método do driver). */
+  async validateDatabaseFile(path: string): Promise<boolean> {
+    const raw = path.replace('file://', '');
+    const cut = raw.lastIndexOf('/');
+    const dir = raw.slice(0, cut);
+    const name = raw.slice(cut + 1);
+    let probe: DB | null = null;
+    try {
+      probe = open({ name, location: dir });
+      const check = await probe.execute('PRAGMA quick_check');
+      const first = check.rows[0] as { quick_check?: string } | undefined;
+      if (!first || first.quick_check !== 'ok') return false;
+      const tables = await probe.execute("SELECT name FROM sqlite_master WHERE type='table'");
+      const names = (tables.rows as Array<{ name: string }>).map((t) => t.name);
+      return names.includes('transactions') && names.includes('accounts');
+    } catch {
+      return false;
+    } finally {
+      try {
+        await probe?.closeAsync();
+      } catch {
+        // best effort
+      }
+    }
+  }
 }

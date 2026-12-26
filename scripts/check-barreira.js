@@ -1,15 +1,11 @@
 /**
  * Barreira 2026-12-25: tela não fala com o banco.
  * Falha se app/ usar driver cru (services.db/svc.db) ou escrever SQL.
- * Exceção temporária conhecida: validação de arquivo de restauração em
- * Ajustes (segunda conexão), removida na rodada do contrato do driver.
  */
 const fs = require('fs');
 const path = require('path');
 
-const ALLOW = [
-  { file: 'app/(tabs)/ajustes.tsx', pattern: /PRAGMA quick_check|sqlite_master/ },
-];
+const ALLOW = [];
 let bad = 0;
 function walk(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
