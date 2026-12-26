@@ -461,7 +461,10 @@ export default function RelatoriosScreen() {
       const cats = Array.from(active.cats.values());
       return [
         { id: '__receita__', name: 'Receita', cents: active.entrou, count: cats.filter((a) => a.signed > 0).length },
-        { id: '__despesa__', name: 'Despesa', cents: active.saiu, count: cats.filter((a) => a.signed < 0).length },
+        // Competência contabiliza tudo: Despesa inicial é o total
+        // comprometido (despesa + fatura + orçamento + demais),
+        // igual ao card SAIU e à pizza; Caixa é o que saiu pago.
+        { id: '__despesa__', name: 'Despesa', cents: basis === 'COMPETENCIA' ? active.comprometido : active.saiu, count: cats.filter((a) => a.signed < 0).length + (basis === 'COMPETENCIA' ? [active.compromissoFatura, active.compromissoOrcamento, active.compromissoDemais].filter((v) => v > 0).length : 0) },
       ].filter((c) => c.cents > 0);
     }
     const rows: CatRow[] = Array.from(active.cats.values())
@@ -491,7 +494,7 @@ export default function RelatoriosScreen() {
       });
     }
     return rows.sort((a, b) => b.cents - a.cents);
-  }, [active, kind, period]);
+  }, [active, kind, period, basis]);
 
   // Agrupamento abaixo de 10% (pedido dele 2026-12-26): fatia
   // principal só com 10% ou mais da base rosa (comprometido na
@@ -595,7 +598,11 @@ export default function RelatoriosScreen() {
     comprometido: 0, compromissoFatura: 0, compromissoOrcamento: 0, compromissoDemais: 0, liberado: 0,
     faturaVence: null, orcamentoCount: 0, orcamentoItens: [],
   };
-  const sobrou = kpi.entrou - kpi.saiu;
+  // Competência: sobrou/faltou já com tudo contabilizado (total
+  // comprometido); Caixa: sobrou do movimento pago.
+  const sobrou = basis === 'COMPETENCIA'
+    ? kpi.entrou - kpi.comprometido + kpi.liberado
+    : kpi.entrou - kpi.saiu;
   const periodoNome = period === 'MES' ? 'mês' : period === 'ANO' ? 'ano' : 'período';
   const fechNeg = kpi.fechamento < 0;
   const separarPartes = [
@@ -604,7 +611,7 @@ export default function RelatoriosScreen() {
     ...(kpi.compromissoDemais > 0 ? ['os demais compromissos'] : []),
   ];
   const fraseFechamento = fechNeg && basis === 'COMPETENCIA' && separarPartes.length > 0
-    ? `O ${periodoNome} fecha faltando depois de separar ${separarPartes.join(' e ')}.`
+    ? `O ${periodoNome} fecha faltando, com ${separarPartes.join(' e ')} ${separarPartes.length > 1 ? 'contabilizados' : 'contabilizado'}.`
     : fechNeg
       ? (sobrou > 0 ? `O ${periodoNome} fecha faltando, mesmo sobrando no movimento.` : `O ${periodoNome} fecha faltando.`)
       : (sobrou < 0 ? `O ${periodoNome} fecha no positivo, mesmo faltando no movimento.` : `O ${periodoNome} fecha sobrando.`);
@@ -833,7 +840,12 @@ export default function RelatoriosScreen() {
       <View className="flex-row gap-3 mt-3">
         {[
           { label: 'Entrou', cents: kpi.entrou, color: '#087a55' },
-          { label: 'Saiu', cents: kpi.saiu, color: '#c2185b' },
+          // Competência contabiliza tudo (pedido dele 2026-12-26):
+          // SAIU é o total comprometido da pizza — despesa + fatura
+          // a pagar + orçamento + demais. Caixa continua o pago.
+          basis === 'COMPETENCIA'
+            ? { label: 'Saiu · comprometido', cents: kpi.comprometido, color: '#c2185b' }
+            : { label: 'Saiu', cents: kpi.saiu, color: '#c2185b' },
         ].map((k) => (
           <Card key={k.label} className="flex-1">
             <Text className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500">{k.label}</Text>
