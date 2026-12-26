@@ -23,8 +23,10 @@
  *  da base rosa; abaixo disso agrupa em "Outras categorias" (selo
  *  com a quantidade, toque expande cada uma com valor, tags e selo
  *  de subcategorias) — compromisso bege abaixo de 10% agrupa igual
- *  (bege + selo falta/vencimento já dizem; sem etiqueta "separar",
- *  pedido dele 2026-12-26: tem que pagar a conta). Reconciliação
+ *  (fatia da fatura só nome + valor líquido que falta + tags/selo
+ *  quantidade, sem selo "falta" nem vencimento na frente — pedido
+ *  dele 2026-12-26; total/pago/falta e vencimento ficam no detalhe
+ *  ao descer). Reconciliação
  *  fecha com o saldo do Fluxo (abertura + entrou − saiu +
  *  orçamento/poupança/programação
  *  e demais movimentos = fechamento). */
@@ -38,7 +40,7 @@ import { groupMonthTotals, type FlowTx } from '../src/lib/flowModel';
 
 type Period = 'MES' | 'ANO' | '12M';
 type Basis = 'COMPETENCIA' | 'CAIXA';
-interface Slice { id: string; name: string; cents: number; color: string; count: number; compromisso?: 'ORCAMENTO' | 'FATURA' | 'DEMAIS'; etiqueta?: string; seloFalta?: boolean }
+interface Slice { id: string; name: string; cents: number; color: string; count: number; compromisso?: 'ORCAMENTO' | 'FATURA' | 'DEMAIS' }
 /** Paleta do modelo v2 aprovado (2026-12-26). */
 const COLORS_DESPESA = ['#c2185b', '#f2b705', '#087a55', '#7c3aed', '#0ea5e9'];
 const COLORS_RECEITA = ['#087a55', '#38bdf8', '#f2b705', '#7c3aed', '#c2185b'];
@@ -454,7 +456,7 @@ export default function RelatoriosScreen() {
   // Categorias do nível atual (Receita×Despesa ou categorias do lado
   // escolhido), ordenadas. A descida pra subcategoria é expansão
   // inline na lista (modelo v2): a rosca continua nas categorias.
-  type CatRow = { id: string; name: string; cents: number; count: number; compromisso?: Slice['compromisso']; etiqueta?: string; seloFalta?: boolean };
+  type CatRow = { id: string; name: string; cents: number; count: number; compromisso?: Slice['compromisso'] };
   const catRowsFull = React.useMemo<CatRow[]>(() => {
     if (!active) return [];
     if (!kind) {
@@ -484,8 +486,7 @@ export default function RelatoriosScreen() {
       if (active.compromissoFatura > 0) rows.push({
         id: '__fatura_cartao__', name: 'Fatura do cartão',
         cents: active.compromissoFatura, count: 1,
-        compromisso: 'FATURA', seloFalta: true,
-        etiqueta: active.faturaVence ?? undefined,
+        compromisso: 'FATURA',
       });
       if (active.compromissoDemais > 0) rows.push({
         id: '__demais_compromissos__', name: 'Demais compromissos',
@@ -977,18 +978,7 @@ export default function RelatoriosScreen() {
                       <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded || s.compromisso ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
                         {s.name}
                       </Text>
-                      {s.etiqueta ? (
-                        <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: '#fdeecd' }}>
-                          <Text className="text-xs font-extrabold" style={{ color: '#9a6a12' }}>{s.etiqueta}</Text>
-                        </View>
-                      ) : null}
-                      {s.seloFalta ? (
-                        <View className="rounded-full px-2.5 items-center justify-center" style={{ height: 24, backgroundColor: '#f5b301' }}>
-                          <Text className="text-xs font-extrabold" style={{ color: '#4a3503' }}>falta</Text>
-                        </View>
-                      ) : (
-                        <CountBadge count={s.count} open={expanded} />
-                      )}
+                      <CountBadge count={s.count} open={expanded} />
                     </View>
                     <View className="flex-row items-center gap-2 mt-1" style={{ paddingLeft: 24 }}>
                       <Text className="text-[15px] font-bold text-slate-900">{formatBRL(s.cents)}</Text>
@@ -1023,8 +1013,8 @@ export default function RelatoriosScreen() {
                 {expanded && s.id === '__outros__' ? (
                   /* Outras categorias aberta: cada agrupada com valor,
                      tags nas mesmas bases e selo de subcategorias;
-                     compromisso bege sem etiqueta, só selo falta/
-                     vencimento. Tocar numa agrupada desce pra
+                     compromisso bege só nome, valor líquido e tags.
+                     Tocar numa agrupada desce pra
                      subcategoria. */
                   <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1">
                     {outrosRows.map((row, rowIdx) => {
@@ -1041,16 +1031,6 @@ export default function RelatoriosScreen() {
                               <Text numberOfLines={1} className={`text-[15px] flex-1 ${nestedOpen || row.compromisso ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
                                 {row.name}
                               </Text>
-                              {row.etiqueta ? (
-                                <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: '#fdeecd' }}>
-                                  <Text className="text-xs font-extrabold" style={{ color: '#9a6a12' }}>{row.etiqueta}</Text>
-                                </View>
-                              ) : null}
-                              {row.seloFalta ? (
-                                <View className="rounded-full px-2.5 items-center justify-center" style={{ height: 24, backgroundColor: '#f5b301' }}>
-                                  <Text className="text-xs font-extrabold" style={{ color: '#4a3503' }}>falta</Text>
-                                </View>
-                              ) : null}
                               <CountBadge count={row.count} open={nestedOpen} />
                             </View>
                             <View className="flex-row items-center gap-2 mt-1">
