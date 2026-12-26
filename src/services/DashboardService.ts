@@ -65,10 +65,17 @@ export class PanelQueries {
         `SELECT p.id AS planId, c.id AS categoryId, c.name AS name FROM installment_plans p
            LEFT JOIN transactions a ON a.id = p.original_transaction_id
            LEFT JOIN categories c ON c.id = a.category_id`),
-      // Competência da fatura: itens assinados (estorno negativo) no mês
-      // do vencimento, categoria por identidade.
+      // Competência do cartão (Tiago, 2026-12-26): mês da COMPRA é uma
+      // coisa, mês do pagamento é outra — o cartão não joga a despesa
+      // pra frente. Item à vista/estorno entra pela data real da compra
+      // (regra da madrugada já aplicada na gravação); parcela entra no
+      // mês do ciclo dela (reference_month da fatura em que cai), sem
+      // dobrar com o orçamento, que consome o parcelado na compra.
+      // A fatura em si vira só síntese/pagamento (invDue, pelo
+      // vencimento) — despesa não conta de novo no mês de pagar.
       this.db.getAllAsync<{ month: string; categoryId: string | null; name: string | null; cents: number }>(
-        `SELECT substr(inv.due_date, 1, 7) AS month, c.id AS categoryId, c.name AS name,
+        `SELECT substr(COALESCE(t.occurred_on, inv.reference_month || '-01'), 1, 7) AS month,
+                c.id AS categoryId, c.name AS name,
                 SUM(ii.amount_cents) AS cents
            FROM invoice_items ii
            JOIN invoices inv ON inv.id = ii.invoice_id
@@ -77,7 +84,10 @@ export class PanelQueries {
            LEFT JOIN installment_plans p ON p.id = i.plan_id
            LEFT JOIN transactions a ON a.id = p.original_transaction_id
            LEFT JOIN categories c ON c.id = COALESCE(t.category_id, a.category_id)
-          WHERE inv.due_date >= ? AND inv.due_date < ?
+          WHERE COALESCE(t.occurred_on, inv.reference_month || '-01') >= ?
+            AND COALESCE(t.occurred_on, inv.reference_month || '-01') < ?
+            AND COALESCE(t.status, 'CONFIRMED') <> 'VOIDED'
+            AND COALESCE(i.status, 'PENDING') <> 'CANCELED'
           GROUP BY month, c.id, c.name`, [fromDate, toDate]),
       this.db.getAllAsync<{ totalCents: number; creditCents: number; paidCents: number }>(
         `SELECT COALESCE(SUM(total_cents),0) AS totalCents,

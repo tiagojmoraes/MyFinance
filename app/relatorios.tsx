@@ -1,7 +1,11 @@
 /** Relatórios — duas bases rotuladas, nunca misturadas (correção
- *  2026-12-26): Competência = previsto do período (fatura pelo total
- *  no vencimento); Caixa = efetivado (fatura pelo pagamento no mês
- *  pago). KPI, pizza e lista saem da MESMA agregação assinada por
+ *  2026-12-26): Competência = previsto do período, cartão pelo mês
+ *  da COMPRA (parcela pelo mês do ciclo) — mês de competência e mês
+ *  de pagamento são coisas diferentes e a fatura não joga a despesa
+ *  pra frente nem conta de novo ao pagar; Caixa = efetivado (fatura
+ *  pelo pagamento no mês pago). A fatura na Competência é só linha
+ *  de síntese (total/pago/falta no selo, pelo vencimento). KPI, pizza
+ *  e lista saem da MESMA agregação assinada por
  *  categoria (identidade, não nome). Regra estrutural do Tiago
  *  (2026-12-26): consolidado fica tudo dentro da mesma categoria,
  *  quebrado em subcategorias pelo VALOR CHEIO de cada linha, igual
@@ -299,20 +303,16 @@ export default function RelatoriosScreen() {
       }
     }
 
-    // Fatura — Competência: total líquido de crédito no vencimento,
-    // itens assinados por categoria; diferença item×total fecha em
-    // linha própria, nunca some.
+    // Cartão — Competência pelo mês da compra (parcela pelo ciclo):
+    // itens pelo valor cheio assinado, compra é despesa da categoria,
+    // estorno é linha de crédito visível abatendo dentro dela. Sem
+    // resíduo contra o total da fatura: total é a soma dos itens e o
+    // crédito de fatura anterior é pagamento a maior (Caixa), não
+    // despesa negativa no mês da compra. A fatura entra só como
+    // síntese total/pago/falta pelo vencimento (faturaTotalComp).
     const faturaTotalComp = aux.invDue.totalCents - aux.invDue.creditCents;
-    // Itens pelo valor cheio assinado: compra é despesa da categoria,
-    // estorno é linha de crédito visível abatendo dentro dela.
-    let invItemsSum = 0;
     for (const r of aux.invCats) {
-      invItemsSum += -r.cents;
       addSigned('COMPETENCIA', r.categoryId, r.name, -r.cents);
-    }
-    const invResidual = -faturaTotalComp - invItemsSum;
-    if (invResidual !== 0) {
-      addSigned('COMPETENCIA', FATURA_SEM_ITEM, 'Fatura sem item classificado', invResidual, 'Fatura sem item classificado');
     }
     // Fatura — Caixa: pagamento no mês pago, rateado pelas categorias
     // dos itens da fatura com maior resto (soma = pago, centavo a centavo).
