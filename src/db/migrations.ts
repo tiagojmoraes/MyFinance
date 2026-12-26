@@ -3002,6 +3002,194 @@ END;`);
         }
       },
     },
+    // Classificação de janeiro/2027 aprovada por Tiago (2026-12-26):
+    // 29% da despesa estava sem categoria. Lógica dele: consolidado é
+    // uma coisa só — tudo do grupo vai pro mesmo lugar, a categoria
+    // mora no grupo e os filhos herdam; crédito compensatório (água
+    // do inquilino, Cota FGTS) só abate o líquido, não vira receita
+    // nem custo fixo. Aluguel não é consumo: nasce o guarda-chuva
+    // provisório "Custo Fixo" (nome a rever) com Aluguel e Taxa
+    // Bancária, e Água/Luz/Internet migram de Consumo pra dentro
+    // dele (ids das subs não mudam e nenhuma tem orçamento próprio,
+    // então o orçamento aprovado não se mexe). Condomínio vira
+    // categoria nova com cada linha na sua sub, água do condomínio
+    // dentro dela zerando com a receita do inquilino. Juros ganha
+    // sub em Financiamento, Seguro vai pra Banco, Corte de Cabelo
+    // ganha sub em Cuidado Pessoal. Pega regra e template de plano,
+    // pra fevereiro já nascer classificado; ocorrências de dezembro
+    // NÃO são tocadas (a fatura de dezembro fica como está, proposta
+    // separada) e o TikTok Shop da fatura de janeiro continua sem
+    // classificar, pendente de identificação dele. Só category_id
+    // muda: nenhum valor, data ou status — Saiu e fechamento intactos.
+    {
+      version: 105,
+      name: 'v105_classificacao_janeiro_2027',
+      sql: `
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-custo-fixo', 'Custo Fixo', NULL, '🧾', 'DEBIT'
+WHERE NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Custo Fixo' AND parent_id IS NULL);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-condominio', 'Condomínio', NULL, '🏢', 'DEBIT'
+WHERE NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Condomínio' AND parent_id IS NULL);
+
+UPDATE categories
+   SET parent_id = (SELECT id FROM categories WHERE name = 'Custo Fixo' AND parent_id IS NULL)
+ WHERE name IN ('Água', 'Luz', 'Internet Fixa', 'Internet Móvel')
+   AND parent_id = (SELECT id FROM categories WHERE name = 'Consumo' AND parent_id IS NULL);
+
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-custo-fixo-aluguel', 'Aluguel', p.id, '🏘️', 'DEBIT'
+  FROM categories p WHERE p.name = 'Custo Fixo' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Aluguel' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-custo-fixo-taxa-bancaria', 'Taxa Bancária', p.id, '🏦', 'DEBIT'
+  FROM categories p WHERE p.name = 'Custo Fixo' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Taxa Bancária' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-condominio-cota', 'Cota Condominial', p.id, '🏢', 'DEBIT'
+  FROM categories p WHERE p.name = 'Condomínio' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Cota Condominial' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-condominio-piscina', 'Empréstimo • Piscina', p.id, '🏊', 'DEBIT'
+  FROM categories p WHERE p.name = 'Condomínio' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Empréstimo • Piscina' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-condominio-prestacao', 'Prestação de Serviço', p.id, '🧹', 'DEBIT'
+  FROM categories p WHERE p.name = 'Condomínio' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Prestação de Serviço' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-condominio-fundo', 'Fundo de Reserva', p.id, '🛟', 'DEBIT'
+  FROM categories p WHERE p.name = 'Condomínio' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Fundo de Reserva' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-condominio-painel', 'Painel Solar', p.id, '☀️', 'DEBIT'
+  FROM categories p WHERE p.name = 'Condomínio' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Painel Solar' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-condominio-zeladoria', 'Zeladoria', p.id, '🔑', 'DEBIT'
+  FROM categories p WHERE p.name = 'Condomínio' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Zeladoria' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-condominio-agua', 'Água', p.id, '💧', 'BOTH'
+  FROM categories p WHERE p.name = 'Condomínio' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Água' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-condominio-iptu', 'IPTU', p.id, '💸', 'DEBIT'
+  FROM categories p WHERE p.name = 'Condomínio' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'IPTU' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-financiamento-juros', 'Juros', p.id, '📈', 'DEBIT'
+  FROM categories p WHERE p.name = 'Financiamento' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Juros' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-cuidado-cabelo', 'Cabelo', p.id, '💇', 'DEBIT'
+  FROM categories p WHERE p.name = 'Cuidado Pessoal' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Cabelo' AND parent_id = p.id);
+
+UPDATE recurrence_rules
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Condomínio' AND p.parent_id IS NULL AND c.name = 'Cota Condominial')
+ WHERE category_id IS NULL AND description = 'Cota Condominial'
+   AND group_transaction_id IN (SELECT id FROM transactions WHERE description LIKE 'Condomínio • Geraldo%');
+UPDATE recurrence_rules
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Condomínio' AND p.parent_id IS NULL AND c.name = 'Zeladoria')
+ WHERE category_id IS NULL AND description = 'Direito Trabalhista • Zeladoria'
+   AND group_transaction_id IN (SELECT id FROM transactions WHERE description LIKE 'Condomínio • Geraldo%');
+UPDATE recurrence_rules
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Condomínio' AND p.parent_id IS NULL AND c.name = 'Fundo de Reserva')
+ WHERE category_id IS NULL AND description = 'Fundo de Reserva'
+   AND group_transaction_id IN (SELECT id FROM transactions WHERE description LIKE 'Condomínio • Geraldo%');
+UPDATE recurrence_rules
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Condomínio' AND p.parent_id IS NULL AND c.name = 'Prestação de Serviço')
+ WHERE category_id IS NULL AND description = 'Prestação de Serviço'
+   AND group_transaction_id IN (SELECT id FROM transactions WHERE description LIKE 'Condomínio • Geraldo%');
+UPDATE recurrence_rules
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Condomínio' AND p.parent_id IS NULL AND c.name = 'Água')
+ WHERE category_id IS NULL AND description = 'Água'
+   AND group_transaction_id IN (SELECT id FROM transactions WHERE description LIKE 'Condomínio • Geraldo%');
+UPDATE recurrence_rules
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Cuidado Pessoal' AND p.parent_id IS NULL AND c.name = 'Cabelo')
+ WHERE category_id IS NULL AND description = 'Corte de Cabelo';
+
+UPDATE transactions
+   SET category_id = (SELECT r.category_id FROM recurrence_rules r WHERE r.id = transactions.recurrence_rule_id)
+ WHERE category_id IS NULL AND occurred_on >= '2027-01-01'
+   AND recurrence_rule_id IN (
+     SELECT r.id FROM recurrence_rules r
+      WHERE r.category_id IS NOT NULL
+        AND (r.description = 'Corte de Cabelo'
+             OR r.group_transaction_id IN (SELECT id FROM transactions WHERE description LIKE 'Condomínio • Geraldo%'))
+   );
+
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Custo Fixo' AND p.parent_id IS NULL AND c.name = 'Aluguel')
+ WHERE category_id IS NULL AND description = 'Aluguel'
+   AND id IN (SELECT p.original_transaction_id FROM installment_plans p
+               JOIN transactions g ON g.id = p.group_transaction_id
+              WHERE g.description LIKE 'Aluguel • Nicolino%');
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Custo Fixo' AND p.parent_id IS NULL AND c.name = 'Taxa Bancária')
+ WHERE category_id IS NULL AND description = 'Taxa Bancária'
+   AND id IN (SELECT p.original_transaction_id FROM installment_plans p
+               JOIN transactions g ON g.id = p.group_transaction_id
+              WHERE g.description LIKE 'Aluguel • Nicolino%');
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Condomínio' AND p.parent_id IS NULL AND c.name = 'Painel Solar')
+ WHERE category_id IS NULL AND description = 'Painel Solar'
+   AND id IN (SELECT p.original_transaction_id FROM installment_plans p
+               JOIN transactions g ON g.id = p.group_transaction_id
+              WHERE g.description LIKE 'Condomínio • Geraldo%');
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Condomínio' AND p.parent_id IS NULL AND c.name = 'Empréstimo • Piscina')
+ WHERE category_id IS NULL AND description = 'Empréstimo • Piscina'
+   AND id IN (SELECT p.original_transaction_id FROM installment_plans p
+               JOIN transactions g ON g.id = p.group_transaction_id
+              WHERE g.description LIKE 'Condomínio • Geraldo%');
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Condomínio' AND p.parent_id IS NULL AND c.name = 'IPTU')
+ WHERE description = 'IPTU'
+   AND category_id IN (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                        WHERE p.name = 'Imposto' AND p.parent_id IS NULL AND c.name = 'IPTU')
+   AND id IN (SELECT p.original_transaction_id FROM installment_plans p
+               JOIN transactions g ON g.id = p.group_transaction_id
+              WHERE g.description LIKE 'Condomínio • Geraldo%');
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Financiamento' AND p.parent_id IS NULL AND c.name = 'Juros')
+ WHERE category_id IS NULL AND description = 'Juros'
+   AND id IN (SELECT p.original_transaction_id FROM installment_plans p
+               JOIN transactions g ON g.id = p.group_transaction_id
+              WHERE g.description LIKE 'Financiamento • Dr%');
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Financiamento' AND p.parent_id IS NULL AND c.name = 'Banco')
+ WHERE category_id IS NULL AND description = 'Seguro'
+   AND id IN (SELECT p.original_transaction_id FROM installment_plans p
+               JOIN transactions g ON g.id = p.group_transaction_id
+              WHERE g.description LIKE 'Financiamento • Dr%');
+
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Custo Fixo' AND p.parent_id IS NULL AND c.name = 'Aluguel')
+ WHERE category_id IS NULL AND kind = 'CONSOLIDATED' AND description LIKE 'Aluguel • Nicolino%';
+UPDATE transactions
+   SET category_id = (SELECT id FROM categories WHERE name = 'Condomínio' AND parent_id IS NULL)
+ WHERE category_id IS NULL AND kind = 'CONSOLIDATED' AND description LIKE 'Condomínio • Geraldo%';
+UPDATE transactions
+   SET category_id = (SELECT id FROM categories WHERE name = 'Financiamento' AND parent_id IS NULL)
+ WHERE category_id IS NULL AND kind = 'CONSOLIDATED' AND description LIKE 'Financiamento • Dr%';
+`,
+    },
 ];
 
 /**
