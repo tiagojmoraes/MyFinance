@@ -36,7 +36,7 @@ import React from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { View, Text, Pressable, Linking, Modal } from 'react-native';
 import {
-  Screen, Card, Button, EmptyState, Select, TextField, ProgressBar,
+  Screen, Card, Button, EmptyState, Select, TextField, ProgressBar, CountBadge,
 } from '../src/components/ui';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
@@ -296,10 +296,10 @@ export default function ListaDesejosScreen() {
           accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} ${c.label}`}
           className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-3"
         >
-          <Text className="text-sm font-bold text-violet-700 w-4">{open ? ICONS.recolher : ICONS.expandir}</Text>
+          <CountBadge count={c.itemCount} open={open} />
           <View className="flex-1">
             <Text className="font-semibold text-slate-900">{c.label}</Text>
-            <Text className="text-xs text-slate-500">Total {formatBRL(c.totalCents)} — {c.itemCount} item(ns)</Text>
+            <Text className="text-xs text-slate-500">Total {formatBRL(c.totalCents)}</Text>
           </View>
           {method ? (
             (() => {

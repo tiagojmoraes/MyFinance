@@ -16,7 +16,7 @@ import { View, Text, Pressable } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '../../src/components/icons';
 import { showToast } from '../../src/lib/toast';
-import { Screen, Card, TextField, Select, Segmented, Button } from '../../src/components/ui';
+import { Screen, Card, TextField, Select, Segmented, Button, CountBadge } from '../../src/components/ui';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { FlowSwipeRow } from '../../src/components/FlowSwipeRow';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
@@ -561,11 +561,8 @@ export default function ProdutoEditScreen() {
               className="flex-row items-center gap-3"
               style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
             >
-              <View className="w-8 h-8 rounded-lg bg-slate-100 items-center justify-center">
-                <Text className="text-sm text-slate-600">{infoOpen ? '▾' : '▸'}</Text>
-              </View>
+              <CountBadge count={linked.length} open={infoOpen} />
               <Text className="flex-1 font-bold text-slate-900">Informações do produto</Text>
-              <Text className="text-sm text-slate-500">{linked.length} vinculado{linked.length === 1 ? '' : 's'}</Text>
             </Pressable>
             {infoOpen ? (
               <>

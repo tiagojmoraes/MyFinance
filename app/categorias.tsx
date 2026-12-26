@@ -24,7 +24,7 @@ import { View, Text,  Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '../src/components/icons';
 import { showToast } from '../lib/toast';
-import { Screen, Card, TextField, Button, Segmented, EmptyState, SectionTitle } from '../src/components/ui';
+import { Screen, Card, TextField, Button, Segmented, EmptyState, SectionTitle, CountBadge } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
@@ -190,7 +190,6 @@ export default function CategoriasScreen() {
 
   const renderCat = (c: CategoryRow, isChild: boolean) => {
     const subs = isChild ? [] : subsOf(c.id);
-    const hasSubs = subs.length > 0;
     const isOpen = !!openCats[c.id];
     return (
       <Pressable key={c.id} onPress={() => openEdit(c)} accessibilityRole="button" accessibilityLabel={`Editar ${c.name}`}>
@@ -207,11 +206,9 @@ export default function CategoriasScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`${isOpen ? 'Recolher' : 'Expandir'} ${c.name}`}
                 hitSlop={6}
-                className="w-8 h-8 rounded-lg bg-[#064E3B] items-center justify-center"
+                className="items-center justify-center"
               >
-                <Text className="text-sm text-white text-center">
-                  {isOpen ? ICONS.recolher : ICONS.expandir}
-                </Text>
+                <CountBadge count={subs.length} open={isOpen} />
               </Pressable>
             ) : (
               <View className="w-8" />
@@ -225,12 +222,6 @@ export default function CategoriasScreen() {
                 {c.name}
               </Text>
             </View>
-            {/* v144: pílula com o nº de subs, no lugar do subtítulo. */}
-            {!isChild && hasSubs ? (
-              <View className="bg-slate-100 rounded-full px-2 py-0.5">
-                <Text className="text-xs font-semibold text-slate-600">{subs.length} sub</Text>
-              </View>
-            ) : null}
             {/* v144: Arquivar/Excluir e "+ Subcategoria" só aparecem com a
                 categoria aberta — a linha fechada fica só com ícone, nome
                 e a pílula. A subcategoria já vive dentro do grupo aberto. */}

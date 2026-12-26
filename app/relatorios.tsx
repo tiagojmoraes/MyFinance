@@ -16,7 +16,7 @@
  *  e demais movimentos = fechamento). */
 import React from 'react';
 import { View, Text, Pressable, useWindowDimensions } from 'react-native';
-import { Screen, Card, Segmented } from '../src/components/ui';
+import { Screen, Card, Segmented, CountBadge } from '../src/components/ui';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { todaySP, monthAdd } from '../src/lib/dates';
@@ -24,7 +24,7 @@ import { groupMonthTotals, type FlowTx } from '../src/lib/flowModel';
 
 type Period = 'MES' | 'ANO' | '12M';
 type Basis = 'COMPETENCIA' | 'CAIXA';
-interface Slice { id: string; name: string; cents: number; color: string }
+interface Slice { id: string; name: string; cents: number; color: string; count: number }
 /** Paleta do modelo v2 aprovado (2026-12-26). */
 const COLORS_DESPESA = ['#c2185b', '#f2b705', '#087a55', '#7c3aed', '#0ea5e9'];
 const COLORS_RECEITA = ['#087a55', '#38bdf8', '#f2b705', '#7c3aed', '#c2185b'];
@@ -387,24 +387,28 @@ export default function RelatoriosScreen() {
   // Categorias do nível atual (Receita×Despesa ou categorias do lado
   // escolhido), ordenadas. A descida pra subcategoria é expansão
   // inline na lista (modelo v2): a rosca continua nas categorias.
-  const catRowsFull = React.useMemo<Array<{ id: string; name: string; cents: number }>>(() => {
+  const catRowsFull = React.useMemo<Array<{ id: string; name: string; cents: number; count: number }>>(() => {
     if (!active) return [];
     if (!kind) {
+      const cats = Array.from(active.cats.values());
       return [
-        { id: '__receita__', name: 'Receita', cents: active.entrou },
-        { id: '__despesa__', name: 'Despesa', cents: active.saiu },
+        { id: '__receita__', name: 'Receita', cents: active.entrou, count: cats.filter((a) => a.signed > 0).length },
+        { id: '__despesa__', name: 'Despesa', cents: active.saiu, count: cats.filter((a) => a.signed < 0).length },
       ].filter((c) => c.cents > 0);
     }
     return Array.from(active.cats.values())
       .filter((agg) => (kind === 'RECEITA' ? agg.signed > 0 : agg.signed < 0))
-      .map((agg) => ({ id: agg.id, name: agg.name, cents: Math.abs(agg.signed) }))
+      .map((agg) => ({
+        id: agg.id, name: agg.name, cents: Math.abs(agg.signed),
+        count: Math.max(1, Array.from(agg.parts.values()).filter((p) => p.signed !== 0).length),
+      }))
       .sort((a, b) => b.cents - a.cents);
   }, [active, kind]);
 
   const slices = React.useMemo<Slice[]>(() => {
     const top = catRowsFull.slice(0, 5);
     const rest = catRowsFull.slice(5).reduce((sum, c) => sum + c.cents, 0);
-    const all = rest > 0 ? [...top, { id: '__outros__', name: 'Outras categorias', cents: rest }] : top;
+    const all = rest > 0 ? [...top, { id: '__outros__', name: 'Outras categorias', cents: rest, count: catRowsFull.length - 5 }] : top;
     const palette = kind === 'RECEITA' ? COLORS_RECEITA : COLORS_DESPESA;
     let colored = 0;
     return all.map((c) => {
@@ -674,7 +678,7 @@ export default function RelatoriosScreen() {
                   </Text>
                   <Text className="text-[15px] font-bold text-slate-900">{formatBRL(s.cents)}</Text>
                   <Text className="text-sm font-bold text-slate-500 w-11 text-right">{pctSlices[idx]}%</Text>
-                  <Text className="text-lg font-extrabold text-emerald-800 w-4 text-center">{expanded ? '⌄' : '›'}</Text>
+                  <CountBadge count={s.count} open={expanded} />
                 </Pressable>
                 {expanded ? (
                   <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1.5">

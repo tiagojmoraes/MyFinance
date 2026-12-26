@@ -58,7 +58,7 @@
 import React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, Button } from '../src/components/ui';
+import { Screen, Card, Button, CountBadge } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
@@ -118,7 +118,6 @@ const SectionHead = React.memo(function SectionHead({ tone, title, count, open, 
       <View className={`rounded-full px-2 py-0.5 ${t.pillBg}`}>
         <Text className={`text-xs font-bold ${t.pillText}`}>{count}</Text>
       </View>
-      {onPress ? <Text className="text-slate-500 ml-auto">{open ? '▾' : '▸'}</Text> : null}
     </View>
   );
   if (!onPress) return inner;
@@ -136,8 +135,8 @@ const MonthHead = React.memo(function MonthHead({ label, count, open, monthKey, 
   return (
     <Pressable onPress={() => onToggle(monthKey)}>
       <View className="flex-row items-center gap-2 py-1">
-        <Text className="text-xs font-bold uppercase tracking-wide text-slate-500">{label} ({count})</Text>
-        <Text className="text-slate-500 ml-auto">{open ? '▾' : '▸'}</Text>
+        <Text className="text-xs font-bold uppercase tracking-wide text-slate-500 flex-1">{label}</Text>
+        <CountBadge count={count} open={open} />
       </View>
     </Pressable>
   );

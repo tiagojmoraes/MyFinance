@@ -450,6 +450,22 @@ export const Badge = React.memo(function Badge({ status, className = '' }: { sta
 });
 
 /**
+ * Selo de quantidade (padrão 2026-12-26): grupo expansível mostra
+ * quantos itens tem dentro, sem flechinha — a pessoa já sabe que
+ * toca ali. Aberto enche de verde-escuro; fechado fica claro.
+ */
+export const CountBadge = React.memo(function CountBadge({ count, open = false }: { count: number; open?: boolean }) {
+  return (
+    <View
+      className="rounded-full items-center justify-center px-1.5"
+      style={{ minWidth: 24, height: 24, backgroundColor: open ? '#064E3B' : '#E2E8F0' }}
+    >
+      <Text className="text-xs font-extrabold" style={{ color: open ? '#FFFFFF' : '#475569' }}>{count}</Text>
+    </View>
+  );
+});
+
+/**
  * Bolinha laranja com "✓" branco no centro — marca visual de CONTA FIXA.
  * Aparece em toda transação gerada por regra de recorrência (receita ou despesa)
  * e nas próprias regras, para o usuário reconhecer de imediato o lançamento fixo.

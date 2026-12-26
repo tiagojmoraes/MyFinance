@@ -15,7 +15,7 @@ import React from 'react';
 import { View, Text, Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '../src/components/icons';
-import { Screen, Card, EmptyState, Segmented } from '../src/components/ui';
+import { Screen, Card, EmptyState, Segmented, CountBadge } from '../src/components/ui';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { ICONS } from '../src/theme/icons';
@@ -243,11 +243,8 @@ export default function ProdutosScreen() {
             className="flex-row items-center gap-3 py-2"
             style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
           >
-            <View className="w-8 h-8 rounded-lg bg-[#064E3B] items-center justify-center">
-              <Text className="text-sm text-white">{catOpen ? '▾' : '▸'}</Text>
-            </View>
+            <CountBadge count={cat.total} open={catOpen} />
             <Text className="flex-1 text-base font-bold text-slate-900">{cat.icon ? `${cat.icon} ` : ''}{cat.name}</Text>
-            <Text className="text-sm text-slate-500">{cat.total} produto{cat.total === 1 ? '' : 's'}</Text>
           </Pressable>
           {catOpen ? (
             <View className="ml-3.5 border-l-[3px] border-emerald-200 pl-3 gap-2 pb-1.5">
@@ -272,11 +269,8 @@ export default function ProdutosScreen() {
                       className="flex-row items-center gap-2.5 py-2.5"
                       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
                     >
-                      <View className="w-7 h-7 rounded-lg bg-slate-200 items-center justify-center">
-                        <Text className="text-xs text-slate-600">{subOpen ? '▾' : '▸'}</Text>
-                      </View>
+                      <CountBadge count={sub.items.length} open={subOpen} />
                       <Text className="flex-1 font-bold text-slate-800">{sub.icon ? `${sub.icon} ` : ''}{sub.name}</Text>
-                      <Text className="text-sm text-slate-500">{sub.items.length}</Text>
                     </Pressable>
                     {subOpen ? (
                       <View className="ml-3 border-l-[3px] border-slate-200 pl-3 pb-2">

@@ -36,7 +36,7 @@ import React from 'react';
 import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-native';
 import { showToast } from '../lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, TextField, Select, Button, DateField, Segmented, QrGlyph } from '../src/components/ui';
+import { Screen, Card, TextField, Select, Button, DateField, Segmented, QrGlyph, CountBadge } from '../src/components/ui';
 import { ScopeConfirmDialog } from '../src/components/ScopeConfirmDialog';
 import { InstallmentPreview } from '../src/components/InstallmentPreview';
 import { CategorySelect, SubcategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
@@ -1385,13 +1385,12 @@ export default function LancamentoScreen() {
               accessibilityLabel={`${itemsOpen ? 'Recolher' : 'Expandir'} itens da nota fiscal`}
               className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-3"
             >
-              <Text className="text-sm font-bold text-emerald-700 w-4">{itemsOpen ? ICONS.recolher : ICONS.expandir}</Text>
+              <CountBadge count={nfceNote.items.length} open={itemsOpen} />
               <View className="flex-1">
                 <Text className="text-sm font-bold uppercase tracking-wide text-slate-800">
                   Itens da nota fiscal (NFC-e)
                 </Text>
               </View>
-              <Text className="text-xs text-slate-500">{nfceNote.items.length} item(ns)</Text>
             </Pressable>
             {itemsOpen ? (
               <Card className="gap-2">

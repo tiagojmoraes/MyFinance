@@ -26,7 +26,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '../../src/components/icons';
-import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, RollingAmount, Skeleton, HeaderAction } from '../../src/components/ui';
+import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, RollingAmount, Skeleton, HeaderAction, CountBadge as SeloQtd } from '../../src/components/ui';
 import { CreditCardRow } from '../../src/components/CreditCardRow';
 import { BankLogo, hasBankLogo } from '../../src/components/BankWallet';
 import { bankByName } from '../../src/lib/banks';
@@ -1633,7 +1633,7 @@ const ReservaChevron = React.memo(function ReservaChevron({ accName, accBalance,
         accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} reserva da Programação de Compra em ${accName}`}
         className="flex-row items-center gap-2 self-start"
       >
-        <Text className="text-xs font-bold text-violet-700">{open ? ICONS.recolher : ICONS.expandir}</Text>
+        <SeloQtd count={info.items.length} open={open} />
         <Text className="text-xs font-semibold text-violet-700">
           {ICONS.reserva} Reserva Programação de Compra: {hidden ? 'R$ ••••••' : formatBRL(info.totalCents)}
         </Text>
