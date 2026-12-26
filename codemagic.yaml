@@ -3,12 +3,12 @@ workflows:
     name: Android Workflow
     max_build_duration: 60
     environment:
-      node: 20
+      node: 24
       java: 17
     scripts:
       - name: Install dependencies
         script: |
-          npm install --legacy-peer-deps
+          npm ci --legacy-peer-deps
       - name: Prebuild Android
         script: |
           npx expo prebuild --platform android --clean
@@ -21,12 +21,12 @@ workflows:
     name: Android Dev Client
     max_build_duration: 60
     environment:
-      node: 20
+      node: 24
       java: 17
     scripts:
       - name: Install dependencies
         script: |
-          npm install --legacy-peer-deps
+          npm ci --legacy-peer-deps
       - name: Prebuild Android
         script: |
           npx expo prebuild --platform android --clean
