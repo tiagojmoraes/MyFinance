@@ -32,9 +32,7 @@ import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { showToast } from '../../lib/toast';
-import { BackupService } from '../../src/services/BackupService';
 import { SETTING_KEYS } from '../../src/services/SettingsService';
-import { clearLancamentos } from '../../src/db/seed';
 
 /** v39.2: versão 100% DINÂMICA — número e etiqueta derivados SEMPRE do app.json
  *  (expo-constants). Subiu a versão no app.json? O SOBRE acompanha sozinho,
@@ -200,7 +198,7 @@ export default function AjustesScreen() {
     const backupSvc = makeBackupService(services);
     const [row, backups, showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, relatoriosOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn] =
       await Promise.all([
-        services.db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'),
+        services.panel.schemaVersion(),
         backupSvc.listBackups(),
         services.settings.getBool(SETTING_KEYS.fluxoSaldoPorDia, false),
         services.settings.getBool(SETTING_KEYS.budgetsAtivado, false),
@@ -213,7 +211,7 @@ export default function AjustesScreen() {
         services.settings.getBool(SETTING_KEYS.sincronizarBancoNaHome, true),
         services.settings.getBool(SETTING_KEYS.biometricLock, true),
       ]);
-    setSchemaVersion(row?.user_version ?? null);
+    setSchemaVersion(row);
     setBackups(backups);
     setShowDaily(showDaily);
     setBudgetsOn(budgetsOn);
@@ -230,29 +228,9 @@ export default function AjustesScreen() {
   useDataEffect(load);
 
   const makeBackupService = (svc: typeof services) =>
-    new BackupService(svc.db, {
+    svc.makeBackup({
       databasePath: `${FileSystem.documentDirectory}SQLite/myfinance.db`,
       backupsDir: `${FileSystem.documentDirectory}backups/`,
-      vacuumInto: async (target) => {
-        const driver = svc.db as unknown as { vacuumInto?: (p: string) => Promise<void> };
-        if (typeof driver.vacuumInto !== 'function') throw new Error('Driver não suporta VACUUM INTO');
-        // v32: o SQLite abre o destino por caminho COMUM, mas o que vem de documentDirectory
-        // é um endereço file:// com caracteres codificados (no Expo Go a pasta do app é algo
-        // como %40anonymous%2F...). Decodifica UMA vez para virar o caminho real do disco;
-        // no APK instalado não há nada codificado e o resultado é o mesmo caminho.
-        let destino = target;
-        try {
-          destino = decodeURIComponent(target);
-        } catch {
-          /* mantém o caminho original */
-        }
-        try {
-          await driver.vacuumInto(destino);
-        } catch (e) {
-          // inclui o caminho tentado para diagnosticar sem adivinhar
-          throw new Error(`${e instanceof Error ? e.message : String(e)} [destino: ${destino}]`);
-        }
-      },
       listFiles: async (dir) => {
         try {
           return await FileSystem.readDirectoryAsync(dir);
@@ -471,7 +449,7 @@ export default function AjustesScreen() {
     setResetting(true);
     try {
       const { resetUserData } = require('../../src/db/seed') as typeof import('../../src/db/seed');
-      await resetUserData(services.db);
+      await services.data.resetUserData();
       bump();
       showToast('Dados apagados — o app está vazio (só as categorias que você cadastrou)');
     } catch (err) {
@@ -495,7 +473,7 @@ export default function AjustesScreen() {
     }
     setResetting(true);
     try {
-      await clearLancamentos(services.db);
+      await services.data.clearLancamentos();
       bump();
       showToast('Limpeza concluída — lançamentos, movimentações e NFC-e salvas apagados');
     } catch (err) {

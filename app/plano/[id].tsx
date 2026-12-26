@@ -34,7 +34,6 @@ import { useAppStore } from '../../src/store/appStore';
 import { showToast } from '../../lib/toast';
 import { formatBRL } from '../../src/lib/money';
 import { ICONS } from '../../src/theme/icons';
-import { loadAccounts, loadCards, loadCategories } from '../../src/lib/formOptions';
 
 export default function PlanoEditScreen() {
   const { id, seq } = useLocalSearchParams<{ id: string; seq?: string }>();
@@ -155,9 +154,9 @@ export default function PlanoEditScreen() {
       setAccountId(data.plan.account_id);
     }
     const [accs, cds, cats] = await Promise.all([
-      loadAccounts(svc.db),
-      loadCards(svc.db),
-      loadCategories(svc.db),
+      svc.form.loadAccounts(),
+      svc.form.loadCards(),
+      svc.form.loadCategories(),
     ]);
     setAccounts(accs);
     setCards(cds);

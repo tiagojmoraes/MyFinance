@@ -5,10 +5,10 @@
  * A validação virou funções pequenas por ramo, que devolvem a primeira
  * mensagem de erro em vez de dar `throw` no meio do fluxo.
  */
-import type { Services } from '../services';
+import type { Services } from './index';
 import type { TxKind } from '../theme';
-import { repeatToStep, type Repeat } from './repeat';
-import { todaySP, monthOf, dayInMonth, lastDayNumberOf } from './dates';
+import { repeatToStep, type Repeat } from '../lib/repeat';
+import { todaySP, monthOf, dayInMonth, lastDayNumberOf } from '../lib/dates';
 
 export type Modality = 'AVISTA' | 'FIXO' | 'PARCELADO';
 

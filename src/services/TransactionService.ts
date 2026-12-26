@@ -115,6 +115,12 @@ export class TransactionService {
   /** v26: gancho ligado em buildServices — o parcelamento do grupo acompanha a data do cabeçalho. */
   onGroupDateChange?: (groupId: string, oldDate: string, newDate: string) => Promise<void>;
 
+  /** Barreira 2026-12-25: tela que precisa de tudo-ou-nada pede aqui,
+   *  sem abrir transação no driver cru. Mesma transação de antes. */
+  inTransaction<T>(fn: () => Promise<T>): Promise<T> {
+    return this.db.transactionAsync(fn);
+  }
+
   constructor(
     private db: DbDriver,
     private onCardPurchase?: (cardId: string, transactionId: string, amountCents: number, occurredAtIso: string, referenceMonth?: string) => Promise<void>

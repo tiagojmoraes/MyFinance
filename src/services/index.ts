@@ -18,7 +18,14 @@ import { CategoryService } from './CategoryService';
 import { SettingsService, SqliteSettingsStore, MmkvSettingsStore, syncSettingsFromSqlite, type SettingsStore } from './SettingsService';
 import { BudgetService } from './BudgetService';
 import { SavingsService } from './SavingsService';
-import { DashboardService } from './DashboardService';
+import { DashboardService, PanelQueries } from './DashboardService';
+import { AccountRepo, CardRepo } from '../repos/accounts';
+import { TransactionRepo } from '../repos/finance';
+import { RecurrenceRepo } from '../repos/misc';
+import * as formOptions from '../lib/formOptions';
+import { buildGroupMonths, getGroupMonthTotalsAndLineValues } from '../lib/flowModel';
+import { resetUserData, clearLancamentos } from '../db/seed';
+import type { BackupServiceDeps } from './BackupService';
 import { SearchService } from './SearchService';
 import { BankMessageService } from './BankMessageService';
 import { WishlistService } from './WishlistService';
@@ -78,7 +85,25 @@ class DeferredDriver implements DbDriver {
 }
 
 export interface Services {
+  /** INTERNO (serviços/testes): tela NÃO usa — barreira 2026-12-25.
+   *  Tela pede serviço, repos, form, flow, panel ou data. */
   db: DbDriver;
+  repos: { accounts: AccountRepo; cards: CardRepo; transactions: TransactionRepo; recurrences: RecurrenceRepo };
+  form: {
+    loadAccounts: (opts?: Parameters<typeof formOptions.loadAccounts>[1]) => ReturnType<typeof formOptions.loadAccounts>;
+    loadCheckingAndTransferAccounts: () => ReturnType<typeof formOptions.loadCheckingAndTransferAccounts>;
+    loadCheckingAndSavingsAccounts: () => ReturnType<typeof formOptions.loadCheckingAndSavingsAccounts>;
+    loadAllAndSavingsAccounts: () => ReturnType<typeof formOptions.loadAllAndSavingsAccounts>;
+    loadCards: () => ReturnType<typeof formOptions.loadCards>;
+    loadCategories: () => ReturnType<typeof formOptions.loadCategories>;
+  };
+  flow: {
+    buildGroupMonths: (month: string, rows: Parameters<typeof buildGroupMonths>[2]) => ReturnType<typeof buildGroupMonths>;
+    getGroupMonthTotalsAndLineValues: (id: string, month: string) => ReturnType<typeof getGroupMonthTotalsAndLineValues>;
+  };
+  panel: PanelQueries;
+  data: { resetUserData: () => Promise<void>; clearLancamentos: () => Promise<void> };
+  makeBackup: (deps: Omit<BackupServiceDeps, 'vacuumInto'> & { vacuumInto?: BackupServiceDeps['vacuumInto'] }) => BackupService;
   balance: BalanceService;
   invoices: CardInvoiceService;
   transactions: TransactionService;
@@ -180,7 +205,35 @@ export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsSto
   savings.hydrateLedger(monthLedger);
   // v191: a poupança lê as preferências do mesmo serviço do app (MMKV).
   savings.hydrateSettings(settings);
-  return { db, balance, invoices, transactions, installments, recurrences, products, pantry, nfce, ofx, backup, categories, settings, budgets, savings, dashboard, search, bankMessages, wishlist, shoppingList, monthLedger, statement, pluggy };
+  const repos = { accounts: new AccountRepo(db), cards: new CardRepo(db), transactions: new TransactionRepo(db), recurrences: new RecurrenceRepo(db) };
+  const form = {
+    loadAccounts: (opts?: Parameters<typeof formOptions.loadAccounts>[1]) => formOptions.loadAccounts(db, opts),
+    loadCheckingAndTransferAccounts: () => formOptions.loadCheckingAndTransferAccounts(db),
+    loadCheckingAndSavingsAccounts: () => formOptions.loadCheckingAndSavingsAccounts(db),
+    loadAllAndSavingsAccounts: () => formOptions.loadAllAndSavingsAccounts(db),
+    loadCards: () => formOptions.loadCards(db),
+    loadCategories: () => formOptions.loadCategories(db),
+  };
+  const flow = {
+    buildGroupMonths: (month: string, rows: Parameters<typeof buildGroupMonths>[2]) => buildGroupMonths(db, month, rows),
+    getGroupMonthTotalsAndLineValues: (id: string, month: string) => getGroupMonthTotalsAndLineValues(db, id, month),
+  };
+  const panel = new PanelQueries(db);
+  const data = { resetUserData: () => resetUserData(db), clearLancamentos: () => clearLancamentos(db) };
+  const makeBackup: Services['makeBackup'] = (deps) => new BackupService(db, {
+    ...deps,
+    vacuumInto: deps.vacuumInto ?? (async (target: string) => {
+      // documentDirectory vem como file:// codificado; SQLite quer caminho comum.
+      let destino = target;
+      try { destino = decodeURIComponent(target); } catch { /* mantém */ }
+      try {
+        await (db as DbDriver & { vacuumInto: (p: string) => Promise<void> }).vacuumInto(destino);
+      } catch (e) {
+        throw new Error(`${e instanceof Error ? e.message : String(e)} [destino: ${destino}]`);
+      }
+    }),
+  });
+  return { db, repos, form, flow, panel, data, makeBackup, balance, invoices, transactions, installments, recurrences, products, pantry, nfce, ofx, backup, categories, settings, budgets, savings, dashboard, search, bankMessages, wishlist, shoppingList, monthLedger, statement, pluggy };
 }
 
 let singleton: Services | null = null;

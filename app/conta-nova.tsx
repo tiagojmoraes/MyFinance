@@ -25,7 +25,7 @@ import { genId } from '../src/lib/id';
 import { todaySP, ymdToBr, addDays, nowIso } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';
 import { BANKS_BY_CODE, bankByName } from '../src/lib/banks';
-import { AccountRepo, CardRepo, type CardRow } from '../src/repos/accounts';
+import { type CardRow } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
 
 export default function ContaNovaScreen() {
@@ -69,10 +69,10 @@ export default function ContaNovaScreen() {
   useDataEffect(async (svc) => {
     if (loaded) return;
     if (editId) {
-      const allCards = await new CardRepo(svc.db).listWithArchived();
+      const allCards = await svc.repos.cards.listWithArchived();
       setLinkedCards(allCards.filter((c) => !c.archived_at && c.linked_account_id === editId));
       // v96: o carregar e o salvar moram no AccountRepo.
-      const repo = new AccountRepo(svc.db);
+      const repo = svc.repos.accounts;
       const acc = await repo.getById(editId);
       if (acc) {
         setInclude(acc.include_in_general_balance === 1);
@@ -116,7 +116,7 @@ export default function ContaNovaScreen() {
     setSaving(true);
     try {
       const newId = genId();
-      const repo = new AccountRepo(services.db);
+      const repo = services.repos.accounts;
       if (editId) {
         await repo.update(editId, {
           name: name.trim(),
@@ -151,7 +151,7 @@ export default function ContaNovaScreen() {
   const doArchive = async () => {
     if (!editId) return;
     try {
-      await new AccountRepo(services.db).setArchivedAt(editId, archived ? null : nowIso());
+      await services.repos.accounts.setArchivedAt(editId, archived ? null : nowIso());
       bump();
       router.back();
     } catch (err) {
@@ -162,7 +162,7 @@ export default function ContaNovaScreen() {
   const doDelete = async () => {
     if (!editId) return;
     try {
-      await new AccountRepo(services.db).deleteById(editId);
+      await services.repos.accounts.deleteById(editId);
       setDeleteConfirmOpen(false);
       bump();
       router.back();

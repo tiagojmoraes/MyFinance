@@ -67,7 +67,6 @@ import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr, todaySP, addDays, monthLabel } from '../src/lib/dates';
-import { loadCategories } from '../src/lib/formOptions';
 import type { PluggyReviewItem } from '../src/services/PluggyService';
 
 /** v126 — agrupa os itens por conta/cartão vinculado, na ordem em que aparecem. */
@@ -387,7 +386,7 @@ export default function PluggyRevisaoScreen() {
       // contagem), não só a rede: qualquer etapa travada vira erro com
       // "Tentar de novo", nunca "Buscando…" eterno.
       const work = (async () => {
-        const cats = await loadCategories(services.db);
+        const cats = await services.form.loadCategories();
         if (seq === loadSeqRef.current) setCategories(cats);
         // A tela espera SÓ a revisão (lançamentos). Contas/investimentos
         // do syncAll rodam por trás: esperar o syncAll inteiro somava a

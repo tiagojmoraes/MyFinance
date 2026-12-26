@@ -24,7 +24,6 @@ import { showToast } from '../lib/toast';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
-import { loadCheckingAndSavingsAccounts } from '../src/lib/formOptions';
 import { ICONS } from '../src/theme/icons';
 import type { SavingsPlanRow, SavingsMode } from '../src/services/SavingsService';
 
@@ -55,7 +54,7 @@ export default function PoupancaScreen() {
     // v87) saem de UMA consulta, em paralelo com os planos — antes eram
     // 3 esperas em fila.
     const [{ checking, savings }, plans] = await Promise.all([
-      loadCheckingAndSavingsAccounts(services.db),
+      services.form.loadCheckingAndSavingsAccounts(),
       services.savings.listPlans(),
     ]);
     setAccounts(checking);

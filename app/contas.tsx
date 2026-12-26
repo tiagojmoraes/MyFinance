@@ -30,7 +30,6 @@ import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { todaySP, addDays } from '../src/lib/dates';
-import { AccountRepo } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
 
 interface AccountItem {
@@ -56,7 +55,7 @@ export default function ContasScreen() {
 
   const load = React.useCallback(async (svc: typeof services) => {
     // v91: as consultas moram no AccountRepo (lista + estatísticas em lote).
-    const repo = new AccountRepo(svc.db);
+    const repo = svc.repos.accounts;
     const rows = await repo.listWithArchived();
     const items: AccountItem[] = [];
     // v87 (BUG MÉDIA): a janela era date('now','+1 day') — o 'now' do SQLite é
@@ -108,7 +107,7 @@ export default function ContasScreen() {
   /** Desarquivar direto da lista recolhida (arquivar/excluir moram no alterar). */
   const doUnarchive = async (acc: AccountItem) => {
     try {
-      await new AccountRepo(services.db).setArchivedAt(acc.id, null);
+      await services.repos.accounts.setArchivedAt(acc.id, null);
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');

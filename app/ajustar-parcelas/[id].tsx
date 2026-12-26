@@ -34,7 +34,6 @@ import { showToast } from '../../lib/toast';
 import { formatBRL } from '../../src/lib/money';
 import { todaySP } from '../../src/lib/dates';
 import { ICONS } from '../../src/theme/icons';
-import { loadAccounts } from '../../src/lib/formOptions';
 
 interface Componente {
   planId: string;
@@ -106,7 +105,7 @@ export default function AjustarParcelasScreen() {
     if (isGroup) {
       const [plansAll, antAccs] = await Promise.all([
         svc.installments.listPlansByGroup(id),
-        loadAccounts(svc.db, { checkingOnly: true }),
+        svc.form.loadAccounts({ checkingOnly: true }),
       ]);
       const plans = plansAll.filter((p) => p.type !== 'INCOME');
       if (plans.length === 0) return null;
@@ -159,7 +158,7 @@ export default function AjustarParcelasScreen() {
     }
     const data = await svc.installments.getPlanEditData(id);
     if (!data) return null;
-    const antAccs = await loadAccounts(svc.db, { checkingOnly: true });
+    const antAccs = await svc.form.loadAccounts({ checkingOnly: true });
     setType(data.anchor?.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
     setDescription(data.anchor?.description ?? '');
     setMode(data.plan.mode);

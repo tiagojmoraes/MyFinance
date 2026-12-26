@@ -52,14 +52,11 @@ import { kindTheme, theme, type TxKind } from '../src/theme';
 import { ICONS } from '../src/theme/icons';
 import { todaySP, spDateOfIso, monthOf, monthAdd, monthLabel, lastDayOfMonth } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';
-import { loadCheckingAndTransferAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
 import { consolidatedGroupTotals } from '../src/lib/consolidado';
-import { getGroupMonthTotalsAndLineValues, type GroupMonthLineValues } from '../src/lib/flowModel';
+import type { GroupMonthLineValues } from '../src/lib/flowModel';
+import type { TransactionRepo } from '../src/repos/finance';
 import { repeatFromStep, type Repeat } from '../src/lib/repeat';
-import { saveLancamento, lineStartSeq, type ConsolidatedLine, type Modality } from '../src/lib/saveLancamento';
-import { TransactionRepo } from '../src/repos/finance';
-import { RecurrenceRepo } from '../src/repos/misc';
-import { AccountRepo, CardRepo } from '../src/repos/accounts';
+import { saveLancamento, lineStartSeq, type ConsolidatedLine, type Modality } from '../src/services/saveLancamento';
 
 const KIND_ICONS: Record<TxKind, string> = {
   EXPENSE: ICONS.despesa,
@@ -345,14 +342,14 @@ export default function LancamentoScreen() {
   useDataEffect(async (svc) => {
     const [cats, accountLists, cds] = await Promise.all([
       // v17 (melhoria 5): categorias ARQUIVADAS saem das escolhas de lançamento
-      loadCategories(svc.db),
+      svc.form.loadCategories(),
       // v94: no cadastro de RECEITA e DESPESA só conta CORRENTE entra — poupança/
       // dinheiro ficam fora (não são destino/débito do lançamento à vista). A edição
       // mantém a conta original SOMANDO o id dela à lista (legacy).
       // Transferência é entre contas: corrente E poupança nos dois lados.
       // Uma consulta só: corrente é subconjunto de corrente+poupança.
-      loadCheckingAndTransferAccounts(svc.db),
-      loadCards(svc.db),
+      svc.form.loadCheckingAndTransferAccounts(),
+      svc.form.loadCards(),
     ]);
     const accs = accountLists.checking;
     const transferAccs = accountLists.transfer;
@@ -369,11 +366,11 @@ export default function LancamentoScreen() {
     if (params.edit) {
       // v40 — transferência: origem E DESTINO originais entram na lista (a
       // caixinha de reserva é CASH e ficava de fora — o "Para" aparecia vazio).
-      const originalAcc = await new TransactionRepo(svc.db).getById(String(params.edit));
+      const originalAcc = await svc.repos.transactions.getById(String(params.edit));
       editRow = originalAcc;
       for (const oid of [originalAcc?.account_id, originalAcc?.transfer_account_id]) {
         if (oid && (!accList.some((a) => a.id === oid) || !transferAccList.some((a) => a.id === oid))) {
-          const orig = await new AccountRepo(svc.db).getById(oid);
+          const orig = await svc.repos.accounts.getById(oid);
           if (orig) {
             if (!accList.some((a) => a.id === oid)) accList = [...accList, { id: oid, label: `${orig.name} (orig.)`, type: orig.type }];
             if (!transferAccList.some((a) => a.id === oid)) {
@@ -409,8 +406,8 @@ export default function LancamentoScreen() {
       // v10: GRUPO CONSOLIDADO — edição do cabeçalho (Descrição do Grupo Geral + data)
       if (row && row.kind === 'CONSOLIDATED') {
         const [children, rules, plans] = await Promise.all([
-          new TransactionRepo(svc.db).listChildrenForEdit(String(params.edit)),
-          new RecurrenceRepo(svc.db).listByGroup(String(params.edit)),
+          svc.repos.transactions.listChildrenForEdit(String(params.edit)),
+          svc.repos.recurrences.listByGroup(String(params.edit)),
           svc.installments.listPlansByGroup(String(params.edit)),
         ]);
         // v161: saldo do grupo NO MÊS VISTO (o mês de onde o usuário veio no
@@ -424,7 +421,7 @@ export default function LancamentoScreen() {
         // Saldo + linhas numa carga só do conteúdo do grupo (antes 2×).
         let monthLineValues: GroupMonthLineValues | null = null;
         try {
-          const { totals: saldo, lineValues } = await getGroupMonthTotalsAndLineValues(svc.db, String(params.edit), viewMonth);
+          const { totals: saldo, lineValues } = await svc.flow.getGroupMonthTotalsAndLineValues(String(params.edit), viewMonth);
           setGroupMonthSaldo({ month: viewMonth, debits: saldo.debits, credits: saldo.credits });
           monthLineValues = lineValues;
         } catch {
@@ -614,7 +611,7 @@ export default function LancamentoScreen() {
     // Duplicar (v7.0.4): preenche o formulário com os dados do lançamento de origem.
     // A data vem como hoje — duplicar registra um lançamento NOVO, não um retroativo.
     if (params.dup) {
-      const row = await new TransactionRepo(svc.db).getById(String(params.dup));
+      const row = await svc.repos.transactions.getById(String(params.dup));
       if (row) {
         setDupFrom(row.description);
         setKind(row.type === 'TRANSFER' ? 'TRANSFER' : row.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
@@ -654,7 +651,7 @@ export default function LancamentoScreen() {
         // lançamento vai para o CARTÃO com final 6830 (quando cadastrado);
         // sem forma de pagamento ou no débito, segue em CONTA.
         if (m.payment_method === 'CREDITO' && m.card_final) {
-          const card = await new CardRepo(svc.db).getByLastFour(m.card_final);
+          const card = await svc.repos.cards.getByLastFour(m.card_final);
           if (card) {
             setCardId(card.id);
             setTarget('CARD');
@@ -818,7 +815,7 @@ export default function LancamentoScreen() {
     [editKind, lines]
   );
 
-  /** v90 — o corpo do save mora em src/lib/saveLancamento.ts; aqui só fica
+  /** v90 — o corpo do save mora em src/services/saveLancamento.ts; aqui só fica
    *  a chamada com os estados do formulário (e o toast de erro). */
   const save = async () => {
     setSaving(true);

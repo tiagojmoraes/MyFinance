@@ -7,7 +7,7 @@ import { Screen, Card, Segmented } from '../src/components/ui';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { todaySP, monthAdd } from '../src/lib/dates';
-import { buildGroupMonths, groupMonthTotals, type FlowTx } from '../src/lib/flowModel';
+import { groupMonthTotals, type FlowTx } from '../src/lib/flowModel';
 
 type Period = 'MES' | 'ANO' | '12M';
 interface Slice { name: string; cents: number; color: string }
@@ -108,26 +108,7 @@ export default function RelatoriosScreen() {
     // FAIXA inteira em paralelo — a fatura era 1 consulta por mês
     // (12 no Ano/12M) e o total por categoria é o mesmo somando a
     // faixa de uma vez (a pizza acumula o período todo).
-    const [catRowsDb, planCats, invCats] = await Promise.all([
-      svc.db.getAllAsync<{ name: string; parent: string | null }>(
-        `SELECT c.name AS name, cp.name AS parent FROM categories c
-           LEFT JOIN categories cp ON cp.id = c.parent_id`),
-      svc.db.getAllAsync<{ planId: string; name: string | null }>(
-        `SELECT p.id AS planId, c.name AS name FROM installment_plans p
-           LEFT JOIN transactions a ON a.id = p.original_transaction_id
-           LEFT JOIN categories c ON c.id = a.category_id`),
-      svc.db.getAllAsync<{ month: string; name: string | null; cents: number }>(
-        `SELECT substr(inv.due_date, 1, 7) AS month, c.name AS name, SUM(ii.amount_cents) AS cents
-           FROM invoice_items ii
-           JOIN invoices inv ON inv.id = ii.invoice_id
-           LEFT JOIN transactions t ON t.id = ii.transaction_id
-           LEFT JOIN installments i ON i.id = ii.installment_id
-           LEFT JOIN installment_plans p ON p.id = i.plan_id
-           LEFT JOIN transactions a ON a.id = p.original_transaction_id
-           LEFT JOIN categories c ON c.id = COALESCE(t.category_id, a.category_id)
-          WHERE substr(inv.due_date, 1, 7) >= ? AND substr(inv.due_date, 1, 7) < ?
-          GROUP BY month, c.name`, [from.slice(0, 7), to.slice(0, 7)]),
-    ]);
+    const { catRowsDb, planCats, invCats } = await svc.panel.reportAux(from.slice(0, 7), to.slice(0, 7));
     const invCatsByMonth = new Map<string, typeof invCats>();
     for (const r of invCats) {
       const list = invCatsByMonth.get(r.month) ?? [];
@@ -162,7 +143,7 @@ export default function RelatoriosScreen() {
         svc.installments.listAccountInstallmentsDueInMonth(month),
       ]);
       const allRows = rows as unknown as FlowTx[];
-      const built = await buildGroupMonths(svc.db, month, allRows);
+      const built = await svc.flow.buildGroupMonths(month, allRows);
       const grouped = new Set<string>([...built.occIds, ...built.instIds]);
       for (const grp of Object.values(built.gm)) {
         const t = groupMonthTotals(grp);
@@ -221,14 +202,7 @@ export default function RelatoriosScreen() {
   React.useEffect(() => {
     if (drill !== 'Compra Mensal') { setCompraSub(null); return; }
     let alive = true;
-    void services.db.getAllAsync<{ name: string; cents: number }>(
-      `SELECT c.name AS name, SUM(i.total_cents) AS cents
-         FROM nfce_items i
-         JOIN nfce_documents d ON d.access_key = i.access_key
-         JOIN products_catalog p ON p.id = i.product_id
-         JOIN categories c ON c.id = p.category_id
-        WHERE substr(d.issued_at, 1, 10) >= ? AND substr(d.issued_at, 1, 10) < ?
-        GROUP BY c.name ORDER BY cents DESC`, [from, to])
+    void services.panel.compraMensalDrill(from, to)
       .then((sub) => { if (alive) setCompraSub(sub); })
       .catch(() => { if (alive) setCompraSub(null); });
     return () => { alive = false; };

@@ -12,7 +12,6 @@ import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { ymdToBr } from '../src/lib/dates';
 import { pareceLatin1, textoOfx } from '../src/lib/ofxEncoding';
-import { loadAccounts } from '../src/lib/formOptions';
 
 interface ImportRow {
   id: string;
@@ -34,7 +33,7 @@ export default function OfxScreen() {
   useDataEffect(async (svc) => {
     const [list, accs] = await Promise.all([
       svc.ofx.listImports(),
-      loadAccounts(svc.db),
+      svc.form.loadAccounts(),
     ]);
     setImports(list as unknown as ImportRow[]);
     setAccounts(accs);

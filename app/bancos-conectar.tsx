@@ -54,7 +54,6 @@ import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr, spDateOfIso, todaySP, addDays } from '../src/lib/dates';
-import { loadAllAndSavingsAccounts, loadCards, loadCategories } from '../src/lib/formOptions';
 import type { CategoryOption } from '../src/components/CategorySelect';
 import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink, type PluggyInvestment } from '../src/services/PluggyService';
 
@@ -229,9 +228,9 @@ export default function BancosConectarScreen() {
     const [cfg, savedLinks, accs, cards, cats, last] = await Promise.all([
       svc.pluggy.getConfig(),
       svc.pluggy.getAccountLinks(),
-      loadAllAndSavingsAccounts(svc.db),
-      loadCards(svc.db),
-      loadCategories(svc.db),
+      svc.form.loadAllAndSavingsAccounts(),
+      svc.form.loadCards(),
+      svc.form.loadCategories(),
       svc.pluggy.getLastSyncAt(),
     ]);
     setProxyUrl(cfg.proxyUrl);

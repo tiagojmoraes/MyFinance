@@ -16,7 +16,7 @@ import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
-import { AccountRepo, CardRepo, type AccountRow } from '../src/repos/accounts';
+import { type AccountRow } from '../src/repos/accounts';
 import { bankByName, BANKS_BY_CODE } from '../src/lib/banks';
 import { nowIso } from '../src/lib/dates';
 import { showToast } from '../lib/toast';
@@ -57,10 +57,10 @@ export default function CartaoNovoScreen() {
 
   useDataEffect(async (svc) => {
     if (loaded) return;
-    const accounts = await new AccountRepo(svc.db).listWithArchived();
+    const accounts = await svc.repos.accounts.listWithArchived();
     setCheckingAccounts(accounts.filter((a) => a.type === 'CHECKING' && !a.archived_at));
     if (editId) {
-      const repo = new CardRepo(svc.db);
+      const repo = svc.repos.cards;
       const [row, hasMovements] = await Promise.all([repo.getDetailById(editId), repo.hasMovements(editId)]);
       setMovements(hasMovements);
       if (row) {
@@ -89,7 +89,7 @@ export default function CartaoNovoScreen() {
       if (!Number.isInteger(closing) || closing < 1 || closing > 31) throw new Error('Dia do fechamento entre 1 e 31');
       if (!Number.isInteger(due) || due < 1 || due > 31) throw new Error('Dia do vencimento entre 1 e 31');
       if (editId) {
-        await new CardRepo(services.db).update(editId, {
+        await services.repos.cards.update(editId, {
           name: name.trim(),
           last_four_digits: last4.trim() || null,
           closing_day: closing,
@@ -99,7 +99,7 @@ export default function CartaoNovoScreen() {
           limit_cents: limitCents > 0 ? limitCents : null,
         });
       } else {
-        await new CardRepo(services.db).insert({
+        await services.repos.cards.insert({
           id: genId(),
           name: name.trim(),
           last_four_digits: last4.trim() || null,
@@ -122,7 +122,7 @@ export default function CartaoNovoScreen() {
   const doArchive = async () => {
     if (!editId) return;
     try {
-      await new CardRepo(services.db).setArchivedAt(editId, archived ? null : nowIso());
+      await services.repos.cards.setArchivedAt(editId, archived ? null : nowIso());
       bump();
       router.back();
     } catch (err) {
@@ -133,7 +133,7 @@ export default function CartaoNovoScreen() {
   const doDelete = async () => {
     if (!editId) return;
     try {
-      const blockers = await new CardRepo(services.db).getDeleteBlockers(editId);
+      const blockers = await services.repos.cards.getDeleteBlockers(editId);
       if (blockers.plans > 0) {
         setDeleteBlockReason(`Este cartão tem ${blockers.plans} parcelamento(s) — apague ou arquive os parcelamentos antes.`);
         return;
@@ -142,7 +142,7 @@ export default function CartaoNovoScreen() {
         setDeleteBlockReason(`Este cartão tem ${blockers.openInvoices} fatura(s) em aberto — quite-as antes de excluir o cartão.`);
         return;
       }
-      await new CardRepo(services.db).deleteById(editId);
+      await services.repos.cards.deleteById(editId);
       setDeleteConfirmOpen(false);
       bump();
       router.back();

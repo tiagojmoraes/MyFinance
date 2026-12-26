@@ -50,7 +50,6 @@ import type {
   WishlistClass, WishlistClassView, WishlistItemView, WishlistMethodology,
 } from '../src/services/WishlistService';
 import { RESERVA_ACCOUNT_NAME } from '../src/services/WishlistService';
-import { AccountRepo } from '../src/repos/accounts';
 
 const CLASSES: Array<{ id: WishlistClass; label: string }> = [
   { id: 'PRIORIDADE', label: 'Prioridade' },
@@ -101,7 +100,7 @@ export default function ListaDesejosScreen() {
     // cargas pesadas jogadas fora a cada abertura. Fora.
     // dataVersion nas duas leituras da lista: a 2ª (dentro da
     // metodologia) acerta o cache em vez de reler itens+reservas.
-    const repo = new AccountRepo(services.db);
+    const repo = services.repos.accounts;
     const [classes, method, accs, box] = await Promise.all([
       services.wishlist.listOpen(dataVersion),
       services.wishlist.getMethodology(month, { dataVersion }).catch(() => null),

@@ -18,7 +18,6 @@ import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
-import { CardRepo } from '../src/repos/accounts';
 import { ICONS } from '../src/theme/icons';
 
 interface CardItem {
@@ -40,7 +39,7 @@ export default function CartoesScreen() {
 
   useDataEffect(async (svc) => {
     // v94: a lista mora no CardRepo.
-    const rows = await new CardRepo(svc.db).listWithArchived();
+    const rows = await svc.repos.cards.listWithArchived();
     const items: CardItem[] = rows.map((card) => ({
       id: card.id,
       name: card.name,
@@ -59,7 +58,7 @@ export default function CartoesScreen() {
 
   const doUnarchive = async (card: CardItem) => {
     try {
-      await new CardRepo(services.db).setArchivedAt(card.id, null);
+      await services.repos.cards.setArchivedAt(card.id, null);
       bump();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');

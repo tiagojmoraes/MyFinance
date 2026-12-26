@@ -97,48 +97,7 @@ export default function CadastroScreen() {
   const [painel, setPainel] = React.useState<Painel | null>(null);
 
   useDataEffect(async (svc) => {
-    const [contas, cartoes, cats, prods] = await Promise.all([
-      svc.db.getFirstAsync<{
-        ativas: number; corrente: number; poupanca: number; dinheiro: number; arquivadas: number;
-      }>(
-        `SELECT
-           SUM(archived_at IS NULL) AS ativas,
-           SUM(archived_at IS NULL AND type = 'CHECKING') AS corrente,
-           SUM(archived_at IS NULL AND type = 'SAVINGS') AS poupanca,
-           SUM(archived_at IS NULL AND type = 'CASH') AS dinheiro,
-           SUM(archived_at IS NOT NULL) AS arquivadas
-         FROM accounts`
-      ),
-      svc.db.getFirstAsync<{
-        ativos: number; arquivados: number; com_conta_pagadora: number; com_limite: number;
-      }>(
-        `SELECT
-           SUM(archived_at IS NULL) AS ativos,
-           SUM(archived_at IS NOT NULL) AS arquivados,
-           SUM(archived_at IS NULL AND linked_account_id IS NOT NULL) AS com_conta_pagadora,
-           SUM(archived_at IS NULL AND limit_cents IS NOT NULL) AS com_limite
-         FROM cards`
-      ),
-      svc.db.getFirstAsync<{
-        categorias: number; subcategorias: number; arquivadas: number;
-      }>(
-        `SELECT
-           SUM(archived_at IS NULL AND parent_id IS NULL) AS categorias,
-           SUM(archived_at IS NULL AND parent_id IS NOT NULL) AS subcategorias,
-           SUM(archived_at IS NOT NULL) AS arquivadas
-         FROM categories`
-      ),
-      svc.db.getFirstAsync<{
-        ativos: number; classificados: number; a_classificar: number; inativos: number;
-      }>(
-        `SELECT
-           SUM(COALESCE(status, 'ATIVO') <> 'INATIVO') AS ativos,
-           SUM(COALESCE(status, 'ATIVO') <> 'INATIVO' AND COALESCE(origin, 'NFCE') = 'USER') AS classificados,
-           SUM(COALESCE(status, 'ATIVO') <> 'INATIVO' AND COALESCE(origin, 'NFCE') <> 'USER') AS a_classificar,
-           SUM(COALESCE(status, 'ATIVO') = 'INATIVO') AS inativos
-         FROM products_catalog`
-      ),
-    ]);
+    const { contas, cartoes, cats, prods } = await svc.panel.cadastroCounts();
     setPainel({
       contasAtivas: contas?.ativas ?? 0,
       contasCorrente: contas?.corrente ?? 0,

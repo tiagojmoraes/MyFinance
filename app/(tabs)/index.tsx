@@ -34,7 +34,6 @@ import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { formatBRL } from '../../src/lib/money';
 import { todaySP, addDays } from '../../src/lib/dates';
-import { loadCategories } from '../../src/lib/formOptions';
 import { ICONS } from '../../src/theme/icons';
 import { SETTING_KEYS } from '../../src/services/SettingsService';
 import { getCapturedBankNotifications } from '../../src/lib/bankNotifications';
@@ -189,7 +188,7 @@ export default function HomeScreen() {
     if (autoSyncRef.current) return autoSyncRef.current;
     const run = (async (): Promise<boolean> => {
     try {
-      const cats = await loadCategories(svc.db);
+      const cats = await svc.form.loadCategories();
       const dateTo = todaySP();
       // Sem force: dentro do TTL de 5 min (mesmo fechando/reabrindo) vale a
       // revisão guardada — bolinha e saldo de investimento saem dela/vínculos.
@@ -234,7 +233,7 @@ export default function HomeScreen() {
       // com dado mais novo: esperar ela em vez de buscar de novo.
       if (autoSyncRef.current && await autoSyncRef.current) return;
       try {
-        const cats = await loadCategories(svc.db);
+        const cats = await svc.form.loadCategories();
         const dateTo = todaySP();
         const review = await svc.pluggy.fetchReview(addDays(dateTo, -30), dateTo, cats);
         const undecided = await svc.pluggy.countUndecided().catch(() => 0);

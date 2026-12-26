@@ -147,7 +147,6 @@ import {
 // da posição, sem ponte JS por evento (era o "brigando com a tela").
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList) as typeof FlashList;
 import { formatBRL } from '../../src/lib/money';
-import { AccountRepo } from '../../src/repos/accounts';
 import { orcadoGastoLinha } from '../../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../../src/lib/monthEndBalance';
 import { diffExtrato } from '../../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
@@ -171,6 +170,7 @@ import type { SavingsMonthOverview } from '../../src/services/SavingsService';
 import type { WishlistClassView, WishlistProjection } from '../../src/services/WishlistService';
 import { projectionMonthPlan } from '../../src/services/WishlistService'; // v95: plano do mês visto (card fixo + Saldo do dia)
 import { ICONS } from '../../src/theme/icons';
+import type { AccountRepo } from '../../src/repos/accounts';
 
 type Filter = 'ALL' | 'INCOME' | 'EXPENSE';
 
@@ -1671,7 +1671,7 @@ export default function FluxoScreen() {
         ]);
         const allRows = rows as unknown as FlowTx[];
         // v13 (bug 1.A): agregação mensal dos consolidados
-        const built = await buildGroupMonths(svc.db, month, allRows);
+        const built = await svc.flow.buildGroupMonths(month, allRows);
         return { allRows, invRows, instRows, built };
       })();
       listPromise.catch(() => undefined); // o erro (se houver) sobe no await abaixo
@@ -1782,7 +1782,7 @@ export default function FluxoScreen() {
       // extrato, livro e ajustes (antes 3 leituras de accounts).
       let scopeContas: Awaited<ReturnType<AccountRepo['listScope']>> | undefined;
       if (showDailyFlag || wishlistFlag || budgetsFlag || savingsFlag) {
-        scopeContas = await new AccountRepo(svc.db).listScope().catch(() => undefined);
+        scopeContas = await svc.repos.accounts.listScope().catch(() => undefined);
         if (!isCurrent()) return false;
       }
 
@@ -1926,7 +1926,7 @@ export default function FluxoScreen() {
             return;
           }
           try {
-            const scopeIds = scopeContas?.map((c) => c.id) ?? await new AccountRepo(svc.db).listScopeIds();
+            const scopeIds = scopeContas?.map((c) => c.id) ?? await svc.repos.accounts.listScopeIds();
             const [ba, sa] = await Promise.all([
               budgetsFlag ? svc.budgets.getMonthFluxAdjust(month, scopeIds, dataVersion, { skipTransitorySync: transitorySynced }) : Promise.resolve(null),
               savingsFlag ? svc.savings.getMonthFluxAdjust(month, scopeIds, dataVersion) : Promise.resolve(null),
@@ -2864,7 +2864,7 @@ export default function FluxoScreen() {
     try {
       // v87 (BUG MÉDIA): o grupo era marcado item a item SEM transação — uma
       // falha no meio deixava o grupo PARCIALMENTE pago. Agora é tudo ou nada.
-      await services.db.transactionAsync(async () => {
+      await services.transactions.inTransaction(async () => {
         for (const t of txs) {
           await services.transactions.setPaymentStatus(t.id, next);
         }
@@ -2965,7 +2965,7 @@ export default function FluxoScreen() {
       const detail = await services.invoices.getInvoiceDetail(inv.invoiceId);
       const payments = detail?.payments ?? [];
       if (payments.length === 0) return;
-      await services.db.transactionAsync(async () => {
+      await services.transactions.inTransaction(async () => {
         for (const p of payments) await services.invoices.deletePayment(p.id);
       });
       bump();
