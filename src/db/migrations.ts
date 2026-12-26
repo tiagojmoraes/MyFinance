@@ -3190,6 +3190,73 @@ UPDATE transactions
  WHERE category_id IS NULL AND kind = 'CONSOLIDATED' AND description LIKE 'Financiamento • Dr%';
 `,
     },
+    // Regra estrutural do Tiago (2026-12-26): consolidado fica tudo
+    // dentro da mesma categoria, quebrado em subcategorias pelo valor
+    // cheio — rateio descaracteriza, ele não sabe quanto gasta.
+    // Crédito dentro do grupo ganha subcategoria própria e aparece
+    // como linha abatendo dentro da categoria: a Cota FGTS vira
+    // "Antecipação FGTS" em Financiamento (uso raro, mas contabiliza;
+    // é crédito dele, não receita solta nem custo fixo). Amortização
+    // e Seguro saem de "Banco" pra subcategoria própria, pra cada
+    // linha do grupo aparecer com o nome e o valor do Fluxo. Só
+    // category_id muda em template/regra: nenhum valor, data ou
+    // status — líquido, KPI e fechamento intactos.
+    {
+      version: 106,
+      name: 'v106_consolidado_valor_cheio_fgts',
+      sql: `
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-financiamento-antecipacao-fgts', 'Antecipação FGTS', p.id, '🏦', 'BOTH'
+  FROM categories p WHERE p.name = 'Financiamento' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Antecipação FGTS' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-financiamento-amortizacao', 'Amortização', p.id, '📉', 'DEBIT'
+  FROM categories p WHERE p.name = 'Financiamento' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Amortização' AND parent_id = p.id);
+INSERT INTO categories (id, name, parent_id, icon, direction)
+SELECT 'cat-financiamento-seguro', 'Seguro', p.id, '🛡️', 'DEBIT'
+  FROM categories p WHERE p.name = 'Financiamento' AND p.parent_id IS NULL
+   AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Seguro' AND parent_id = p.id);
+
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Financiamento' AND p.parent_id IS NULL AND c.name = 'Antecipação FGTS')
+ WHERE description LIKE 'Cota • FGTS%'
+   AND id IN (SELECT p.original_transaction_id FROM installment_plans p
+               JOIN transactions g ON g.id = p.group_transaction_id
+              WHERE g.description LIKE 'Financiamento • Dr%');
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Financiamento' AND p.parent_id IS NULL AND c.name = 'Amortização')
+ WHERE description = 'Amortização'
+   AND id IN (SELECT p.original_transaction_id FROM installment_plans p
+               JOIN transactions g ON g.id = p.group_transaction_id
+              WHERE g.description LIKE 'Financiamento • Dr%');
+UPDATE transactions
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Financiamento' AND p.parent_id IS NULL AND c.name = 'Seguro')
+ WHERE description = 'Seguro'
+   AND id IN (SELECT p.original_transaction_id FROM installment_plans p
+               JOIN transactions g ON g.id = p.group_transaction_id
+              WHERE g.description LIKE 'Financiamento • Dr%');
+
+UPDATE recurrence_rules
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Financiamento' AND p.parent_id IS NULL AND c.name = 'Antecipação FGTS')
+ WHERE description LIKE 'Cota • FGTS%'
+   AND group_transaction_id IN (SELECT id FROM transactions WHERE description LIKE 'Financiamento • Dr%');
+UPDATE recurrence_rules
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Financiamento' AND p.parent_id IS NULL AND c.name = 'Amortização')
+ WHERE description = 'Amortização'
+   AND group_transaction_id IN (SELECT id FROM transactions WHERE description LIKE 'Financiamento • Dr%');
+UPDATE recurrence_rules
+   SET category_id = (SELECT c.id FROM categories c JOIN categories p ON p.id = c.parent_id
+                       WHERE p.name = 'Financiamento' AND p.parent_id IS NULL AND c.name = 'Seguro')
+ WHERE description = 'Seguro'
+   AND group_transaction_id IN (SELECT id FROM transactions WHERE description LIKE 'Financiamento • Dr%');
+`,
+    },
 ];
 
 /**

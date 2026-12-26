@@ -2,11 +2,18 @@
  *  2026-12-26): Competência = previsto do período (fatura pelo total
  *  no vencimento); Caixa = efetivado (fatura pelo pagamento no mês
  *  pago). KPI, pizza e lista saem da MESMA agregação assinada por
- *  categoria (identidade, não nome): estorno abate a categoria e
- *  categoria com líquido negativo vira receita, nunca fatia negativa.
- *  Reconciliação fecha com o saldo do Fluxo (abertura + entrou −
- *  saiu + orçamento/poupança/programação e demais movimentos =
- *  fechamento). */
+ *  categoria (identidade, não nome). Regra estrutural do Tiago
+ *  (2026-12-26): consolidado fica tudo dentro da mesma categoria,
+ *  quebrado em subcategorias pelo VALOR CHEIO de cada linha, igual
+ *  ao Fluxo — nada de rateio descaracterizando. Crédito dentro do
+ *  grupo (ex.: Antecipação FGTS, água do inquilino) é linha própria
+ *  visível abatendo dentro da categoria, sem virar receita solta;
+ *  a categoria entra pelo líquido e o % da subcategoria é sobre o
+ *  líquido (crédito com % negativo, soma fecha 100%). Exceção
+ *  matemática: fatura no Caixa com pagamento parcial rateia o pago
+ *  pelas categorias dos itens. Reconciliação fecha com o saldo do
+ *  Fluxo (abertura + entrou − saiu + orçamento/poupança/programação
+ *  e demais movimentos = fechamento). */
 import React from 'react';
 import { View, Text, Pressable, useWindowDimensions } from 'react-native';
 import { Screen, Card, Segmented } from '../src/components/ui';
@@ -23,9 +30,11 @@ const COLORS_DESPESA = ['#c2185b', '#f2b705', '#087a55', '#7c3aed', '#0ea5e9'];
 const COLORS_RECEITA = ['#087a55', '#38bdf8', '#f2b705', '#7c3aed', '#c2185b'];
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
-/** Percentuais inteiros fechando 100% (maior resto). */
+/** Percentuais inteiros fechando 100% (maior resto). Aceita fatia
+ *  negativa (crédito abatendo dentro da categoria): % sobre o
+ *  líquido, crédito negativo, soma continua 100%. */
 function percents(slices: Array<{ cents: number }>, total: number): number[] {
-  if (total <= 0) return slices.map(() => 0);
+  if (total === 0) return slices.map(() => 0);
   const raw = slices.map((s) => (s.cents / total) * 100);
   const out = raw.map(Math.floor);
   let rest = 100 - out.reduce((a, b) => a + b, 0);
@@ -149,16 +158,35 @@ export default function RelatoriosScreen() {
     // subcategoria ou descrição, também assinada.
     const makeLedger = () => new Map<string, CatAgg>();
     const ledgers: Record<Basis, Map<string, CatAgg>> = { COMPETENCIA: makeLedger(), CAIXA: makeLedger() };
-    const addSigned = (b: Basis, categoryId: string | null, categoryName: string | null, signed: number, partName?: string) => {
-      if (signed === 0) return;
+    const rootOf = (categoryId: string | null, categoryName: string | null) => {
       const cat = categoryId ? catById.get(categoryId) : undefined;
-      const rootId = cat?.parentId ?? categoryId ?? SEM_CAT;
-      const rootName = cat?.parent ?? categoryName ?? 'Sem categoria';
+      return {
+        cat,
+        rootId: cat?.parentId ?? categoryId ?? SEM_CAT,
+        rootName: cat?.parent ?? categoryName ?? 'Sem categoria',
+      };
+    };
+    // rootOverride: consolidado fica tudo dentro da mesma categoria
+    // (a do grupo), mesmo quando a linha nasceu classificada em
+    // outra ou sem classificação — a linha vira parte pelo nome.
+    const addSigned = (
+      b: Basis, categoryId: string | null, categoryName: string | null, signed: number,
+      partName?: string, rootOverride?: { rootId: string; rootName: string },
+    ) => {
+      if (signed === 0) return;
+      const { cat, rootId: ownRootId, rootName: ownRootName } = rootOf(categoryId, categoryName);
+      const rootId = rootOverride?.rootId ?? ownRootId;
+      const rootName = rootOverride?.rootName ?? ownRootName;
       const ledger = ledgers[b];
       const agg = ledger.get(rootId) ?? { id: rootId, name: rootName, signed: 0, parts: new Map() };
       agg.signed += signed;
-      const partKey = categoryId ?? partName ?? rootName;
-      const partLabel = cat?.parentId ? cat.name : (partName ?? categoryName ?? rootName);
+      const sameRoot = ownRootId === rootId;
+      const baseKey = sameRoot ? (categoryId ?? partName ?? rootName) : (partName ?? categoryName ?? rootName);
+      const partLabel = sameRoot && cat?.parentId ? cat.name : (partName ?? categoryName ?? rootName);
+      // Parte separada por sinal: despesa e crédito da mesma
+      // subcategoria (água do condomínio) aparecem em duas linhas,
+      // valor cheio, zerando — nunca somem um dentro do outro.
+      const partKey = `${baseKey}|${signed > 0 ? '+' : '-'}`;
       const part = agg.parts.get(partKey) ?? { name: partLabel, signed: 0 };
       part.signed += signed;
       agg.parts.set(partKey, part);
@@ -225,10 +253,36 @@ export default function RelatoriosScreen() {
         }
         const t = groupMonthTotals(grp);
         const net = t.credits - t.debits;
-        const fallback = { catId: grp.header.category_id, catName: grp.header.category_name, part: grp.header.description };
-        addAllocated('COMPETENCIA', comps, net, fallback);
-        const doneComps = comps.filter((c) => c.done);
-        addAllocated('CAIXA', doneComps, doneComps.reduce((a, c) => a + c.signed, 0), fallback);
+        // Categoria do grupo: a do cabeçalho; sem ela, a categoria
+        // classificada dominante das linhas (salário líquido e
+        // aluguel recebido caem em Renda, descontos/crédito dentro).
+        let groupRoot: { rootId: string; rootName: string } | null = grp.header.category_id
+          ? rootOf(grp.header.category_id, grp.header.category_name)
+          : null;
+        if (!groupRoot) {
+          const byRoot = new Map<string, { rootId: string; rootName: string; gross: number }>();
+          for (const c of comps) {
+            if (!c.catId) continue;
+            const r = rootOf(c.catId, c.catName);
+            const cur = byRoot.get(r.rootId) ?? { rootId: r.rootId, rootName: r.rootName, gross: 0 };
+            cur.gross += Math.abs(c.signed);
+            byRoot.set(r.rootId, cur);
+          }
+          groupRoot = Array.from(byRoot.values()).sort((a, b) => b.gross - a.gross)[0] ?? null;
+        }
+        const override = groupRoot ? { rootId: groupRoot.rootId, rootName: groupRoot.rootName } : undefined;
+        // Valor cheio de cada linha, igual ao Fluxo; categoria pelo
+        // líquido. Resíduo cabeçalho×linhas fecha em linha própria.
+        let compsSum = 0;
+        for (const c of comps) {
+          compsSum += c.signed;
+          addSigned('COMPETENCIA', c.catId, c.catName, c.signed, c.part, override);
+          if (c.done) addSigned('CAIXA', c.catId, c.catName, c.signed, c.part, override);
+        }
+        const residual = net - compsSum;
+        if (residual !== 0) {
+          addSigned('COMPETENCIA', grp.header.category_id, grp.header.category_name, residual, grp.header.description, override);
+        }
       }
       for (const r of allRows) {
         if (r.kind === 'CONSOLIDATED' || grouped.has(r.id) || r.card_id) continue;
@@ -246,12 +300,17 @@ export default function RelatoriosScreen() {
     // itens assinados por categoria; diferença item×total fecha em
     // linha própria, nunca some.
     const faturaTotalComp = aux.invDue.totalCents - aux.invDue.creditCents;
-    addAllocated(
-      'COMPETENCIA',
-      aux.invCats.map((r) => ({ catId: r.categoryId, catName: r.name, signed: -r.cents })),
-      -faturaTotalComp,
-      { catId: FATURA_SEM_ITEM, catName: 'Fatura sem item classificado', part: 'Fatura sem item classificado' },
-    );
+    // Itens pelo valor cheio assinado: compra é despesa da categoria,
+    // estorno é linha de crédito visível abatendo dentro dela.
+    let invItemsSum = 0;
+    for (const r of aux.invCats) {
+      invItemsSum += -r.cents;
+      addSigned('COMPETENCIA', r.categoryId, r.name, -r.cents);
+    }
+    const invResidual = -faturaTotalComp - invItemsSum;
+    if (invResidual !== 0) {
+      addSigned('COMPETENCIA', FATURA_SEM_ITEM, 'Fatura sem item classificado', invResidual, 'Fatura sem item classificado');
+    }
     // Fatura — Caixa: pagamento no mês pago, rateado pelas categorias
     // dos itens da fatura com maior resto (soma = pago, centavo a centavo).
     const paidByInvoice = new Map(aux.invPayments.map((p) => [p.invoiceId, p.paidCents]));
@@ -358,8 +417,9 @@ export default function RelatoriosScreen() {
     });
   }, [catRowsFull, kind]);
 
-  // Subcategorias da categoria expandida: partes assinadas rateadas
-  // até o líquido da categoria (estorno abate, soma = categoria).
+  // Subcategorias da categoria expandida: valor CHEIO de cada linha,
+  // igual ao Fluxo. Crédito dentro da categoria aparece negativo
+  // abatendo; a soma das linhas é o líquido da categoria.
   const subRows = React.useMemo<Array<{ id: string; name: string; cents: number }>>(() => {
     if (!active || !kind || !drill) return [];
     if (drill.id === '__outros__') return catRowsFull.slice(5);
@@ -373,21 +433,20 @@ export default function RelatoriosScreen() {
       rows[0].cents += target - rows.reduce((a, c) => a + c.cents, 0);
       return rows.filter((c) => c.cents > 0);
     }
-    const signedParts = Array.from(agg.parts, ([id, part]) => ({ id, name: part.name, signed: part.signed }));
-    const gross = signedParts.reduce((a, x) => a + Math.abs(x.signed), 0);
-    if (gross === 0 || target === 0) return [{ id: drill.id, name: drill.name, cents: target }];
-    const rows = signedParts
-      .map((x) => ({ id: x.id, name: x.name, cents: Math.round((target * Math.abs(x.signed)) / gross) }))
-      .filter((c) => c.cents > 0)
+    const rows = Array.from(agg.parts, ([id, part]) => ({
+      id, name: part.name,
+      cents: kind === 'DESPESA' ? -part.signed : part.signed,
+    }))
+      .filter((c) => c.cents !== 0)
       .sort((a, b) => b.cents - a.cents);
-    if (rows.length > 0) rows[0].cents += target - rows.reduce((a, c) => a + c.cents, 0);
-    return rows;
+    return rows.length > 0 ? rows : [{ id: drill.id, name: drill.name, cents: target }];
   }, [active, kind, drill, compraSub, catRowsFull]);
 
   const totalSlices = slices.reduce((sum, x) => sum + x.cents, 0);
   const pctSlices = percents(slices, totalSlices);
-  // % de cada subcategoria DENTRO da categoria expandida (modelo
-  // aprovado 2026-12-26): maior resto, fecha 100% na categoria.
+  // % de cada subcategoria sobre o LÍQUIDO da categoria expandida
+  // (modelo aprovado 2026-12-26, conta honesta do valor cheio):
+  // maior resto, crédito com % negativo, soma fecha 100%.
   const pctSubRows = percents(subRows, subRows.reduce((sum, x) => sum + x.cents, 0));
   const onSlice = React.useCallback((s: Slice) => {
     if (!kind) { setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA'); setDrill(null); }
@@ -622,8 +681,18 @@ export default function RelatoriosScreen() {
                     {subRows.map((sub, idx) => (
                       <View key={sub.id} className="flex-row items-center gap-3 py-1.5">
                         <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{sub.name}</Text>
-                        <Text className="text-[15px] font-bold text-slate-900">{formatBRL(sub.cents)}</Text>
-                        <Text className="text-sm font-bold text-slate-500 w-[46px] text-right">{pctSubRows[idx]}%</Text>
+                        <Text
+                          className="text-[15px] font-bold"
+                          style={{ color: sub.cents < 0 ? '#087a55' : '#0f172a' }}
+                        >
+                          {sub.cents < 0 ? `−${formatBRL(-sub.cents)}` : formatBRL(sub.cents)}
+                        </Text>
+                        <Text
+                          className="text-sm font-bold w-[52px] text-right"
+                          style={{ color: pctSubRows[idx] < 0 ? '#087a55' : '#64748b' }}
+                        >
+                          {pctSubRows[idx]}%
+                        </Text>
                       </View>
                     ))}
                   </View>
