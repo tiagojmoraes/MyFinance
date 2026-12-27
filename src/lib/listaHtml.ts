@@ -71,9 +71,9 @@ function toHtmlItem(item: CestaItem, storeName: string | null): HtmlItem {
     ref = `última compra${storeName ? ` no ${storeName}` : ''}${offer.date ? ` · ${ymdToBr(offer.date)}` : ''}`;
   } else if (item.reference) {
     const r = item.reference;
-    ref = `sem preço aqui · última no ${r.storeName}: R$ ${priceOf(r, unit).toFixed(2).replace('.', ',')}/${unit}`;
+    ref = `última no ${r.storeName}: R$ ${priceOf(r, unit).toFixed(2).replace('.', ',')}/${unit}`;
   } else {
-    ref = 'sem preço em notas lidas · preencher na loja';
+    ref = 'preencher na loja';
   }
   return {
     id: p.productId,
@@ -94,8 +94,9 @@ function toHtmlItem(item: CestaItem, storeName: string | null): HtmlItem {
  *   quantidade/preço NA LINHA (kg/L/un, conversão g/ml na hora), adicionar
  *   item do catálogo inteiro embutido ou item livre. Previsto da lista é
  *   congelado; incluídos no mercado aparecem separados no rodapé.
- * - Preços por lugar: só referência da última compra em cada
- *   estabelecimento, com "Usar preço" levando o valor para Comprar.
+ * - Por estabelecimento: cada item agrupado no lugar onde a última
+ *   compra foi mais barata, com "Usar preço" levando o valor para Comprar.
+ *   Item sem última compra em lugar nenhum simplesmente não aparece.
  * Estado salvo no aparelho de quem compra (localStorage).
  */
 export function buildListaHtml(input: ListaHtmlInput): string {
@@ -124,13 +125,13 @@ export function buildListaHtml(input: ListaHtmlInput): string {
       ref: offer
         ? `último aqui${offer.date ? ` · ${ymdToBr(offer.date)}` : ''}`
         : latest
-          ? `sem preço aqui · última no ${latest.storeName}`
-          : 'sem preço em notas lidas',
+          ? `última no ${latest.storeName}`
+          : 'preencher na loja',
     };
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
-  // Preços por lugar: última compra de cada produto do catálogo em cada
-  // loja da cesta. Só referência — não soma lojas nem repete total.
+  // Por estabelecimento: última compra de cada produto do catálogo em
+  // cada loja, para o HTML agrupar cada item onde ele é mais barato.
   const nameCount = new Map<string, number>();
   for (const loja of cesta.ranking) {
     nameCount.set(loja.storeName, (nameCount.get(loja.storeName) ?? 0) + 1);
@@ -201,16 +202,14 @@ h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#68766c;ma
 .row{display:flex;gap:6px;margin-top:9px;align-items:center;flex-wrap:wrap}
 .field{display:flex;align-items:center;gap:5px;background:#f3f6f3;border-radius:10px;padding:7px;font-size:14px;white-space:nowrap}
 .field input{width:52px;border:0;background:transparent;font-size:15px;font-weight:700;text-align:right;outline:0;color:#17211a}
+.step{width:34px;height:34px;border:0;border-radius:9px;background:#dff3e7;color:#0b4f3a;font-size:20px;font-weight:800;line-height:1;cursor:pointer;flex:none;padding:0}
+.step:active{background:#bfe6cf}
 .field input.price{width:66px}
 .field select{border:0;background:transparent;font-size:14px;font-weight:700;outline:0;color:#17211a;padding:0}
 .sub{text-align:right;white-space:nowrap}.sub b{font-size:17px}.sub span{display:block;color:#8a968d;font-size:12px;margin-top:3px}
 .remove{border:0;background:transparent;color:#b91c1c;font-weight:700;font-size:12px;cursor:pointer;padding:4px 0 0}
 .add{width:100%;margin-top:16px;border:2px dashed #15965c;background:#eefaf2;color:#0b4f3a;font-size:17px;font-weight:800;border-radius:18px;padding:16px;cursor:pointer}
 .note{color:#68766c;font-size:13px;margin:10px 4px}
-.chips{display:flex;gap:8px;overflow:auto;padding:2px 2px 8px;scrollbar-width:none}
-.chips::-webkit-scrollbar{display:none}
-.chip{border:1px solid #cfd9d1;background:#fff;border-radius:999px;padding:9px 13px;white-space:nowrap;font-weight:600;cursor:pointer;max-width:80vw;overflow:hidden;text-overflow:ellipsis;color:#334155}
-.chip.on{background:#dff3e7;border-color:#15965c;color:#0b4f3a}
 .refitem{display:flex;justify-content:space-between;gap:10px;padding:14px;border-bottom:1px solid #edf0ed;align-items:center}
 .refitem:last-child{border-bottom:0}.refitem small{color:#7c8a80;display:block;margin-top:3px}
 .refprice{text-align:right;white-space:nowrap}.refprice b{font-size:16px}
@@ -240,7 +239,7 @@ button.share{background:#f59e0b;border:0;border-radius:12px;padding:10px 12px;fo
 <p>${storeName ? 'Cesta mais barata num lugar só · quantidade e preço editáveis na linha' : 'Quantidade e preço editáveis na linha'}</p></header>
 <nav class="tabs" aria-label="Visão da lista">
 <button id="tab-comprar" onclick="setView('comprar')">Comprar</button>
-<button id="tab-precos" onclick="setView('precos')">Preços por lugar</button>
+<button id="tab-precos" onclick="setView('precos')">Por estabelecimento</button>
 </nav>
 <main id="content"></main>
 <footer><div><small>Vai ficando</small><div class="total" id="total">R$ 0,00</div><small id="cart"></small></div>
@@ -282,7 +281,7 @@ try{state=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){}
 if(!state||!Array.isArray(state.rows)||!state.rows.length||typeof state.rows[0].name!=='string'){
   // Estado antigo (só qty/preço por posição) migra sem perder marcação.
   var old=state&&Array.isArray(state.rows)?state.rows:[];
-  state={rows:freshRows(),view:'comprar',store:0};
+  state={rows:freshRows(),view:'comprar'};
   if(old.length===state.rows.length){
     old.forEach(function(r,i){
       if(typeof r.qty==='number')state.rows[i].qty=r.qty;
@@ -293,7 +292,6 @@ if(!state||!Array.isArray(state.rows)||!state.rows.length||typeof state.rows[0].
   }
 }
 if(state.view!=='precos')state.view='comprar';
-if(typeof state.store!=='number'||state.store<0||state.store>=DATA.stores.length)state.store=0;
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
 function qtyInBase(row){
   if(row.baseUnit==='kg'&&row.unit==='g')return row.qty/1000;
@@ -310,8 +308,7 @@ function itemLine(row,i){
   var opts=unitOptions(row).map(function(u){
     return '<option value="'+u+'"'+(row.unit===u?' selected':'')+'>'+u+'</option>';
   }).join('');
-  var pred=row.free?'sem previsto'
-    :row.missing&&!row.added?'sem preço aqui'
+  var pred=row.free||(row.missing&&!row.added)?'sem previsto'
     :'previsto '+brl((row.predictedCents||0)/100);
   return '<div class="item'+(row.done?' done':'')+'" data-i="'+i+'">'
     +'<button class="check" onclick="toggle('+i+')" aria-label="Marcar comprado">'+(row.done?'✓':'')+'</button>'
@@ -319,9 +316,12 @@ function itemLine(row,i){
     +(row.added&&!row.free?'<span class="tag">incluído</span>':'')
     +(row.free?'<span class="tag">fora do catálogo</span>':'')
     +'</div><div class="ref">'+esc(row.ref||'')+'</div>'
-    +'<div class="row"><label class="field"><input inputmode="decimal" value="'+fmtQty(row.qty)
+    +'<div class="row"><div class="field">'
+    +'<button class="step" onclick="stepQty('+i+',-1)" aria-label="Diminuir quantidade">−</button>'
+    +'<input class="qty" inputmode="decimal" value="'+fmtQty(row.qty)
     +'" oninput="setQty('+i+',this.value)" aria-label="Quantidade">'
-    +'<select onchange="setUnit('+i+',this.value)" aria-label="Unidade">'+opts+'</select></label>'
+    +'<select onchange="setUnit('+i+',this.value)" aria-label="Unidade">'+opts+'</select>'
+    +'<button class="step" onclick="stepQty('+i+',1)" aria-label="Aumentar quantidade">＋</button></div>'
     +'<label class="field">R$ <input class="price" inputmode="decimal" placeholder="0,00" value="'
     +(row.price==null?'':fmtQty(row.price))+'" oninput="setPrice('+i+',this.value)" aria-label="Preço">'
     +' /'+row.baseUnit+'</label>'
@@ -342,32 +342,51 @@ function renderComprar(){
     +'<button class="add" onclick="openSheet()">＋ Adicionar item</button>'
     +'<p class="note">Faltou alguma coisa? Busca no catálogo ou escreve o item. Entra na conta na hora, sem mexer no previsto da lista.</p>';
 }
+function pricedPlaces(row){
+  // Só lugares onde o item já foi comprado, do mais barato pro mais caro.
+  var out=[];
+  if(!row.id)return out;
+  DATA.stores.forEach(function(st){
+    var entry=st.prices[row.id];
+    if(entry)out.push({label:st.label,chosen:st.chosen,price:entry.price,date:entry.date});
+  });
+  out.sort(function(a,b){return a.price-b.price||a.label.localeCompare(b.label,'pt-BR')});
+  return out;
+}
 function renderPrecos(){
-  if(!DATA.stores.length){
-    return '<section class="card"><div class="refitem"><div><b>Sem preços por lugar</b>'
-      +'<small>Sem última compra em notas lidas para estes itens.</small></div></div></section>';
+  // Cada item entra uma vez só, no estabelecimento onde ele é mais
+  // barato. Item sem última compra em lugar nenhum não aparece.
+  var groups={},order=[];
+  state.rows.forEach(function(row,i){
+    var places=pricedPlaces(row);
+    if(!places.length)return;
+    var best=places[0];
+    if(!groups[best.label]){groups[best.label]={chosen:best.chosen,lines:''};order.push(best.label)}
+    var others=places.slice(1).map(function(pl){
+      return esc(pl.label)+' '+brl(pl.price)+'/'+row.baseUnit;
+    }).join(' · ');
+    groups[best.label].lines+='<div class="refitem"><div><b>'+esc(row.name)+'</b><small>'
+      +'mais barato aqui'+(best.date?' · última compra em '+esc(best.date):'')
+      +' · na qtd da lista: '+brl(qtyInBase(row)*best.price)
+      +(others?'<br>outros lugares: '+others:'')
+      +'</small></div>'
+      +'<div class="refprice"><b>'+brl(best.price)+'/'+row.baseUnit+'</b>'
+      +'<button class="use" onclick="useBestPrice('+i+')"'
+      +(row.price!=null&&Math.abs(row.price-best.price)<0.000001?' disabled':'')
+      +'>Usar preço</button></div></div>';
+  });
+  if(!order.length){
+    return '<section class="card"><div class="refitem"><div><b>Nada pra comparar ainda</b>'
+      +'<small>Nenhum item da lista tem última compra em notas lidas.</small></div></div></section>';
   }
-  var store=DATA.stores[state.store];
-  var chips='<div class="chips">'+DATA.stores.map(function(st,i){
-    return '<button class="chip'+(i===state.store?' on':'')+'" onclick="setStore('+i+')">'
-      +esc(st.label)+(st.chosen?' · mais barato':'')+'</button>';
-  }).join('')+'</div>';
-  var lines=state.rows.map(function(row,i){
-    var entry=row.id?store.prices[row.id]:null;
-    var right=entry
-      ?'<div class="refprice"><b>'+brl(entry.price)+'/'+row.baseUnit+'</b>'
-        +'<button class="use" onclick="useStorePrice('+i+')"'
-        +(row.price!=null&&Math.abs(row.price-entry.price)<0.000001?' disabled':'')
-        +'>Usar preço</button></div>'
-      :'<div class="refprice"><b>sem preço</b></div>';
-    return '<div class="refitem"><div><b>'+esc(row.name)+'</b><small>'
-      +(entry
-        ?'última compra'+(entry.date?' em '+esc(entry.date):'')+' · na qtd da lista: '+brl(qtyInBase(row)*entry.price)
-        :'sem última compra aqui')
-      +'</small></div>'+right+'</div>';
-  }).join('');
-  return chips+'<section class="card">'+lines+'</section>'
-    +'<p class="note">Só referência: “Usar preço” leva o valor pra aba Comprar. Nada soma aqui.</p>';
+  order.sort(function(a,b){
+    return (groups[b].chosen-groups[a].chosen)||a.localeCompare(b,'pt-BR');
+  });
+  return order.map(function(label){
+    return '<h2>Melhor no '+esc(label)+(groups[label].chosen?' · cesta da lista':'')+'</h2>'
+      +'<section class="card">'+groups[label].lines+'</section>';
+  }).join('')
+    +'<p class="note">Item por item, onde a última compra foi mais barata. “Usar preço” leva o valor pra aba Comprar.</p>';
 }
 function render(){
   document.getElementById('tab-comprar').className=state.view==='comprar'?'on':'';
@@ -377,14 +396,23 @@ function render(){
   calc();
 }
 function setView(view){state.view=view;save();render()}
-function setStore(i){state.store=i;save();render()}
-function useStorePrice(i){
-  var row=state.rows[i],entry=row.id?DATA.stores[state.store].prices[row.id]:null;
-  if(!entry)return;
-  row.price=entry.price;save();render();
+function useBestPrice(i){
+  var row=state.rows[i],places=pricedPlaces(row);
+  if(!places.length)return;
+  row.price=places[0].price;save();render();
 }
 function toggle(i){state.rows[i].done=!state.rows[i].done;save();render()}
 function setQty(i,v){state.rows[i].qty=num(v);save();calc()}
+function stepQty(i,dir){
+  var row=state.rows[i];
+  // Unidade anda de 1 em 1; kg/L anda de 100 em 100 (g/ml):
+  // 10 apertos = 1 kg, 5 apertos = 500 g.
+  var step=row.unit==='un'?1:(row.unit==='g'||row.unit==='ml')?100:0.1;
+  row.qty=Math.max(0,Math.round((row.qty+dir*step)*1000)/1000);
+  var el=document.querySelector('.item[data-i="'+i+'"] .qty');
+  if(el)el.value=fmtQty(row.qty);
+  save();calc();
+}
 function setPrice(i,v){state.rows[i].price=v.trim()===''?null:num(v);save();calc()}
 function setUnit(i,u){
   var row=state.rows[i],base=qtyInBase(row);
