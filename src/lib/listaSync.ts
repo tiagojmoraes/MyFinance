@@ -14,11 +14,12 @@
  */
 
 import { gcm } from '@noble/ciphers/aes.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { getRandomBytes } from 'expo-crypto';
 import { bytesToBase64, utf8ToBytes } from '../services/DriveBackupService';
 
 /** Worker separado do dos bancos, na mesma conta gratuita. */
-export const LISTA_SYNC_BASE = 'https://myfinance-lista.tiagoj-moraes.workers.dev';
+export const LISTA_SYNC_BASE = 'https://lista.tiagoj-moraes.workers.dev';
 
 function base64Url(bytes: Uint8Array): string {
   return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -34,24 +35,50 @@ function encryptBlob(plain: Uint8Array, key: Uint8Array): string {
   return bytesToBase64(blob);
 }
 
+export interface ListaResumo {
+  itens: number;
+  previstoCents: number;
+}
+
+function derive(secret: Uint8Array, label: string): Uint8Array {
+  const prefix = utf8ToBytes(`myfinance-lista:${label}:`);
+  const input = new Uint8Array(prefix.length + secret.length);
+  input.set(prefix);
+  input.set(secret, prefix.length);
+  return sha256(input);
+}
+
 /**
- * Sobe a página da lista criptografada e devolve o link secreto.
- * `storageKey` vai dentro do pacote: ao abrir, a página carrega o
- * andamento salvo no servidor para a mesma chave que o HTML usa.
+ * Sobe a página criptografada e devolve a mensagem pronta para
+ * compartilhar: texto bonito + link curto de 63 caracteres.
+ * Um segredo só de 128 bits (22 caracteres) no fragmento deriva, com
+ * separação, o endereço da gaveta no servidor e a chave AES — o
+ * servidor nunca vê o segredo nem lê a lista. `storageKey` vai dentro
+ * do pacote para a página carregar o andamento na mesma chave do HTML.
  */
-export async function criarLinkLista(html: string, storageKey: string): Promise<string> {
+export async function criarLinkLista(
+  html: string,
+  storageKey: string,
+  resumo: ListaResumo,
+): Promise<string> {
   const doc = utf8ToBytes(JSON.stringify({ html, storageKey }));
   for (let attempt = 0; attempt < 2; attempt++) {
-    const id = base64Url(getRandomBytes(16)); // 128 bits, não adivinhável
-    const key = getRandomBytes(32);
+    const secret = getRandomBytes(16); // 128 bits, não adivinhável
+    const id = base64Url(derive(secret, 'id').slice(0, 16));
+    const key = derive(secret, 'key');
     const res = await fetch(`${LISTA_SYNC_BASE}/api/${id}/doc`, {
       method: 'PUT',
       headers: { 'content-type': 'text/plain' },
       body: encryptBlob(doc, key),
     });
-    if (res.status === 409) continue; // colisão de id: gera outro
+    if (res.status === 409) continue; // colisão: gera outro segredo
     if (!res.ok) throw new Error(`servidor da lista respondeu ${res.status}`);
-    return `${LISTA_SYNC_BASE}/l/${id}#${base64Url(key)}`;
+    const previsto = (resumo.previstoCents / 100).toLocaleString('pt-BR', {
+      style: 'currency', currency: 'BRL',
+    });
+    const itens = `${resumo.itens} ${resumo.itens === 1 ? 'item' : 'itens'}`;
+    return `🛒 Lista de compras\n${itens} · previsto ${previsto} · vale 3 dias\n`
+      + `${LISTA_SYNC_BASE}/#${base64Url(secret)}`;
   }
   throw new Error('não consegui gerar o link da lista');
 }

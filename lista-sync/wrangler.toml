@@ -1,4 +1,4 @@
-name = "myfinance-lista"
+name = "lista"
 main = "src/index.js"
 compatibility_date = "2026-12-04"
 
@@ -8,4 +8,5 @@ compatibility_date = "2026-12-04"
 # nunca chega aqui. Validade de 3 dias: passou disso, "Lista expirada" e acabou.
 [[kv_namespaces]]
 binding = "LISTAS"
-id = "42c421b2da7f4ccc90ff2df1179cfdc8"
+# id do namespace novo entra aqui depois do setup no painel
+# id = "..."

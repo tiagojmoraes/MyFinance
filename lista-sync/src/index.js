@@ -1,8 +1,9 @@
 // Lista de compras por link sincronizado — Worker separado, gratuito.
 //
 // O app sobe a página da lista já criptografada (AES-256-GCM) e gera
-// um link secreto: /l/<id>#<chave>. A chave fica no fragmento, que o
-// navegador nunca envia ao servidor — aqui só existem pacotes fechados:
+// um link curto secreto: /#<segredo>. O segredo fica no fragmento,
+// que o navegador nunca envia ao servidor; dele a página deriva o
+// endereço da gaveta e a chave. Aqui só existem pacotes fechados:
 //   doc:<id>   página da lista criptografada (criada uma vez)
 //   state:<id> andamento criptografado (marcação, preços de hoje)
 // Validade da lista: 3 dias da criação. Passou disso, acabou — quem
@@ -19,7 +20,12 @@ const ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 // com o link expirado), não mostra nada da lista.
 const SHELL = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Lista</title>
+<title>Lista de compras</title>
+<meta name="description" content="Toque para abrir, marcar e ajustar preços. Salva sozinha.">
+<meta property="og:title" content="Lista de compras">
+<meta property="og:description" content="Toque para abrir, marcar e ajustar preços. Salva sozinha.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://lista.tiagoj-moraes.workers.dev/og.svg">
 <style>body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#edf2ee;color:#1b2a20;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}
 .box{background:#fff;border-radius:20px;padding:28px 24px;max-width:360px;text-align:center;box-shadow:0 4px 24px rgba(7,61,43,.12)}
 .box h1{font-size:20px;margin:0 0 8px}.box p{color:#66766b;font-size:14.5px;line-height:1.45;margin:0}
@@ -37,12 +43,30 @@ async function openBlob(text,key){
 function fail(msg,title){
   document.getElementById('box').innerHTML='<h1>'+(title||'Não consegui abrir')+'</h1><p>'+msg+'</p>';
 }
+async function deriveAll(){
+  // Link curto: um segredo só deriva gaveta e chave, com separação.
+  // Link antigo /l/<id>#<chave> continua valendo até expirar.
+  var secret=b64urlToBytes(location.hash.slice(1));
+  var oldId=(location.pathname.match(/^\\/l\\/([A-Za-z0-9_-]+)$/)||[])[1];
+  if(oldId){
+    return {id:oldId,key:await crypto.subtle.importKey('raw',secret,'AES-GCM',false,['decrypt'])};
+  }
+  async function derive(label){
+    var prefix=new TextEncoder().encode('myfinance-lista:'+label+':');
+    var input=new Uint8Array(prefix.length+secret.length);
+    input.set(prefix);input.set(secret,prefix.length);
+    return new Uint8Array(await crypto.subtle.digest('SHA-256',input));
+  }
+  var idBytes=(await derive('id')).slice(0,16);
+  var bin='';idBytes.forEach(function(b){bin+=String.fromCharCode(b)});
+  var id=btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  return {id:id,key:await crypto.subtle.importKey('raw',await derive('key'),'AES-GCM',false,['decrypt'])};
+}
 (async function(){
-  var id=(location.pathname.match(/^\\/l\\/([A-Za-z0-9_-]+)$/)||[])[1];
-  if(!id||!location.hash){fail('Este link está incompleto. Peça um link novo da lista.');return}
+  if(!location.hash){fail('Este link está incompleto. Peça um link novo da lista.');return}
   try{
-    var key=await crypto.subtle.importKey('raw',b64urlToBytes(location.hash.slice(1)),
-      'AES-GCM',false,['decrypt']);
+    var derived=await deriveAll();
+    var id=derived.id,key=derived.key;
     var docRes=await fetch('/api/'+id+'/doc');
     if(docRes.status===404){fail('Este link passou da validade de 3 dias. Peça uma lista nova.','Lista expirada');return}
     if(!docRes.ok)throw new Error('doc '+docRes.status);
@@ -85,8 +109,21 @@ export default {
     const url = new URL(request.url);
     const parts = url.pathname.split('/').filter(Boolean);
 
+    // Raiz é o link curto novo; /l/<id> mantém links antigos até
+    // expirarem (3 dias). A prévia (Open Graph) vai na página.
+    if (request.method === 'GET' && parts.length === 0) {
+      return text(SHELL, 200, 'text/html; charset=utf-8');
+    }
     if (request.method === 'GET' && parts[0] === 'l' && ID_RE.test(parts[1] ?? '')) {
       return text(SHELL, 200, 'text/html; charset=utf-8');
+    }
+    if (request.method === 'GET' && parts[0] === 'og.svg' && parts.length === 1) {
+      return text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512">'
+        + '<rect width="512" height="512" rx="96" fill="#0a5c40"/>'
+        + '<text x="256" y="330" font-size="240" text-anchor="middle">🛒</text></svg>',
+        200, 'image/svg+xml; charset=utf-8',
+      );
     }
 
     if (parts[0] !== 'api' || !ID_RE.test(parts[1] ?? '')) {

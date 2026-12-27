@@ -26,7 +26,7 @@ import { ymdToBr } from '../src/lib/dates';
 import type { ListaCompraProduct, ListaCompraOffer } from '../src/services/PantryService';
 import type { ShoppingListSummary } from '../src/services/ShoppingListService';
 import { escolherCesta, type CestaEscolhida } from '../src/lib/listaCesta';
-import { buildListaHtml, listaStorageKey } from '../src/lib/listaHtml';
+import { buildListaHtml, listaStorageKey, resumoLista } from '../src/lib/listaHtml';
 import { criarLinkLista } from '../src/lib/listaSync';
 
 /** v106 — junta mensagem + códigos de erro do nativo (expo-modules). Usado
@@ -251,11 +251,12 @@ export default function DespensaScreen() {
       const catalog = await services.pantry.getListaCompraData(
         catalogo.map((p) => ({ productId: p.product_id, qtyBase: 0 }))
       );
+      const cestaExport = escolherCesta(data);
       const html = buildListaHtml({
         listId,
         listName: meta.name,
         updatedAt: meta.updated_at,
-        cesta: escolherCesta(data),
+        cesta: cestaExport,
         catalog,
       });
       // Link sincronizado: quem abre marca/ajusta e o andamento salva
@@ -263,8 +264,8 @@ export default function DespensaScreen() {
       // parou. Sem rede ou servidor fora, cai para o arquivo HTML
       // para a exportação nunca ficar morta.
       try {
-        const link = await criarLinkLista(html, listaStorageKey(listId));
-        await Share.share({ message: link }, { dialogTitle: 'Compartilhar lista' });
+        const mensagem = await criarLinkLista(html, listaStorageKey(listId), resumoLista(cestaExport));
+        await Share.share({ message: mensagem }, { dialogTitle: 'Compartilhar lista' });
         return;
       } catch (err) {
         // Motivo visível: cair para o arquivo sem dizer por quê esconde

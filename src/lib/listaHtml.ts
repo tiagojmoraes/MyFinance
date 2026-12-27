@@ -123,13 +123,22 @@ function toHtmlItem(item: CestaItem): HtmlItem {
  *   Item sem última compra em lugar nenhum simplesmente não aparece.
  * Estado salvo no aparelho de quem compra (localStorage).
  */
+/** Resumo da mensagem de compartilhamento: mesma conta do cabeçalho. */
+export function resumoLista(cesta: CestaEscolhida): { itens: number; previstoCents: number } {
+  const items = cesta.chosen ? cesta.chosen.items.map(toHtmlItem) : cesta.missing.map(toHtmlItem);
+  return {
+    itens: items.length,
+    previstoCents: items.reduce((a, i) => a + i.predictedCents, 0),
+  };
+}
+
 export function buildListaHtml(input: ListaHtmlInput): string {
   const { cesta } = input;
   const chosenKey = cesta.chosen?.key ?? null;
   const items: HtmlItem[] = cesta.chosen
     ? cesta.chosen.items.map(toHtmlItem)
     : cesta.missing.map(toHtmlItem);
-  const predictedCents = items.reduce((a, i) => a + i.predictedCents, 0);
+  const predictedCents = resumoLista(cesta).previstoCents;
   const predictedLabel = (predictedCents / 100).toLocaleString('pt-BR', {
     style: 'currency', currency: 'BRL',
   });
@@ -388,10 +397,11 @@ function save(){
   try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}
   syncQueue();
 }
-var SYNC_ID=(location.pathname.match(/^\\/l\\/([A-Za-z0-9_-]+)$/)||[])[1]||null;
+var SYNC_OLD_ID=(location.pathname.match(/^\\/l\\/([A-Za-z0-9_-]+)$/)||[])[1]||null;
+var SYNC_ID=SYNC_OLD_ID;
 var syncTimer=null,syncKey=null;
 function syncQueue(){
-  if(!SYNC_ID)return;
+  if(!location.hash)return;
   clearTimeout(syncTimer);
   syncTimer=setTimeout(function(){syncPush(false)},1200);
 }
@@ -407,12 +417,30 @@ function bytesToB64(bytes){
   bytes.forEach(function(b){bin+=String.fromCharCode(b)});
   return btoa(bin);
 }
+async function syncDerive(){
+  // Link curto: um segredo só deriva gaveta e chave, com separação.
+  // Link antigo /l/<id>#<chave> continua valendo até expirar.
+  var secret=b64urlToBytes(location.hash.slice(1));
+  if(SYNC_OLD_ID){
+    return {id:SYNC_OLD_ID,key:await crypto.subtle.importKey('raw',secret,'AES-GCM',false,['encrypt','decrypt'])};
+  }
+  async function derive(label){
+    var prefix=new TextEncoder().encode('myfinance-lista:'+label+':');
+    var input=new Uint8Array(prefix.length+secret.length);
+    input.set(prefix);input.set(secret,prefix.length);
+    return new Uint8Array(await crypto.subtle.digest('SHA-256',input));
+  }
+  var idBytes=(await derive('id')).slice(0,16);
+  var bin='';idBytes.forEach(function(b){bin+=String.fromCharCode(b)});
+  var id=btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  return {id:id,key:await crypto.subtle.importKey('raw',await derive('key'),'AES-GCM',false,['encrypt','decrypt'])};
+}
 async function syncPush(keepalive){
-  if(!SYNC_ID||!location.hash)return;
+  if(!location.hash)return;
   try{
     if(!syncKey){
-      syncKey=await crypto.subtle.importKey('raw',
-        b64urlToBytes(location.hash.slice(1)),'AES-GCM',false,['encrypt']);
+      var derived=await syncDerive();
+      SYNC_ID=derived.id;syncKey=derived.key;
     }
     var nonce=crypto.getRandomValues(new Uint8Array(12));
     var cipher=new Uint8Array(await crypto.subtle.encrypt(
@@ -432,7 +460,7 @@ async function syncPush(keepalive){
 }
 window.addEventListener('online',syncQueue);
 document.addEventListener('visibilitychange',function(){
-  if(document.visibilityState==='hidden'&&SYNC_ID){clearTimeout(syncTimer);syncPush(true)}
+  if(document.visibilityState==='hidden'&&location.hash){clearTimeout(syncTimer);syncPush(true)}
 });
 function toast(msg){
   var t=document.getElementById('toast');
