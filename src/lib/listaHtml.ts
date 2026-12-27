@@ -74,74 +74,71 @@ function shortStore(name: string): string {
 
 const offerStoreKey = (o: ListaCompraOffer) => `${o.cnpj ?? '_'}::${o.storeName}`;
 
-function toHtmlItem(item: CestaItem, storeName: string | null): HtmlItem {
+function lowestOffer(p: ListaCompraProduct): ListaCompraOffer | null {
+  return p.offers.slice().sort((a, b) =>
+    a.unitPriceBaseCents - b.unitPriceBaseCents
+    || (a.date < b.date ? 1 : -1))[0] ?? null;
+}
+
+function toHtmlItem(item: CestaItem): HtmlItem {
   const p = item.product;
   const unit = unitOf(p);
   const qty = unit === 'un' ? p.qtyBase : p.qtyBase / 1000;
-  const offer = item.offer ?? item.reference;
-  let ref: string;
-  if (item.offer) {
-    ref = `última compra aqui${item.offer.date ? ` · ${ymdToBr(item.offer.date)}` : ''}`;
-  } else if (item.reference) {
-    ref = `última no ${shortStore(item.reference.storeName)}${item.reference.date ? ` · ${ymdToBr(item.reference.date)}` : ''}`;
-  } else {
-    ref = 'preencher o preço de hoje';
-  }
+  // Na lista, o valor que nasce é o menor preço conhecido do item;
+  // a aba Por estabelecimento diz onde esse preço foi visto.
+  const offer = lowestOffer(p);
   return {
     id: p.productId,
     name: displayProductName(p.name),
     category: categoryOf(p),
-    ref,
+    ref: offer
+      ? `última no ${shortStore(offer.storeName)}${offer.date ? ` · ${ymdToBr(offer.date)}` : ''}`
+      : 'preencher o preço de hoje',
     qty,
     unit,
     price: offer ? priceOf(offer, unit) : null,
     lastPrice: offer ? priceOf(offer, unit) : null,
-    predictedCents: Math.round(item.subtotalCents),
+    predictedCents: offer ? Math.round(p.qtyBase * offer.unitPriceBaseCents) : 0,
     missing: !offer,
   };
 }
 
 /**
  * HTML único e offline da lista, em duas visões:
- * - Comprar: itens agrupados por categoria, marcar ao pegar, editar
- *   quantidade/preço NA LINHA (kg/L/un, conversão g/ml na hora), adicionar
- *   item do catálogo inteiro embutido ou item livre. Previsto da lista é
- *   congelado; incluídos no mercado aparecem separados no rodapé.
+ * - Lista: itens agrupados por categoria, adicionar no topo, marcar ao
+ *   pegar e editar quantidade/preço NA LINHA (kg/L/un, conversão g/ml
+ *   na hora), com item do catálogo inteiro embutido ou item livre.
+ *   Item marcado fica riscado e travado; desmarcar libera a edição.
+ *   Previsto da lista é congelado; incluídos aparecem separados.
  * - Por estabelecimento: cada item agrupado no lugar onde a última
- *   compra foi mais barata, com "Usar preço" levando o valor para Comprar.
+ *   compra foi mais barata, com "Usar preço" levando o valor para Lista.
  *   Item sem última compra em lugar nenhum simplesmente não aparece.
  * Estado salvo no aparelho de quem compra (localStorage).
  */
 export function buildListaHtml(input: ListaHtmlInput): string {
   const { cesta } = input;
-  const storeName = cesta.chosen?.storeName ?? null;
   const chosenKey = cesta.chosen?.key ?? null;
   const items: HtmlItem[] = cesta.chosen
-    ? cesta.chosen.items.map((i) => toHtmlItem(i, storeName))
-    : cesta.missing.map((i) => toHtmlItem(i, null));
-  const title = storeName ? `Comprar no ${shortStore(storeName)}` : input.listName;
-  const dateLabel = input.updatedAt ? ymdToBr(input.updatedAt.slice(0, 10)) : '';
+    ? cesta.chosen.items.map(toHtmlItem)
+    : cesta.missing.map(toHtmlItem);
+  const predictedCents = items.reduce((a, i) => a + i.predictedCents, 0);
+  const predictedLabel = (predictedCents / 100).toLocaleString('pt-BR', {
+    style: 'currency', currency: 'BRL',
+  });
 
   const catalogProducts = input.catalog ?? [];
   const catalog: HtmlCatalogEntry[] = catalogProducts.map((p) => {
     const unit = unitOf(p);
-    const offer = chosenKey
-      ? p.offers.find((o) => offerStoreKey(o) === chosenKey) ?? null
-      : null;
-    const lowest = p.offers.slice().sort((a, b) =>
-      a.unitPriceBaseCents - b.unitPriceBaseCents || (a.date < b.date ? 1 : -1))[0] ?? null;
-    const priced = offer ?? lowest;
+    const lowest = lowestOffer(p);
     return {
       id: p.productId,
       name: displayProductName(p.name),
       category: categoryOf(p),
       unit,
-      price: priced ? priceOf(priced, unit) : null,
-      ref: offer
-        ? `última compra aqui${offer.date ? ` · ${ymdToBr(offer.date)}` : ''}`
-        : lowest
-          ? `última no ${shortStore(lowest.storeName)}`
-          : 'preencher o preço de hoje',
+      price: lowest ? priceOf(lowest, unit) : null,
+      ref: lowest
+        ? `última no ${shortStore(lowest.storeName)}`
+        : 'preencher o preço de hoje',
     };
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
@@ -188,20 +185,19 @@ export function buildListaHtml(input: ListaHtmlInput): string {
     ...catalog.map((c) => c.category),
   ])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
-  const payload = JSON.stringify({ items, catalog, stores, categories, storeName: storeName ? shortStore(storeName) : null, listName: input.listName })
+  const payload = JSON.stringify({ items, catalog, stores, categories, listName: input.listName })
     .replace(/</g, '\\u003c');
   const storageKey = `myfinance-lista-${input.listId}-${input.updatedAt}`;
 
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(input.listName)}${storeName ? ` — ${escapeHtml(storeName)}` : ''}</title>
+<title>Lista</title>
 <style>
 *{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
-body{background:#edf2ee;color:#1b2a20;padding-bottom:96px}
-header{background:linear-gradient(160deg,#0a5c40,#073d2b);color:#fff;padding:18px 20px 24px;border-radius:0 0 26px 26px}
-header small{font-size:11px;font-weight:700;letter-spacing:.14em;opacity:.72}
-header h1{font-size:23px;font-weight:800;letter-spacing:-.01em;margin-top:3px}
-header p{font-size:13px;opacity:.82;margin-top:3px}
+body{background:#edf2ee;color:#1b2a20;padding-bottom:92px}
+header{background:linear-gradient(160deg,#0a5c40,#073d2b);color:#fff;padding:20px 20px 30px;border-radius:0 0 26px 26px}
+header h1{font-size:23px;font-weight:800;letter-spacing:-.01em}
+header h1 span{font-weight:600;opacity:.85}
 .tabs{display:flex;background:#fff;margin:-14px 16px 4px;border-radius:999px;padding:4px;box-shadow:0 4px 18px rgba(7,61,43,.14);position:relative;max-width:588px;margin-left:auto;margin-right:auto}
 .tabs button{flex:1;border:0;background:transparent;padding:9px 4px;border-radius:999px;font-size:14px;font-weight:650;color:#66766b;cursor:pointer}
 .tabs button.on{background:#0a5c40;color:#fff;box-shadow:0 2px 8px rgba(10,92,64,.35)}
@@ -216,20 +212,23 @@ h2{font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:#77867b;m
 .done .name{color:#9aa79e;text-decoration:line-through}
 .tag{display:inline-block;background:#fff3d6;color:#8a5a00;font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:2px}
 .ref{font-size:12.5px;color:#84938a;margin-top:2px}
-.row{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap}
+.row{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:nowrap}
 .qty{display:flex;align-items:center;gap:2px;background:#f2f6f2;border-radius:999px;padding:3px}
-.qty input{width:38px;border:0;background:transparent;text-align:right;font-size:14px;font-weight:700;outline:0;color:#1b2a20;padding:0}
+.qty input{width:34px;border:0;background:transparent;text-align:right;font-size:14px;font-weight:700;outline:0;color:#1b2a20;padding:0}
 .qty select{border:0;background:transparent;font-size:13px;font-weight:650;outline:0;color:#44554a;padding:0}
 .step{width:29px;height:29px;border:0;border-radius:999px;background:#fff;color:#0a5c40;font-size:18px;font-weight:800;line-height:1;box-shadow:0 1px 4px rgba(27,42,32,.12);cursor:pointer;padding:0;flex:none}
 .step:active{background:#dff3e7}
-.price{display:flex;align-items:center;gap:4px;background:#f2f6f2;border:1.5px solid transparent;border-radius:999px;padding:6px 12px;font-size:13px;color:#66766b}
-.price:focus-within{border-color:#15965c;background:#fff}
+.price{display:flex;align-items:center;gap:3px;background:#fff;border:1.5px solid #15965c;border-radius:12px;padding:5px 8px 5px 10px;font-size:13px;color:#66766b;box-shadow:inset 0 1px 3px rgba(7,61,43,.08)}
 .price.adjusted{border-color:#e8a33d;background:#fff8ec}
-.price input{width:56px;border:0;background:transparent;font-size:14px;font-weight:750;text-align:right;outline:0;color:#1b2a20;padding:0}
+.price input{width:52px;border:0;outline:0;background:transparent;font:inherit;font-size:15px;font-weight:750;color:#1b2a20;text-align:right;padding:2px 0}
+.price .pen{color:#15965c;flex:none;margin-left:2px}
+.hint{font-size:11.5px;color:#84938a;margin-top:6px}
+.locked{margin-top:7px;color:#9aa79e;font-size:13.5px;font-weight:650}
+.locked small{display:block;margin-top:3px;font-size:11.5px;font-weight:550;color:#a7b3aa}
+.item.done{background:#f7faf7}.sub.done{color:#9aa79e}
 .sub{text-align:right;white-space:nowrap}.sub b{font-size:16px;letter-spacing:-.01em}
-.sub span{display:block;color:#b97a1a;font-size:11.5px;font-weight:700;margin-top:3px}
 .remove{border:0;background:transparent;color:#b91c1c;font-weight:700;font-size:12px;cursor:pointer;padding:4px 0}
-.add{width:100%;margin-top:16px;border:1.5px dashed #9fc9ae;background:transparent;color:#0a5c40;font-size:14.5px;font-weight:750;border-radius:18px;padding:13px;cursor:pointer}
+.add{width:100%;margin:12px 0 2px;border:1.5px dashed #9fc9ae;background:transparent;color:#0a5c40;font-size:14.5px;font-weight:750;border-radius:18px;padding:13px;cursor:pointer}
 .note{color:#77867b;font-size:12.5px;margin:10px 6px}
 .refitem{display:flex;justify-content:space-between;gap:10px;padding:13px 16px;border-bottom:1px solid #eef2ee;align-items:center}
 .refitem:last-child{border-bottom:0}.refitem small{color:#84938a;display:block;margin-top:2px;font-size:12px}
@@ -254,10 +253,9 @@ footer .side{text-align:right}footer .side b{font-size:15px;color:#44554a}footer
 .free button{width:100%;margin-top:12px;border:0;background:#0a5c40;color:#fff;font-size:15px;font-weight:800;border-radius:12px;padding:12px;cursor:pointer}
 .close{position:absolute;right:14px;top:14px;border:0;background:#e7eee8;width:36px;height:36px;border-radius:50%;font-size:17px;cursor:pointer}
 </style></head><body>
-<header><small>LISTA DE COMPRA${dateLabel ? ` · ${dateLabel}` : ''}</small><h1>${escapeHtml(title)}</h1>
-<p>${items.length} ${items.length === 1 ? 'item' : 'itens'}${storeName ? ' · cesta mais barata num lugar só' : ''} · preço de hoje editável na linha</p></header>
+<header><h1>Lista <span>• <span id="headCount">${items.length} ${items.length === 1 ? 'item' : 'itens'}</span> • <span id="headTotal">${predictedLabel}</span></span></h1></header>
 <nav class="tabs" aria-label="Visão da lista">
-<button id="tab-comprar" onclick="setView('comprar')">Comprar</button>
+<button id="tab-comprar" onclick="setView('comprar')">Lista</button>
 <button id="tab-precos" onclick="setView('precos')">Por estabelecimento</button>
 </nav>
 <main id="content"></main>
@@ -285,6 +283,8 @@ var KEY=${JSON.stringify(storageKey)};
 var brl=function(v){return v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})};
 var num=function(s){var v=parseFloat(String(s).replace(/\\./g,'').replace(',','.'));return isFinite(v)?v:0};
 var fmtQty=function(v){return String(Math.round(v*1000)/1000).replace('.',',')};
+var fmtPrice=function(v){return v.toFixed(2).replace('.',',')};
+var catLabel=function(c){var parts=String(c).split(/[›>]/);return parts[parts.length-1].trim()};
 var esc=function(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')};
 var norm=function(s){return String(s).normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase()};
 function freshRows(){
@@ -315,9 +315,9 @@ state.rows.forEach(function(row){
   if(row.added)return;
   DATA.items.forEach(function(it){
     if(it.id!==row.id)return;
+    if(row.price==null||row.price===row.lastPrice)row.price=it.price;
     row.ref=it.ref;row.lastPrice=it.lastPrice;row.missing=it.missing;
-    if(row.price==null)row.price=it.price;
-    if(!row.predictedCents)row.predictedCents=it.predictedCents;
+    row.predictedCents=it.predictedCents;
   });
 });
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
@@ -332,21 +332,30 @@ function unitOptions(row){
   if(row.baseUnit==='L')return['L','ml'];
   return['un'];
 }
-function itemLine(row,i){
+function lockedQty(row){
+  var base=qtyInBase(row);
+  if(row.baseUnit==='kg'&&base<1)return fmtQty(base*1000)+' g';
+  if(row.baseUnit==='L'&&base<1)return fmtQty(base*1000)+' ml';
+  return fmtQty(base)+' '+row.baseUnit;
+}
+function itemLine(row,i,first){
+  var tags=(row.added&&!row.free?'<span class="tag">incluído</span>':'')
+    +(row.free?'<span class="tag">fora do catálogo</span>':'');
+  var head='<div class="item'+(row.done?' done':'')+'" data-i="'+i+'">'
+    +'<button class="check" onclick="toggle('+i+')" aria-label="'
+    +(row.done?'Desmarcar':'Marcar comprado')+'">'+(row.done?'✓':'')+'</button>'
+    +'<div class="body"><div class="name">'+esc(row.name)+tags+'</div>';
+  if(row.done){
+    return head+'<div class="locked">'+lockedQty(row)+'&nbsp;&nbsp;•&nbsp;&nbsp;'
+      +(row.price==null?'preço não preenchido':brl(row.price)+'/'+row.baseUnit)
+      +'<small>Desmarque para alterar</small></div></div>'
+      +'<div class="sub done"><b class="now">R$ 0,00</b></div></div>';
+  }
   var opts=unitOptions(row).map(function(u){
     return '<option value="'+u+'"'+(row.unit===u?' selected':'')+'>'+u+'</option>';
   }).join('');
   var adjusted=row.price!=null&&row.lastPrice!=null&&Math.abs(row.price-row.lastPrice)>0.004;
-  var diff=adjusted&&row.lastPrice>0
-    ? ((row.price-row.lastPrice)/row.lastPrice*100):0;
-  var diffLabel=adjusted
-    ? (diff>0?'+':'')+diff.toFixed(0).replace('-','−')+'% vs última compra':'';
-  return '<div class="item'+(row.done?' done':'')+'" data-i="'+i+'">'
-    +'<button class="check" onclick="toggle('+i+')" aria-label="Marcar comprado">'+(row.done?'✓':'')+'</button>'
-    +'<div class="body"><div class="name">'+esc(row.name)
-    +(row.added&&!row.free?'<span class="tag">incluído</span>':'')
-    +(row.free?'<span class="tag">fora do catálogo</span>':'')
-    +'</div><div class="ref">'+esc(row.ref||'')+'</div>'
+  return head
     +'<div class="row"><div class="qty">'
     +'<button class="step" onclick="stepQty('+i+',-1)" aria-label="Diminuir quantidade">−</button>'
     +'<input class="qtyinput" inputmode="decimal" value="'+fmtQty(row.qty)
@@ -354,25 +363,27 @@ function itemLine(row,i){
     +'<select onchange="setUnit('+i+',this.value)" aria-label="Unidade">'+opts+'</select>'
     +'<button class="step" onclick="stepQty('+i+',1)" aria-label="Aumentar quantidade">＋</button></div>'
     +'<label class="price'+(adjusted?' adjusted':'')+'" title="Preço de hoje">R$ <input inputmode="decimal" placeholder="0,00" value="'
-    +(row.price==null?'':fmtQty(row.price))+'" oninput="setPrice('+i+',this.value)" aria-label="Preço de hoje">'
-    +' /'+row.baseUnit+'</label>'
+    +(row.price==null?'':fmtPrice(row.price))+'" oninput="setPrice('+i+',this.value)" aria-label="Preço de hoje">'
+    +' /'+row.baseUnit
+    +'<svg class="pen" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></label>'
     +(row.added?'<button class="remove" onclick="removeRow('+i+')">remover</button>':'')
-    +'</div></div>'
-    +'<div class="sub"><b class="now">R$ 0,00</b>'
-    +(diffLabel?'<span>'+diffLabel+'</span>':'')+'</div></div>';
+    +'</div>'+(first?'<div class="hint">Toque no preço pra ajustar</div>':'')+'</div>'
+    +'<div class="sub"><b class="now">R$ 0,00</b></div></div>';
 }
 function renderComprar(){
   var cats=[];
   state.rows.forEach(function(r){if(cats.indexOf(r.category)<0)cats.push(r.category)});
-  cats.sort(function(a,b){return a.localeCompare(b,'pt-BR')});
+  cats.sort(function(a,b){return catLabel(a).localeCompare(catLabel(b),'pt-BR')});
+  var first=true;
   var html=cats.map(function(cat){
     var lines='';
-    state.rows.forEach(function(row,i){if(row.category===cat)lines+=itemLine(row,i)});
-    return '<h2>'+esc(cat)+'</h2><section class="card">'+lines+'</section>';
+    state.rows.forEach(function(row,i){
+      if(row.category!==cat)return;
+      lines+=itemLine(row,i,first);first=false;
+    });
+    return '<h2>'+esc(catLabel(cat))+'</h2><section class="card">'+lines+'</section>';
   }).join('');
-  return html
-    +'<button class="add" onclick="openSheet()">＋ Adicionar item</button>'
-    +'<p class="note">Faltou alguma coisa? Busca no catálogo ou escreve o item. Entra na conta na hora, sem mexer no previsto da lista.</p>';
+  return '<button class="add" onclick="openSheet()">＋&nbsp; Adicionar item</button>'+html;
 }
 function pricedPlaces(row){
   // Só lugares onde o item já foi comprado, do mais barato pro mais caro.
@@ -397,16 +408,13 @@ function renderPrecos(){
     groups[best.label].lines+='<div class="refitem"><div><b>'+esc(row.name)+'</b></div>'
       +'<div class="refprice"><b>'+brl(best.price)+'/'+row.baseUnit+'</b>'
       +'<button class="use" onclick="useBestPrice('+i+')"'
-      +(row.price!=null&&Math.abs(row.price-best.price)<0.000001?' disabled':'')
+      +(row.done||(row.price!=null&&Math.abs(row.price-best.price)<0.000001)?' disabled':'')
       +'>Usar preço</button></div></div>';
   });
   if(!order.length){
     return '<section class="card"><div class="refitem"><div><b>Nada pra comparar ainda</b>'
       +'<small>Nenhum item da lista tem última compra em notas lidas.</small></div></div></section>';
   }
-  order.sort(function(a,b){
-    return (groups[b].chosen-groups[a].chosen)||a.localeCompare(b,'pt-BR');
-  });
   return order.map(function(label){
     return '<h2>'+esc(label)+'</h2>'
       +'<section class="card">'+groups[label].lines+'</section>';
@@ -422,7 +430,7 @@ function render(){
 function setView(view){state.view=view;save();render()}
 function useBestPrice(i){
   var row=state.rows[i],places=pricedPlaces(row);
-  if(!places.length)return;
+  if(row.done||!places.length)return;
   row.price=places[0].price;save();render();
 }
 function toggle(i){state.rows[i].done=!state.rows[i].done;save();render()}
@@ -463,7 +471,9 @@ function calc(){
   document.getElementById('total').textContent=brl(total);
   document.getElementById('prevTotal').textContent=brl(pred);
   document.getElementById('extraTotal').textContent=extra>0?'incluídos no mercado +'+brl(extra):'';
-  document.getElementById('cart').textContent=done+' de '+state.rows.length+' no carrinho · '+brl(cart);
+  document.getElementById('cart').textContent=done+' de '+state.rows.length+' no carrinho';
+  document.getElementById('headTotal').textContent=brl(total);
+  document.getElementById('headCount').textContent=state.rows.length+(state.rows.length===1?' item':' itens');
 }
 function openSheet(){
   document.getElementById('sheet').classList.add('open');
@@ -496,7 +506,7 @@ function addCatalog(id){
   state.rows.forEach(function(r){if(r.id===id)found=r});
   if(found){
     // Já está na lista: não duplica, soma 1 na quantidade.
-    found.qty+=(found.unit==='g'||found.unit==='ml')?1000:1;
+    found.qty+=(found.unit==='g'||found.unit==='ml')?1000:1;found.done=false;
   }else{
     state.rows.push({id:c.id,name:c.name,category:c.category,ref:c.ref,qty:1,unit:c.unit,
       baseUnit:c.unit,price:c.price,lastPrice:c.price,
@@ -522,8 +532,4 @@ function addFree(){
 }
 render();
 </script></body></html>`;
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
