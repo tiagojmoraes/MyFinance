@@ -362,14 +362,7 @@ function renderPrecos(){
     if(!places.length)return;
     var best=places[0];
     if(!groups[best.label]){groups[best.label]={chosen:best.chosen,lines:''};order.push(best.label)}
-    var others=places.slice(1).map(function(pl){
-      return esc(pl.label)+' '+brl(pl.price)+'/'+row.baseUnit;
-    }).join(' · ');
-    groups[best.label].lines+='<div class="refitem"><div><b>'+esc(row.name)+'</b><small>'
-      +'mais barato aqui'+(best.date?' · última compra em '+esc(best.date):'')
-      +' · na qtd da lista: '+brl(qtyInBase(row)*best.price)
-      +(others?'<br>outros lugares: '+others:'')
-      +'</small></div>'
+    groups[best.label].lines+='<div class="refitem"><div><b>'+esc(row.name)+'</b></div>'
       +'<div class="refprice"><b>'+brl(best.price)+'/'+row.baseUnit+'</b>'
       +'<button class="use" onclick="useBestPrice('+i+')"'
       +(row.price!=null&&Math.abs(row.price-best.price)<0.000001?' disabled':'')
@@ -383,10 +376,9 @@ function renderPrecos(){
     return (groups[b].chosen-groups[a].chosen)||a.localeCompare(b,'pt-BR');
   });
   return order.map(function(label){
-    return '<h2>Melhor no '+esc(label)+(groups[label].chosen?' · cesta da lista':'')+'</h2>'
+    return '<h2>'+esc(label)+'</h2>'
       +'<section class="card">'+groups[label].lines+'</section>';
-  }).join('')
-    +'<p class="note">Item por item, onde a última compra foi mais barata. “Usar preço” leva o valor pra aba Comprar.</p>';
+  }).join('');
 }
 function render(){
   document.getElementById('tab-comprar').className=state.view==='comprar'?'on':'';
