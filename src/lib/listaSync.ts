@@ -10,7 +10,7 @@
  * O servidor (Worker separado, plano gratuito, sem cartão) guarda só
  * o pacote fechado; a chave vai no fragmento do link (#...), que o
  * navegador nunca envia ao servidor. Quem tiver o link abre e altera:
- * o link é a chave. A lista expira sozinha em 14 dias no servidor.
+ * o link é a chave. A lista expira sozinha em 3 dias no servidor.
  */
 
 import { gcm } from '@noble/ciphers/aes.js';
@@ -18,7 +18,7 @@ import { getRandomBytes } from 'expo-crypto';
 import { bytesToBase64, utf8ToBytes } from '../services/DriveBackupService';
 
 /** Worker separado do dos bancos, na mesma conta gratuita. */
-export const LISTA_SYNC_BASE = 'https://myfinance-lista.tiagojmoraes.workers.dev';
+export const LISTA_SYNC_BASE = 'https://myfinance-lista.tiagoj-moraes.workers.dev';
 
 function base64Url(bytes: Uint8Array): string {
   return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

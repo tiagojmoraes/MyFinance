@@ -11,7 +11,7 @@ Sem login nesta máquina, o deploy é pelo painel, um passo por vez:
 
 1. Cloudflare → **Workers & Pages** → **Create** → **Create Worker**
 2. Nome: `myfinance-lista` → **Deploy** (cria o endereço
-   `myfinance-lista.tiagojmoraes.workers.dev`, o mesmo que o app usa)
+   `myfinance-lista.tiagoj-moraes.workers.dev`, o mesmo que o app usa)
 3. **Edit code**: apaga o conteúdo e cola `src/index.js` inteiro → **Deploy**
 4. No Worker → **Settings** → **Bindings** → **Add** → **KV namespace**:
    nome da variável `LISTAS`, criar um namespace novo (ex.: `myfinance-lista`)
