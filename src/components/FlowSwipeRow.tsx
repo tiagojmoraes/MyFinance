@@ -33,7 +33,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { ICONS } from '../theme/icons';
+
 
 export interface SwipeAction {
   label: string;
@@ -44,16 +44,17 @@ export interface SwipeAction {
   icon?: string;
 }
 
-/** Pictograma do botão pelo rótulo (v70: ícone acima do texto). */
+/** Símbolo do botão pelo rótulo: traço simples, sem emoji
+ *  (Tiago, 2026-12-27: lápis/lixeira emoji no swipe ficaram feios). */
 function iconForLabel(label: string): string | null {
-  if (label.includes('Excluir')) return ICONS.excluir;
-  if (label.includes('Alterar')) return ICONS.editar;
-  if (label.includes('Ajuste')) return ICONS.ajuste;
-  if (label.includes('Desfazer')) return '↩';
-  if (label.includes('Pagar')) return ICONS.despesa;
-  if (label.includes('Receber')) return ICONS.receita;
-  if (label.includes('Transferir')) return ICONS.transferencia;
-  if (label.includes('Efetivar')) return ICONS.check;
+  if (label.includes('Excluir')) return '✕';
+  if (label.includes('Alterar')) return '✎';
+  if (label.includes('Ajuste')) return '±';
+  if (label.includes('Desfazer') || label.includes('Estornar')) return '↩';
+  if (label.includes('Pagar')) return '↓';
+  if (label.includes('Receber')) return '↑';
+  if (label.includes('Transferir')) return '⇄';
+  if (label.includes('Efetivar')) return '✓';
   return null;
 }
 
@@ -328,34 +329,38 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
         style={[StyleSheet.absoluteFill, shellStyle, actionsStyle]}
         className={`flex-row justify-between overflow-hidden ${shellStyle ? '' : 'rounded-2xl'}`}
       >
-        <View className="flex-row">
+        {/* Botões como peças arredondadas dentro do card, com respiro
+            em volta (Tiago, 2026-12-27): bloco quadrado grudado na
+            borda destoava do card. A pegada total continua a mesma
+            (largura da ação), só o desenho encolhe 6px por botão. */}
+        <View className="flex-row" style={{ paddingLeft: 6 }}>
           {primary ? (
             <Pressable
               onPress={() => fire('primary')}
               accessibilityRole="button"
               accessibilityLabel={primary.label}
-              style={{ width: PRIMARY_W }}
-              className={`h-full items-center justify-center gap-0.5 px-1 ${primary.bgClass}`}
+              style={{ width: PRIMARY_W - 6, marginVertical: 5, borderRadius: 16 }}
+              className={`items-center justify-center gap-0.5 px-1 ${primary.bgClass}`}
             >
-              {(primary.icon ?? iconForLabel(primary.label)) ? (
-                <Text className="text-base leading-5 font-bold text-white">{primary.icon ?? iconForLabel(primary.label)}</Text>
+              {iconForLabel(primary.label) ? (
+                <Text className="text-base leading-5 font-bold text-white">{iconForLabel(primary.label)}</Text>
               ) : null}
               <Text numberOfLines={2} className="text-center text-[11px] font-bold text-white">{primary.label}</Text>
             </Pressable>
           ) : null}
         </View>
-        <View className="flex-row">
+        <View className="flex-row" style={{ paddingRight: 6, gap: 6 }}>
           {actions.map((a, i) => (
             <Pressable
               key={`${a.label}-${i}`}
               onPress={() => fire(i)}
               accessibilityRole="button"
               accessibilityLabel={a.label}
-              style={{ width: actionWidth }}
-              className={`h-full items-center justify-center gap-0.5 px-1 ${a.bgClass}`}
+              style={{ width: actionWidth - 6, marginVertical: 5, borderRadius: 16 }}
+              className={`items-center justify-center gap-0.5 px-1 ${a.bgClass}`}
             >
-              {(a.icon ?? iconForLabel(a.label)) ? (
-                <Text className="text-base leading-5 font-bold text-white">{a.icon ?? iconForLabel(a.label)}</Text>
+              {iconForLabel(a.label) ? (
+                <Text className="text-base leading-5 font-bold text-white">{iconForLabel(a.label)}</Text>
               ) : null}
               <Text numberOfLines={2} className="text-center text-[11px] font-bold text-white">{a.label}</Text>
             </Pressable>
