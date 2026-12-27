@@ -59,7 +59,7 @@ async function deriveAll(){
   }
   var idBytes=(await derive('id')).slice(0,16);
   var bin='';idBytes.forEach(function(b){bin+=String.fromCharCode(b)});
-  var id=btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  var id=btoa(bin).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
   return {id:id,key:await crypto.subtle.importKey('raw',await derive('key'),'AES-GCM',false,['decrypt'])};
 }
 (async function(){
