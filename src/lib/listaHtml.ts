@@ -197,7 +197,8 @@ export function buildListaHtml(input: ListaHtmlInput): string {
 <title>Lista</title>
 <style>
 *{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
-body{background:#edf2ee;color:#1b2a20;padding-bottom:96px;overflow-x:hidden}
+/* Respiro no fim: o último item inteiro acima do rodapé fixo. */
+body{background:#edf2ee;color:#1b2a20;padding-bottom:118px;overflow-x:hidden}
 header{background:linear-gradient(160deg,#0a5c40,#073d2b);color:#fff;padding:20px 20px 30px;border-radius:0 0 26px 26px}
 header h1{font-size:23px;font-weight:800;letter-spacing:-.01em}
 header h1 span{font-weight:600;opacity:.85}
@@ -279,7 +280,7 @@ footer .side{text-align:right}footer .side b{font-size:15px;color:#44554a}footer
 <input id="fname" placeholder="Nome do item">
 <div class="grid"><input id="fqty" inputmode="decimal" placeholder="Qtd" value="1">
 <select id="funit"><option value="un">un</option><option value="kg">kg</option><option value="L">L</option></select>
-<input id="fprice" inputmode="decimal" placeholder="R$"></div>
+<input id="fprice" inputmode="numeric" placeholder="R$ 0,00" onfocus="selectPrice(this)" oninput="maskPrice(this)"></div>
 <select id="fcat"></select>
 <button onclick="addFree()">Adicionar à lista</button></div>
 </div></div>
@@ -370,11 +371,11 @@ function itemLine(row,i,first){
     +'" oninput="setQty('+i+',this.value)" aria-label="Quantidade">'
     +'<select onchange="setUnit('+i+',this.value)" aria-label="Unidade">'+opts+'</select>'
     +'<button class="step" onclick="stepQty('+i+',1)" aria-label="Aumentar quantidade">＋</button></div>'
-    +'<label class="price'+(adjusted?' adjusted':'')+'" title="Preço de hoje">R$ <input inputmode="decimal" placeholder="0,00" value="'
-    +(row.price==null?'':fmtPrice(row.price))+'" oninput="setPrice('+i+',this.value)" aria-label="Preço de hoje">'
+    +'<label class="price'+(adjusted?' adjusted':'')+'" title="Preço de hoje">R$ <input inputmode="numeric" placeholder="0,00" value="'
+    +(row.price==null?'':fmtPrice(row.price))+'" onfocus="selectPrice(this)" oninput="setPrice('+i+',this)" aria-label="Preço de hoje">'
     +'<span class="per">/'+row.baseUnit+'</span>'
     +'<svg class="pen" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></label>'
-    +'</div>'+(first?'<div class="hint">Toque no preço pra ajustar</div>':'')
+    +'</div>'+(first?'<div class="hint">Toque no preço e digite sem vírgula</div>':'')
     +(row.added?'<button class="remove" onclick="removeRow('+i+')">remover</button>':'')
     +'</div></div>';
 }
@@ -471,7 +472,18 @@ function stepQty(i,dir){
   if(el)el.value=fmtQty(row.qty);
   save();calc();
 }
-function setPrice(i,v){state.rows[i].price=v.trim()===''?null:num(v);save();calc()}
+// Preço sem digitar vírgula, igual ao Novo lançamento: tocou, o valor
+// fica selecionado pra digitar por cima; os centavos entram da
+// direita (5 -> 0,05, 54 -> 0,54, 545 -> 5,45), nunca vira milhar.
+function selectPrice(el){setTimeout(function(){el.select()},0)}
+function maskPrice(el){
+  var digits=el.value.replace(/\\D/g,'').slice(0,9);
+  if(!digits){el.value='';return null}
+  var cents=parseInt(digits,10);
+  el.value=fmtPrice(cents/100);
+  return cents/100;
+}
+function setPrice(i,el){state.rows[i].price=maskPrice(el);save();calc()}
 function setUnit(i,u){
   var row=state.rows[i],base=qtyInBase(row);
   row.unit=u;
