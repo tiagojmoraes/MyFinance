@@ -266,8 +266,11 @@ export default function DespensaScreen() {
         const link = await criarLinkLista(html, listaStorageKey(listId));
         await Share.share({ message: link }, { dialogTitle: 'Compartilhar lista' });
         return;
-      } catch {
-        showToast('Sem link agora — compartilhando o arquivo da lista');
+      } catch (err) {
+        // Motivo visível: cair para o arquivo sem dizer por quê esconde
+        // defeito do servidor atrás da folha de compartilhar.
+        const motivo = err instanceof Error ? err.message : String(err);
+        showToast(`Sem link agora (${motivo}) — compartilhando o arquivo da lista`, 'err');
       }
       const stamp = new Date();
       const pad = (n: number) => String(n).padStart(2, '0');
