@@ -245,11 +245,17 @@ export default function DespensaScreen() {
       const data = await services.pantry.getListaCompraData(
         items.map((it) => ({ productId: it.product_id, qtyBase: it.qty_base }))
       );
+      // Catálogo inteiro embutido no HTML: incluir item na hora no mercado.
+      const catalogo = await services.pantry.listClassifiedActive();
+      const catalog = await services.pantry.getListaCompraData(
+        catalogo.map((p) => ({ productId: p.product_id, qtyBase: 0 }))
+      );
       const html = buildListaHtml({
         listId,
         listName: meta.name,
         updatedAt: meta.updated_at,
         cesta: escolherCesta(data),
+        catalog,
       });
       const stamp = new Date();
       const pad = (n: number) => String(n).padStart(2, '0');
