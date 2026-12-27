@@ -283,28 +283,24 @@ export function pluggyDateToYmd(iso: string): string {
   return spDateOfIso(iso);
 }
 
-/** Regra da madrugada do cartão (aprovada por Tiago em 2026-12-24,
- *  conferida lançamento a lançamento no retorno real): compra à vista
- *  no cartão que a integração entrega antes das 06:00 de São Paulo é
- *  processamento da madrugada — a compra foi no dia anterior (ex.:
- *  TikTok Shop entregue 22/12 às 04:06, compra de 21/12 no app do
- *  banco; Calça entregue 17/12 às 05:12, compra de 16/12). Compra
- *  ONLINE (marketplace) capturada na manhã seguinte estica até antes
- *  das 08:00 (Blusinhas/TikTok entregue 20/12 às 07:57, compra de
- *  19/12; Shopee 17/12 às 07:21 e Mercado Livre 05/12 às 06:36 no
- *  mesmo padrão). Compra física de manhã é do dia mesmo (Tiba
- *  20/12 às 07:46 estava certo no dia 20) — por isso o corte das
- *  08:00 só vale para descrição de loja online conhecida. A partir
- *  das 08:00 fica o dia entregue. Só cartão à vista: parcela tem
- *  data de ciclo da fatura, não de compra. */
+/** Regra da madrugada do cartão (aprovada por Tiago, fechada em
+ *  2026-12-27 com o corte nas 08:00, conferida lançamento a
+ *  lançamento no retorno cru e no print do banco): só COMPRA à vista
+ *  no cartão volta um dia — entregue antes das 06:00 de São Paulo,
+ *  qualquer loja (TikTok Shop 22/12 às 04:06, compra de 21/12);
+ *  entregue entre 06:00 e 07:59, só loja online conhecida
+ *  (TikTok 20/12 às 07:57, compra de 19/12; Shopee 17/12 às 07:21,
+ *  compra de 16/12). Compra física de manhã é do dia mesmo (Tiba
+ *  20/12 às 07:46). Das 08:00 em diante fica o dia entregue.
+ *  Estorno, pagamento de fatura e parcela nunca voltam: estorno e
+ *  pagamento são acontecimentos próprios, parcela tem data de ciclo
+ *  da fatura. Conta corrente não passa por aqui. */
 const ONLINE_STORE_RE =
   /TIKTOK|SHOPEE|MERCADO ?LIVRE|AMAZON|ALIEXPRESS|SHEIN|TEMU|MAGALU|MAGAZINE LUIZA|AMERICANAS|NETSHOES|KABUM/;
 
 /** Pagamento da fatura NÃO é compra processada de madrugada (auditoria
  *  do cru em 2026-12-27): "PAGAMENTO ON LINE" de 15/12 00:00 voltava
- *  para 14/12 pela heurística. Crédito com descrição de pagamento de
- *  fatura fica no dia entregue; estorno de loja continua voltando
- *  junto da compra. */
+ *  para 14/12. Crédito nunca volta dia — nem pagamento, nem estorno. */
 const INVOICE_PAYMENT_RE =
   /PAGAMENTO (ON ?LINE|FATURA|CARTAO|CARTÃO)|PGTO\.? ?(FATURA|CARTAO|CARTÃO)|PAGAMENTO.*FATURA|FATURA.*PAGAMENTO/;
 
@@ -313,7 +309,9 @@ export function isPluggyInvoicePayment(description = '', type?: string): boolean
 }
 
 export function pluggyCardDateToYmd(iso: string, description = '', type?: string): string {
-  if (isPluggyInvoicePayment(description, type)) return spDateOfIso(iso);
+  // Só compra (débito) volta dia. Crédito — estorno ou pagamento de
+  // fatura — fica no dia entregue (regra fechada em 2026-12-27).
+  if (type !== 'DEBIT') return spDateOfIso(iso);
   const ymd = spDateOfIso(iso);
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return ymd;
@@ -1349,18 +1347,23 @@ export class PluggyService {
           importedByRef.get(`${pluggySourceFor(link.kind)}|${pluggyRef(tx.id)}`) ??
           importedByRef.get(`PLUGGY|${tx.id}`);
         if (alreadyId) {
-          // Já importado antes da regra da madrugada, ainda na data crua
-          // da integração: corrige para o dia da compra. Se a data
-          // gravada é outra (ele corrigiu na mão), não mexe. O mês da
-          // fatura continua o que a integração previu (billForecastDate).
-          if (date !== rawDate) {
+          // Já importado com a data de outra versão da regra: corrige
+          // para o dia que a regra atual manda. Só mexe se a data
+          // gravada é exatamente a que a regra antiga produziria —
+          // data crua (compra ainda não voltada) ou um dia antes da
+          // crua (crédito que voltou e não devia). Data diferente
+          // disso é correção manual dele: não desfaz. O mês da fatura
+          // continua o que a integração previu (billForecastDate).
+          if (date !== rawDate || tx.type === 'CREDIT') {
             try {
               const stored = await this.transactionsRepo.getById(alreadyId);
               if (
                 stored &&
                 stored.kind === 'SIMPLE' &&
                 stored.card_id === link.localId &&
-                stored.occurred_on === rawDate
+                stored.occurred_on !== date &&
+                (stored.occurred_on === rawDate ||
+                  (tx.type === 'CREDIT' && stored.occurred_on === addDays(rawDate, -1)))
               ) {
                 await this.transactions.updateSimple(alreadyId, {
                   date,

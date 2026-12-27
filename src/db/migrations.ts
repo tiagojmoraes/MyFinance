@@ -3311,7 +3311,7 @@ UPDATE categories
       fn: (driver) => classifyCatalogPending(
         driver, CATALOG_CLASSIFY_V108, 'cat108', '2026-12-27T02:02:00.000Z'),
     },
-    // Pagamento de fatura fora da heurística da madrugada (auditoria
+    // Pagamento de fatura fora da regra da madrugada (auditoria
     // do cru em 2026-12-27, aprovado por Tiago): "PAGAMENTO ON LINE"
     // R$ 5.414,03 entregue 15/12 00:00 aparecia 14/12 na revisão
     // guardada. O pagamento real já está em 15/12 (invoice_payments)
@@ -3332,6 +3332,22 @@ UPDATE transactions
    AND source_system = 'OFX_CARD'
    AND description = 'PAGAMENTO ON LINE'
    AND amount_cents = 541403 AND occurred_on = '2026-12-14';
+`,
+    },
+    // Regra da madrugada fechada em 2026-12-27 (Tiago: corte nas
+    // 08:00): só compra à vista volta um dia — antes das 06:00
+    // qualquer loja, 06:00–07:59 só online conhecida, 08:00 em
+    // diante fica. Estorno nunca volta (antes voltava junto da
+    // compra). Os estornos já gravados na base são manuais
+    // (REFUND) e não são tocados; crédito importado que tiver
+    // voltado é corrigido na próxima sincronização, que reconhece
+    // a data um dia antes da crua. Aqui só sai a revisão guardada
+    // com datas da regra antiga, para recalcular na sincronização.
+    {
+      version: 110,
+      name: 'v110_madrugada_so_compra_ate_08',
+      sql: `
+DELETE FROM app_settings WHERE key = 'pluggy_last_review';
 `,
     },
 ];
