@@ -11,6 +11,7 @@ import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { nowIso } from '../lib/dates';
 import { PantryService } from './PantryService';
+import { escolherCesta } from '../lib/listaCesta';
 
 export type ShoppingListStatus = 'OPEN' | 'CLOSED';
 
@@ -40,7 +41,7 @@ export interface ShoppingListItemWithProduct extends ShoppingListItemRow {
 
 export interface ShoppingListSummary extends ShoppingListRow {
   itemCount: number;
-  /** Total estimado em CENTAVOS (soma de qty × melhor preço entre lojas). */
+  /** Total estimado em CENTAVOS: cesta inteira no estabelecimento escolhido. */
   estimatedTotalCents: number;
 }
 
@@ -48,9 +49,8 @@ export class ShoppingListService {
   private pantry: PantryService;
 
   constructor(private db: DbDriver, pantry?: PantryService) {
-    // v29: o total estimado usa a MESMA regra do detalhe da lista
-    // (PantryService.getListaCompraData): último preço de cada loja e,
-    // entre as lojas, o menor.
+    // Total estimado usa a MESMA regra do detalhe: cesta inteira num
+    // estabelecimento só (cobertura primeiro, menor total depois).
     this.pantry = pantry ?? new PantryService(db);
   }
 
@@ -97,9 +97,8 @@ export class ShoppingListService {
   // ---------------- LISTAGEM ----------------
 
   /**
-   * v104 — listas salvas com nº de itens e total estimado (soma do melhor
-   * preço entre lojas × quantidade da lista). Itens SEM PREÇO em nenhuma NF
-   * contam como 0 — a lista aparece normalmente.
+   * Listas salvas com nº de itens e total estimado da cesta inteira no
+   * estabelecimento escolhido. Item sem preço ali conta 0 no total.
    */
   /** Só a contagem (aba da Despensa): sem montar resumos/preços. */
   async countLists(): Promise<number> {
@@ -115,15 +114,9 @@ export class ShoppingListService {
     const items = await this.db.getAllAsync<ShoppingListItemRow>(
       'SELECT id, list_id, product_id, qty_base FROM shopping_list_items'
     );
-    // v29 — REGRA ÚNICA (igual ao detalhe da lista): para cada produto, o ÚLTIMO
-    // preço de cada loja; o 'melhor' é o MENOR entre essas lojas.
     const productIds = [...new Set(items.map((it) => it.product_id))];
     const data = await this.pantry.getListaCompraData(productIds.map((productId) => ({ productId, qtyBase: 0 })));
-    const bestByProduct = new Map<string, number>();
-    for (const p of data) {
-      if (p.offers.length === 0) continue;
-      bestByProduct.set(p.productId, Math.min(...p.offers.map((o) => o.unitPriceBaseCents)));
-    }
+    const byProduct = new Map(data.map((p) => [p.productId, p]));
     const byList = new Map<string, ShoppingListItemRow[]>();
     for (const it of items) {
       const arr = byList.get(it.list_id) ?? [];
@@ -132,13 +125,15 @@ export class ShoppingListService {
     }
     return lists.map((l) => {
       const arr = byList.get(l.id) ?? [];
-      let totalCents = 0;
-      for (const it of arr) {
-        const best = bestByProduct.get(it.product_id);
-        if (best == null) continue;
-        totalCents += it.qty_base * best;
-      }
-      return { ...l, itemCount: arr.length, estimatedTotalCents: roundedCents(totalCents) };
+      const listData = arr.flatMap((it) => {
+        const p = byProduct.get(it.product_id);
+        return p ? [{ ...p, qtyBase: it.qty_base }] : [];
+      });
+      return {
+        ...l,
+        itemCount: arr.length,
+        estimatedTotalCents: roundedCents(escolherCesta(listData).totalCents),
+      };
     });
   }
 

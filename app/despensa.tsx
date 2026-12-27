@@ -14,7 +14,6 @@ import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
 import { Ionicons } from '../src/components/icons';
 import * as Sharing from 'expo-sharing';
-import * as Print from 'expo-print';
 import * as FileSystem from 'expo-file-system/legacy';
 import { showToast } from '../lib/toast';
 import { Screen, Card, EmptyState } from '../src/components/ui';
@@ -26,9 +25,11 @@ import { displayProductName, productKey } from '../src/lib/productName';
 import { ymdToBr } from '../src/lib/dates';
 import type { ListaCompraProduct, ListaCompraOffer } from '../src/services/PantryService';
 import type { ShoppingListSummary } from '../src/services/ShoppingListService';
+import { escolherCesta, type CestaEscolhida } from '../src/lib/listaCesta';
+import { buildListaHtml } from '../src/lib/listaHtml';
 
 /** v106 — junta mensagem + códigos de erro do nativo (expo-modules). Usado
- *  no catch do PDF para mostrar a causa completa em vez do cabeçalho
+ *  no catch do exportar para mostrar a causa completa em vez do cabeçalho
  *  truncado que vinha antes. */
 function formatErr(err: unknown): string {
   if (!err) return '';
@@ -82,59 +83,6 @@ function priceLabel(offer: ListaCompraOffer): string {
   return `${formatBRL(Math.round(offer.unitPriceBaseCents * 100) / 100)}/UN`;
 }
 
-const itemTotalCents = (p: ListaCompraProduct, o: ListaCompraOffer): number =>
-  p.qtyBase * o.unitPriceBaseCents;
-
-const catLabel = (p: ListaCompraProduct): string =>
-  p.parentCategoryName ? `${p.parentCategoryName} ▸ ${p.categoryName}` : p.categoryName ?? 'Sem categoria';
-
-type PorCategoriaGroup = {
-  cat: string;
-  items: Array<{ p: ListaCompraProduct; melhor: ListaCompraOffer | null; subtotalCents: number }>;
-  totalCents: number;
-};
-
-function buildPorCategoria(data: ListaCompraProduct[]): PorCategoriaGroup[] {
-  const groups = new Map<string, PorCategoriaGroup['items']>();
-  for (const p of data) {
-    const melhor = p.offers.length > 0
-      ? p.offers.reduce((a, b) => (b.unitPriceBaseCents < a.unitPriceBaseCents ? b : a))
-      : null;
-    const key = catLabel(p);
-    const arr = groups.get(key) ?? [];
-    arr.push({ p, melhor, subtotalCents: melhor ? itemTotalCents(p, melhor) : 0 });
-    groups.set(key, arr);
-  }
-  return [...groups.entries()]
-    .map(([cat, items]) => ({ cat, items, totalCents: items.reduce((a, b) => a + b.subtotalCents, 0) }))
-    .sort((a, b) => a.cat.localeCompare(b.cat));
-}
-
-function buildPorLoja(data: ListaCompraProduct[]): PorLojaGroup[] {
-  const lojaMap = new Map<string, Map<string, PorLojaItem[]>>();
-  for (const p of data) {
-    const key = catLabel(p);
-    for (const o of p.offers) {
-      const cats = lojaMap.get(o.storeName) ?? new Map<string, PorLojaItem[]>();
-      const arr = cats.get(key) ?? [];
-      arr.push({ p, offer: o, subtotalCents: itemTotalCents(p, o) });
-      cats.set(key, arr);
-      lojaMap.set(o.storeName, cats);
-    }
-  }
-  return [...lojaMap.entries()]
-    .map(([loja, cats]) => {
-      const todos = [...cats.values()].flat();
-      return {
-        loja,
-        cats: [...cats.entries()].sort((a, b) => a[0].localeCompare(b[0])),
-        total: todos.reduce((a, b) => a + b.subtotalCents, 0),
-        faltam: data.length - todos.length,
-      };
-    })
-    .sort((a, b) => a.total - b.total);
-}
-
 const fmtListTotal = (c: number) => formatBRL(Math.round(c * 100) / 100);
 
 export default function DespensaScreen() {
@@ -160,9 +108,8 @@ export default function DespensaScreen() {
   const [previewListMeta, setPreviewListMeta] = React.useState<{
     name: string; updatedAt: string;
   } | null>(null);
-  const [visao, setVisao] = React.useState<'CATEGORIA' | 'LOJA'>('CATEGORIA');
-  /** v106 — anti duplo toque do PDF (gera + compartilha). */
-  const [pdfBusy, setPdfBusy] = React.useState(false);
+  /** Anti duplo toque do exportar HTML (gera + compartilha). */
+  const [exportBusy, setExportBusy] = React.useState(false);
 
   const reloadLists = React.useCallback(async () => {
     const summaries = await services.shoppingList.listSummaries();
@@ -271,128 +218,49 @@ export default function DespensaScreen() {
   // Preview: só a visão ATIVA é agrupada (a outra não é montada); fora do
   // preview (aba Estoque ou lista de listas) nenhum agrupamento roda.
   const previewActive = listaTab === 'COMPRA' && previewListId != null;
-  const porCategoria = React.useMemo(
-    () => (previewActive && visao === 'CATEGORIA' ? buildPorCategoria(previewListData) : []),
-    [previewActive, visao, previewListData]
+  const cesta = React.useMemo<CestaEscolhida | null>(
+    () => (previewActive ? escolherCesta(previewListData) : null),
+    [previewActive, previewListData]
   );
-  const porLoja = React.useMemo(
-    () => (previewActive && visao === 'LOJA' ? buildPorLoja(previewListData) : []),
-    [previewActive, visao, previewListData]
-  );
-  const previewTotals = React.useMemo(() => {
-    if (!previewActive) return { totalCents: 0, semPreco: 0 };
-    let totalCents = 0;
-    let semPreco = 0;
-    for (const p of previewListData) {
-      if (p.offers.length === 0) { semPreco++; continue; }
-      totalCents += itemTotalCents(p, p.offers.reduce((a, b) => (b.unitPriceBaseCents < a.unitPriceBaseCents ? b : a)));
-    }
-    return { totalCents, semPreco };
-  }, [previewActive, previewListData]);
 
-  // v104 — ações do menu "⋮" das listas salvas:
-  // "Ver lista" abre previewListId (mantém layout e visões atuais).
-  // "Gerar Lista" produz o PDF agrupado conforme a visão ativa e compartilha.
-  // v106 — anti duplo toque + erro completo + cópia do PDF com nome limpo +
-  // fallback para o diálogo nativo de impressão.
-  const generatePdf = async (grouping: 'CATEGORIA' | 'LOJA') => {
-    if (pdfBusy) return;
-    setPdfBusy(true);
-    let generatedUri: string | null = null;
-    const stamp = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    // v108 — nome legível, sem ":" (caractere inválido em arquivo no
-    // Android/Windows). Hífen entre HH e MM é o equivalente seguro.
-    const fileName = `Lista_Compra_${pad(stamp.getDate())}-${pad(stamp.getMonth() + 1)}-${stamp.getFullYear()}_${pad(stamp.getHours())}-${pad(stamp.getMinutes())}.pdf`;
+  // Exportar nos três pontinhos da lista salva (e no preview): HTML único
+  // offline, editável na linha, com a cesta do estabelecimento escolhido.
+  const exportList = async (listId: string) => {
+    if (exportBusy) return;
+    setExportBusy(true);
     try {
-      const { printListaPdf } = await import('../src/lib/listaPdf');
-      const pdfPorCategoria = grouping === 'CATEGORIA'
-        ? (visao === 'CATEGORIA' ? porCategoria : buildPorCategoria(previewListData)) : [];
-      const pdfPorLoja = grouping === 'LOJA'
-        ? (visao === 'LOJA' ? porLoja : buildPorLoja(previewListData)) : [];
-      const groups = grouping === 'CATEGORIA'
-        ? pdfPorCategoria.map((g) => ({
-            title: g.cat,
-            lines: g.items.map(({ p, melhor, subtotalCents }) => ({
-              productName: displayProductName(p.name),
-              qty: formatQtyForPdf(p),
-              // v106 — "R$ 19,90/KG · R$ 9,95" (preço unitário + total do item).
-              priceLabel: melhor
-                ? `${priceLabel(melhor)} · ${formatBRL(Math.round(subtotalCents * 100) / 100)}`
-                : undefined,
-              categoryLabel: melhor?.storeName ?? undefined,
-            })),
-            totalLabel: formatBRL(Math.round(g.totalCents * 100) / 100),
-          }))
-        : pdfPorLoja.map((g) => ({
-            title: `${g.loja} · ${formatBRL(Math.round(g.total * 100) / 100)}`,
-            lines: g.cats.flatMap(([cat, prods]) => prods.map(({ p, offer, subtotalCents }) => ({
-              productName: displayProductName(p.name),
-              qty: formatQtyForPdf(p),
-              priceLabel: `${priceLabel(offer)} · ${formatBRL(Math.round(subtotalCents * 100) / 100)}`,
-              categoryLabel: cat,
-            }))),
-          }));
-      const grandTotalCents = grouping === 'CATEGORIA'
-        ? pdfPorCategoria.reduce((a, b) => a + b.totalCents, 0)
-        : pdfPorLoja.reduce((a, b) => a + b.total, 0);
-      const input = {
-        title: previewListMeta?.name ?? 'Lista de Compra',
-        subtitle: grouping === 'LOJA' ? 'Agrupado por loja' : 'Agrupado por categoria',
-        groups,
-        grandTotalLabel: formatBRL(Math.round(grandTotalCents * 100) / 100),
-      };
-      const { uri } = await printListaPdf(input);
-      generatedUri = uri;
-      const canShare = await Sharing.isAvailableAsync();
-      if (!canShare) {
-        showToast('PDF gerado — sem app de compartilhamento no aparelho');
+      const [meta, items] = await Promise.all([
+        services.shoppingList.getList(listId),
+        services.shoppingList.getItems(listId),
+      ]);
+      if (!meta) { showToast('Lista não encontrada', 'err'); return; }
+      const data = await services.pantry.getListaCompraData(
+        items.map((it) => ({ productId: it.product_id, qtyBase: it.qty_base }))
+      );
+      const html = buildListaHtml({
+        listId,
+        listName: meta.name,
+        updatedAt: meta.updated_at,
+        cesta: escolherCesta(data),
+      });
+      const stamp = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const fileName = `Lista_Compra_${pad(stamp.getDate())}-${pad(stamp.getMonth() + 1)}-${stamp.getFullYear()}_${pad(stamp.getHours())}-${pad(stamp.getMinutes())}.html`;
+      const uri = `${FileSystem.cacheDirectory ?? ''}${fileName}`;
+      await FileSystem.writeAsStringAsync(uri, html, { encoding: FileSystem.EncodingType.UTF8 });
+      if (!(await Sharing.isAvailableAsync())) {
+        showToast('HTML gerado — sem app de compartilhamento no aparelho');
         return;
       }
-      // v106 — copia o PDF para o cache com nome limpo (muitos visualizadores
-      // ignoram nomes tipo "Print_AAA..."). Compartilha a cópia. Em fallback
-      // (cópia falha), usa o URI original.
-      const targetUri = `${FileSystem.cacheDirectory ?? ''}${fileName}`;
-      let shareUri = uri;
-      if (targetUri) {
-        try {
-          // v108 — apagar o destino antes de copiar: dois PDFs no mesmo
-          // minuto cairiam no fallback de nome estranho (Expo-prefixado) e
-          // o usuário perdia o arquivo limpo.
-          await FileSystem.deleteAsync(targetUri, { idempotent: true });
-          await FileSystem.copyAsync({ from: uri, to: targetUri });
-          shareUri = targetUri;
-        } catch (copyErr) {
-          console.warn('[despensa] Falha ao copiar PDF para cache — usando URI original.', copyErr);
-        }
-      }
-      try {
-        await Sharing.shareAsync(shareUri, {
-          mimeType: 'application/pdf',
-          dialogTitle: 'Compartilhar lista',
-          UTI: 'com.adobe.pdf',
-        } as Parameters<typeof Sharing.shareAsync>[1]);
-      } catch (shareErr) {
-        // v106 — fallback: abre o diálogo nativo do sistema (permite "Salvar
-        // como PDF" no Android). Se também falhar, mostra causa completa.
-        const fullShare = formatErr(shareErr);
-        console.warn('[despensa] Sharing.shareAsync falhou; tentando Print.printAsync.', shareErr);
-        try {
-          await Print.printAsync({ uri });
-          showToast('PDF aberto para impressão/salvar — escolha "Salvar como PDF" se quiser o arquivo.');
-        } catch (printErr) {
-          console.warn('[despensa] Print.printAsync também falhou.', printErr);
-          const fullPrint = formatErr(printErr);
-          showToast(`PDF gerado, mas falhou compartilhar: ${fullPrint || fullShare}`, 'err');
-        }
-      }
+      await Sharing.shareAsync(uri, {
+        mimeType: 'text/html',
+        dialogTitle: 'Compartilhar lista',
+        UTI: 'public.html',
+      } as Parameters<typeof Sharing.shareAsync>[1]);
     } catch (err) {
-      const msg = formatErr(err);
-      console.warn('[despensa] Falha ao gerar/compartilhar PDF.', err, { generatedUri, fileName });
-      const tail = `PDF: ${generatedUri ?? '—'} · arquivo: ${fileName}`;
-      showToast(`${msg || 'Falha ao gerar PDF'} — ${tail}`.slice(0, 320), 'err');
+      showToast(`Falha ao exportar: ${formatErr(err)}`.slice(0, 320), 'err');
     } finally {
-      setPdfBusy(false);
+      setExportBusy(false);
     }
   };
 
@@ -511,20 +379,15 @@ export default function DespensaScreen() {
         previewListId ? (
           /* v104 — PREVIEW de uma lista salva: layout e visões idênticos ao
            * carrinho antigo + botões para ajustar quantidade, incluir e
-           * remover itens, e gerar PDF. */
+           * remover itens, e exportar HTML. */
           <ListPreview
             listName={previewListMeta?.name ?? 'Lista'}
             updatedAt={previewListMeta?.updatedAt ?? ''}
             data={previewListData}
-            visao={visao}
-            setVisao={setVisao}
-            porCategoria={porCategoria}
-            porLoja={porLoja}
-            totalCents={previewTotals.totalCents}
-            semPreco={previewTotals.semPreco}
-            pdfBusy={pdfBusy}
+            cesta={cesta}
+            exportBusy={exportBusy}
             onClose={closeList}
-            onGeneratePdf={generatePdf}
+            onExport={() => { if (previewListId) void exportList(previewListId); }}
             onRemoveItem={removePreviewItem}
             onSetQty={setPreviewQty}
           />
@@ -554,6 +417,8 @@ export default function DespensaScreen() {
                   key={lst.id}
                   list={lst}
                   onPress={openList}
+                  onExport={exportList}
+                  exportBusy={exportBusy}
                   onDelete={deleteList}
                 />
               ))
@@ -568,11 +433,6 @@ export default function DespensaScreen() {
 // ----------------------------------------------------------------------------
 // COMPONENTES
 // ----------------------------------------------------------------------------
-
-/** Quantidade da lista para o PDF — mesmo formato único do estoque. */
-function formatQtyForPdf(p: ListaCompraProduct): string {
-  return formatStockQty(p.baseUnit ?? p.dim, p.qtyBase);
-}
 
 /** v68 — linha MEMOIZADA da despensa (props primitivas + callback estável).
  *  v104 — removeu o botão "=" (era ajuste rápido da v19, sem util).
@@ -653,9 +513,11 @@ const PantryRow = React.memo(function PantryRow({ item, onMove, onSetQty }: {
 
 /** v104 — linha da lista de listas salvas (nome · data · nº itens · total
  *  estimado · menu ⋮ com Ver lista / Gerar Lista / Excluir). */
-const ListRow = React.memo(function ListRow({ list, onPress, onDelete }: {
+const ListRow = React.memo(function ListRow({ list, onPress, onExport, exportBusy, onDelete }: {
   list: ShoppingListSummary;
   onPress: (listId: string) => void;
+  onExport: (listId: string) => void | Promise<void>;
+  exportBusy: boolean;
   onDelete: (listId: string) => void;
 }) {
   const [menuOpen, setMenuOpen] = React.useState(false);
@@ -689,6 +551,17 @@ const ListRow = React.memo(function ListRow({ list, onPress, onDelete }: {
             <Text className="text-slate-800 font-medium">Ver lista</Text>
           </Pressable>
           <Pressable
+            onPress={() => { setMenuOpen(false); void onExport(list.id); }}
+            disabled={exportBusy}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: exportBusy }}
+            className="px-4 py-2 rounded-lg"
+          >
+            <Text className={`font-medium ${exportBusy ? 'text-slate-400' : 'text-emerald-700'}`}>
+              {exportBusy ? 'Exportando…' : 'Exportar'}
+            </Text>
+          </Pressable>
+          <Pressable
             onPress={() => { setMenuOpen(false); onDelete(list.id); }}
             accessibilityRole="button"
             className="px-4 py-2 rounded-lg"
@@ -701,39 +574,23 @@ const ListRow = React.memo(function ListRow({ list, onPress, onDelete }: {
   );
 });
 
-/** v106 — item agrupado por loja (preço daquela loja + subtotal). */
-type PorLojaItem = { p: ListaCompraProduct; offer: ListaCompraOffer; subtotalCents: number };
-/** v106 — agrupamento por loja: cats são [categoria, itens[]]. */
-type PorLojaGroup = {
-  loja: string;
-  cats: Array<[string, PorLojaItem[]]>;
-  total: number;
-  /** Itens da lista que NÃO têm oferta nesta loja (cobre o "rodapé N sem preço"). */
-  faltam: number;
-};
-
-/** v104 — preview de uma lista (mantém layout e visões atuais do v72 +
- *  botões para alterar quantidade / excluir / gerar PDF).
- *  v106 — recebe `porLoja` pré-calculada (com subtotalCents e `faltam`),
- *  e expõe `pdfBusy` para travar o botão enquanto gera/compartilha. */
+/** Preview da lista: cesta inteira num estabelecimento só (cobertura
+ *  primeiro, menor total depois), comparação resumida das outras lojas,
+ *  itens uma vez só e "Sem preço aqui" fora do total. */
 const ListPreview = React.memo(function ListPreview(props: {
   listName: string;
   updatedAt: string;
   data: ListaCompraProduct[];
-  visao: 'CATEGORIA' | 'LOJA';
-  setVisao: (v: 'CATEGORIA' | 'LOJA') => void;
-  porCategoria: Array<{ cat: string; items: Array<{ p: ListaCompraProduct; melhor: ListaCompraOffer | null; subtotalCents: number }>; totalCents: number }>;
-  porLoja: PorLojaGroup[];
-  totalCents: number;
-  semPreco: number;
-  pdfBusy: boolean;
+  cesta: CestaEscolhida | null;
+  exportBusy: boolean;
   onClose: () => void;
-  onGeneratePdf: (grouping: 'CATEGORIA' | 'LOJA') => Promise<void>;
+  onExport: () => void;
   onRemoveItem: (productId: string) => Promise<void>;
   onSetQty: (productId: string, qtyBase: number) => Promise<void>;
 }) {
-  const totalLista = props.totalCents;
-  const semPreco = props.semPreco;
+  const cesta = props.cesta;
+  const chosen = cesta?.chosen ?? null;
+  const semPreco = cesta?.missing.length ?? 0;
   return (
     <>
       <Card className="gap-2">
@@ -743,15 +600,15 @@ const ListPreview = React.memo(function ListPreview(props: {
           </Pressable>
           <Text className="font-semibold text-slate-900 flex-1 text-center" numberOfLines={1}>{props.listName}</Text>
           <Pressable
-            onPress={() => props.onGeneratePdf(props.visao)}
-            disabled={props.pdfBusy}
+            onPress={props.onExport}
+            disabled={props.exportBusy}
             accessibilityRole="button"
-            accessibilityState={{ disabled: props.pdfBusy }}
-            accessibilityLabel={props.pdfBusy ? 'Gerando PDF' : 'Gerar PDF da lista'}
-            className={`rounded-lg px-3 py-2 ${props.pdfBusy ? 'bg-slate-100' : 'bg-emerald-50'}`}
+            accessibilityState={{ disabled: props.exportBusy }}
+            accessibilityLabel={props.exportBusy ? 'Exportando lista' : 'Exportar lista em HTML'}
+            className={`rounded-lg px-3 py-2 ${props.exportBusy ? 'bg-slate-100' : 'bg-emerald-50'}`}
           >
-            <Text className={`font-bold ${props.pdfBusy ? 'text-slate-400' : 'text-emerald-700'}`}>
-              {props.pdfBusy ? 'Gerando…' : 'PDF'}
+            <Text className={`font-bold ${props.exportBusy ? 'text-slate-400' : 'text-emerald-700'}`}>
+              {props.exportBusy ? 'Exportando…' : 'Exportar'}
             </Text>
           </Pressable>
         </View>
@@ -761,146 +618,68 @@ const ListPreview = React.memo(function ListPreview(props: {
         <EmptyState icon="🛒" title="Lista vazia" hint="Esta lista não tem itens. Crie uma nova lista ou inclua produtos na Lista de Compra." />
       ) : (
         <>
-          {/* v47: TOTAL DA LISTA sempre visível, igual nas duas visões */}
           <Card className="!py-3 flex-row justify-between items-center">
             <View className="flex-1">
-              {/* v133 (item 30) — o total do topo mistura lojas (melhor preço
-                  de cada item), então o rótulo diz isso para não confundir
-                  com o total de uma loja só. */}
-              <Text className="text-xs text-slate-500">Menor total possível (misturando lojas)</Text>
+              <Text className="text-xs text-slate-500">
+                {chosen ? `Comprar no ${chosen.storeName}` : 'Sem preço em notas lidas'}
+              </Text>
               <Text className="text-xs text-slate-400">
-                {props.data.length} item(ns) · melhor preço de cada um
-                {semPreco > 0 ? ` · ${semPreco} sem preço` : ''}
+                {props.data.length} item(ns)
+                {chosen ? ` · ${chosen.covered} com preço aqui` : ''}
+                {semPreco > 0 ? ` · ${semPreco} sem preço aqui` : ''}
               </Text>
             </View>
             <Text className="text-xl font-bold text-emerald-700">
-              {fmtListTotal(Math.round(totalLista * 100) / 100)}
+              {fmtListTotal(Math.round((cesta?.totalCents ?? 0) * 100) / 100)}
             </Text>
           </Card>
-          <View className="flex-row gap-1.5">
-            <Pressable
-              onPress={() => props.setVisao('CATEGORIA')}
-              className={`flex-1 items-center rounded-xl border py-2 ${props.visao === 'CATEGORIA' ? 'bg-slate-800 border-transparent' : 'bg-white border-slate-200'}`}
-              accessibilityRole="button"
-            >
-              <Text className={`text-xs font-semibold ${props.visao === 'CATEGORIA' ? 'text-white' : 'text-slate-600'}`}>Por categoria</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => props.setVisao('LOJA')}
-              className={`flex-1 items-center rounded-xl border py-2 ${props.visao === 'LOJA' ? 'bg-slate-800 border-transparent' : 'bg-white border-slate-200'}`}
-              accessibilityRole="button"
-            >
-              <Text className={`text-xs font-semibold ${props.visao === 'LOJA' ? 'text-white' : 'text-slate-600'}`}>Por loja</Text>
-            </Pressable>
-          </View>
 
-          {props.visao === 'CATEGORIA' ? (
-            <>
-              {props.porCategoria.map((gCat) => (
-                <View key={gCat.cat} className="gap-1.5">
-                  <View className="flex-row justify-between items-center mt-1 px-1">
-                    <Text className="font-semibold text-slate-900 flex-1">{gCat.cat}</Text>
-                    <Text className="text-sm font-bold text-slate-700">
-                      {fmtListTotal(Math.round(gCat.totalCents * 100) / 100)}
-                    </Text>
-                  </View>
-                  {gCat.items.map(({ p, melhor, subtotalCents }) => (
-                    <PreviewItemCard
-                      key={p.productId}
-                      p={p}
-                      rightLabel={melhor ? priceLabel(melhor) : 'sem preço em notas lidas'}
-                      rightSubLabel={melhor ? `${melhor.storeName} · ${melhor.date ? ymdToBr(melhor.date) : '—'}` : undefined}
-                      subtotalLabel={melhor ? fmtListTotal(Math.round(subtotalCents * 100) / 100) : undefined}
-                      onRemove={props.onRemoveItem}
-                      onSetQty={props.onSetQty}
-                    />
-                  ))}
+          {cesta && cesta.ranking.length > 1 ? (
+            <Card className="gap-1 !py-3">
+              <Text className="text-xs font-semibold text-slate-500">Comparação da cesta</Text>
+              {cesta.ranking.map((r, i) => (
+                <View key={r.key} className="flex-row justify-between items-center gap-2">
+                  <Text className="flex-1 text-sm text-slate-700" numberOfLines={1}>
+                    {r.storeName}{i === 0 ? ' · mais barato' : ''} · {r.covered} de {r.totalItems}
+                  </Text>
+                  <Text className={`text-sm font-bold ${i === 0 ? 'text-emerald-700' : 'text-slate-700'}`}>
+                    {fmtListTotal(Math.round(r.totalCents * 100) / 100)}
+                  </Text>
                 </View>
               ))}
-              {/* v133 (item 31) — rodapé com fórmula removido; o número já fala por si. */}
-            </>
-          ) : (
-            <ListPreviewPorLoja
-              data={props.data}
-              porLoja={props.porLoja}
-              semPreco={props.semPreco}
-              onRemoveItem={props.onRemoveItem}
+            </Card>
+          ) : null}
+
+          {(chosen?.items.filter((i) => i.offer) ?? []).map(({ product: p, offer, subtotalCents }) => (
+            <PreviewItemCard
+              key={p.productId}
+              p={p}
+              rightLabel={offer ? priceLabel(offer) : 'sem preço aqui'}
+              rightSubLabel={offer?.date ? `última compra em ${ymdToBr(offer.date)}` : undefined}
+              subtotalLabel={fmtListTotal(Math.round(subtotalCents * 100) / 100)}
+              onRemove={props.onRemoveItem}
               onSetQty={props.onSetQty}
             />
-          )}
-        </>
-      )}
-    </>
-  );
-});
+          ))}
 
-/** v104 — visão POR LOJA do preview: mesmo agrupamento do v72, mas totais
- *  MULTIPLICAM qty × preço (a regra correta do cálculo). */
-const ListPreviewPorLoja = React.memo(function ListPreviewPorLoja(props: {
-  data: ListaCompraProduct[];
-  porLoja: PorLojaGroup[];
-  semPreco: number;
-  onRemoveItem: (productId: string) => Promise<void>;
-  onSetQty: (productId: string, qtyBase: number) => Promise<void>;
-}) {
-  return (
-    <>
-      {props.porLoja.map(({ loja, cats, total, faltam }) => (
-        <Card key={loja} className="gap-1.5">
-          {/* v47: nome da loja QUEBRA em até 2 linhas (flex-1) e o total fica
-              fixo à direita — antes o nome estourava e cortava o total. */}
-          <View className="flex-row justify-between items-start gap-2">
-            <Text className="flex-1 font-semibold text-slate-900" numberOfLines={2}>{loja}</Text>
-            <View className="items-end flex-shrink-0">
-              <Text className="text-base font-bold text-emerald-700">{fmtListTotal(Math.round(total * 100) / 100)}</Text>
-              <Text className="text-xs text-slate-400">
-                {props.data.length - faltam} de {props.data.length} item(ns)
-              </Text>
-            </View>
-          </View>
-          {cats.map(([cat, prods]) => (
-            <View key={cat} className="pl-2 gap-1">
-              <Text className="text-xs font-semibold text-slate-500">{cat}</Text>
-              {prods.map(({ p, offer, subtotalCents }) => (
+          {semPreco > 0 ? (
+            <>
+              <Text className="text-xs font-semibold text-slate-500 px-1 mt-1">Sem preço aqui</Text>
+              {(cesta?.missing ?? []).map(({ product: p, reference }) => (
                 <PreviewItemCard
                   key={p.productId}
                   p={p}
-                  rightLabel={priceLabel(offer)}
-                  rightSubLabel={offer.date ? `compra em ${ymdToBr(offer.date)}` : undefined}
-                  subtotalLabel={fmtListTotal(Math.round(subtotalCents * 100) / 100)}
+                  rightLabel={reference
+                    ? `última no ${reference.storeName}: ${priceLabel(reference)}`
+                    : 'sem preço em notas lidas'}
                   onRemove={props.onRemoveItem}
                   onSetQty={props.onSetQty}
                 />
               ))}
-            </View>
-          ))}
-          {faltam > 0 ? (
-            <Text className="text-xs text-slate-400 px-1">
-              {faltam} item(ns) sem preço nesta loja
-            </Text>
+            </>
           ) : null}
-        </Card>
-      ))}
-      {props.semPreco > 0 ? (
-        <Card className="gap-1.5 !py-3 border-slate-200">
-          <Text className="text-xs font-semibold text-slate-500">Sem preço em notas lidas</Text>
-          {props.data
-            .filter((p) => p.offers.length === 0)
-            .map((p) => (
-              <PreviewItemCard
-                key={p.productId}
-                p={p}
-                rightLabel="sem preço em notas lidas"
-                onRemove={props.onRemoveItem}
-                onSetQty={props.onSetQty}
-              />
-            ))}
-        </Card>
-      ) : null}
-      {/* v133 (item 31) — fórmula removida; fica só a ordem (da mais barata para a mais cara). */}
-      <Text className="text-xs text-slate-400 px-1">
-        Da mais barata para a mais cara.
-      </Text>
+        </>
+      )}
     </>
   );
 });
