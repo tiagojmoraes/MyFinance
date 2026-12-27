@@ -3,7 +3,7 @@ import type { ListaCompraOffer, ListaCompraProduct } from '../services/PantrySer
 export interface CestaItem {
   product: ListaCompraProduct;
   offer: ListaCompraOffer | null;
-  /** Referência mais recente fora da loja escolhida, quando falta preço nela. */
+  /** Menor preço conhecido fora da loja, quando falta preço nela. */
   reference: ListaCompraOffer | null;
   subtotalCents: number;
 }
@@ -20,7 +20,7 @@ export interface CestaLoja {
 export interface CestaEscolhida {
   chosen: CestaLoja | null;
   ranking: CestaLoja[];
-  /** Sem nenhuma oferta em lugar nenhum (ou todos, se não há loja). */
+  /** Sem nenhuma oferta em lugar nenhum. */
   missing: CestaItem[];
   totalCents: number;
 }
@@ -30,8 +30,9 @@ const storeKey = (o: ListaCompraOffer) => `${o.cnpj ?? '_'}::${o.storeName}`;
 /**
  * Regra da cesta inteira: um estabelecimento só para a lista toda.
  * Para cada loja soma quantidade × última compra DAQUELA loja, item uma
- * vez só. Ganha quem cobre mais itens; empatou cobertura, menor total.
- * Loja faltando item nunca vence só por somar menos coisa.
+ * vez só. Item sem preço naquela loja entra pelo menor preço conhecido
+ * em outro lugar: nenhuma loja vence só por somar menos coisa. Ganha
+ * quem cobre mais itens; empatou cobertura, menor total da cesta.
  */
 export function escolherCesta(data: ListaCompraProduct[]): CestaEscolhida {
   const stores = new Map<string, { storeName: string; byProduct: Map<string, ListaCompraOffer> }>();
@@ -48,12 +49,15 @@ export function escolherCesta(data: ListaCompraProduct[]): CestaEscolhida {
     const items: CestaItem[] = data.map((p) => {
       const offer = store.byProduct.get(p.productId) ?? null;
       const reference = offer ? null
-        : p.offers.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0] ?? null;
+        : p.offers.slice().sort((a, b) =>
+            a.unitPriceBaseCents - b.unitPriceBaseCents
+            || (a.date < b.date ? 1 : -1))[0] ?? null;
+      const priced = offer ?? reference;
       return {
         product: p,
         offer,
         reference,
-        subtotalCents: offer ? p.qtyBase * offer.unitPriceBaseCents : 0,
+        subtotalCents: priced ? p.qtyBase * priced.unitPriceBaseCents : 0,
       };
     });
     return {
@@ -70,7 +74,7 @@ export function escolherCesta(data: ListaCompraProduct[]): CestaEscolhida {
   return {
     chosen,
     ranking,
-    missing: chosen ? chosen.items.filter((i) => !i.offer)
+    missing: chosen ? chosen.items.filter((i) => !i.offer && !i.reference)
       : data.map((p) => ({ product: p, offer: null, reference: null, subtotalCents: 0 })),
     totalCents: chosen?.totalCents ?? 0,
   };

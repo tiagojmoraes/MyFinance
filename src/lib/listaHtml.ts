@@ -23,6 +23,8 @@ interface HtmlItem {
   unit: HtmlUnit;
   /** Preço por kg/L/un em reais; null = preencher na loja. */
   price: number | null;
+  /** Preço da última compra: referência pra destacar o ajuste de hoje. */
+  lastPrice: number | null;
   predictedCents: number;
   missing: boolean;
 }
@@ -32,7 +34,7 @@ interface HtmlCatalogEntry {
   name: string;
   category: string;
   unit: HtmlUnit;
-  /** Último preço no estabelecimento escolhido; null = sem preço ali. */
+  /** Último preço conhecido (loja escolhida ou menor em outro lugar). */
   price: number | null;
   ref: string;
 }
@@ -54,9 +56,20 @@ function priceOf(offer: ListaCompraOffer, unit: HtmlUnit): number {
 }
 
 function categoryOf(p: ListaCompraProduct): string {
-  return p.parentCategoryName
-    ? `${p.parentCategoryName} ▸ ${p.categoryName}`
-    : p.categoryName ?? 'Sem categoria';
+  return p.categoryName ?? 'Sem categoria';
+}
+
+/** Nome curto do lugar pra tela: razão social inteira não cabe nem ajuda. */
+function shortStore(name: string): string {
+  const clean = name.replace(/[-–]/g, ' ').replace(/\b(LTDA|S\/?A|EIRELI|ME|EPP)\b/gi, '')
+    .replace(/\s+/g, ' ').trim();
+  const words = clean.split(' ').filter((w) =>
+    !/^(supermercados?|distribuidora|comercio|comércio|de|do|da|dos|das|boa|vista|brasil)$/i.test(w));
+  const all = words.length ? words : clean.split(' ');
+  const picked = all[0].length <= 3 && all[0] === all[0].toUpperCase()
+    ? all.slice(0, 1) : all.slice(0, 2);
+  return picked.map((w) => w.length <= 3 && w === w.toUpperCase()
+    ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
 }
 
 const offerStoreKey = (o: ListaCompraOffer) => `${o.cnpj ?? '_'}::${o.storeName}`;
@@ -65,15 +78,14 @@ function toHtmlItem(item: CestaItem, storeName: string | null): HtmlItem {
   const p = item.product;
   const unit = unitOf(p);
   const qty = unit === 'un' ? p.qtyBase : p.qtyBase / 1000;
-  const offer = item.offer;
+  const offer = item.offer ?? item.reference;
   let ref: string;
-  if (offer) {
-    ref = `última compra${storeName ? ` no ${storeName}` : ''}${offer.date ? ` · ${ymdToBr(offer.date)}` : ''}`;
+  if (item.offer) {
+    ref = `última compra aqui${item.offer.date ? ` · ${ymdToBr(item.offer.date)}` : ''}`;
   } else if (item.reference) {
-    const r = item.reference;
-    ref = `última no ${r.storeName}: R$ ${priceOf(r, unit).toFixed(2).replace('.', ',')}/${unit}`;
+    ref = `última no ${shortStore(item.reference.storeName)}${item.reference.date ? ` · ${ymdToBr(item.reference.date)}` : ''}`;
   } else {
-    ref = 'preencher na loja';
+    ref = 'preencher o preço de hoje';
   }
   return {
     id: p.productId,
@@ -83,6 +95,7 @@ function toHtmlItem(item: CestaItem, storeName: string | null): HtmlItem {
     qty,
     unit,
     price: offer ? priceOf(offer, unit) : null,
+    lastPrice: offer ? priceOf(offer, unit) : null,
     predictedCents: Math.round(item.subtotalCents),
     missing: !offer,
   };
@@ -106,7 +119,7 @@ export function buildListaHtml(input: ListaHtmlInput): string {
   const items: HtmlItem[] = cesta.chosen
     ? cesta.chosen.items.map((i) => toHtmlItem(i, storeName))
     : cesta.missing.map((i) => toHtmlItem(i, null));
-  const title = storeName ? `Comprar no ${storeName}` : input.listName;
+  const title = storeName ? `Comprar no ${shortStore(storeName)}` : input.listName;
   const dateLabel = input.updatedAt ? ymdToBr(input.updatedAt.slice(0, 10)) : '';
 
   const catalogProducts = input.catalog ?? [];
@@ -115,18 +128,20 @@ export function buildListaHtml(input: ListaHtmlInput): string {
     const offer = chosenKey
       ? p.offers.find((o) => offerStoreKey(o) === chosenKey) ?? null
       : null;
-    const latest = p.offers.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0] ?? null;
+    const lowest = p.offers.slice().sort((a, b) =>
+      a.unitPriceBaseCents - b.unitPriceBaseCents || (a.date < b.date ? 1 : -1))[0] ?? null;
+    const priced = offer ?? lowest;
     return {
       id: p.productId,
       name: displayProductName(p.name),
       category: categoryOf(p),
       unit,
-      price: offer ? priceOf(offer, unit) : null,
+      price: priced ? priceOf(priced, unit) : null,
       ref: offer
-        ? `último aqui${offer.date ? ` · ${ymdToBr(offer.date)}` : ''}`
-        : latest
-          ? `última no ${latest.storeName}`
-          : 'preencher na loja',
+        ? `última compra aqui${offer.date ? ` · ${ymdToBr(offer.date)}` : ''}`
+        : lowest
+          ? `última no ${shortStore(lowest.storeName)}`
+          : 'preencher o preço de hoje',
     };
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
@@ -161,8 +176,8 @@ export function buildListaHtml(input: ListaHtmlInput): string {
     }
     return {
       label: (nameCount.get(loja.storeName) ?? 0) > 1
-        ? `${loja.storeName} (${seen})`
-        : loja.storeName,
+        ? `${shortStore(loja.storeName)} (${seen})`
+        : shortStore(loja.storeName),
       chosen: chosenKey === loja.key,
       prices,
     };
@@ -173,7 +188,7 @@ export function buildListaHtml(input: ListaHtmlInput): string {
     ...catalog.map((c) => c.category),
   ])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
-  const payload = JSON.stringify({ items, catalog, stores, categories, storeName, listName: input.listName })
+  const payload = JSON.stringify({ items, catalog, stores, categories, storeName: storeName ? shortStore(storeName) : null, listName: input.listName })
     .replace(/</g, '\\u003c');
   const storageKey = `myfinance-lista-${input.listId}-${input.updatedAt}`;
 
@@ -181,70 +196,73 @@ export function buildListaHtml(input: ListaHtmlInput): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(input.listName)}${storeName ? ` — ${escapeHtml(storeName)}` : ''}</title>
 <style>
-*{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-body{background:#eef1ee;color:#17211a;padding-bottom:118px}
-header{background:#0b4f3a;color:#fff;padding:20px 18px 16px;border-radius:0 0 24px 24px}
-header small{opacity:.75;font-weight:700;letter-spacing:.05em;font-size:11px}
-header h1{font-size:24px;margin-top:2px}header p{opacity:.85;margin-top:4px;font-size:14px}
-.tabs{display:flex;background:#fff;margin:14px;border-radius:999px;padding:4px;box-shadow:0 1px 6px #0001}
-.tabs button{flex:1;border:0;background:transparent;padding:12px 6px;border-radius:999px;font-size:16px;font-weight:600;color:#5b6b60;cursor:pointer}
-.tabs button.on{background:#0b4f3a;color:#fff}
-main{padding:0 14px;max-width:620px;margin:auto}
-h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#68766c;margin:18px 4px 8px}
-.card{background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 1px 6px #0001}
-.item{display:flex;gap:12px;padding:14px;border-bottom:1px solid #edf0ed;align-items:flex-start}
+*{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+body{background:#edf2ee;color:#1b2a20;padding-bottom:96px}
+header{background:linear-gradient(160deg,#0a5c40,#073d2b);color:#fff;padding:18px 20px 24px;border-radius:0 0 26px 26px}
+header small{font-size:11px;font-weight:700;letter-spacing:.14em;opacity:.72}
+header h1{font-size:23px;font-weight:800;letter-spacing:-.01em;margin-top:3px}
+header p{font-size:13px;opacity:.82;margin-top:3px}
+.tabs{display:flex;background:#fff;margin:-14px 16px 4px;border-radius:999px;padding:4px;box-shadow:0 4px 18px rgba(7,61,43,.14);position:relative;max-width:588px;margin-left:auto;margin-right:auto}
+.tabs button{flex:1;border:0;background:transparent;padding:9px 4px;border-radius:999px;font-size:14px;font-weight:650;color:#66766b;cursor:pointer}
+.tabs button.on{background:#0a5c40;color:#fff;box-shadow:0 2px 8px rgba(10,92,64,.35)}
+main{padding:2px 16px;max-width:620px;margin:auto}
+h2{font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:#77867b;margin:18px 6px 8px;font-weight:750}
+.card{background:#fff;border-radius:20px;box-shadow:0 2px 12px rgba(27,42,32,.06);overflow:hidden}
+.item{display:flex;gap:12px;padding:14px 16px;border-bottom:1px solid #eef2ee;align-items:flex-start}
 .item:last-child{border-bottom:0}
-.check{width:30px;height:30px;border:2px solid #b9c6bc;border-radius:9px;flex:none;margin-top:2px;display:grid;place-items:center;color:#fff;font-weight:800;cursor:pointer;background:#fff;padding:0;font-size:16px}
-.done .check{background:#15965c;border-color:#15965c}.done .name{text-decoration:line-through;color:#8a968d}
-.body{flex:1;min-width:0}.name{font-weight:700;font-size:16px}
+.check{width:25px;height:25px;border:2px solid #c3d2c7;border-radius:8px;flex:none;margin-top:2px;background:#fff;color:#fff;font-size:15px;font-weight:800;line-height:1;cursor:pointer;padding:0}
+.done .check{background:#15965c;border-color:#15965c}
+.body{flex:1;min-width:0}.name{font-weight:700;font-size:15.5px;letter-spacing:-.01em}
+.done .name{color:#9aa79e;text-decoration:line-through}
 .tag{display:inline-block;background:#fff3d6;color:#8a5a00;font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:2px}
-.ref{font-size:12px;color:#7c8a80;margin-top:2px}
-.row{display:flex;gap:6px;margin-top:9px;align-items:center;flex-wrap:wrap}
-.field{display:flex;align-items:center;gap:5px;background:#f3f6f3;border-radius:10px;padding:7px;font-size:14px;white-space:nowrap}
-.field input{width:52px;border:0;background:transparent;font-size:15px;font-weight:700;text-align:right;outline:0;color:#17211a}
-.step{width:34px;height:34px;border:0;border-radius:9px;background:#dff3e7;color:#0b4f3a;font-size:20px;font-weight:800;line-height:1;cursor:pointer;flex:none;padding:0}
-.step:active{background:#bfe6cf}
-.field input.price{width:66px}
-.field select{border:0;background:transparent;font-size:14px;font-weight:700;outline:0;color:#17211a;padding:0}
-.sub{text-align:right;white-space:nowrap}.sub b{font-size:17px}.sub span{display:block;color:#8a968d;font-size:12px;margin-top:3px}
-.remove{border:0;background:transparent;color:#b91c1c;font-weight:700;font-size:12px;cursor:pointer;padding:4px 0 0}
-.add{width:100%;margin-top:16px;border:2px dashed #15965c;background:#eefaf2;color:#0b4f3a;font-size:17px;font-weight:800;border-radius:18px;padding:16px;cursor:pointer}
-.note{color:#68766c;font-size:13px;margin:10px 4px}
-.refitem{display:flex;justify-content:space-between;gap:10px;padding:14px;border-bottom:1px solid #edf0ed;align-items:center}
-.refitem:last-child{border-bottom:0}.refitem small{color:#7c8a80;display:block;margin-top:3px}
-.refprice{text-align:right;white-space:nowrap}.refprice b{font-size:16px}
-.use{border:0;background:#e7f4ec;color:#0b4f3a;font-weight:700;border-radius:999px;padding:9px 12px;cursor:pointer;margin-top:6px}
+.ref{font-size:12.5px;color:#84938a;margin-top:2px}
+.row{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap}
+.qty{display:flex;align-items:center;gap:2px;background:#f2f6f2;border-radius:999px;padding:3px}
+.qty input{width:38px;border:0;background:transparent;text-align:right;font-size:14px;font-weight:700;outline:0;color:#1b2a20;padding:0}
+.qty select{border:0;background:transparent;font-size:13px;font-weight:650;outline:0;color:#44554a;padding:0}
+.step{width:29px;height:29px;border:0;border-radius:999px;background:#fff;color:#0a5c40;font-size:18px;font-weight:800;line-height:1;box-shadow:0 1px 4px rgba(27,42,32,.12);cursor:pointer;padding:0;flex:none}
+.step:active{background:#dff3e7}
+.price{display:flex;align-items:center;gap:4px;background:#f2f6f2;border:1.5px solid transparent;border-radius:999px;padding:6px 12px;font-size:13px;color:#66766b}
+.price:focus-within{border-color:#15965c;background:#fff}
+.price.adjusted{border-color:#e8a33d;background:#fff8ec}
+.price input{width:56px;border:0;background:transparent;font-size:14px;font-weight:750;text-align:right;outline:0;color:#1b2a20;padding:0}
+.sub{text-align:right;white-space:nowrap}.sub b{font-size:16px;letter-spacing:-.01em}
+.sub span{display:block;color:#b97a1a;font-size:11.5px;font-weight:700;margin-top:3px}
+.remove{border:0;background:transparent;color:#b91c1c;font-weight:700;font-size:12px;cursor:pointer;padding:4px 0}
+.add{width:100%;margin-top:16px;border:1.5px dashed #9fc9ae;background:transparent;color:#0a5c40;font-size:14.5px;font-weight:750;border-radius:18px;padding:13px;cursor:pointer}
+.note{color:#77867b;font-size:12.5px;margin:10px 6px}
+.refitem{display:flex;justify-content:space-between;gap:10px;padding:13px 16px;border-bottom:1px solid #eef2ee;align-items:center}
+.refitem:last-child{border-bottom:0}.refitem small{color:#84938a;display:block;margin-top:2px;font-size:12px}
+.refprice{text-align:right;white-space:nowrap}.refprice b{font-size:15.5px}
+.use{border:0;background:#e7f4ec;color:#0a5c40;font-weight:700;font-size:13px;border-radius:999px;padding:7px 12px;cursor:pointer;margin-top:5px}
 .use:disabled{opacity:.45;cursor:default}
-footer{position:fixed;left:12px;right:12px;bottom:12px;background:#10251d;color:#fff;border-radius:20px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;box-shadow:0 8px 24px #0003;z-index:5;max-width:596px;margin:auto}
-footer small{opacity:.75;display:block}footer .total{font-size:22px;font-weight:900}
-footer .side{text-align:right}footer .side small{font-size:12px}
-button.share{background:#f59e0b;border:0;border-radius:12px;padding:10px 12px;font-weight:900;color:#451a03;cursor:pointer;margin-top:6px}
-.sheet{position:fixed;inset:0;background:#0008;z-index:10;display:none}
-.sheet.open{display:block}
+footer{position:fixed;left:14px;right:14px;bottom:12px;max-width:592px;margin:auto;background:rgba(255,255,255,.97);border:1px solid #e2eae3;border-radius:20px;padding:12px 18px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 10px 30px rgba(7,61,43,.16);z-index:5}
+footer small{display:block;font-size:11.5px;color:#84938a;font-weight:650;letter-spacing:.04em}
+footer .total{font-size:21px;font-weight:850;color:#073d2b;letter-spacing:-.01em;margin-top:1px}
+footer .side{text-align:right}footer .side b{font-size:15px;color:#44554a}footer .side small{margin-top:2px}
+.sheet{position:fixed;inset:0;background:#0008;z-index:10;display:none}.sheet.open{display:block}
 .panel{position:absolute;left:0;right:0;bottom:0;top:56px;background:#f7f9f7;border-radius:24px 24px 0 0;padding:18px 14px;overflow:auto;max-width:620px;margin:auto}
-.panel h3{font-size:20px;margin:2px 4px 12px}
-.search{width:100%;border:2px solid #cfd9d1;border-radius:14px;padding:14px;font-size:17px;outline:0;background:#fff;color:#17211a}
-.result{display:flex;justify-content:space-between;gap:10px;background:#fff;border-radius:14px;padding:14px;margin-top:10px;align-items:center;box-shadow:0 1px 4px #0001}
-.result small{color:#7c8a80;display:block;margin-top:3px}
-.plus{border:0;background:#15965c;color:#fff;width:42px;height:42px;border-radius:50%;font-size:24px;font-weight:800;flex:none;cursor:pointer}
-.free{margin-top:18px;background:#fff;border-radius:16px;padding:14px;box-shadow:0 1px 4px #0001}
-.free b{font-size:16px}.free p{color:#7c8a80;font-size:13px;margin:4px 0 10px}
-.free input,.free select{width:100%;border:1.5px solid #cfd9d1;border-radius:10px;padding:11px;font-size:16px;margin-top:8px;background:#fff;color:#17211a}
+.panel h3{font-size:19px;margin:2px 4px 12px}
+.search{width:100%;border:2px solid #cfd9d1;border-radius:14px;padding:13px;font-size:16px;outline:0;background:#fff;color:#1b2a20}
+.result{display:flex;justify-content:space-between;gap:10px;background:#fff;border-radius:16px;padding:13px 14px;margin-top:10px;align-items:center;box-shadow:0 2px 8px rgba(27,42,32,.05)}
+.result small{color:#84938a;display:block;margin-top:3px}
+.plus{border:0;background:#15965c;color:#fff;width:38px;height:38px;border-radius:50%;font-size:22px;font-weight:800;flex:none;cursor:pointer}
+.free{margin-top:18px;background:#fff;border-radius:16px;padding:14px;box-shadow:0 2px 8px rgba(27,42,32,.05)}
+.free p{color:#84938a;font-size:13px;margin:4px 0 10px}
+.free input,.free select{width:100%;border:1.5px solid #cfd9d1;border-radius:10px;padding:11px;font-size:16px;margin-top:8px;background:#fff;color:#1b2a20}
 .free .grid{display:flex;gap:8px}.free .grid>*{flex:1;min-width:0}
-.free button{width:100%;margin-top:12px;border:0;background:#0b4f3a;color:#fff;font-size:16px;font-weight:800;border-radius:12px;padding:13px;cursor:pointer}
-.close{position:absolute;right:14px;top:14px;border:0;background:#e7eee8;width:38px;height:38px;border-radius:50%;font-size:18px;cursor:pointer}
-.hidden{display:none}
+.free button{width:100%;margin-top:12px;border:0;background:#0a5c40;color:#fff;font-size:15px;font-weight:800;border-radius:12px;padding:12px;cursor:pointer}
+.close{position:absolute;right:14px;top:14px;border:0;background:#e7eee8;width:36px;height:36px;border-radius:50%;font-size:17px;cursor:pointer}
 </style></head><body>
 <header><small>LISTA DE COMPRA${dateLabel ? ` · ${dateLabel}` : ''}</small><h1>${escapeHtml(title)}</h1>
-<p>${storeName ? 'Cesta mais barata num lugar só · quantidade e preço editáveis na linha' : 'Quantidade e preço editáveis na linha'}</p></header>
+<p>${items.length} ${items.length === 1 ? 'item' : 'itens'}${storeName ? ' · cesta mais barata num lugar só' : ''} · preço de hoje editável na linha</p></header>
 <nav class="tabs" aria-label="Visão da lista">
 <button id="tab-comprar" onclick="setView('comprar')">Comprar</button>
 <button id="tab-precos" onclick="setView('precos')">Por estabelecimento</button>
 </nav>
 <main id="content"></main>
-<footer><div><small>Vai ficando</small><div class="total" id="total">R$ 0,00</div><small id="cart"></small></div>
-<div class="side"><small id="prevTotal"></small><small id="extraTotal"></small>
-<button class="share" onclick="share()">Compartilhar resumo</button></div></footer>
+<footer><div><small>VAI FICANDO</small><div class="total" id="total">R$ 0,00</div></div>
+<div class="side"><small>PREVISTO</small><b id="prevTotal"></b><small id="cart"></small><small id="extraTotal"></small></div></footer>
 
 <div class="sheet" id="sheet"><div class="panel">
 <button class="close" onclick="closeSheet()" aria-label="Fechar">✕</button>
@@ -252,7 +270,7 @@ button.share{background:#f59e0b;border:0;border-radius:12px;padding:10px 12px;fo
 <input class="search" id="q" placeholder="Buscar no catálogo…" oninput="renderResults()">
 <div id="results"></div>
 <div class="free"><b>Não achou? Escreve aqui</b>
-<p>Item fora do catálogo entra sem previsto e vai marcado no resumo pra classificar depois.</p>
+<p>Item fora do catálogo entra pra classificar depois.</p>
 <input id="fname" placeholder="Nome do item">
 <div class="grid"><input id="fqty" inputmode="decimal" placeholder="Qtd" value="1">
 <select id="funit"><option value="un">un</option><option value="kg">kg</option><option value="L">L</option></select>
@@ -272,7 +290,7 @@ var norm=function(s){return String(s).normalize('NFD').replace(/[\\u0300-\\u036f
 function freshRows(){
   return DATA.items.map(function(it){
     return {id:it.id,name:it.name,category:it.category,ref:it.ref,qty:it.qty,unit:it.unit,
-      baseUnit:it.unit,price:it.price,predictedCents:it.predictedCents,missing:it.missing,
+      baseUnit:it.unit,price:it.price,lastPrice:it.lastPrice,predictedCents:it.predictedCents,missing:it.missing,
       added:false,free:false,done:false};
   });
 }
@@ -292,6 +310,16 @@ if(!state||!Array.isArray(state.rows)||!state.rows.length||typeof state.rows[0].
   }
 }
 if(state.view!=='precos')state.view='comprar';
+// HTML antigo podia ter preço zerado: completa com a última compra.
+state.rows.forEach(function(row){
+  if(row.added)return;
+  DATA.items.forEach(function(it){
+    if(it.id!==row.id)return;
+    row.ref=it.ref;row.lastPrice=it.lastPrice;row.missing=it.missing;
+    if(row.price==null)row.price=it.price;
+    if(!row.predictedCents)row.predictedCents=it.predictedCents;
+  });
+});
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
 function qtyInBase(row){
   if(row.baseUnit==='kg'&&row.unit==='g')return row.qty/1000;
@@ -308,26 +336,30 @@ function itemLine(row,i){
   var opts=unitOptions(row).map(function(u){
     return '<option value="'+u+'"'+(row.unit===u?' selected':'')+'>'+u+'</option>';
   }).join('');
-  var pred=row.free||(row.missing&&!row.added)?'sem previsto'
-    :'previsto '+brl((row.predictedCents||0)/100);
+  var adjusted=row.price!=null&&row.lastPrice!=null&&Math.abs(row.price-row.lastPrice)>0.004;
+  var diff=adjusted&&row.lastPrice>0
+    ? ((row.price-row.lastPrice)/row.lastPrice*100):0;
+  var diffLabel=adjusted
+    ? (diff>0?'+':'')+diff.toFixed(0).replace('-','−')+'% vs última compra':'';
   return '<div class="item'+(row.done?' done':'')+'" data-i="'+i+'">'
     +'<button class="check" onclick="toggle('+i+')" aria-label="Marcar comprado">'+(row.done?'✓':'')+'</button>'
     +'<div class="body"><div class="name">'+esc(row.name)
     +(row.added&&!row.free?'<span class="tag">incluído</span>':'')
     +(row.free?'<span class="tag">fora do catálogo</span>':'')
     +'</div><div class="ref">'+esc(row.ref||'')+'</div>'
-    +'<div class="row"><div class="field">'
+    +'<div class="row"><div class="qty">'
     +'<button class="step" onclick="stepQty('+i+',-1)" aria-label="Diminuir quantidade">−</button>'
-    +'<input class="qty" inputmode="decimal" value="'+fmtQty(row.qty)
+    +'<input class="qtyinput" inputmode="decimal" value="'+fmtQty(row.qty)
     +'" oninput="setQty('+i+',this.value)" aria-label="Quantidade">'
     +'<select onchange="setUnit('+i+',this.value)" aria-label="Unidade">'+opts+'</select>'
     +'<button class="step" onclick="stepQty('+i+',1)" aria-label="Aumentar quantidade">＋</button></div>'
-    +'<label class="field">R$ <input class="price" inputmode="decimal" placeholder="0,00" value="'
-    +(row.price==null?'':fmtQty(row.price))+'" oninput="setPrice('+i+',this.value)" aria-label="Preço">'
+    +'<label class="price'+(adjusted?' adjusted':'')+'" title="Preço de hoje">R$ <input inputmode="decimal" placeholder="0,00" value="'
+    +(row.price==null?'':fmtQty(row.price))+'" oninput="setPrice('+i+',this.value)" aria-label="Preço de hoje">'
     +' /'+row.baseUnit+'</label>'
     +(row.added?'<button class="remove" onclick="removeRow('+i+')">remover</button>':'')
     +'</div></div>'
-    +'<div class="sub"><b class="now">R$ 0,00</b><span>'+pred+'</span></div></div>';
+    +'<div class="sub"><b class="now">R$ 0,00</b>'
+    +(diffLabel?'<span>'+diffLabel+'</span>':'')+'</div></div>';
 }
 function renderComprar(){
   var cats=[];
@@ -401,7 +433,7 @@ function stepQty(i,dir){
   // 10 apertos = 1 kg, 5 apertos = 500 g.
   var step=row.unit==='un'?1:(row.unit==='g'||row.unit==='ml')?100:0.1;
   row.qty=Math.max(0,Math.round((row.qty+dir*step)*1000)/1000);
-  var el=document.querySelector('.item[data-i="'+i+'"] .qty');
+  var el=document.querySelector('.item[data-i="'+i+'"] .qtyinput');
   if(el)el.value=fmtQty(row.qty);
   save();calc();
 }
@@ -424,9 +456,12 @@ function calc(){
   document.querySelectorAll('.item').forEach(function(el){
     var row=state.rows[+el.getAttribute('data-i')];
     el.querySelector('.now').textContent=brl(subtotal(row));
+    var priceEl=el.querySelector('.price');
+    if(priceEl)priceEl.classList.toggle('adjusted',
+      row.price!=null&&row.lastPrice!=null&&Math.abs(row.price-row.lastPrice)>0.004);
   });
   document.getElementById('total').textContent=brl(total);
-  document.getElementById('prevTotal').textContent='Previsto da lista '+brl(pred);
+  document.getElementById('prevTotal').textContent=brl(pred);
   document.getElementById('extraTotal').textContent=extra>0?'incluídos no mercado +'+brl(extra):'';
   document.getElementById('cart').textContent=done+' de '+state.rows.length+' no carrinho · '+brl(cart);
 }
@@ -464,7 +499,7 @@ function addCatalog(id){
     found.qty+=(found.unit==='g'||found.unit==='ml')?1000:1;
   }else{
     state.rows.push({id:c.id,name:c.name,category:c.category,ref:c.ref,qty:1,unit:c.unit,
-      baseUnit:c.unit,price:c.price,
+      baseUnit:c.unit,price:c.price,lastPrice:c.price,
       predictedCents:c.price!=null?Math.round(c.price*100):0,
       missing:c.price==null,added:true,free:false,done:false});
   }
@@ -480,26 +515,10 @@ function addFree(){
     category:document.getElementById('fcat').value||'Sem categoria',
     ref:'item escrito no mercado',
     qty:num(document.getElementById('fqty').value)||1,unit:unit,baseUnit:unit,
-    price:priceText===''?null:num(priceText),predictedCents:0,missing:false,
+    price:priceText===''?null:num(priceText),lastPrice:null,predictedCents:0,missing:false,
     added:true,free:true,done:false});
   save();closeSheet();setView('comprar');
   window.scrollTo(0,document.body.scrollHeight);
-}
-function share(){
-  var pred=0,extra=0;
-  var lines=state.rows.map(function(row){
-    var v=subtotal(row);
-    if(row.added)extra+=v;else pred+=(row.predictedCents||0)/100;
-    return (row.done?'✓ ':'· ')+row.name
-      +(row.added&&!row.free?' [incluído]':'')+(row.free?' [fora do catálogo]':'')
-      +' — '+fmtQty(row.qty)+' '+row.unit+' × '+brl(row.price||0)+'/'+row.baseUnit+' = '+brl(v);
-  });
-  var t=(DATA.storeName?'Lista — '+DATA.storeName:'Lista de compra')
-    +'\\nPrevisto da lista: '+brl(pred)
-    +(extra>0?' · incluídos no mercado: +'+brl(extra):'')
-    +' · Vai ficando: '+document.getElementById('total').textContent
-    +'\\n'+document.getElementById('cart').textContent+'\\n\\n'+lines.join('\\n');
-  if(navigator.share)navigator.share({text:t});else alert(t);
 }
 render();
 </script></body></html>`;

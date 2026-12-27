@@ -590,8 +590,8 @@ const ListRow = React.memo(function ListRow({ list, onPress, onExport, exportBus
 });
 
 /** Preview da lista: só o estabelecimento mais barato escolhido e os
- *  itens uma vez só; "Sem preço aqui" fora do total. Sem comparação —
- *  Tiago não vai sair buscando em várias lojas. */
+ *  itens uma vez só. Item sem preço ali entra pelo menor preço conhecido
+ *  em outro lugar. Sem comparação. */
 const ListPreview = React.memo(function ListPreview(props: {
   listName: string;
   updatedAt: string;
@@ -605,7 +605,6 @@ const ListPreview = React.memo(function ListPreview(props: {
 }) {
   const cesta = props.cesta;
   const chosen = cesta?.chosen ?? null;
-  const semPreco = cesta?.missing.length ?? 0;
   return (
     <>
       <Card className="gap-2">
@@ -644,34 +643,24 @@ const ListPreview = React.memo(function ListPreview(props: {
             </Text>
           </Card>
 
-          {(chosen?.items.filter((i) => i.offer) ?? []).map(({ product: p, offer, subtotalCents }) => (
-            <PreviewItemCard
-              key={p.productId}
-              p={p}
-              rightLabel={offer ? priceLabel(offer) : 'sem preço aqui'}
-              rightSubLabel={offer?.date ? `última compra em ${ymdToBr(offer.date)}` : undefined}
-              subtotalLabel={fmtListTotal(Math.round(subtotalCents * 100) / 100)}
-              onRemove={props.onRemoveItem}
-              onSetQty={props.onSetQty}
-            />
-          ))}
-
-          {semPreco > 0 ? (
-            <>
-              <Text className="text-xs font-semibold text-slate-500 px-1 mt-1">Sem preço aqui</Text>
-              {(cesta?.missing ?? []).map(({ product: p, reference }) => (
-                <PreviewItemCard
-                  key={p.productId}
-                  p={p}
-                  rightLabel={reference
-                    ? `última no ${reference.storeName}: ${priceLabel(reference)}`
-                    : 'sem preço em notas lidas'}
-                  onRemove={props.onRemoveItem}
-                  onSetQty={props.onSetQty}
-                />
-              ))}
-            </>
-          ) : null}
+          {(chosen?.items ?? cesta?.missing ?? []).map(({ product: p, offer, reference, subtotalCents }) => {
+            const priced = offer ?? reference;
+            return (
+              <PreviewItemCard
+                key={p.productId}
+                p={p}
+                rightLabel={priced ? priceLabel(priced) : 'preencher o preço de hoje'}
+                rightSubLabel={offer
+                  ? (offer.date ? `última compra aqui · ${ymdToBr(offer.date)}` : 'última compra aqui')
+                  : reference
+                    ? `última no ${reference.storeName}${reference.date ? ` · ${ymdToBr(reference.date)}` : ''}`
+                    : undefined}
+                subtotalLabel={priced ? fmtListTotal(Math.round(subtotalCents * 100) / 100) : undefined}
+                onRemove={props.onRemoveItem}
+                onSetQty={props.onSetQty}
+              />
+            );
+          })}
         </>
       )}
     </>
