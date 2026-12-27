@@ -9,7 +9,7 @@
  *  para que o usuário VEJA o efeito do toque na base em gramas. */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput } from 'react-native';
+import { View, Text, Pressable, TextInput, type ScrollViewInstance } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
 import { Ionicons } from '../src/components/icons';
@@ -110,6 +110,14 @@ export default function DespensaScreen() {
   } | null>(null);
   /** Anti duplo toque do exportar HTML (gera + compartilha). */
   const [exportBusy, setExportBusy] = React.useState(false);
+  const scrollRef = React.useRef<ScrollViewInstance | null>(null);
+
+  // Abrir/fechar uma lista troca o conteúdo da MESMA ScrollView: sem voltar
+  // ao topo, o deslocamento da tela anterior empurra o cabeçalho da lista
+  // para baixo das abas fixas (sobreposição vista no aparelho).
+  React.useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [previewListId]);
 
   const reloadLists = React.useCallback(async () => {
     const summaries = await services.shoppingList.listSummaries();
@@ -334,6 +342,7 @@ export default function DespensaScreen() {
   return (
     <Screen
       hero={hero}
+      scrollRef={scrollRef}
       headerArea={
         // v133 (item 25) — busca só na aba Estoque, fixa abaixo das abas.
         // Barra arredondada sem rótulo (esboço aprovado).
@@ -574,9 +583,9 @@ const ListRow = React.memo(function ListRow({ list, onPress, onExport, exportBus
   );
 });
 
-/** Preview da lista: cesta inteira num estabelecimento só (cobertura
- *  primeiro, menor total depois), comparação resumida das outras lojas,
- *  itens uma vez só e "Sem preço aqui" fora do total. */
+/** Preview da lista: só o estabelecimento mais barato escolhido e os
+ *  itens uma vez só; "Sem preço aqui" fora do total. Sem comparação —
+ *  Tiago não vai sair buscando em várias lojas. */
 const ListPreview = React.memo(function ListPreview(props: {
   listName: string;
   updatedAt: string;
@@ -619,36 +628,15 @@ const ListPreview = React.memo(function ListPreview(props: {
       ) : (
         <>
           <Card className="!py-3 flex-row justify-between items-center">
-            <View className="flex-1">
-              <Text className="text-xs text-slate-500">
+            <View className="flex-1 pr-2">
+              <Text className="text-sm font-semibold text-slate-700">
                 {chosen ? `Comprar no ${chosen.storeName}` : 'Sem preço em notas lidas'}
-              </Text>
-              <Text className="text-xs text-slate-400">
-                {props.data.length} item(ns)
-                {chosen ? ` · ${chosen.covered} com preço aqui` : ''}
-                {semPreco > 0 ? ` · ${semPreco} sem preço aqui` : ''}
               </Text>
             </View>
             <Text className="text-xl font-bold text-emerald-700">
               {fmtListTotal(Math.round((cesta?.totalCents ?? 0) * 100) / 100)}
             </Text>
           </Card>
-
-          {cesta && cesta.ranking.length > 1 ? (
-            <Card className="gap-1 !py-3">
-              <Text className="text-xs font-semibold text-slate-500">Comparação da cesta</Text>
-              {cesta.ranking.map((r, i) => (
-                <View key={r.key} className="flex-row justify-between items-center gap-2">
-                  <Text className="flex-1 text-sm text-slate-700" numberOfLines={1}>
-                    {r.storeName}{i === 0 ? ' · mais barato' : ''} · {r.covered} de {r.totalItems}
-                  </Text>
-                  <Text className={`text-sm font-bold ${i === 0 ? 'text-emerald-700' : 'text-slate-700'}`}>
-                    {fmtListTotal(Math.round(r.totalCents * 100) / 100)}
-                  </Text>
-                </View>
-              ))}
-            </Card>
-          ) : null}
 
           {(chosen?.items.filter((i) => i.offer) ?? []).map(({ product: p, offer, subtotalCents }) => (
             <PreviewItemCard

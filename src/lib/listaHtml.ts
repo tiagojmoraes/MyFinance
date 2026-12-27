@@ -61,15 +61,9 @@ export function buildListaHtml(input: ListaHtmlInput): string {
   const items: HtmlItem[] = cesta.chosen
     ? cesta.chosen.items.map((i) => toHtmlItem(i, storeName))
     : cesta.missing.map((i) => toHtmlItem(i, null));
-  const ranking = cesta.ranking.map((r) => ({
-    storeName: r.storeName,
-    covered: r.covered,
-    totalItems: r.totalItems,
-    totalCents: Math.round(r.totalCents),
-  }));
   const title = storeName ? `Comprar no ${storeName}` : input.listName;
   const dateLabel = input.updatedAt ? ymdToBr(input.updatedAt.slice(0, 10)) : '';
-  const payload = JSON.stringify({ items, ranking, storeName, listName: input.listName })
+  const payload = JSON.stringify({ items, storeName, listName: input.listName })
     .replace(/</g, '\\u003c');
   const storageKey = `myfinance-lista-${input.listId}-${input.updatedAt}`;
 
@@ -82,8 +76,6 @@ export function buildListaHtml(input: ListaHtmlInput): string {
 .hero small{opacity:.75;font-weight:600;letter-spacing:.04em}.hero h1{margin:2px 0 4px;font-size:27px}.hero p{margin:0;opacity:.85;font-size:14px}
 .wrap{max-width:560px;margin:auto;padding:14px 14px 132px}
 .card{background:#fff;border-radius:18px;padding:14px;margin-bottom:12px;box-shadow:0 1px 4px #0001}
-.rank{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #edf1ee;font-size:14px}
-.rank:last-child{border:0}.rank b{font-size:15px}.win{color:#047857}.badge{background:#d1fae5;color:#065f46;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:800;white-space:nowrap}
 h2{font-size:15px;margin:4px 0 10px;color:#334155}
 .item{display:grid;grid-template-columns:34px 1fr auto;gap:8px;align-items:start;padding:11px 0;border-bottom:1px solid #edf1ee}
 .item:last-child{border:0}.check{width:28px;height:28px;border-radius:9px;border:2px solid #94a3b8;background:#fff;font-size:17px;color:#fff;cursor:pointer;padding:0}
@@ -104,8 +96,6 @@ button.share{background:#f59e0b;border:0;border-radius:13px;padding:12px 14px;fo
 <header class="hero"><small>LISTA DE COMPRA${dateLabel ? ` · ${dateLabel}` : ''}</small><h1>${escapeHtml(title)}</h1>
 <p>${storeName ? 'Estabelecimento mais barato para a cesta inteira · uma opção de cada item' : 'Quantidade e preço editáveis na linha'}</p></header>
 <main class="wrap">
-<section class="card" id="rankCard"><h2>Comparação da cesta</h2><div id="ranking"></div>
-<p class="note">Loja que falta item não ganha só por somar menos: primeiro cobre mais itens, depois menor total.</p></section>
 <section class="card"><h2>Itens · toque no quadrado ao pegar</h2><div id="items"></div></section>
 <section class="card missing" id="missingCard"><h2>Sem preço aqui</h2><div id="missing"></div>
 <p class="note">Fica fora do previsto até preencher o preço na loja.</p></section>
@@ -137,13 +127,6 @@ function qtyInBaseUnit(row,it){
   return row.qty;
 }
 function render(){
-  var rank=document.getElementById('ranking');
-  if(!DATA.ranking.length){document.getElementById('rankCard').style.display='none'}
-  else rank.innerHTML=DATA.ranking.map(function(r,i){
-    return '<div class="rank"><span><b>'+esc(r.storeName)+'</b>'+(i===0?' <span class="badge">mais barato</span>':'')
-      +'<br><small>'+r.covered+' de '+r.totalItems+' itens com preço</small></span>'
-      +'<b class="'+(i===0?'win':'')+'">'+brl(r.totalCents/100)+'</b></div>';
-  }).join('');
   var html='',missingHtml='';
   DATA.items.forEach(function(it,i){
     var row=state.rows[i];
