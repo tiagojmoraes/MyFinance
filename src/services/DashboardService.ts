@@ -129,13 +129,16 @@ export class PanelQueries {
     return { catRowsDb, planCats, invCats, invDue: invDue[0], invDueRows, invPayments, invPaidItems };
   }
   async compraMensalDrill(from: string, to: string) {
+    // issued_at é ISO-UTC: o mês do drill é o de São Paulo (UTC-3),
+    // senão compra da noite do dia 26 cai no dia 27/mês seguinte.
     return this.db.getAllAsync<{ name: string; cents: number }>(
       `SELECT c.name AS name, SUM(i.total_cents) AS cents
          FROM nfce_items i
          JOIN nfce_documents d ON d.access_key = i.access_key
          JOIN products_catalog p ON p.id = i.product_id
          JOIN categories c ON c.id = p.category_id
-        WHERE substr(d.issued_at, 1, 10) >= ? AND substr(d.issued_at, 1, 10) < ?
+        WHERE substr(datetime(d.issued_at, '-3 hours'), 1, 10) >= ?
+          AND substr(datetime(d.issued_at, '-3 hours'), 1, 10) < ?
         GROUP BY c.name ORDER BY cents DESC`, [from, to]);
   }
   async schemaVersion(): Promise<number | null> {

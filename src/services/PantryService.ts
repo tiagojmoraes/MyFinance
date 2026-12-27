@@ -8,7 +8,7 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { nowIso } from '../lib/dates';
+import { nowIso, spDateOfIso } from '../lib/dates';
 import { convertToBaseUnit, normalizeUnitToken } from '../parsers/nfce';
 import { PantryStockRepo, PantryLedgerRepo } from '../repos/misc';
 import type { PantryLedgerRow } from '../repos/misc';
@@ -313,7 +313,8 @@ export class PantryService {
       entry.offers.push({
         storeName: loja,
         cnpj: r.doc_cnpj,
-        date: (r.issued_at ?? '').slice(0, 10),
+        // issued_at é ISO-UTC; a data da oferta é a de São Paulo.
+        date: r.issued_at ? spDateOfIso(r.issued_at) : '',
         accessKey: r.access_key,
         unitPriceBaseCents: priceBase,
         notePriceCents,

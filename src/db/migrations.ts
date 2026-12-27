@@ -188,6 +188,30 @@ const CATALOG_CLASSIFY_V97: CatalogClassifyEntry[] = [
 ];
 
 /**
+ * v108 — compras Sendas/WMS da noite de 2026-12-26, classificação
+ * aprovada por Tiago no backup daquele dia: 12 produtos, 14 linhas
+ * (Stikadinho repetido 3×). Pão francês vincula no produto que já
+ * existe; os demais nascem no padrão semântico separado dele, com a
+ * unidade da nota (KG vira G; PC/UND/UN vira UN). Morango é
+ * congelado e a caixa organizadora de plástico, pra ajeitar
+ * brinquedo, fica em Compra Mensal › Restante.
+ */
+const CATALOG_CLASSIFY_V108: CatalogClassifyEntry[] = [
+  ["06057223050861", "1207247", "PAO • FRANCES • KG", "Padaria", "G"],
+  ["06057223050861", "8521", "PRESUNTO • FATIADO", "Refrigerado", "G"],
+  ["06057223050861", "1064821", "QUEIJO • MUSSARELA • FATIADO • 400G", "Refrigerado", "UN"],
+  ["06057223050861", "1223496", "CHOCOLATE • LAKA • 28G", "Doces e biscoitos", "UN"],
+  ["06057223050861", "1201366", "CHOCOLATE • STIKADINHO • MORANGO • 12,3G", "Doces e biscoitos", "UN"],
+  ["06057223050861", "1213072", "FLAMULA • PARABENS", "Descartáveis", "UN"],
+  ["06057223050861", "1340202", "BALAO • FESTA • Nº7 • C/50", "Descartáveis", "UN"],
+  ["06057223050861", "1229119", "MORANGO • CONGELADO • 1,02KG", "FVL", "UN"],
+  ["06057223050861", "1109659", "REFRIGERANTE • ORIGINAL • 2L", "Bebidas", "UN"],
+  ["06057223050861", "1231063", "CAIXA • ORGANIZADORA • PLASTICO • 29L", "Restante", "UN"],
+  ["93209765060870", "AR086859", "VELA • ANIVERSARIO", "Descartáveis", "UN"],
+  ["93209765060870", "AR022238", "PRATO • DESCARTAVEL • 15", "Descartáveis", "UN"],
+];
+
+/**
  * Classificação aprovada dos pendentes do Catálogo (v94/v97): vincula
  * cada grupo (cnpj + código da loja) ao produto do nome aprovado —
  * existente de mesma unidade é reaproveitado, novo nasce sem controle
@@ -235,9 +259,13 @@ async function classifyCatalogPending(
         [ean] as never) ?? null;
     }
     if (!product) {
-      const catalog = await driver.getAllAsync<ProductRow>(
-        `SELECT id, name, ean, base_unit, stock_control FROM products_catalog
-          WHERE status = 'ATIVO'`);
+      // Produto existente recebe o vínculo mesmo inativo (ex.: pão
+      // francês comprado de novo): criar outro com o mesmo nome
+      // duplicaria o catálogo. Ativo ganha preferência se houver dois.
+      const catalog = await driver.getAllAsync<ProductRow & { status: string | null }>(
+        `SELECT id, name, ean, base_unit, stock_control, status
+           FROM products_catalog
+          ORDER BY CASE WHEN COALESCE(status, 'ATIVO') = 'ATIVO' THEN 0 ELSE 1 END`);
       product = catalog.find(
         (p) => productKey(p.name) === productKey(name)
           && (p.base_unit ?? null) === baseUnit) ?? null;
@@ -3272,6 +3300,16 @@ UPDATE categories
    AND NOT EXISTS (SELECT 1 FROM categories
                     WHERE name = 'Despesas Residenciais' AND parent_id IS NULL);
 `,
+    },
+    // Classificação aprovada das compras Sendas/WMS de 2026-12-26
+    // (CATALOG_CLASSIFY_V108): vincula/cria produto, grava alias/EAN
+    // e recalcula o split do orçamento — total das notas intacto.
+    {
+      version: 108,
+      name: 'v108_classifica_compras_2026_12_26',
+      sql: '',
+      fn: (driver) => classifyCatalogPending(
+        driver, CATALOG_CLASSIFY_V108, 'cat108', '2026-12-27T02:02:00.000Z'),
     },
 ];
 
