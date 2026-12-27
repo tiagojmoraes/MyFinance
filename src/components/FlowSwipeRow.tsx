@@ -44,20 +44,6 @@ export interface SwipeAction {
   icon?: string;
 }
 
-/** Símbolo do botão pelo rótulo: traço simples, sem emoji
- *  (Tiago, 2026-12-27: lápis/lixeira emoji no swipe ficaram feios). */
-function iconForLabel(label: string): string | null {
-  if (label.includes('Excluir')) return '✕';
-  if (label.includes('Alterar')) return '✎';
-  if (label.includes('Ajuste')) return '±';
-  if (label.includes('Desfazer') || label.includes('Estornar')) return '↩';
-  if (label.includes('Pagar')) return '↓';
-  if (label.includes('Receber')) return '↑';
-  if (label.includes('Transferir')) return '⇄';
-  if (label.includes('Efetivar')) return '✓';
-  return null;
-}
-
 const PRIMARY_W = 84;
 const ACTION_W = 64;
 /** Vão entre o card e os botões quando aberto (v70: card separado). */
@@ -331,21 +317,20 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
       >
         {/* Botões como peças arredondadas dentro do card, com respiro
             em volta (Tiago, 2026-12-27): bloco quadrado grudado na
-            borda destoava do card. A pegada total continua a mesma
-            (largura da ação), só o desenho encolhe 6px por botão. */}
+            borda destoava do card. Só o rótulo, numa linha: ícone
+            empilhado acima do texto não cabia na linha da fatura
+            (~44dp) e cortava os dois. Pegada do gesto igual
+            (largura da ação), desenho encolhe 6px por botão. */}
         <View className="flex-row" style={{ paddingLeft: 6 }}>
           {primary ? (
             <Pressable
               onPress={() => fire('primary')}
               accessibilityRole="button"
               accessibilityLabel={primary.label}
-              style={{ width: PRIMARY_W - 6, marginVertical: 5, borderRadius: 16 }}
-              className={`items-center justify-center gap-0.5 px-1 ${primary.bgClass}`}
+              style={{ width: PRIMARY_W - 6, marginVertical: 4, borderRadius: 12 }}
+              className={`items-center justify-center px-1 ${primary.bgClass}`}
             >
-              {iconForLabel(primary.label) ? (
-                <Text className="text-base leading-5 font-bold text-white">{iconForLabel(primary.label)}</Text>
-              ) : null}
-              <Text numberOfLines={2} className="text-center text-[11px] font-bold text-white">{primary.label}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} className="text-center text-[12px] leading-[15px] font-bold text-white">{primary.label}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -356,13 +341,10 @@ export const FlowSwipeRow = React.memo(function FlowSwipeRow({
               onPress={() => fire(i)}
               accessibilityRole="button"
               accessibilityLabel={a.label}
-              style={{ width: actionWidth - 6, marginVertical: 5, borderRadius: 16 }}
-              className={`items-center justify-center gap-0.5 px-1 ${a.bgClass}`}
+              style={{ width: actionWidth - 6, marginVertical: 4, borderRadius: 12 }}
+              className={`items-center justify-center px-1 ${a.bgClass}`}
             >
-              {iconForLabel(a.label) ? (
-                <Text className="text-base leading-5 font-bold text-white">{iconForLabel(a.label)}</Text>
-              ) : null}
-              <Text numberOfLines={2} className="text-center text-[11px] font-bold text-white">{a.label}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} className="text-center text-[12px] leading-[15px] font-bold text-white">{a.label}</Text>
             </Pressable>
           ))}
         </View>
