@@ -63,6 +63,82 @@ export interface PluggyConfig {
   itemIds: string[];
 }
 
+/** Uma página crua de GET /v2/transactions, como a API devolveu. */
+export interface PluggyRawTransactionPage {
+  accountId: string;
+  pagina: number;
+  resposta: unknown;
+}
+
+/** Último retorno cru completo da sincronização (todas as contas/páginas
+ *  da mesma busca), para Tiago exportar e a regra de data ser auditada no
+ *  payload original — não no lançamento já processado. */
+export interface PluggyRawSyncCapture {
+  capturadoEm: string;
+  periodo: { dateFrom: string; dateTo: string };
+  paginas: PluggyRawTransactionPage[];
+}
+
+const RAW_CREDENTIAL_KEY_RE =
+  /token|secret|password|passwd|api[-_]?key|proxy[-_]?key|authorization|credential/i;
+
+/** Payload cru sem credencial: remove recursivamente qualquer campo cujo
+ *  nome indique token/chave/senha/segredo. O restante fica como veio —
+ *  inclusive campos de data que o app ainda não usa. */
+export function sanitizePluggyRawPayload(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => sanitizePluggyRawPayload(item));
+  if (!value || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (RAW_CREDENTIAL_KEY_RE.test(key)) continue;
+    out[key] = sanitizePluggyRawPayload(item);
+  }
+  return out;
+}
+
+type RawSyncFileStore = {
+  read: () => Promise<string | null>;
+  write: (content: string) => Promise<void>;
+};
+
+let memRawSync: string | null = null;
+let rawSyncStore: RawSyncFileStore | null = null;
+
+/** Arquivo interno fora do banco: o retorno cru não entra no backup .db
+ *  nem na cópia da nuvem; só sai do aparelho quando Tiago exporta. */
+function rawSyncFileStore(): RawSyncFileStore {
+  if (rawSyncStore) return rawSyncStore;
+  try {
+    const fs = require('expo-file-system/legacy') as {
+      documentDirectory: string | null;
+      readAsStringAsync: (path: string) => Promise<string>;
+      writeAsStringAsync: (path: string, content: string) => Promise<void>;
+    };
+    if (!fs.documentDirectory) throw new Error('documentDirectory indisponível');
+    const path = `${fs.documentDirectory}sincronizacao-crua-ultima.json`;
+    rawSyncStore = {
+      read: async () => {
+        try {
+          return await fs.readAsStringAsync(path);
+        } catch {
+          return null;
+        }
+      },
+      write: async (content) => {
+        await fs.writeAsStringAsync(path, content);
+      },
+    };
+  } catch {
+    rawSyncStore = {
+      read: async () => memRawSync,
+      write: async (content) => {
+        memRawSync = content;
+      },
+    };
+  }
+  return rawSyncStore;
+}
+
 /** Conta da Pluggy (GET /accounts?itemId=). `type` vem como texto — CHECKING,
  *  SAVINGS, CREDIT e BANK (conta genérica: corrente ou poupança) têm destino
  *  no MyFinance. */
@@ -621,6 +697,26 @@ export class PluggyService {
     await secureStore().setItemAsync(KEY_LAST_SYNC_AT, iso);
   }
 
+  /** JSON do último retorno cru completo, ou null se ainda não houve
+   *  sincronização com rede depois que a captura entrou no app. */
+  async getLastRawSyncJson(): Promise<string | null> {
+    const content = await rawSyncFileStore().read().catch(() => null);
+    if (!content) return null;
+    try {
+      const parsed = JSON.parse(content) as Partial<PluggyRawSyncCapture>;
+      return Array.isArray(parsed.paginas) ? content : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async persistRawSyncCapture(capture: PluggyRawSyncCapture): Promise<void> {
+    // Best effort: guardar o cru nunca pode derrubar a sincronização.
+    await rawSyncFileStore()
+      .write(JSON.stringify(capture, null, 1))
+      .catch(() => {});
+  }
+
   // --- ignorados da revisão (v111) ---
 
   /** Marca um lançamento da Pluggy como ignorado: não volta como novo na
@@ -765,7 +861,13 @@ export class PluggyService {
    *  `next` é a query pronta da página anterior; devolva-a como veio. */
   async listTransactionsPage(
     accountId: string,
-    opts: { dateFrom?: string; dateTo?: string; next?: string } = {}
+    opts: {
+      dateFrom?: string;
+      dateTo?: string;
+      next?: string;
+      rawCapture?: PluggyRawSyncCapture;
+      rawPage?: number;
+    } = {}
   ): Promise<{ results: PluggyTransaction[]; next: string | null }> {
     const params = new URLSearchParams({ accountId });
     if (opts.dateFrom) params.set('dateFrom', opts.dateFrom);
@@ -784,6 +886,13 @@ export class PluggyService {
       else throw new Error('A sincronização devolveu uma página inválida — tente de novo');
     }
     const data = await this.pluggyGet(path);
+    if (opts.rawCapture) {
+      opts.rawCapture.paginas.push({
+        accountId,
+        pagina: opts.rawPage ?? 1,
+        resposta: sanitizePluggyRawPayload(data),
+      });
+    }
     const results = ((data.results as Array<Record<string, unknown>> | undefined) ?? []).map((t) => ({
       id: String(t.id ?? ''),
       accountId: String(t.accountId ?? accountId),
@@ -802,12 +911,12 @@ export class PluggyService {
   /** Todas as transações do período, seguindo o cursor (teto de 50 páginas). */
   async fetchAllTransactions(
     accountId: string,
-    opts: { dateFrom?: string; dateTo?: string } = {}
+    opts: { dateFrom?: string; dateTo?: string; rawCapture?: PluggyRawSyncCapture } = {}
   ): Promise<PluggyTransaction[]> {
     const all: PluggyTransaction[] = [];
     let next: string | undefined;
     for (let page = 0; page < 50; page++) {
-      const res = await this.listTransactionsPage(accountId, { ...opts, next });
+      const res = await this.listTransactionsPage(accountId, { ...opts, next, rawPage: page + 1 });
       all.push(...res.results);
       if (!res.next || res.next === next) break;
       next = res.next;
@@ -1068,16 +1177,28 @@ export class PluggyService {
       return l && l.kind !== 'declined' && l.kind !== 'investment';
     });
     const fetched = new Map<string, { txs: PluggyTransaction[]; bills: PluggyBill[] }>();
+    // Retorno cru da mesma busca (2026-12-27, Tiago): páginas como a API
+    // devolveu, antes da normalização descartar campos. Só grava se todas
+    // as contas responderem — busca parcial não apaga o cru anterior.
+    const rawCapture: PluggyRawSyncCapture = {
+      capturadoEm: nowIso(),
+      periodo: { dateFrom, dateTo },
+      paginas: [],
+    };
     await Promise.all(
       activeIds.map(async (id) => {
         const link = links[id];
         const [txs, cardBills] = await Promise.all([
-          this.fetchAllTransactions(id, { dateFrom, dateTo }),
+          this.fetchAllTransactions(id, { dateFrom, dateTo, rawCapture }),
           link.kind === 'card' ? this.listBills(id) : Promise.resolve([] as PluggyBill[]),
         ]);
         fetched.set(id, { txs, bills: cardBills });
       })
     );
+    rawCapture.paginas.sort(
+      (a, b) => a.accountId.localeCompare(b.accountId) || a.pagina - b.pagina
+    );
+    if (rawCapture.paginas.length) await this.persistRawSyncCapture(rawCapture);
 
     // Classificação EM LOTE (2026-12-21): antes eram até 4 consultas
     // POR lançamento (já importado x2 + candidatos efetivado/previsto),

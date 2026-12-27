@@ -32,6 +32,7 @@ import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { showToast } from '../../lib/toast';
 import { SETTING_KEYS } from '../../src/services/SettingsService';
+import { spFileStamp } from '../../src/lib/dates';
 import {
   getDriveBackupState,
   connectDriveBackup,
@@ -374,10 +375,26 @@ export default function AjustesScreen() {
     }
   };
 
-  const exportData = async () => {
+  /** Dados crus da sincronização (2026-12-27, Tiago): o botão que era
+   *  "dados legíveis" agora exporta o retorno da API como veio, para a
+   *  regra de data ser auditada no cru. Sem sincronização com rede depois
+   *  da atualização, ainda não há cru guardado. */
+  const exportRawSync = async () => {
     try {
-      const path = await makeBackupService(services).exportReadable();
-      await Sharing.shareAsync(path, { mimeType: 'application/json', dialogTitle: 'Dados do MyFinance' });
+      const content = await services.pluggy.getLastRawSyncJson();
+      if (!content) {
+        showToast(
+          'Ainda não há dados crus guardados — sincronize o banco ou abra o app amanhã e exporte de novo',
+          'err'
+        );
+        return;
+      }
+      const path = `${FileSystem.documentDirectory}myfinance-sincronizacao-crua-${spFileStamp()}.json`;
+      await FileSystem.writeAsStringAsync(path, content);
+      await Sharing.shareAsync(path, {
+        mimeType: 'application/json',
+        dialogTitle: 'Dados crus da sincronização',
+      });
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -793,7 +810,7 @@ export default function AjustesScreen() {
               />
             ) : null}
             <Button label="Restaurar de arquivo" variant="outline" onPress={restore} />
-            <Button label="Exportar dados legíveis (JSON)" variant="outline" onPress={exportData} />
+            <Button label="Exportar dados crus da sincronização (JSON)" variant="outline" onPress={exportRawSync} />
             <Text className="text-[11.5px] text-slate-500 leading-4">
               Automática só na nuvem, na primeira abertura do dia. No
               aparelho é manual: um backup só, gerar um novo apaga o
