@@ -3,6 +3,11 @@ import { ymdToBr } from './dates';
 import type { CestaEscolhida, CestaItem } from './listaCesta';
 import type { ListaCompraOffer, ListaCompraProduct } from '../services/PantryService';
 
+/** Chave do andamento no aparelho de quem compra (e no link sincronizado). */
+export function listaStorageKey(listId: string): string {
+  return `myfinance-lista-${listId}`;
+}
+
 export interface ListaHtmlInput {
   listId: string;
   listName: string;
@@ -191,7 +196,7 @@ export function buildListaHtml(input: ListaHtmlInput): string {
   const payload = JSON.stringify({ items, catalog, stores, categories, listName: input.listName })
     .replace(/</g, '\\u003c');
   // Chave estável por lista: exportar de novo não perde o andamento.
-  const storageKey = `myfinance-lista-${input.listId}`;
+  const storageKey = listaStorageKey(input.listId);
 
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -203,7 +208,6 @@ body{background:#edf2ee;color:#1b2a20;padding-bottom:118px;overflow-x:hidden}
 header{background:linear-gradient(160deg,#0a5c40,#073d2b);color:#fff;padding:20px 20px 30px;border-radius:0 0 26px 26px}
 header h1{font-size:23px;font-weight:800;letter-spacing:-.01em}
 header h1 span{font-weight:600;opacity:.85}
-.saved{font-size:12.5px;opacity:.9;margin-top:5px;font-weight:600}
 .tabs{display:flex;background:#fff;margin:-14px 16px 4px;border-radius:999px;padding:4px;box-shadow:0 4px 18px rgba(7,61,43,.14);position:relative;max-width:588px;margin-left:auto;margin-right:auto}
 .tabs button{flex:1;min-width:0;white-space:nowrap;border:0;background:transparent;padding:9px 4px;border-radius:999px;font-size:14px;font-weight:650;color:#66766b;cursor:pointer}
 .tabs button.on{background:#0a5c40;color:#fff;box-shadow:0 2px 8px rgba(10,92,64,.35)}
@@ -263,7 +267,6 @@ footer .side{text-align:right}footer .side b{font-size:15px;color:#44554a}footer
 .free input,.free select{width:100%;border:1.5px solid #cfd9d1;border-radius:10px;padding:11px;font-size:16px;margin-top:8px;background:#fff;color:#1b2a20}
 .free .grid{display:flex;gap:8px}.free .grid>*{flex:1;min-width:0}
 .free button{width:100%;margin-top:12px;border:0;background:#0a5c40;color:#fff;font-size:15px;font-weight:800;border-radius:12px;padding:12px;cursor:pointer}
-.reset{display:block;margin:16px auto 0;border:0;background:transparent;color:#84938a;font-size:12.5px;font-weight:650;text-decoration:underline;cursor:pointer}
 .result .rname{font-weight:700}
 .result .val{text-align:right;white-space:nowrap;flex:none}.result .val b{font-size:16px;color:#073d2b}
 .result.inlist{background:#eef2ee;box-shadow:none;cursor:default}
@@ -276,7 +279,7 @@ footer .side{text-align:right}footer .side b{font-size:15px;color:#44554a}footer
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:104px;background:#073d2b;color:#fff;font-size:13.5px;font-weight:700;border-radius:999px;padding:9px 16px;box-shadow:0 8px 24px rgba(7,61,43,.3);z-index:20;display:none;white-space:nowrap;max-width:92vw;text-overflow:ellipsis;overflow:hidden}
 .close{position:absolute;right:14px;top:14px;border:0;background:#e7eee8;width:36px;height:36px;border-radius:50%;font-size:17px;cursor:pointer}
 </style></head><body>
-<header><h1>Lista <span>• <span id="headCount">${items.length} ${items.length === 1 ? 'item' : 'itens'}</span> • <span id="headTotal">${predictedLabel}</span></span></h1><div class="saved" id="saved">✓ Salvo automaticamente — pode sair e voltar</div></header>
+<header><h1>Lista <span>• <span id="headCount">${items.length} ${items.length === 1 ? 'item' : 'itens'}</span> • <span id="headTotal">${predictedLabel}</span></span></h1></header>
 <nav class="tabs" aria-label="Visão da lista">
 <button id="tab-comprar" onclick="setView('comprar')">Lista</button>
 <button id="tab-precos" onclick="setView('precos')">Por estabelecimento</button>
@@ -376,23 +379,61 @@ state.rows.forEach(function(row){
   row.ref=src.ref;row.lastPrice=src.price;row.missing=false;
   if(!row.added&&src.predictedCents!=null)row.predictedCents=src.predictedCents;
 });
-function savedLabel(){
-  var el=document.getElementById('saved');
-  if(!el)return;
-  var t=state.savedAt?new Date(state.savedAt):new Date();
-  var hh=String(t.getHours()).padStart(2,'0'),mm=String(t.getMinutes()).padStart(2,'0');
-  el.textContent='✓ Salvo automaticamente · '+hh+':'+mm+' — pode sair e voltar';
-}
+// Salva em silêncio, sem mensagem na tela: no aparelho a cada toque
+// e, no link sincronizado, também no servidor (criptografado, com a
+// chave do fragmento do link). Sem internet, fica na fila do aparelho
+// e sobe quando a conexão voltar.
 function save(){
   state.savedAt=Date.now();
   try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}
-  savedLabel();
+  syncQueue();
 }
-function resetList(){
-  if(!confirm('Começar a lista de novo? Marcações e preços de hoje serão apagados.'))return;
-  state={rows:freshRows(),view:state.view,boughtOpen:false};
-  save();render();window.scrollTo(0,0);
+var SYNC_ID=(location.pathname.match(/^\\/l\\/([A-Za-z0-9_-]+)$/)||[])[1]||null;
+var syncTimer=null,syncKey=null;
+function syncQueue(){
+  if(!SYNC_ID)return;
+  clearTimeout(syncTimer);
+  syncTimer=setTimeout(function(){syncPush(false)},1200);
 }
+function b64urlToBytes(t){
+  t=t.replace(/-/g,'+').replace(/_/g,'/');
+  while(t.length%4)t+='=';
+  var bin=atob(t),out=new Uint8Array(bin.length);
+  for(var i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+  return out;
+}
+function bytesToB64(bytes){
+  var bin='';
+  bytes.forEach(function(b){bin+=String.fromCharCode(b)});
+  return btoa(bin);
+}
+async function syncPush(keepalive){
+  if(!SYNC_ID||!location.hash)return;
+  try{
+    if(!syncKey){
+      syncKey=await crypto.subtle.importKey('raw',
+        b64urlToBytes(location.hash.slice(1)),'AES-GCM',false,['encrypt']);
+    }
+    var nonce=crypto.getRandomValues(new Uint8Array(12));
+    var cipher=new Uint8Array(await crypto.subtle.encrypt(
+      {name:'AES-GCM',iv:nonce},syncKey,
+      new TextEncoder().encode(JSON.stringify(state))));
+    var blob=new Uint8Array(nonce.length+cipher.length);
+    blob.set(nonce);blob.set(cipher,nonce.length);
+    var res=await fetch('/api/'+SYNC_ID+'/state',{
+      method:'PUT',headers:{'content-type':'text/plain'},
+      body:bytesToB64(blob),keepalive:!!keepalive});
+    if(!res.ok)throw new Error('sync '+res.status);
+  }catch(e){
+    // Fila offline: o andamento já está no aparelho; tenta de novo.
+    clearTimeout(syncTimer);
+    syncTimer=setTimeout(function(){syncPush(false)},6000);
+  }
+}
+window.addEventListener('online',syncQueue);
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='hidden'&&SYNC_ID){clearTimeout(syncTimer);syncPush(true)}
+});
 function toast(msg){
   var t=document.getElementById('toast');
   t.textContent=msg;t.style.display='block';
@@ -484,8 +525,7 @@ function renderComprar(){
   }).join('');
   if(!cats.length)html='<h2>Tudo comprado</h2>';
   return '<button class="add" onclick="openSheet()">＋&nbsp; Adicionar item</button>'
-    +html+boughtSection()
-    +'<button class="reset" onclick="resetList()">começar a lista de novo</button>';
+    +html+boughtSection();
 }
 function pricedPlaces(row){
   // Só lugares onde o item já foi comprado, do mais barato pro mais caro.
@@ -524,8 +564,7 @@ function renderPrecos(){
         +'<section class="card">'+groups[label]+'</section>';
     }).join('');
   }
-  return html+boughtSection()
-    +'<button class="reset" onclick="resetList()">começar a lista de novo</button>';
+  return html+boughtSection();
 }
 function render(){
   document.getElementById('tab-comprar').className=state.view==='comprar'?'on':'';

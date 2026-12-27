@@ -1,0 +1,12 @@
+name = "myfinance-lista"
+main = "src/index.js"
+compatibility_date = "2026-12-04"
+
+# Lista de compras por link sincronizado (2026-12-27). Worker SEPARADO
+# do dos bancos, plano gratuito, sem cartão. Guarda só pacotes
+# criptografados (AES-256-GCM): a chave vai no fragmento do link e
+# nunca chega aqui. Cada lista expira sozinha em 14 dias.
+[[kv_namespaces]]
+binding = "LISTAS"
+# id preenchido no deploy: npx wrangler kv namespace create LISTAS
+id = "PREENCHER_NO_DEPLOY"

@@ -9,7 +9,7 @@
  *  para que o usuário VEJA o efeito do toque na base em gramas. */
 
 import React from 'react';
-import { View, Text, Pressable, TextInput, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable, TextInput, Share, type ScrollViewInstance } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
 import { Ionicons } from '../src/components/icons';
@@ -26,7 +26,8 @@ import { ymdToBr } from '../src/lib/dates';
 import type { ListaCompraProduct, ListaCompraOffer } from '../src/services/PantryService';
 import type { ShoppingListSummary } from '../src/services/ShoppingListService';
 import { escolherCesta, type CestaEscolhida } from '../src/lib/listaCesta';
-import { buildListaHtml } from '../src/lib/listaHtml';
+import { buildListaHtml, listaStorageKey } from '../src/lib/listaHtml';
+import { criarLinkLista } from '../src/lib/listaSync';
 
 /** v106 — junta mensagem + códigos de erro do nativo (expo-modules). Usado
  *  no catch do exportar para mostrar a causa completa em vez do cabeçalho
@@ -231,8 +232,8 @@ export default function DespensaScreen() {
     [previewActive, previewListData]
   );
 
-  // Exportar nos três pontinhos da lista salva (e no preview): HTML único
-  // offline, editável na linha, com a cesta do estabelecimento escolhido.
+  // Exportar nos três pontinhos da lista salva (e no preview): link
+  // sincronizado da lista editável na linha (arquivo HTML de reserva).
   const exportList = async (listId: string) => {
     if (exportBusy) return;
     setExportBusy(true);
@@ -257,6 +258,17 @@ export default function DespensaScreen() {
         cesta: escolherCesta(data),
         catalog,
       });
+      // Link sincronizado: quem abre marca/ajusta e o andamento salva
+      // em silêncio no servidor — sair e voltar continua de onde
+      // parou. Sem rede ou servidor fora, cai para o arquivo HTML
+      // para a exportação nunca ficar morta.
+      try {
+        const link = await criarLinkLista(html, listaStorageKey(listId));
+        await Share.share({ message: link }, { dialogTitle: 'Compartilhar lista' });
+        return;
+      } catch {
+        showToast('Sem link agora — compartilhando o arquivo da lista');
+      }
       const stamp = new Date();
       const pad = (n: number) => String(n).padStart(2, '0');
       const fileName = `Lista_Compra_${pad(stamp.getDate())}-${pad(stamp.getMonth() + 1)}-${stamp.getFullYear()}_${pad(stamp.getHours())}-${pad(stamp.getMinutes())}.html`;
