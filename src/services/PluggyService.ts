@@ -81,16 +81,30 @@ export interface PluggyRawSyncCapture {
 
 const RAW_CREDENTIAL_KEY_RE =
   /token|secret|password|passwd|api[-_]?key|proxy[-_]?key|authorization|credential/i;
+const RAW_IDENTIFIER_KEY_RE =
+  /^(id|.*Id|accountId|providerCode|cardNumber|documentNumber|accountNumber|branchNumber|routingNumber.*|authenticationCode|referenceNumber|receiverReferenceId|billId)$/i;
 
-/** Payload cru sem credencial: remove recursivamente qualquer campo cujo
- *  nome indique token/chave/senha/segredo. O restante fica como veio —
- *  inclusive campos de data que o app ainda não usa. */
+/** Payload cru auditável sem expor a pessoa: credencial some; documento,
+ *  cartão, conta e identificadores viram máscara (inclusive pagador e
+ *  recebedor inteiros). Datas, valores e descrições ficam como vieram —
+ *  são o objeto da auditoria. CPF/CNPJ e sequência longa de dígitos
+ *  dentro de texto também mascaram. */
 export function sanitizePluggyRawPayload(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => sanitizePluggyRawPayload(item));
+  if (typeof value === 'string') {
+    return value
+      .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '***')
+      .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, '***')
+      .replace(/\b\d{13,19}\b/g, '***');
+  }
   if (!value || typeof value !== 'object') return value;
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
     if (RAW_CREDENTIAL_KEY_RE.test(key)) continue;
+    if (RAW_IDENTIFIER_KEY_RE.test(key) || key === 'payer' || key === 'receiver') {
+      out[key] = item == null ? item : '***';
+      continue;
+    }
     out[key] = sanitizePluggyRawPayload(item);
   }
   return out;
@@ -286,7 +300,20 @@ export function pluggyDateToYmd(iso: string): string {
 const ONLINE_STORE_RE =
   /TIKTOK|SHOPEE|MERCADO ?LIVRE|AMAZON|ALIEXPRESS|SHEIN|TEMU|MAGALU|MAGAZINE LUIZA|AMERICANAS|NETSHOES|KABUM/;
 
-export function pluggyCardDateToYmd(iso: string, description = ''): string {
+/** Pagamento da fatura NÃO é compra processada de madrugada (auditoria
+ *  do cru em 2026-12-27): "PAGAMENTO ON LINE" de 15/12 00:00 voltava
+ *  para 14/12 pela heurística. Crédito com descrição de pagamento de
+ *  fatura fica no dia entregue; estorno de loja continua voltando
+ *  junto da compra. */
+const INVOICE_PAYMENT_RE =
+  /PAGAMENTO (ON ?LINE|FATURA|CARTAO|CARTÃO)|PGTO\.? ?(FATURA|CARTAO|CARTÃO)|PAGAMENTO.*FATURA|FATURA.*PAGAMENTO/;
+
+export function isPluggyInvoicePayment(description = '', type?: string): boolean {
+  return type === 'CREDIT' && INVOICE_PAYMENT_RE.test(description.toUpperCase());
+}
+
+export function pluggyCardDateToYmd(iso: string, description = '', type?: string): string {
+  if (isPluggyInvoicePayment(description, type)) return spDateOfIso(iso);
   const ymd = spDateOfIso(iso);
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return ymd;
@@ -704,7 +731,11 @@ export class PluggyService {
     if (!content) return null;
     try {
       const parsed = JSON.parse(content) as Partial<PluggyRawSyncCapture>;
-      return Array.isArray(parsed.paginas) ? content : null;
+      // Mascara também na leitura: cru guardado antes da máscara
+      // (2026-12-27) não sai do aparelho com documento/cartão/ids.
+      return Array.isArray(parsed.paginas)
+        ? JSON.stringify(sanitizePluggyRawPayload(parsed), null, 1)
+        : null;
     } catch {
       return null;
     }
@@ -1284,7 +1315,7 @@ export class PluggyService {
           link.kind === 'card' &&
           meta?.paymentType !== 'INSTALLMENT' &&
           !(meta?.installmentNumber && (meta?.totalInstallments ?? 0) > 1);
-        const date = isCardSingle ? pluggyCardDateToYmd(tx.date, tx.description) : rawDate;
+        const date = isCardSingle ? pluggyCardDateToYmd(tx.date, tx.description, tx.type) : rawDate;
         if (!tx.id || !amountCents || !date) continue;
         const signed = tx.type === 'DEBIT' ? -amountCents : amountCents;
         const base: PluggyReviewItem = {

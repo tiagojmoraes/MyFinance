@@ -3311,6 +3311,29 @@ UPDATE categories
       fn: (driver) => classifyCatalogPending(
         driver, CATALOG_CLASSIFY_V108, 'cat108', '2026-12-27T02:02:00.000Z'),
     },
+    // Pagamento de fatura fora da heurística da madrugada (auditoria
+    // do cru em 2026-12-27, aprovado por Tiago): "PAGAMENTO ON LINE"
+    // R$ 5.414,03 entregue 15/12 00:00 aparecia 14/12 na revisão
+    // guardada. O pagamento real já está em 15/12 (invoice_payments)
+    // e não é tocado; aqui só sai a revisão persistida com a data
+    // errada (recalcula na próxima sincronização, já com a regra
+    // nova) e, se algum lançamento importado desse pagamento tiver
+    // ficado em 14/12, volta para 15/12 — casamento exato, origem da
+    // integração, sem desfazer correção manual de outro dia.
+    {
+      version: 109,
+      name: 'v109_pagamento_fatura_fora_madrugada',
+      sql: `
+DELETE FROM app_settings WHERE key = 'pluggy_last_review';
+UPDATE transactions
+   SET occurred_on = '2026-12-15',
+       occurred_at = '2026-12-15T12:00:00.000Z'
+ WHERE kind = 'SIMPLE' AND type = 'INCOME' AND card_id IS NOT NULL
+   AND source_system = 'OFX_CARD'
+   AND description = 'PAGAMENTO ON LINE'
+   AND amount_cents = 541403 AND occurred_on = '2026-12-14';
+`,
+    },
 ];
 
 /**
