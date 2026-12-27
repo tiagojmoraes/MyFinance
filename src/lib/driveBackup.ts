@@ -332,12 +332,20 @@ async function runDriveBackupOnce(
     }
 
     emitProgress('preparando');
-    const localPath = await localBackup(services).createBackup();
+    // Automática é só nuvem (2026-12-26, Tiago): arquivo temporário para
+    // criptografar/subir, apagado depois. O backup do aparelho é manual,
+    // um só, gerado quando ele quiser — a automática não mexe nele, e a
+    // data local no card é a da última vez que ele gerou.
+    const tmpPath = await localBackup(services).createBackup('drive-upload-tmp.db');
     const drive = driveService();
-    await drive.backupFile(localPath, password, {
-      interactive: !!opts.interactive,
-      onStage: emitProgress,
-    });
+    try {
+      await drive.backupFile(tmpPath, password, {
+        interactive: !!opts.interactive,
+        onStage: emitProgress,
+      });
+    } finally {
+      await FileSystem.deleteAsync(tmpPath, { idempotent: true }).catch(() => {});
+    }
 
     // JSON legível do mês, também criptografado, uma vez por mês.
     emitProgress('dados');

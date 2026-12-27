@@ -53,8 +53,21 @@ const APP_VERSION = Constants.expoConfig?.version ?? '—';
  *  ("05/12 às 14:06"); fora do padrão, mostra o nome cru.
  *  Também formata "pre-restore-..." (mesmo carimbo de data). */
 function formatBackupName(name: string): string {
-  const m = name.match(/^(?:myfinance-backup|pre-restore)-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-\d{2}\.db$/);
-  return m ? `${m[3]}/${m[2]} às ${m[4]}:${m[5]}` : name;
+  const m = name.match(/^(?:myfinance-backup|pre-restore)-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.db$/);
+  if (!m) return name;
+  // O carimbo do nome é UTC (toISOString); mostrar na hora de São Paulo,
+  // igual ao carimbo da nuvem, senão as duas datas não batem (2026-12-26).
+  const when = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
+  const parts = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(when);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  return `${get('day')}/${get('month')} às ${get('hour')}:${get('minute')}`;
 }
 
 /** Último backup pela DATA do nome do arquivo — não pela posição na lista:
@@ -64,7 +77,9 @@ function latestBackupName(backups: string[]): string | null {
   let best: string | null = null;
   let bestKey = '';
   for (const b of backups) {
-    const m = b.match(/(?:myfinance-backup|pre-restore)-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.db$/);
+    // Só o backup regular: pre-restore é rede de segurança, não é a cópia
+    // que ele compartilha/confere como última.
+    const m = b.match(/^myfinance-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.db$/);
     if (!m) continue;
     const key = `${m[1]}${m[2]}${m[3]}${m[4]}${m[5]}${m[6]}`;
     if (key > bestKey) { bestKey = key; best = b; }
@@ -224,11 +239,13 @@ export default function AjustesScreen() {
     () =>
       subscribeDriveProgress((p) => {
         setDriveProgress(p);
-        // Terminou (100% ou erro): carimbo/erro da linha de estado atualiza.
+        // Terminou (100% ou erro): carimbo/erro da linha de estado atualiza
+        // e a lista local recarrega, para as duas datas ficarem frescas.
         if (!p || p.percent === 100) {
           void getDriveBackupState()
             .then(setDriveState)
             .catch(() => {});
+          bump();
         }
       }),
     []
@@ -337,7 +354,11 @@ export default function AjustesScreen() {
    *  compartilhar o último backup pelo Android (Drive, OneDrive etc.) e
    *  exportação legível completa em JSON, também pelo compartilhar. */
   const shareLastBackup = async () => {
-    const last = latestBackupName(backups);
+    // Relê a pasta na hora: compartilhar tem que pegar o backup manual
+    // mais novo do aparelho, não o que a tela carregou antes.
+    const fresh = await makeBackupService(services).listBackups().catch(() => backups);
+    setBackups(fresh);
+    const last = latestBackupName(fresh);
     if (!last) return;
     try {
       await Sharing.shareAsync(`${FileSystem.documentDirectory}backups/${last}`, {
@@ -563,6 +584,16 @@ export default function AjustesScreen() {
 
   const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, relatoriosOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn].filter(Boolean).length;
   const lastBackup = latestBackupName(backups);
+  /** Última cópia em cada lugar, separadas (2026-12-26, Tiago): aparelho
+   *  e nuvem têm carimbo próprio, para ele saber qual foi a última vez. */
+  const cloudLabel = driveState?.lastOkIso
+    ? new Date(driveState.lastOkIso).toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null;
 
   /** Rótulo do botão da cópia durante o envio: etapa, % e segundos
    *  correndo — prova de que está acontecendo, sem spinner mudo. */
@@ -646,22 +677,25 @@ export default function AjustesScreen() {
         icon={<Feather name="download" size={21} color="#92600A" />}
         title="Backup"
         summary={
-          driveState?.connected && driveState.lastOkIso
-            ? `Cópia em ${new Date(driveState.lastOkIso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
-            : lastBackup
-              ? `Último em ${formatBackupName(lastBackup)}`
-              : 'Nenhum backup ainda'
+          lastBackup || cloudLabel
+            ? `Aparelho ${lastBackup ? formatBackupName(lastBackup).replace(' às ', ' ') : '—'} · Nuvem ${cloudLabel?.replace(', ', ' ') ?? '—'}`
+            : 'Nenhum backup ainda'
         }
       >
         <Text className="text-[12.5px] font-semibold text-slate-700 mt-3">
           {driveProgressLabel ??
             (driveState?.connected
               ? driveState.lastOkIso
-                ? `Cópia automática: ${new Date(driveState.lastOkIso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ✓`
+                ? `No Google Drive: ${cloudLabel} ✓`
                 : 'Cópia automática ligada — primeira cópia pendente'
               : driveState && !driveState.nativeAvailable
                 ? 'Cópia automática: aguardando a APK nova'
                 : 'Cópia automática: não ligada')}
+        </Text>
+        <Text className="text-[12.5px] font-semibold text-slate-700 mt-1">
+          {lastBackup
+            ? `No aparelho: ${formatBackupName(lastBackup)} ✓`
+            : 'No aparelho: nenhuma cópia ainda'}
         </Text>
         {driveState?.lastError && !driveProgress ? (
           <Text className="text-[11.5px] leading-4 mt-1" style={{ color: '#92600A' }}>
@@ -724,6 +758,19 @@ export default function AjustesScreen() {
             </View>
           </>
         ) : null}
+        {/* Aparelho é manual (2026-12-26, Tiago): automática cuida da
+            nuvem na primeira abertura do dia; quando ele quiser uma no
+            aparelho, gera aqui e compartilha — um só, novo apaga anterior. */}
+        <View className="flex-row gap-[9px] mt-[9px]">
+          <View className="flex-1">
+            <Button label="Gerar no aparelho" variant="outline" onPress={backupNow} />
+          </View>
+          {lastBackup ? (
+            <View className="flex-1">
+              <Button label="Compartilhar" variant="outline" onPress={shareLastBackup} />
+            </View>
+          ) : null}
+        </View>
         <View className="mt-[9px]">
           <Button
             label={backupAdvancedOpen ? 'Fechar opções avançadas' : 'Opções avançadas'}
@@ -735,28 +782,19 @@ export default function AjustesScreen() {
           <View className="gap-[9px] mt-[9px]">
             {driveState?.connected ? (
               <Button
-                label={driveProgressLabel ?? 'Fazer cópia agora'}
+                label={driveProgressLabel ?? 'Fazer cópia na nuvem agora'}
                 variant="outline"
                 onPress={driveCopyNow}
                 busy={driveAction !== null || driveProgress !== null}
               />
             ) : null}
-            <View className="flex-row gap-[9px]">
-              <View className="flex-1">
-                <Button label="Criar backup" variant="outline" onPress={backupNow} />
-              </View>
-              <View className="flex-1">
-                <Button label="Restaurar de arquivo" variant="outline" onPress={restore} />
-              </View>
-            </View>
-            {lastBackup ? (
-              <Button label="Compartilhar último backup" variant="outline" onPress={shareLastBackup} />
-            ) : null}
+            <Button label="Restaurar de arquivo" variant="outline" onPress={restore} />
             <Button label="Exportar dados legíveis (JSON)" variant="outline" onPress={exportData} />
             <Text className="text-[11.5px] text-slate-500 leading-4">
-              Emergência: cópia manual no aparelho (criar um novo apaga o
-              anterior) e restauração de arquivo. Restaurar troca os dados
-              atuais; depois, feche e reabra o app.
+              Automática só na nuvem, na primeira abertura do dia. No
+              aparelho é manual: um backup só, gerar um novo apaga o
+              anterior. Restaurar troca os dados atuais; depois, feche e
+              reabra o app.
             </Text>
           </View>
         ) : null}

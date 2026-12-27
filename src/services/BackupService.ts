@@ -48,7 +48,9 @@ export class BackupService {
     if (this.deps.ensureDir) await this.deps.ensureDir(this.deps.backupsDir);
     const target = `${this.deps.backupsDir}${name}`;
     await this.deps.vacuumInto(target.replace('file://', ''));
-    if (this.deps.listFiles && this.deps.deleteFile) {
+    // Nome explícito = cópia temporária de envio (nuvem): não apaga o
+    // backup manual do aparelho, que é um só e fica até ele gerar outro.
+    if (!filename && this.deps.listFiles && this.deps.deleteFile) {
       try {
         const old = (await this.deps.listFiles(this.deps.backupsDir)).filter(
           (f) => f.startsWith('myfinance-backup-') && f.endsWith('.db') && f !== name
