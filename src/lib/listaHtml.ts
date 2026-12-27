@@ -140,7 +140,7 @@ export function buildListaHtml(input: ListaHtmlInput): string {
       unit,
       price: lowest ? priceOf(lowest, unit) : null,
       ref: lowest
-        ? `última no ${shortStore(lowest.storeName)}`
+        ? `última no ${shortStore(lowest.storeName)}${lowest.date ? ` · ${ymdToBr(lowest.date)}` : ''}`
         : 'preencher o preço de hoje',
     };
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
@@ -190,7 +190,8 @@ export function buildListaHtml(input: ListaHtmlInput): string {
 
   const payload = JSON.stringify({ items, catalog, stores, categories, listName: input.listName })
     .replace(/</g, '\\u003c');
-  const storageKey = `myfinance-lista-${input.listId}-${input.updatedAt}`;
+  // Chave estável por lista: exportar de novo não perde o andamento.
+  const storageKey = `myfinance-lista-${input.listId}`;
 
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -202,6 +203,7 @@ body{background:#edf2ee;color:#1b2a20;padding-bottom:118px;overflow-x:hidden}
 header{background:linear-gradient(160deg,#0a5c40,#073d2b);color:#fff;padding:20px 20px 30px;border-radius:0 0 26px 26px}
 header h1{font-size:23px;font-weight:800;letter-spacing:-.01em}
 header h1 span{font-weight:600;opacity:.85}
+.saved{font-size:12.5px;opacity:.9;margin-top:5px;font-weight:600}
 .tabs{display:flex;background:#fff;margin:-14px 16px 4px;border-radius:999px;padding:4px;box-shadow:0 4px 18px rgba(7,61,43,.14);position:relative;max-width:588px;margin-left:auto;margin-right:auto}
 .tabs button{flex:1;min-width:0;white-space:nowrap;border:0;background:transparent;padding:9px 4px;border-radius:999px;font-size:14px;font-weight:650;color:#66766b;cursor:pointer}
 .tabs button.on{background:#0a5c40;color:#fff;box-shadow:0 2px 8px rgba(10,92,64,.35)}
@@ -219,13 +221,15 @@ h2{font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:#77867b;m
 .ref{font-size:12.5px;color:#84938a;margin-top:2px}
 /* Quantidade e preço dividem a largura da linha: nenhum tem largura
    fixa que empurre o outro pra fora da tela. */
-.row{display:flex;gap:8px;margin-top:10px;align-items:center;min-width:0}
+/* Jogo inteiro (quantidade) alinhado à esquerda, junto do quadradinho. */
+.row{display:flex;gap:8px;margin-top:10px;align-items:center;min-width:0;margin-left:-36px;width:calc(100% + 36px)}
 .qty{display:flex;align-items:center;gap:2px;background:#f2f6f2;border-radius:999px;padding:3px;flex:0 1 auto;min-width:0}
 .qty input{width:30px;min-width:0;border:0;background:transparent;text-align:right;font-size:14px;font-weight:700;outline:0;color:#1b2a20;padding:0}
 .qty select{border:0;background:transparent;font-size:13px;font-weight:650;outline:0;color:#44554a;padding:0}
+.qty .unit{font-size:13px;font-weight:650;color:#44554a;padding:0 2px}
 .step{width:29px;height:29px;border:0;border-radius:999px;background:#fff;color:#0a5c40;font-size:18px;font-weight:800;line-height:1;box-shadow:0 1px 4px rgba(27,42,32,.12);cursor:pointer;padding:0;flex:none}
 .step:active{background:#dff3e7}
-.price{display:flex;align-items:center;gap:3px;background:#fff;border:1.5px solid #15965c;border-radius:12px;padding:5px 8px 5px 10px;font-size:13px;color:#66766b;box-shadow:inset 0 1px 3px rgba(7,61,43,.08);flex:1 1 0;min-width:0;max-width:168px;margin-left:auto}
+.price{display:flex;align-items:center;gap:3px;background:#fff;border:1.5px solid #15965c;border-radius:12px;padding:5px 8px 5px 10px;font-size:13px;color:#66766b;box-shadow:inset 0 1px 3px rgba(7,61,43,.08);flex:1 1 0;min-width:0;max-width:132px;margin-left:auto}
 .price.adjusted{border-color:#e8a33d;background:#fff8ec}
 .price input{flex:1 1 0;width:100%;min-width:0;border:0;outline:0;background:transparent;font:inherit;font-size:15px;font-weight:750;color:#1b2a20;text-align:right;padding:2px 0}
 .price .per,.price .pen{flex:none}.price .pen{color:#15965c;margin-left:1px}
@@ -259,9 +263,20 @@ footer .side{text-align:right}footer .side b{font-size:15px;color:#44554a}footer
 .free input,.free select{width:100%;border:1.5px solid #cfd9d1;border-radius:10px;padding:11px;font-size:16px;margin-top:8px;background:#fff;color:#1b2a20}
 .free .grid{display:flex;gap:8px}.free .grid>*{flex:1;min-width:0}
 .free button{width:100%;margin-top:12px;border:0;background:#0a5c40;color:#fff;font-size:15px;font-weight:800;border-radius:12px;padding:12px;cursor:pointer}
+.reset{display:block;margin:16px auto 0;border:0;background:transparent;color:#84938a;font-size:12.5px;font-weight:650;text-decoration:underline;cursor:pointer}
+.result .rname{font-weight:700}
+.result .val{text-align:right;white-space:nowrap;flex:none}.result .val b{font-size:16px;color:#073d2b}
+.result.inlist{background:#eef2ee;box-shadow:none;cursor:default}
+.result.inlist .rname{color:#9aa79e;text-decoration:line-through}
+.result.inlist small{color:#a7b4ab}.result.inlist .val b{color:#9aa79e}
+.inbadge{display:inline-flex;align-items:center;gap:5px;background:#dfe9e1;color:#44554a;font-size:11.5px;font-weight:800;border-radius:999px;padding:3px 9px;margin-left:7px;vertical-align:2px}
+.inbadge .ck{color:#15965c}
+.lockhint{font-size:12px;color:#84938a;font-weight:650;margin-top:5px}
+.lockedbtn{border:0;background:#dfe9e1;color:#8fa398;width:38px;height:38px;border-radius:50%;font-size:17px;font-weight:800;flex:none;cursor:not-allowed}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:104px;background:#073d2b;color:#fff;font-size:13.5px;font-weight:700;border-radius:999px;padding:9px 16px;box-shadow:0 8px 24px rgba(7,61,43,.3);z-index:20;display:none;white-space:nowrap;max-width:92vw;text-overflow:ellipsis;overflow:hidden}
 .close{position:absolute;right:14px;top:14px;border:0;background:#e7eee8;width:36px;height:36px;border-radius:50%;font-size:17px;cursor:pointer}
 </style></head><body>
-<header><h1>Lista <span>• <span id="headCount">${items.length} ${items.length === 1 ? 'item' : 'itens'}</span> • <span id="headTotal">${predictedLabel}</span></span></h1></header>
+<header><h1>Lista <span>• <span id="headCount">${items.length} ${items.length === 1 ? 'item' : 'itens'}</span> • <span id="headTotal">${predictedLabel}</span></span></h1><div class="saved" id="saved">✓ Salvo automaticamente — pode sair e voltar</div></header>
 <nav class="tabs" aria-label="Visão da lista">
 <button id="tab-comprar" onclick="setView('comprar')">Lista</button>
 <button id="tab-precos" onclick="setView('precos')">Por estabelecimento</button>
@@ -284,6 +299,7 @@ footer .side{text-align:right}footer .side b{font-size:15px;color:#44554a}footer
 <select id="fcat"></select>
 <button onclick="addFree()">Adicionar à lista</button></div>
 </div></div>
+<div class="toast" id="toast"></div>
 
 <script>
 var DATA=${payload};
@@ -304,7 +320,19 @@ function freshRows(){
 }
 var state=null;
 try{state=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){}
-if(!state||!Array.isArray(state.rows)||!state.rows.length||typeof state.rows[0].name!=='string'){
+if(!state||!Array.isArray(state.rows)){
+  // Migra andamento salvo na chave antiga (com a data da lista).
+  try{
+    for(var ki=0;ki<localStorage.length;ki++){
+      var k=localStorage.key(ki);
+      if(k&&k.indexOf(KEY+'-')===0){
+        var cand=JSON.parse(localStorage.getItem(k)||'null');
+        if(cand&&Array.isArray(cand.rows)){state=cand;break}
+      }
+    }
+  }catch(e){}
+}
+if(!state||!Array.isArray(state.rows)||(state.rows.length&&typeof state.rows[0].name!=='string')){
   // Estado antigo (só qty/preço por posição) migra sem perder marcação.
   var old=state&&Array.isArray(state.rows)?state.rows:[];
   state={rows:freshRows(),view:'comprar'};
@@ -316,20 +344,61 @@ if(!state||!Array.isArray(state.rows)||!state.rows.length||typeof state.rows[0].
       state.rows[i].done=!!r.done;
     });
   }
+}else{
+  // Reconcilia com a exportação nova sem perder o andamento: item da
+  // lista mantém marcação/quantidade/preço de hoje, item novo entra,
+  // item tirado da lista sai e incluído no mercado continua.
+  var savedRows=state.rows,merged=freshRows();
+  merged.forEach(function(row){
+    savedRows.forEach(function(r){
+      if(r.id!==row.id)return;
+      row.qty=r.qty;row.unit=r.unit;row.done=!!r.done;
+      if(r.price!=null)row.price=r.price;
+    });
+  });
+  savedRows.forEach(function(r){
+    if(!r.added)return;
+    if(merged.some(function(row){return r.id&&row.id===r.id}))return;
+    merged.push(r);
+  });
+  state.rows=merged;
 }
 if(state.view!=='precos')state.view='comprar';
 state.boughtOpen=!!state.boughtOpen;
-// HTML antigo podia ter preço zerado: completa com a última compra.
+// Preço que nasceu vazio completa com a última compra — inclusive
+// item incluído do catálogo; preço ajustado pra hoje não se desfaz.
 state.rows.forEach(function(row){
-  if(row.added)return;
-  DATA.items.forEach(function(it){
-    if(it.id!==row.id)return;
-    if(row.price==null||row.price===row.lastPrice)row.price=it.price;
-    row.ref=it.ref;row.lastPrice=it.lastPrice;row.missing=it.missing;
-    row.predictedCents=it.predictedCents;
-  });
+  var src=null;
+  DATA.items.forEach(function(it){if(it.id===row.id)src=it});
+  if(!src)DATA.catalog.forEach(function(c){if(c.id===row.id)src=c});
+  if(!src||src.price==null)return;
+  if(row.price==null||row.price===row.lastPrice)row.price=src.price;
+  row.ref=src.ref;row.lastPrice=src.price;row.missing=false;
+  if(!row.added&&src.predictedCents!=null)row.predictedCents=src.predictedCents;
 });
-function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+function savedLabel(){
+  var el=document.getElementById('saved');
+  if(!el)return;
+  var t=state.savedAt?new Date(state.savedAt):new Date();
+  var hh=String(t.getHours()).padStart(2,'0'),mm=String(t.getMinutes()).padStart(2,'0');
+  el.textContent='✓ Salvo automaticamente · '+hh+':'+mm+' — pode sair e voltar';
+}
+function save(){
+  state.savedAt=Date.now();
+  try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}
+  savedLabel();
+}
+function resetList(){
+  if(!confirm('Começar a lista de novo? Marcações e preços de hoje serão apagados.'))return;
+  state={rows:freshRows(),view:state.view,boughtOpen:false};
+  save();render();window.scrollTo(0,0);
+}
+function toast(msg){
+  var t=document.getElementById('toast');
+  t.textContent=msg;t.style.display='block';
+  clearTimeout(t._h);
+  t._h=setTimeout(function(){t.style.display='none'},2600);
+}
 function qtyInBase(row){
   if(row.baseUnit==='kg'&&row.unit==='g')return row.qty/1000;
   if(row.baseUnit==='L'&&row.unit==='ml')return row.qty/1000;
@@ -360,16 +429,20 @@ function itemLine(row,i,first){
       +(row.price==null?'preço não preenchido':brl(row.price)+'/'+row.baseUnit)
       +'<small>Desmarque para alterar</small></div></div></div>';
   }
-  var opts=unitOptions(row).map(function(u){
-    return '<option value="'+u+'"'+(row.unit===u?' selected':'')+'>'+u+'</option>';
-  }).join('');
+  // Unidade é texto só: seletor só onde converte (kg/g, L/ml).
+  var unitCtl=row.baseUnit==='un'
+    ? '<span class="unit">un</span>'
+    : '<select onchange="setUnit('+i+',this.value)" aria-label="Unidade">'
+      +unitOptions(row).map(function(u){
+        return '<option value="'+u+'"'+(row.unit===u?' selected':'')+'>'+u+'</option>';
+      }).join('')+'</select>';
   var adjusted=row.price!=null&&row.lastPrice!=null&&Math.abs(row.price-row.lastPrice)>0.004;
   return head
     +'<div class="row"><div class="qty">'
     +'<button class="step" onclick="stepQty('+i+',-1)" aria-label="Diminuir quantidade">−</button>'
     +'<input class="qtyinput" inputmode="decimal" value="'+fmtQty(row.qty)
     +'" oninput="setQty('+i+',this.value)" aria-label="Quantidade">'
-    +'<select onchange="setUnit('+i+',this.value)" aria-label="Unidade">'+opts+'</select>'
+    +unitCtl
     +'<button class="step" onclick="stepQty('+i+',1)" aria-label="Aumentar quantidade">＋</button></div>'
     +'<label class="price'+(adjusted?' adjusted':'')+'" title="Preço de hoje">R$ <input inputmode="numeric" placeholder="0,00" value="'
     +(row.price==null?'':fmtPrice(row.price))+'" onfocus="selectPrice(this)" oninput="setPrice('+i+',this)" aria-label="Preço de hoje">'
@@ -411,7 +484,8 @@ function renderComprar(){
   }).join('');
   if(!cats.length)html='<h2>Tudo comprado</h2>';
   return '<button class="add" onclick="openSheet()">＋&nbsp; Adicionar item</button>'
-    +html+boughtSection();
+    +html+boughtSection()
+    +'<button class="reset" onclick="resetList()">começar a lista de novo</button>';
 }
 function pricedPlaces(row){
   // Só lugares onde o item já foi comprado, do mais barato pro mais caro.
@@ -450,7 +524,8 @@ function renderPrecos(){
         +'<section class="card">'+groups[label]+'</section>';
     }).join('');
   }
-  return html+boughtSection();
+  return html+boughtSection()
+    +'<button class="reset" onclick="resetList()">começar a lista de novo</button>';
 }
 function render(){
   document.getElementById('tab-comprar').className=state.view==='comprar'?'on':'';
@@ -529,30 +604,42 @@ function renderResults(){
   var t=norm(document.getElementById('q').value.trim());
   var found=DATA.catalog.filter(function(c){return !t||norm(c.name).indexOf(t)>=0}).slice(0,12);
   document.getElementById('results').innerHTML=found.map(function(c){
-    var already=state.rows.some(function(r){return r.id===c.id});
-    return '<div class="result"><div><b>'+esc(c.name)+'</b><small>'+esc(c.category)+' · '
-      +(c.price!=null?esc(c.ref)+' '+brl(c.price)+'/'+c.unit:esc(c.ref))
-      +(already?' · já está na lista':'')+'</small></div>'
-      +'<button class="plus" onclick="addCatalog(\\''+c.id.replace(/'/g,"\\\\'")+'\\')" aria-label="Adicionar">＋</button></div>';
+    var row=null;
+    state.rows.forEach(function(r){if(r.id===c.id)row=r});
+    var val=c.price!=null
+      ? '<div class="val"><b>'+brl(c.price)+'</b><small>/'+c.unit+'</small></div>' : '';
+    var meta='<small>'+esc(c.category)+' · '+esc(c.ref)+'</small>';
+    if(row){
+      // Já na lista: riscadinho e travado, sem duplicar (duas bananas
+      // não) — quantidade altera na linha da lista, com −/＋.
+      return '<div class="result inlist" onclick="toast(\\''
+        +esc(row.name).replace(/'/g,"\\'")+' já está na lista · quantidade altera na linha\\')">'
+        +'<div><span class="rname">'+esc(c.name)+'</span>'
+        +'<span class="inbadge"><span class="ck">✓</span> já na lista · '+lockedQty(row)+'</span>'
+        +meta+'<div class="lockhint">Quantidade altera na linha da lista</div></div>'
+        +val+'<button class="lockedbtn" disabled aria-label="'
+        +esc(c.name)+' já está na lista">✓</button></div>';
+    }
+    return '<div class="result"><div><span class="rname">'+esc(c.name)+'</span>'
+      +meta+'</div>'+val
+      +'<button class="plus" onclick="addCatalog(\\''+c.id.replace(/'/g,"\\'")+'\\')" aria-label="Adicionar">＋</button></div>';
   }).join('')||'<p class="note">Nada no catálogo com esse nome. Escreve abaixo.</p>';
 }
 function addCatalog(id){
   var c=null;
   DATA.catalog.forEach(function(x){if(x.id===id)c=x});
   if(!c)return;
-  var found=null;
-  state.rows.forEach(function(r){if(r.id===id)found=r});
-  if(found){
-    // Já está na lista: não duplica, soma 1 na quantidade.
-    found.qty+=(found.unit==='g'||found.unit==='ml')?1000:1;found.done=false;
-  }else{
-    state.rows.push({id:c.id,name:c.name,category:c.category,ref:c.ref,qty:1,unit:c.unit,
-      baseUnit:c.unit,price:c.price,lastPrice:c.price,
-      predictedCents:c.price!=null?Math.round(c.price*100):0,
-      missing:c.price==null,added:true,free:false,done:false});
+  if(state.rows.some(function(r){return r.id===id})){
+    toast(c.name+' já está na lista · quantidade altera na linha');
+    renderResults();return;
   }
-  save();closeSheet();setView('comprar');
-  window.scrollTo(0,document.body.scrollHeight);
+  // Incluído já nasce com o preço da última compra, editável pra hoje.
+  state.rows.push({id:c.id,name:c.name,category:c.category,ref:c.ref,qty:1,unit:c.unit,
+    baseUnit:c.unit,price:c.price,lastPrice:c.price,
+    predictedCents:c.price!=null?Math.round(c.price*100):0,
+    missing:c.price==null,added:true,free:false,done:false});
+  save();render();renderResults();
+  toast(c.name+' incluído'+(c.price!=null?' · '+brl(c.price)+'/'+c.unit:''));
 }
 function addFree(){
   var name=document.getElementById('fname').value.trim();
@@ -568,6 +655,6 @@ function addFree(){
   save();closeSheet();setView('comprar');
   window.scrollTo(0,document.body.scrollHeight);
 }
-render();
+save();render();
 </script></body></html>`;
 }
