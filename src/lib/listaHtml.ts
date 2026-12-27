@@ -108,10 +108,13 @@ function toHtmlItem(item: CestaItem): HtmlItem {
  * - Lista: itens agrupados por categoria, adicionar no topo, marcar ao
  *   pegar e editar quantidade/preço NA LINHA (kg/L/un, conversão g/ml
  *   na hora), com item do catálogo inteiro embutido ou item livre.
- *   Item marcado fica riscado e travado; desmarcar libera a edição.
+ *   Em cima fica só o que falta pegar; marcado desce para "Comprados"
+ *   recolhido com a bolinha da quantidade, riscado e travado —
+ *   desmarcar devolve para cima e libera a edição.
  *   Previsto da lista é congelado; incluídos aparecem separados.
- * - Por estabelecimento: cada item agrupado no lugar onde a última
- *   compra foi mais barata, com "Usar preço" levando o valor para Lista.
+ * - Por estabelecimento: cada item que falta agrupado no lugar onde a
+ *   última compra foi mais barata, com a MESMA linha clicável da Lista
+ *   (um estado só: marcar/calibrar numa aba vale na outra).
  *   Item sem última compra em lugar nenhum simplesmente não aparece.
  * Estado salvo no aparelho de quem compra (localStorage).
  */
@@ -194,47 +197,51 @@ export function buildListaHtml(input: ListaHtmlInput): string {
 <title>Lista</title>
 <style>
 *{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
-body{background:#edf2ee;color:#1b2a20;padding-bottom:92px}
+body{background:#edf2ee;color:#1b2a20;padding-bottom:96px;overflow-x:hidden}
 header{background:linear-gradient(160deg,#0a5c40,#073d2b);color:#fff;padding:20px 20px 30px;border-radius:0 0 26px 26px}
 header h1{font-size:23px;font-weight:800;letter-spacing:-.01em}
 header h1 span{font-weight:600;opacity:.85}
 .tabs{display:flex;background:#fff;margin:-14px 16px 4px;border-radius:999px;padding:4px;box-shadow:0 4px 18px rgba(7,61,43,.14);position:relative;max-width:588px;margin-left:auto;margin-right:auto}
-.tabs button{flex:1;border:0;background:transparent;padding:9px 4px;border-radius:999px;font-size:14px;font-weight:650;color:#66766b;cursor:pointer}
+.tabs button{flex:1;min-width:0;white-space:nowrap;border:0;background:transparent;padding:9px 4px;border-radius:999px;font-size:14px;font-weight:650;color:#66766b;cursor:pointer}
 .tabs button.on{background:#0a5c40;color:#fff;box-shadow:0 2px 8px rgba(10,92,64,.35)}
 main{padding:2px 16px;max-width:620px;margin:auto}
 h2{font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:#77867b;margin:18px 6px 8px;font-weight:750}
 .card{background:#fff;border-radius:20px;box-shadow:0 2px 12px rgba(27,42,32,.06);overflow:hidden}
-.item{display:flex;gap:12px;padding:14px 16px;border-bottom:1px solid #eef2ee;align-items:flex-start}
+.item{display:flex;gap:11px;padding:14px;border-bottom:1px solid #eef2ee;align-items:flex-start;min-width:0}
 .item:last-child{border-bottom:0}
 .check{width:25px;height:25px;border:2px solid #c3d2c7;border-radius:8px;flex:none;margin-top:2px;background:#fff;color:#fff;font-size:15px;font-weight:800;line-height:1;cursor:pointer;padding:0}
 .done .check{background:#15965c;border-color:#15965c}
-.body{flex:1;min-width:0}.name{font-weight:700;font-size:15.5px;letter-spacing:-.01em}
+.body{flex:1;min-width:0}.top{display:flex;justify-content:space-between;gap:10px;align-items:baseline;min-width:0}
+.name{font-weight:700;font-size:15.5px;letter-spacing:-.01em;min-width:0;overflow-wrap:anywhere}
 .done .name{color:#9aa79e;text-decoration:line-through}
 .tag{display:inline-block;background:#fff3d6;color:#8a5a00;font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:2px}
 .ref{font-size:12.5px;color:#84938a;margin-top:2px}
-.row{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:nowrap}
-.qty{display:flex;align-items:center;gap:2px;background:#f2f6f2;border-radius:999px;padding:3px}
-.qty input{width:34px;border:0;background:transparent;text-align:right;font-size:14px;font-weight:700;outline:0;color:#1b2a20;padding:0}
+/* Quantidade e preço dividem a largura da linha: nenhum tem largura
+   fixa que empurre o outro pra fora da tela. */
+.row{display:flex;gap:8px;margin-top:10px;align-items:center;min-width:0}
+.qty{display:flex;align-items:center;gap:2px;background:#f2f6f2;border-radius:999px;padding:3px;flex:0 1 auto;min-width:0}
+.qty input{width:30px;min-width:0;border:0;background:transparent;text-align:right;font-size:14px;font-weight:700;outline:0;color:#1b2a20;padding:0}
 .qty select{border:0;background:transparent;font-size:13px;font-weight:650;outline:0;color:#44554a;padding:0}
 .step{width:29px;height:29px;border:0;border-radius:999px;background:#fff;color:#0a5c40;font-size:18px;font-weight:800;line-height:1;box-shadow:0 1px 4px rgba(27,42,32,.12);cursor:pointer;padding:0;flex:none}
 .step:active{background:#dff3e7}
-.price{display:flex;align-items:center;gap:3px;background:#fff;border:1.5px solid #15965c;border-radius:12px;padding:5px 8px 5px 10px;font-size:13px;color:#66766b;box-shadow:inset 0 1px 3px rgba(7,61,43,.08)}
+.price{display:flex;align-items:center;gap:3px;background:#fff;border:1.5px solid #15965c;border-radius:12px;padding:5px 8px 5px 10px;font-size:13px;color:#66766b;box-shadow:inset 0 1px 3px rgba(7,61,43,.08);flex:1 1 0;min-width:0;max-width:168px;margin-left:auto}
 .price.adjusted{border-color:#e8a33d;background:#fff8ec}
-.price input{width:52px;border:0;outline:0;background:transparent;font:inherit;font-size:15px;font-weight:750;color:#1b2a20;text-align:right;padding:2px 0}
-.price .pen{color:#15965c;flex:none;margin-left:2px}
+.price input{flex:1 1 0;width:100%;min-width:0;border:0;outline:0;background:transparent;font:inherit;font-size:15px;font-weight:750;color:#1b2a20;text-align:right;padding:2px 0}
+.price .per,.price .pen{flex:none}.price .pen{color:#15965c;margin-left:1px}
 .hint{font-size:11.5px;color:#84938a;margin-top:6px}
 .locked{margin-top:7px;color:#9aa79e;font-size:13.5px;font-weight:650}
 .locked small{display:block;margin-top:3px;font-size:11.5px;font-weight:550;color:#a7b3aa}
-.item.done{background:#f7faf7}.sub.done{color:#9aa79e}
-.sub{text-align:right;white-space:nowrap}.sub b{font-size:16px;letter-spacing:-.01em}
+.item.done{background:#f7faf7}
+.sub{font-size:16px;font-weight:800;white-space:nowrap;letter-spacing:-.01em}.done .sub{color:#9aa79e}
 .remove{border:0;background:transparent;color:#b91c1c;font-weight:700;font-size:12px;cursor:pointer;padding:4px 0}
 .add{width:100%;margin:12px 0 2px;border:1.5px dashed #9fc9ae;background:transparent;color:#0a5c40;font-size:14.5px;font-weight:750;border-radius:18px;padding:13px;cursor:pointer}
 .note{color:#77867b;font-size:12.5px;margin:10px 6px}
-.refitem{display:flex;justify-content:space-between;gap:10px;padding:13px 16px;border-bottom:1px solid #eef2ee;align-items:center}
-.refitem:last-child{border-bottom:0}.refitem small{color:#84938a;display:block;margin-top:2px;font-size:12px}
-.refprice{text-align:right;white-space:nowrap}.refprice b{font-size:15.5px}
-.use{border:0;background:#e7f4ec;color:#0a5c40;font-weight:700;font-size:13px;border-radius:999px;padding:7px 12px;cursor:pointer;margin-top:5px}
-.use:disabled{opacity:.45;cursor:default}
+.bought{margin-top:22px}
+.bought-head{width:100%;border:0;background:#e3ece4;color:#44554a;border-radius:18px;padding:13px 16px;display:flex;align-items:center;gap:9px;font-size:15px;font-weight:800;cursor:pointer;text-align:left}
+.bought-head .badge{background:#15965c;color:#fff;min-width:24px;height:24px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:850;padding:0 7px}
+.bought-head .bought-hint{margin-left:auto;font-size:12.5px;font-weight:650;color:#77867b}
+.bought .card{margin-top:8px}
+.empty{padding:14px 16px}.empty small{color:#84938a;display:block;margin-top:2px;font-size:12px}
 footer{position:fixed;left:14px;right:14px;bottom:12px;max-width:592px;margin:auto;background:rgba(255,255,255,.97);border:1px solid #e2eae3;border-radius:20px;padding:12px 18px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 10px 30px rgba(7,61,43,.16);z-index:5}
 footer small{display:block;font-size:11.5px;color:#84938a;font-weight:650;letter-spacing:.04em}
 footer .total{font-size:21px;font-weight:850;color:#073d2b;letter-spacing:-.01em;margin-top:1px}
@@ -310,6 +317,7 @@ if(!state||!Array.isArray(state.rows)||!state.rows.length||typeof state.rows[0].
   }
 }
 if(state.view!=='precos')state.view='comprar';
+state.boughtOpen=!!state.boughtOpen;
 // HTML antigo podia ter preço zerado: completa com a última compra.
 state.rows.forEach(function(row){
   if(row.added)return;
@@ -344,12 +352,12 @@ function itemLine(row,i,first){
   var head='<div class="item'+(row.done?' done':'')+'" data-i="'+i+'">'
     +'<button class="check" onclick="toggle('+i+')" aria-label="'
     +(row.done?'Desmarcar':'Marcar comprado')+'">'+(row.done?'✓':'')+'</button>'
-    +'<div class="body"><div class="name">'+esc(row.name)+tags+'</div>';
+    +'<div class="body"><div class="top"><div class="name">'+esc(row.name)+tags+'</div>'
+    +'<div class="sub now">R$ 0,00</div></div>';
   if(row.done){
     return head+'<div class="locked">'+lockedQty(row)+'&nbsp;&nbsp;•&nbsp;&nbsp;'
       +(row.price==null?'preço não preenchido':brl(row.price)+'/'+row.baseUnit)
-      +'<small>Desmarque para alterar</small></div></div>'
-      +'<div class="sub done"><b class="now">R$ 0,00</b></div></div>';
+      +'<small>Desmarque para alterar</small></div></div></div>';
   }
   var opts=unitOptions(row).map(function(u){
     return '<option value="'+u+'"'+(row.unit===u?' selected':'')+'>'+u+'</option>';
@@ -364,26 +372,45 @@ function itemLine(row,i,first){
     +'<button class="step" onclick="stepQty('+i+',1)" aria-label="Aumentar quantidade">＋</button></div>'
     +'<label class="price'+(adjusted?' adjusted':'')+'" title="Preço de hoje">R$ <input inputmode="decimal" placeholder="0,00" value="'
     +(row.price==null?'':fmtPrice(row.price))+'" oninput="setPrice('+i+',this.value)" aria-label="Preço de hoje">'
-    +' /'+row.baseUnit
+    +'<span class="per">/'+row.baseUnit+'</span>'
     +'<svg class="pen" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></label>'
+    +'</div>'+(first?'<div class="hint">Toque no preço pra ajustar</div>':'')
     +(row.added?'<button class="remove" onclick="removeRow('+i+')">remover</button>':'')
-    +'</div>'+(first?'<div class="hint">Toque no preço pra ajustar</div>':'')+'</div>'
-    +'<div class="sub"><b class="now">R$ 0,00</b></div></div>';
+    +'</div></div>';
 }
+function boughtSection(){
+  // Clicou, riscou e desceu: Comprados recolhido com a bolinha da
+  // quantidade; tocando expande, desmarcando o item volta pra cima.
+  var n=0,lines='';
+  state.rows.forEach(function(row,i){
+    if(!row.done)return;
+    n++;lines+=itemLine(row,i,false);
+  });
+  if(!n)return '';
+  return '<section class="bought"><button class="bought-head" onclick="toggleBought()" aria-expanded="'
+    +state.boughtOpen+'">Comprados <span class="badge">'+n+'</span>'
+    +'<span class="bought-hint">'+(state.boughtOpen?'toque para recolher':'toque para ver')+'</span></button>'
+    +(state.boughtOpen?'<section class="card">'+lines+'</section>':'')+'</section>';
+}
+function toggleBought(){state.boughtOpen=!state.boughtOpen;save();render()}
 function renderComprar(){
   var cats=[];
-  state.rows.forEach(function(r){if(cats.indexOf(r.category)<0)cats.push(r.category)});
+  state.rows.forEach(function(r){
+    if(!r.done&&cats.indexOf(r.category)<0)cats.push(r.category);
+  });
   cats.sort(function(a,b){return catLabel(a).localeCompare(catLabel(b),'pt-BR')});
   var first=true;
   var html=cats.map(function(cat){
     var lines='';
     state.rows.forEach(function(row,i){
-      if(row.category!==cat)return;
+      if(row.done||row.category!==cat)return;
       lines+=itemLine(row,i,first);first=false;
     });
     return '<h2>'+esc(catLabel(cat))+'</h2><section class="card">'+lines+'</section>';
   }).join('');
-  return '<button class="add" onclick="openSheet()">＋&nbsp; Adicionar item</button>'+html;
+  if(!cats.length)html='<h2>Tudo comprado</h2>';
+  return '<button class="add" onclick="openSheet()">＋&nbsp; Adicionar item</button>'
+    +html+boughtSection();
 }
 function pricedPlaces(row){
   // Só lugares onde o item já foi comprado, do mais barato pro mais caro.
@@ -397,28 +424,32 @@ function pricedPlaces(row){
   return out;
 }
 function renderPrecos(){
-  // Cada item entra uma vez só, no estabelecimento onde ele é mais
-  // barato. Item sem última compra em lugar nenhum não aparece.
+  // Cada item que falta entra uma vez só, no estabelecimento onde ele
+  // é mais barato, com a mesma linha clicável da Lista: marcar e
+  // calibrar quantidade/preço aqui vale lá (um estado só). Item sem
+  // última compra em lugar nenhum simplesmente não aparece.
   var groups={},order=[];
   state.rows.forEach(function(row,i){
+    if(row.done)return;
     var places=pricedPlaces(row);
     if(!places.length)return;
     var best=places[0];
-    if(!groups[best.label]){groups[best.label]={chosen:best.chosen,lines:''};order.push(best.label)}
-    groups[best.label].lines+='<div class="refitem"><div><b>'+esc(row.name)+'</b></div>'
-      +'<div class="refprice"><b>'+brl(best.price)+'/'+row.baseUnit+'</b>'
-      +'<button class="use" onclick="useBestPrice('+i+')"'
-      +(row.done||(row.price!=null&&Math.abs(row.price-best.price)<0.000001)?' disabled':'')
-      +'>Usar preço</button></div></div>';
+    if(!groups[best.label]){groups[best.label]='';order.push(best.label)}
+    groups[best.label]+=itemLine(row,i,false);
   });
+  var html;
   if(!order.length){
-    return '<section class="card"><div class="refitem"><div><b>Nada pra comparar ainda</b>'
-      +'<small>Nenhum item da lista tem última compra em notas lidas.</small></div></div></section>';
+    html=state.rows.some(function(r){return !r.done})
+      ?'<section class="card"><div class="empty"><b>Nada pra comparar ainda</b>'
+        +'<small>Nenhum item que falta tem última compra em notas lidas.</small></div></section>'
+      :'<h2>Tudo comprado</h2>';
+  }else{
+    html=order.map(function(label){
+      return '<h2>'+esc(label)+'</h2>'
+        +'<section class="card">'+groups[label]+'</section>';
+    }).join('');
   }
-  return order.map(function(label){
-    return '<h2>'+esc(label)+'</h2>'
-      +'<section class="card">'+groups[label].lines+'</section>';
-  }).join('');
+  return html+boughtSection();
 }
 function render(){
   document.getElementById('tab-comprar').className=state.view==='comprar'?'on':'';
@@ -428,11 +459,6 @@ function render(){
   calc();
 }
 function setView(view){state.view=view;save();render()}
-function useBestPrice(i){
-  var row=state.rows[i],places=pricedPlaces(row);
-  if(row.done||!places.length)return;
-  row.price=places[0].price;save();render();
-}
 function toggle(i){state.rows[i].done=!state.rows[i].done;save();render()}
 function setQty(i,v){state.rows[i].qty=num(v);save();calc()}
 function stepQty(i,dir){
