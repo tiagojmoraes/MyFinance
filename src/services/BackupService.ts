@@ -4,6 +4,7 @@
  */
 
 import type { DbDriver } from '../db/types';
+import { spFileStamp } from '../lib/dates';
 
 export interface BackupServiceDeps {
   /** Caminho absoluto do arquivo do banco (ex.: documentDirectory + 'SQLite/myfinance.db'). */
@@ -43,7 +44,7 @@ export class BackupService {
    *  anteriores (ele já exclui o anterior na mão; acumular dezenas não faz
    *  sentido). A cópia de segurança pré-restauração NÃO é apagada aqui. */
   async createBackup(filename?: string): Promise<string> {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const stamp = spFileStamp(); // nome na hora de São Paulo (-03), não UTC
     const name = filename ?? `myfinance-backup-${stamp}.db`;
     if (this.deps.ensureDir) await this.deps.ensureDir(this.deps.backupsDir);
     const target = `${this.deps.backupsDir}${name}`;
@@ -87,7 +88,7 @@ export class BackupService {
     for (const { name } of tables) {
       dados[name] = await this.db.getAllAsync(`SELECT * FROM "${name.replace(/"/g, '""')}"`);
     }
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const stamp = spFileStamp(); // nome na hora de São Paulo (-03), não UTC
     if (this.deps.ensureDir) await this.deps.ensureDir(this.deps.backupsDir);
     const target = `${this.deps.backupsDir}myfinance-dados-${stamp}.json`;
     await this.deps.writeFile(
@@ -127,7 +128,7 @@ export class BackupService {
    */
   async restoreFrom(sourceUri: string): Promise<RestoreResult> {
     if (!this.deps.copyFile) throw new Error('Filesystem não configurado para restore');
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const stamp = spFileStamp(); // nome na hora de São Paulo (-03), não UTC
     const tmpPath = `${this.deps.backupsDir}restore-tmp-${stamp}.db`;
     const safetyPath = `${this.deps.backupsDir}pre-restore-${stamp}.db`;
 

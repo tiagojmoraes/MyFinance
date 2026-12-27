@@ -49,14 +49,15 @@ import {
 const APP_VERSION = Constants.expoConfig?.version ?? '—';
 
 /** v139 (item 56): nome do arquivo de backup
- *  ("myfinance-backup-2026-12-05T14-06-23.db") vira data legível
- *  ("05/12 às 14:06"); fora do padrão, mostra o nome cru.
- *  Também formata "pre-restore-..." (mesmo carimbo de data). */
+ *  ("myfinance-backup-2026-12-26T22-53-45-03.db") vira data legível
+ *  ("26/12 às 22:53"); fora do padrão, mostra o nome cru.
+ *  Também formata "pre-restore-..." (mesmo carimbo de data).
+ *  Carimbo novo já nasce na hora de São Paulo, com sufixo -03;
+ *  backup antigo, sem sufixo, era UTC e é convertido pra SP. */
 function formatBackupName(name: string): string {
-  const m = name.match(/^(?:myfinance-backup|pre-restore)-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.db$/);
+  const m = name.match(/^(?:myfinance-backup|pre-restore)-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})(-03)?\.db$/);
   if (!m) return name;
-  // O carimbo do nome é UTC (toISOString); mostrar na hora de São Paulo,
-  // igual ao carimbo da nuvem, senão as duas datas não batem (2026-12-26).
+  if (m[7]) return `${m[3]}/${m[2]} às ${m[4]}:${m[5]}`;
   const when = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
   const parts = new Intl.DateTimeFormat('pt-BR', {
     timeZone: 'America/Sao_Paulo',
@@ -75,14 +76,17 @@ function formatBackupName(name: string): string {
  *  "myfinance-backup-..." por ordem alfabética. */
 function latestBackupName(backups: string[]): string | null {
   let best: string | null = null;
-  let bestKey = '';
+  let bestWhen = -Infinity;
   for (const b of backups) {
     // Só o backup regular: pre-restore é rede de segurança, não é a cópia
-    // que ele compartilha/confere como última.
-    const m = b.match(/^myfinance-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.db$/);
+    // que ele compartilha/confere como última. Compara pelo instante:
+    // nome novo é hora de São Paulo (-03), antigo sem sufixo é UTC —
+    // ordenar pelo texto cru colocaria o antigo 3h na frente.
+    const m = b.match(/^myfinance-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})(-03)?\.db$/);
     if (!m) continue;
-    const key = `${m[1]}${m[2]}${m[3]}${m[4]}${m[5]}${m[6]}`;
-    if (key > bestKey) { bestKey = key; best = b; }
+    const when = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])
+      + (m[7] ? 3 * 3600 * 1000 : 0);
+    if (when > bestWhen) { bestWhen = when; best = b; }
   }
   return best;
 }

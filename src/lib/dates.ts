@@ -48,6 +48,35 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
+/**
+ * Carimbo para nome de arquivo na hora de São Paulo:
+ * `2026-12-26T22-53-45-03`. O sufixo `-03` marca o fuso no próprio
+ * nome — backup antigo, sem sufixo, era UTC e continua legível como
+ * UTC por quem exibe/ordena (ajustes.tsx).
+ */
+export function spFileStamp(agora: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: TZ,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hour12: false,
+    }).formatToParts(agora);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value;
+    const y = get('year'), mo = get('month'), d = get('day');
+    const h = get('hour'), mi = get('minute'), s = get('second');
+    if (y && mo && d && h && mi && s) {
+      // Hermes pode devolver hora '24' à meia-noite com hour12:false.
+      const hh = h === '24' ? '00' : h.padStart(2, '0');
+      return `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}T${hh}-${mi.padStart(2, '0')}-${s.padStart(2, '0')}-03`;
+    }
+  } catch {
+    // segue para o fallback
+  }
+  const sp = new Date(agora.getTime() - 3 * 3600 * 1000);
+  return `${sp.toISOString().replace(/[:.]/g, '-').slice(0, 19)}-03`;
+}
+
 /** Extrai (ano, mês, dia) de 'YYYY-MM-DD'. */
 export function partsOf(ymd: Ymd): { y: number; m: number; d: number } {
   const [y, m, d] = ymd.split('-').map((x) => parseInt(x, 10));
