@@ -2,7 +2,7 @@
 
 Link secreto da lista de compras: o app sobe a página criptografada
 (AES-256-GCM, chave só no fragmento do link), quem abre marca/ajusta
-e o andamento salva em silêncio aqui. Expira em 14 dias. Plano
+e o andamento salva em silêncio aqui. Validade de 3 dias: passou disso, quem clicar vê "Lista expirada" e pede uma lista nova. Plano
 gratuito, sem cartão, Worker separado do dos bancos.
 
 ## Deploy (uma vez, login do Tiago na Cloudflare)

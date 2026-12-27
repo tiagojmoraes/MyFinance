@@ -5,9 +5,11 @@
 // navegador nunca envia ao servidor — aqui só existem pacotes fechados:
 //   doc:<id>   página da lista criptografada (criada uma vez)
 //   state:<id> andamento criptografado (marcação, preços de hoje)
-// Os dois expiram sozinhos em 14 dias; salvar o andamento renova o prazo.
+// Validade da lista: 3 dias da criação. Passou disso, acabou — quem
+// clicar vê "Lista expirada" e pede uma lista nova. Sem renovação:
+// salvar o andamento não estica a validade da lista.
 
-const TTL_SECONDS = 14 * 24 * 60 * 60;
+const TTL_SECONDS = 3 * 24 * 60 * 60;
 const MAX_DOC_BYTES = 1024 * 1024;
 const MAX_STATE_BYTES = 256 * 1024;
 const ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -32,8 +34,8 @@ async function openBlob(text,key){
   var plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:blob.slice(0,12)},key,blob.slice(12));
   return new TextDecoder().decode(plain);
 }
-function fail(msg){
-  document.getElementById('box').innerHTML='<h1>Não consegui abrir</h1><p>'+msg+'</p>';
+function fail(msg,title){
+  document.getElementById('box').innerHTML='<h1>'+(title||'Não consegui abrir')+'</h1><p>'+msg+'</p>';
 }
 (async function(){
   var id=(location.pathname.match(/^\\/l\\/([A-Za-z0-9_-]+)$/)||[])[1];
@@ -42,7 +44,7 @@ function fail(msg){
     var key=await crypto.subtle.importKey('raw',b64urlToBytes(location.hash.slice(1)),
       'AES-GCM',false,['decrypt']);
     var docRes=await fetch('/api/'+id+'/doc');
-    if(docRes.status===404){fail('Este link expirou. Peça um link novo da lista.');return}
+    if(docRes.status===404){fail('Este link passou da validade de 3 dias. Peça uma lista nova.','Lista expirada');return}
     if(!docRes.ok)throw new Error('doc '+docRes.status);
     var doc=JSON.parse(await openBlob(await docRes.text(),key));
     // Andamento salvo: sair e voltar continua de onde parou, em
