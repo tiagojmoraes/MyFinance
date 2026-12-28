@@ -19,6 +19,7 @@ import type { NfceDocumentRow } from '../../repos/misc';
 import type { NfceContext } from './context';
 import { getCapturedHtml, findRegisteredTransactionId, readHtmlViaEngine } from './ingest';
 import { hasPendingReview } from './queries';
+import { barcodeVariants } from '../../lib/productsCatalog';
 
 
 /**
@@ -340,18 +341,24 @@ export async function storeAndResolveItems(ctx: NfceContext,
       // como IGNORED sem voltar a perguntar na próxima nota desta loja.
       if (doc.cnpj && (raw.description || raw.eanExtracted || raw.storeProductCode)) {
         const descNorm = (raw.description ?? '').toLowerCase().trim();
+        // Regra "nunca mais" casa o mesmo código em qualquer formato;
+        // fora da trava, casamento exato como antes.
+        const variants = barcodeVariants(raw.eanExtracted);
+        const eanClause = variants.length > 0
+          ? `(ean IS NOT NULL AND ean IN (${variants.map(() => '?').join(',')}))`
+          : '(ean IS NOT NULL AND ? IS NOT NULL AND ean = ?)';
         const ignore = await ctx.db.getFirstAsync<{ id: string }>(
           `SELECT id FROM nfce_item_ignores
             WHERE cnpj = ?
               AND (
-                (ean IS NOT NULL AND ? IS NOT NULL AND ean = ?)
+                ${eanClause}
                 OR (store_product_code IS NOT NULL AND ? IS NOT NULL AND store_product_code = ?)
                 OR (description_norm <> '' AND ? <> '' AND description_norm = ?)
               )
             LIMIT 1`,
           [
             doc.cnpj,
-            raw.eanExtracted ?? null, raw.eanExtracted ?? null,
+            ...(variants.length > 0 ? variants : [raw.eanExtracted ?? null, raw.eanExtracted ?? null]),
             raw.storeProductCode ?? null, raw.storeProductCode ?? null,
             descNorm, descNorm,
           ] as never

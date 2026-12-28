@@ -3,7 +3,7 @@
 import { genId } from '../../lib/id';
 import { nowIso } from '../../lib/dates';
 import { nfceLog, nfceStep, NFCE_STEP } from '../../lib/nfcelog';
-import { canonicalBarcode } from '../../lib/productsCatalog';
+import { barcodeVariants, canonicalBarcode } from '../../lib/productsCatalog';
 import { convertToBaseUnit } from '../../parsers/nfce';
 import type { NfceContext } from './context';
 import { hasPendingReview } from './queries';
@@ -280,7 +280,8 @@ export async function decideImport(ctx: NfceContext,
         [
           genId(),
           doc?.cnpj ?? null,
-          item.ean_extracted,
+          // Regra grava canônico: próxima nota no outro formato casa.
+          canonicalBarcode(item.ean_extracted) ?? item.ean_extracted,
           item.store_product_code,
           descNorm,
           nowIso(),
@@ -358,11 +359,16 @@ export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: stri
       if (input.learnEan !== false) {
         const codes = [...new Set(matched.map((r) => canonicalBarcode(r.ean_extracted)).filter(Boolean) as string[])];
         for (const code of codes) {
+          // Mesmo código em qualquer formato entra no lote: pendente
+          // gravado com zero na frente (ou GTIN-12) não fica para
+          // classificar de novo só pelo formato.
+          const variants = barcodeVariants(code);
           const sameBarcode = await ctx.db.getAllAsync<{ id: string; access_key: string; qty: number | null; unit_original: string | null; ean_extracted: string | null }>(
             `SELECT id, access_key, qty, unit_original, ean_extracted
                FROM nfce_items
-              WHERE status = 'PARSED' AND product_id IS NULL AND ean_extracted = ?`,
-            [code]
+              WHERE status = 'PARSED' AND product_id IS NULL
+                AND ean_extracted IN (${variants.map(() => '?').join(',')})`,
+            variants as never
           );
           for (const r of sameBarcode) {
             if (matched.some((m) => m.id === r.id)) continue;
@@ -468,7 +474,7 @@ export async function ignorePendingBatch(ctx: NfceContext, input: { cnpj: string
           [
             genId(),
             input.cnpj,
-            matched[0]?.ean_extracted ?? null,
+            canonicalBarcode(matched[0]?.ean_extracted) ?? matched[0]?.ean_extracted ?? null,
             input.storeProductCode ?? matched[0]?.store_product_code ?? null,
             (matched[0]?.description ?? '').toLowerCase().trim(),
             nowIso(),
@@ -530,6 +536,12 @@ export async function restoreIgnoreRule(ctx: NfceContext, ruleId: string): Promi
       [ruleId]
     );
     if (!rule) throw new Error('Regra não encontrada');
+    // Item ignorado gravado no formato equivalente do código da regra
+    // também volta; fora da trava, casamento exato como antes.
+    const variants = barcodeVariants(rule.ean);
+    const eanClause = variants.length > 0
+      ? `(ni.ean_extracted IN (${variants.map(() => '?').join(',')}))`
+      : '(CAST(? AS TEXT) IS NOT NULL AND ni.ean_extracted IS NOT NULL AND ni.ean_extracted = CAST(? AS TEXT))';
     const affectedDocs = new Set<string>();
     await ctx.db.transactionAsync(async () => {
       const ids = await ctx.db.getAllAsync<{ id: string; access_key: string }>(
@@ -539,13 +551,13 @@ export async function restoreIgnoreRule(ctx: NfceContext, ruleId: string): Promi
           WHERE ni.status = 'IGNORED' AND ni.product_id IS NULL
             AND d.cnpj IS ?
             AND (
-              (CAST(? AS TEXT) IS NOT NULL AND ni.ean_extracted IS NOT NULL AND ni.ean_extracted = CAST(? AS TEXT))
+              ${eanClause}
               OR (CAST(? AS TEXT) IS NOT NULL AND ni.store_product_code IS NOT NULL AND ni.store_product_code = CAST(? AS TEXT))
               OR (TRIM(LOWER(IFNULL(ni.description, ''))) = ?)
             )`,
         [
           rule.cnpj,
-          rule.ean ?? null, rule.ean ?? null,
+          ...(variants.length > 0 ? variants : [rule.ean ?? null, rule.ean ?? null]),
           rule.store_product_code ?? null, rule.store_product_code ?? null,
           rule.description_norm,
         ] as never

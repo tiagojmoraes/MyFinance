@@ -62,11 +62,38 @@ export function canonicalBarcode(raw: string | null | undefined): string | null 
   return code;
 }
 
-/** 1º passo: EAN exato (global). */
+/**
+ * Todos os formatos gravados que representam o MESMO código: o canônico
+ * mais o GTIN-14 com zero na frente e, quando o canônico é GTIN-13
+ * começando com zero, o GTIN-12 original. É a lista para casar em SQL
+ * (`ean IN (...)`) contra linhas gravadas antes da normalização —
+ * item da nota guarda o formato que veio, e o casamento exato com o
+ * canônico perdia o mesmo código no outro formato. Código inválido ou
+ * de peso variável devolve lista vazia (a trava do canonicalBarcode).
+ * GTIN-8 e GTIN-14 de embalagem (primeiro dígito ≠ 0) só têm eles mesmos.
+ */
+export function barcodeVariants(raw: string | null | undefined): string[] {
+  const code = canonicalBarcode(raw);
+  if (!code) return [];
+  if (code.length !== 13) return [code];
+  const variants = [code, `0${code}`];
+  if (code.startsWith('0')) variants.push(code.slice(1));
+  return variants;
+}
+
+/** 1º passo: EAN (global), casando formatos equivalentes do mesmo
+ *  código (GTIN-14 com zero na frente / GTIN-12 = GTIN-13). Código
+ *  fora da trava (inválido/peso variável) mantém o casamento exato
+ *  antigo nesta camada em memória. */
 export function findByEan(products: CatalogProduct[], eanRaw: string | null | undefined): CatalogProduct | null {
   const ean = normalizeEan(eanRaw);
   if (!ean) return null;
-  return products.find(p => p.ean && normalizeEan(p.ean) === ean) ?? null;
+  const code = canonicalBarcode(eanRaw);
+  return products.find(p => {
+    if (!p.ean) return false;
+    if (code) return canonicalBarcode(p.ean) === code;
+    return normalizeEan(p.ean) === ean;
+  }) ?? null;
 }
 /** 2º passo: Alias (CNPJ + código da loja) — a chave da verdade local. */
 export function findByAlias(aliases: ProductAlias[], cnpj: string | null | undefined, storeCode: string | null | undefined, products: CatalogProduct[]): CatalogProduct | null {
@@ -89,7 +116,9 @@ export function resolveNfItem(input: { name: string; eanRaw: string | null; cnpj
 }
 /** Ao confirmar um vínculo, grava/ensina o alias (CNPJ+código → produto) e, se veio EAN, grava EAN no produto. */
 export function learnAlias(aliases: ProductAlias[], products: CatalogProduct[], input: { cnpj: string | null; storeCode: string; eanRaw: string | null; aliasText: string }, productId: string): { aliases: ProductAlias[]; products: CatalogProduct[] } {
-  const ean = normalizeEan(input.eanRaw);
+  // Aprende no formato canônico: o mesmo código no outro formato casa
+  // depois. Fora da trava, guarda como veio (comportamento antigo).
+  const ean = canonicalBarcode(input.eanRaw) ?? normalizeEan(input.eanRaw);
   const exists = aliases.some(a => a.storeCode === input.storeCode && (a.cnpj ?? null) === (input.cnpj ?? null) && a.productId === productId);
   const nextAliases = exists ? aliases : [...aliases, { cnpj: input.cnpj, storeCode: input.storeCode, ean, productId, aliasText: input.aliasText }];
   const nextProducts = products.map(p => p.id === productId && ean && !p.ean ? { ...p, ean } : p);

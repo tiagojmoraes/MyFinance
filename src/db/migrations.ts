@@ -9,7 +9,7 @@ import { productKey } from '../lib/productName';
 import { spDateOfIso } from '../lib/dates';
 import { distributeProportional } from '../parsers/nfceTotals';
 import { isValidEan } from '../parsers/nfceItems';
-import { canonicalBarcode } from '../lib/productsCatalog';
+import { barcodeVariants, canonicalBarcode } from '../lib/productsCatalog';
 import { convertToBaseUnit } from '../parsers/nfceText';
 import { recomputeBudgetSplitDb } from '../services/nfce/budgetSplit';
 
@@ -272,9 +272,26 @@ async function classifyCatalogPending(
       base_unit: string | null; stock_control: number };
     let product: ProductRow | null = null;
     if (ean) {
+      // Principal gravado no formato equivalente é o mesmo produto.
+      const variants = barcodeVariants(ean);
       product = await driver.getFirstAsync<ProductRow>(
-        'SELECT id, name, ean, base_unit, stock_control FROM products_catalog WHERE ean = ?',
-        [ean] as never) ?? null;
+        `SELECT id, name, ean, base_unit, stock_control FROM products_catalog
+          WHERE ean IN (${variants.map(() => '?').join(',')})`,
+        variants as never) ?? null;
+      if (!product) {
+        // Código já aprendido de outro produto (v112) também é dono:
+        // classificar não rouba o código dele.
+        const hasEans = await driver.getFirstAsync<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'product_eans'");
+        if (hasEans) {
+          product = await driver.getFirstAsync<ProductRow>(
+            `SELECT pc.id, pc.name, pc.ean, pc.base_unit, pc.stock_control
+               FROM product_eans pe
+               JOIN products_catalog pc ON pc.id = pe.product_id
+              WHERE pe.ean IN (${variants.map(() => '?').join(',')})`,
+            variants as never) ?? null;
+        }
+      }
     }
     if (!product) {
       // Produto existente recebe o vínculo mesmo inativo (ex.: pão
@@ -304,11 +321,14 @@ async function classifyCatalogPending(
       if (!product) continue;
     }
     // EAN da nota entra se o produto ainda não tem um (sem roubar
-    // EAN preso em outro produto).
-    if (ean && !product.ean) {
+    // EAN preso em outro produto, em qualquer formato). Principal
+    // deste produto no formato equivalente normaliza para o canônico.
+    if (ean && (!product.ean || barcodeVariants(ean).includes(product.ean))) {
+      const variants = barcodeVariants(ean);
       const taken = await driver.getFirstAsync<{ id: string }>(
-        'SELECT id FROM products_catalog WHERE ean = ? AND id <> ?',
-        [ean, product.id] as never);
+        `SELECT id FROM products_catalog
+          WHERE ean IN (${variants.map(() => '?').join(',')}) AND id <> ?`,
+        [...variants, product.id] as never);
       if (!taken) {
         await driver.runAsync(
           'UPDATE products_catalog SET ean = ? WHERE id = ?',
@@ -322,6 +342,11 @@ async function classifyCatalogPending(
       const hasEans = await driver.getFirstAsync<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'product_eans'");
       if (hasEans) {
+        const variants = barcodeVariants(ean);
+        await driver.runAsync(
+          `DELETE FROM product_eans
+            WHERE ean IN (${variants.map(() => '?').join(',')}) AND ean <> ?`,
+          [...variants, ean] as never);
         await driver.runAsync(
           `INSERT INTO product_eans (ean, product_id, created_at) VALUES (?, ?, ?)
            ON CONFLICT(ean) DO UPDATE SET product_id = excluded.product_id`,
@@ -3578,6 +3603,35 @@ CREATE INDEX IF NOT EXISTS idx_product_eans_product ON product_eans(product_id);
           driver, CATALOG_CLASSIFY_V113, 'cat113', '2026-12-28T20:40:00.000Z');
       },
     },
+    // Índices dos itens de nota (refatoração rodada 1): nfce_items só
+    // tinha o único (access_key, line_number), então pendentes do
+    // Catálogo, lote por código da loja, lote por mesmo código de
+    // barras e itens de um produto varriam a tabela inteira — que só
+    // cresce. Parciais onde a consulta é sempre sobre o subconjunto:
+    //  · pending_code: pendentes (lista/contagem) e lote/ignorar por
+    //    (código da loja) entre pendentes;
+    //  · pending_ean: mesmo código de barras pendente em outra loja
+    //    (classifyPendingBatch, formatos equivalentes via IN);
+    //  · product_ean: itens de um produto (desvincular, mesclar,
+    //    remover, histórico de preço) e a contagem de restantes do
+    //    desvínculo por (produto, código).
+    // Só índice, nenhum dado muda. Banco novo já nasce com eles
+    // (schema.ts); aqui é IF NOT EXISTS para o banco existente.
+    {
+      version: 114,
+      name: 'v114_indices_itens_nfce',
+      sql: /* sql */ `
+CREATE INDEX IF NOT EXISTS idx_nfce_items_pending_code
+  ON nfce_items(store_product_code)
+  WHERE status = 'PARSED' AND product_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_nfce_items_pending_ean
+  ON nfce_items(ean_extracted)
+  WHERE status = 'PARSED' AND product_id IS NULL AND ean_extracted IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_nfce_items_product_ean
+  ON nfce_items(product_id, ean_extracted)
+  WHERE product_id IS NOT NULL;
+`,
+    },
 ];
 
 /**
@@ -3638,15 +3692,33 @@ async function analyzeOncePerVersion(driver: DbDriver, appVersion: string | unde
   }
 }
 
-/** Aplica migrações pendentes de forma atômica. Idempotente. */
+/**
+ * Aplica migrações pendentes de forma atômica. Idempotente.
+ *
+ * Migração que falha (e não é "já existe") PARA a sequência: as
+ * posteriores não rodam e o user_version fica na última aplicada,
+ * então o próximo boot tenta a que falhou de novo. Antes o laço
+ * seguia, uma posterior gravava user_version maior e a falha ficava
+ * enterrada para sempre. O app continua abrindo nesse caso (era o
+ * comportamento) e o retorno traz `failed` com a migração pendente;
+ * erro fora do padrão conhecido continua lançando, como antes.
+ * `migrations` injetável só para teste da sequência.
+ */
 export async function runMigrations(
   driver: DbDriver,
-  appVersion?: string
-): Promise<{ applied: number[]; current: number }> {
+  appVersion?: string,
+  migrations: Migration[] = MIGRATIONS
+): Promise<{
+  applied: number[];
+  current: number;
+  failed?: { version: number; name: string; error: string };
+}> {
   const row = await driver.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const current = row ? Number(row.user_version) : 0;
   const applied: number[] = [];
-  for (const migration of MIGRATIONS) {
+  let lastApplied = current;
+  let failed: { version: number; name: string; error: string } | undefined;
+  for (const migration of migrations) {
     if (migration.version <= current) continue;
     try {
       await driver.transactionAsync(async () => {
@@ -3666,8 +3738,10 @@ export async function runMigrations(
       //  2) só marca a versão se a 2ª tentativa passar;
       //  3) "duplicate/already exists" = o objeto já existe → estado desejado
       //     garantido → pode marcar;
-      //  4) "no such column" = a migração NÃO foi aplicada → NÃO marca (fica
-      //     pendente para o próximo boot) — assim o reparo v49 continua valendo.
+      //  4) "no such column" = a migração NÃO foi aplicada → NÃO marca e
+      //     PARA aqui: rodar as posteriores gravaria user_version maior
+      //     e a falha nunca mais tentaria (enterrada). Parando, o
+      //     user_version fica antes dela e o próximo boot retenta.
       console.warn(`[migrations] v${migration.version} (${migration.name}) falhou; tentando de novo: ${msg}`);
       try {
         await driver.transactionAsync(async () => {
@@ -3681,15 +3755,17 @@ export async function runMigrations(
           await driver.execAsync(`PRAGMA user_version = ${migration.version}`);
         } else {
           console.warn(
-            `[migrations] v${migration.version} (${migration.name}) segue PENDENTE (não foi aplicada): ${msg2}`
+            `[migrations] v${migration.version} (${migration.name}) segue PENDENTE (não foi aplicada); ` +
+            `migrações posteriores NÃO rodam e o user_version fica em ${lastApplied}: ${msg2}`
           );
-          continue; // segue para a próxima migração sem marcar esta
+          failed = { version: migration.version, name: migration.name, error: msg2 };
+          break;
         }
       }
     }
     applied.push(migration.version);
+    lastApplied = migration.version;
   }
-  const schema = Math.max(current, ...MIGRATIONS.map((m) => m.version));
-  await analyzeOncePerVersion(driver, appVersion, schema);
-  return { applied, current: schema };
+  await analyzeOncePerVersion(driver, appVersion, lastApplied);
+  return { applied, current: lastApplied, ...(failed ? { failed } : {}) };
 }

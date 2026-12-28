@@ -22,7 +22,7 @@
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { productSimilarity, FUZZY_ASK_THRESHOLD } from '../lib/text';
-import { canonicalBarcode } from '../lib/productsCatalog';
+import { barcodeVariants, canonicalBarcode } from '../lib/productsCatalog';
 import { displayName, productKey } from '../lib/productName';
 import { ProductRepo, ProductAliasRepo } from '../repos/catalog';
 import type { ProductRow, ProductAliasRow } from '../repos/catalog';
@@ -501,9 +501,13 @@ export class ProductService {
       // Se outro item continua vinculado ao mesmo produto com esse código,
       // o aprendizado fica.
       for (const code of new Set(items.map((i) => canonicalBarcode(i.ean_extracted)).filter(Boolean) as string[])) {
+        // Restante conta em qualquer formato do mesmo código: item que
+        // ficou vinculado com zero na frente mantém o aprendizado.
+        const variants = barcodeVariants(code);
         const remaining = await this.db.getFirstAsync<{ n: number }>(
-          'SELECT COUNT(*) AS n FROM nfce_items WHERE product_id = ? AND ean_extracted = ?',
-          [alias.product_id, code]
+          `SELECT COUNT(*) AS n FROM nfce_items
+            WHERE product_id = ? AND ean_extracted IN (${variants.map(() => '?').join(',')})`,
+          [alias.product_id, ...variants] as never
         );
         if ((remaining?.n ?? 0) === 0) await this.products.forgetEan(alias.product_id, code);
       }
@@ -702,15 +706,22 @@ export class ProductService {
 
   private async matchesIgnore(cnpj: string, code: string | null | undefined, ean: string | null | undefined): Promise<boolean> {
     const digits = cnpj.replace(/\D/g, '');
+    // Regra "nunca mais" casa o mesmo código em qualquer formato
+    // (gravado com zero na frente × nota sem, e vice-versa); código
+    // fora da trava mantém o casamento exato antigo.
+    const variants = barcodeVariants(ean);
+    const eanClause = variants.length > 0
+      ? `(ean IS NOT NULL AND ean IN (${variants.map(() => '?').join(',')}))`
+      : '(ean IS NOT NULL AND ean = ?)';
     const row = await this.db.getFirstAsync<{ id: string }>(
       `SELECT id FROM nfce_item_ignores
         WHERE REPLACE(REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', ''), ' ', '') = ?
           AND (
             (store_product_code IS NOT NULL AND store_product_code = ?)
-            OR (ean IS NOT NULL AND ean = ?)
+            OR ${eanClause}
           )
         LIMIT 1`,
-      [digits, code ?? null, ean ?? null] as never
+      [digits, code ?? null, ...(variants.length > 0 ? variants : [ean ?? null])] as never
     );
     return !!row;
   }

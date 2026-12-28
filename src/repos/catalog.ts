@@ -1,7 +1,10 @@
 /** Repositórios de categories, products_catalog e product_aliases (v100). */
 
 import type { DbDriver } from '../db/types';
-import { canonicalBarcode } from '../lib/productsCatalog';
+import { barcodeVariants, canonicalBarcode } from '../lib/productsCatalog';
+
+/** Placeholders `?,?,?` para casar os formatos equivalentes do código. */
+const inMarks = (values: string[]): string => values.map(() => '?').join(',');
 
 export interface ProductRow {
   id: string;
@@ -42,15 +45,28 @@ export class ProductRepo {
   async getByEan(ean: string): Promise<ProductRow | null> {
     const code = canonicalBarcode(ean);
     if (!code) return null;
-    // Primeira camada: TODOS os códigos aprendidos do produto, não só o
-    // principal em products_catalog.ean. O OR mantém banco restaurado de
-    // antes da tabela (a migração v112 preenche product_eans na abertura).
-    return this.db.getFirstAsync<ProductRow>(
-      `SELECT pc.* FROM products_catalog pc
-        WHERE pc.ean = ?
-           OR EXISTS (SELECT 1 FROM product_eans pe WHERE pe.ean = ? AND pe.product_id = pc.id)
+    // Formatos equivalentes do mesmo código (GTIN-14 com zero na
+    // frente / GTIN-12) casam também contra linha gravada antes da
+    // normalização — principal ou aprendida. Aprendizado manda
+    // primeiro (é a decisão final); o principal é a reserva de banco
+    // restaurado de antes da tabela product_eans (v112 preenche).
+    const variants = barcodeVariants(code);
+    const marks = inMarks(variants);
+    const learned = await this.db.getFirstAsync<ProductRow>(
+      `SELECT pc.* FROM product_eans pe
+         JOIN products_catalog pc ON pc.id = pe.product_id
+        WHERE pe.ean IN (${marks})
+        ORDER BY CASE WHEN pe.ean = ? THEN 0 ELSE 1 END
         LIMIT 1`,
-      [code, code]
+      [...variants, code] as never
+    );
+    if (learned) return learned;
+    return this.db.getFirstAsync<ProductRow>(
+      `SELECT * FROM products_catalog
+        WHERE ean IN (${marks})
+        ORDER BY CASE WHEN ean = ? THEN 0 ELSE 1 END
+        LIMIT 1`,
+      [...variants, code] as never
     );
   }
   /**
@@ -61,29 +77,49 @@ export class ProductRepo {
   async learnEan(productId: string, eanRaw: string | null | undefined): Promise<boolean> {
     const code = canonicalBarcode(eanRaw);
     if (!code) return false;
+    const variants = barcodeVariants(code);
+    const marks = inMarks(variants);
+    // Linha aprendida no formato equivalente (antes da normalização)
+    // sai: fica só a canônica, senão o formato velho continuava
+    // apontando para o produto anterior no getByEan.
+    await this.db.runAsync(
+      `DELETE FROM product_eans WHERE ean IN (${marks}) AND ean <> ?`,
+      [...variants, code] as never
+    );
     await this.db.runAsync(
       `INSERT INTO product_eans (ean, product_id, created_at) VALUES (?, ?, ?)
        ON CONFLICT(ean) DO UPDATE SET product_id = excluded.product_id`,
       [code, productId, new Date().toISOString()]
     );
+    // Se o código era o principal de outro produto (em qualquer
+    // formato), ele não pode continuar apontando para lá na reserva
+    // do getByEan. E o principal deste produto, se estava no formato
+    // equivalente, normaliza para o canônico.
     await this.db.runAsync(
-      "UPDATE products_catalog SET ean = ? WHERE id = ? AND (ean IS NULL OR ean = '')",
-      [code, productId]
+      `UPDATE products_catalog SET ean = NULL WHERE ean IN (${marks}) AND id <> ?`,
+      [...variants, productId] as never
     );
-    // Se o código era o principal de outro produto, ele não pode continuar
-    // apontando para lá na reserva do getByEan.
     await this.db.runAsync(
-      'UPDATE products_catalog SET ean = NULL WHERE ean = ? AND id <> ?',
-      [code, productId]
+      `UPDATE products_catalog SET ean = ?
+        WHERE id = ? AND (ean IS NULL OR ean = '' OR ean IN (${marks}))`,
+      [code, productId, ...variants] as never
     );
     return true;
   }
   async forgetEan(productId: string, eanRaw: string | null | undefined): Promise<void> {
     const code = canonicalBarcode(eanRaw);
     if (!code) return;
-    await this.db.runAsync('DELETE FROM product_eans WHERE ean = ? AND product_id = ?', [code, productId]);
+    // Esquece em qualquer formato: linha aprendida ou principal
+    // gravados com zero na frente também saem.
+    const variants = barcodeVariants(code);
+    const marks = inMarks(variants);
     await this.db.runAsync(
-      'UPDATE products_catalog SET ean = NULL WHERE id = ? AND ean = ?', [productId, code]
+      `DELETE FROM product_eans WHERE ean IN (${marks}) AND product_id = ?`,
+      [...variants, productId] as never
+    );
+    await this.db.runAsync(
+      `UPDATE products_catalog SET ean = NULL WHERE id = ? AND ean IN (${marks})`,
+      [productId, ...variants] as never
     );
   }
   getAll(limit = 500): Promise<ProductRow[]> {
@@ -93,12 +129,17 @@ export class ProductRepo {
     );
   }
   async insert(row: ProductRow): Promise<unknown> {
+    // Principal nasce canônico (o learnEan logo abaixo grava): inserir
+    // já com o código colidiria no UNIQUE se outro produto tivesse o
+    // mesmo código como principal — quem move é o learnEan. Código
+    // fora da trava entra como veio, como antes.
+    const code = canonicalBarcode(row.ean);
     const result = await this.db.runAsync(
       `INSERT INTO products_catalog
          (id, ean, name, brand, category_id, base_unit, origin, pantry_policy, stock_control, status)
        VALUES (?,?,?,?,?,?,?,?,COALESCE(?,0),COALESCE(?,'ATIVO'))`,
       [
-        row.id, row.ean, row.name, row.brand, row.category_id, row.base_unit,
+        row.id, code ? null : row.ean, row.name, row.brand, row.category_id, row.base_unit,
         row.origin, row.pantry_policy ?? 'ASK',
         row.stock_control ?? null, row.status ?? null,
       ] as never
@@ -107,9 +148,14 @@ export class ProductRepo {
     return result;
   }
   async update(id: string, patch: Partial<Omit<ProductRow, 'id'>>): Promise<unknown> {
+    // Principal editado grava canônico. Aprender ANTES do UPDATE limpa
+    // o principal equivalente de outro produto, senão o UPDATE
+    // colidiria no UNIQUE(ean) antes de o aprendizado mover o código.
+    const code = patch.ean ? canonicalBarcode(patch.ean) : null;
+    if (code) await this.learnEan(id, code);
     const sets: string[] = [];
     const params: unknown[] = [];
-    if (patch.ean !== undefined) { sets.push('ean = ?'); params.push(patch.ean); }
+    if (patch.ean !== undefined) { sets.push('ean = ?'); params.push(code ?? patch.ean); }
     if (patch.name !== undefined) { sets.push('name = ?'); params.push(patch.name); }
     if (patch.brand !== undefined) { sets.push('brand = ?'); params.push(patch.brand); }
     if (patch.category_id !== undefined) { sets.push('category_id = ?'); params.push(patch.category_id); }

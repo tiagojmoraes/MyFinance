@@ -236,3 +236,89 @@ describe('Constraints do schema v7', () => {
     });
   });
 });
+
+describe('Migração que falha não é enterrada (refatoração rodada 1)', () => {
+  const base = {
+    version: 1,
+    name: 'base',
+    sql: 'CREATE TABLE t (id TEXT); CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT);',
+  };
+
+  test('falha no meio: posterior não aplica, user_version fica antes e a 2ª execução retenta', async () => {
+    const db = BetterSQLiteDriver.memory();
+    const quebrada = [
+      base,
+      { version: 2, name: 'quebrada', sql: '', fn: async (d: any) => { await d.execAsync('SELECT coluna_que_nao_existe FROM t'); } },
+      { version: 3, name: 'posterior', sql: 'CREATE TABLE posterior (id TEXT);' },
+    ];
+    const r1 = await runMigrations(db, undefined, quebrada as never);
+    expect(r1.applied).toEqual([1]);
+    expect(r1.current).toBe(1);
+    expect(r1.failed?.version).toBe(2);
+    const uv = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+    expect(uv?.user_version).toBe(1);
+    const posterior = await db.getFirstAsync<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'posterior'"
+    );
+    expect(posterior).toBeNull();
+
+    // Próximo boot, com a migração corrigida: retenta a 2 e só então a 3.
+    const corrigida = [
+      base,
+      { version: 2, name: 'corrigida', sql: 'ALTER TABLE t ADD COLUMN coluna_que_nao_existe TEXT;' },
+      { version: 3, name: 'posterior', sql: 'CREATE TABLE posterior (id TEXT);' },
+    ];
+    const r2 = await runMigrations(db, undefined, corrigida as never);
+    expect(r2.applied).toEqual([2, 3]);
+    expect(r2.current).toBe(3);
+    expect(r2.failed).toBeUndefined();
+    const uv2 = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+    expect(uv2?.user_version).toBe(3);
+  });
+
+  test('duplicate/already exists marca a versão e a sequência segue (estado desejado já existe)', async () => {
+    const db = BetterSQLiteDriver.memory();
+    const lista = [
+      base,
+      { version: 2, name: 'ja-existe', sql: 'CREATE TABLE t (id TEXT);' },
+      { version: 3, name: 'posterior', sql: 'CREATE TABLE posterior (id TEXT);' },
+    ];
+    const r = await runMigrations(db, undefined, lista as never);
+    expect(r.applied).toEqual([1, 2, 3]);
+    expect(r.current).toBe(3);
+    expect(r.failed).toBeUndefined();
+  });
+
+  test('v114: índices de nfce_items existem e as consultas de pendentes/EAN/produto os usam', async () => {
+    const db = BetterSQLiteDriver.memory();
+    await runMigrations(db);
+    const nomes = (await db.getAllAsync<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'nfce_items'"
+    )).map((r) => r.name);
+    expect(nomes).toEqual(expect.arrayContaining([
+      'idx_nfce_items_pending_code',
+      'idx_nfce_items_pending_ean',
+      'idx_nfce_items_product_ean',
+    ]));
+    const plano = async (sql: string, params: unknown[]) =>
+      (await db.getAllAsync<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params as never))
+        .map((r) => r.detail).join(' | ');
+    // Lote por mesmo código de barras (classifyPendingBatch).
+    expect(await plano(
+      `SELECT id FROM nfce_items
+        WHERE status = 'PARSED' AND product_id IS NULL AND ean_extracted IN (?, ?)`,
+      ['7896058599473', '07896058599473']
+    )).toContain('idx_nfce_items_pending_ean');
+    // Restantes do desvínculo por (produto, código).
+    expect(await plano(
+      'SELECT COUNT(*) AS n FROM nfce_items WHERE product_id = ? AND ean_extracted IN (?, ?)',
+      ['p1', '7896058599473', '07896058599473']
+    )).toContain('idx_nfce_items_product_ean');
+    // Pendentes por código da loja (lote/ignorar).
+    expect(await plano(
+      `SELECT id FROM nfce_items
+        WHERE status = 'PARSED' AND product_id IS NULL AND store_product_code IS ?`,
+      ['123']
+    )).toContain('idx_nfce_items_pending_code');
+  });
+});

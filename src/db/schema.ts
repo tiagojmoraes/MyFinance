@@ -278,6 +278,17 @@ CREATE TABLE IF NOT EXISTS nfce_items (
   stock_applied INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_nfce_item_line ON nfce_items(access_key, line_number);
+-- v114: pendentes/lote por código da loja, lote por mesmo código de
+-- barras e itens de um produto sem varrer a tabela (ver migrations.ts).
+CREATE INDEX IF NOT EXISTS idx_nfce_items_pending_code
+  ON nfce_items(store_product_code)
+  WHERE status = 'PARSED' AND product_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_nfce_items_pending_ean
+  ON nfce_items(ean_extracted)
+  WHERE status = 'PARSED' AND product_id IS NULL AND ean_extracted IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_nfce_items_product_ean
+  ON nfce_items(product_id, ean_extracted)
+  WHERE product_id IS NOT NULL;
 
 -- v98: regra "nunca mais" para itens da NFC-e que o usuário optou por NÃO entrar
 -- (não vai para o catálogo, lembra a decisão por EAN / código da loja / descrição
