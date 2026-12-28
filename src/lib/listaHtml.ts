@@ -112,7 +112,7 @@ function toHtmlItem(item: CestaItem): HtmlItem {
  * HTML único e offline da lista, em duas visões:
  * - Lista: itens agrupados por categoria, adicionar no topo, marcar ao
  *   pegar e editar quantidade/preço NA LINHA (kg/L/un, conversão g/ml
- *   na hora), com item do catálogo inteiro embutido ou item livre.
+ *   na hora), com item do catálogo inteiro embutido.
  *   Em cima fica só o que falta pegar; marcado desce para "Comprados"
  *   recolhido com a bolinha da quantidade, riscado e travado —
  *   desmarcar devolve para cima e libera a edição.
@@ -199,12 +199,7 @@ export function buildListaHtml(input: ListaHtmlInput): string {
     };
   });
 
-  const categories = [...new Set([
-    ...items.map((i) => i.category),
-    ...catalog.map((c) => c.category),
-  ])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
-
-  const payload = JSON.stringify({ items, catalog, stores, categories, listName: input.listName })
+  const payload = JSON.stringify({ items, catalog, stores, listName: input.listName })
     .replace(/</g, '\\u003c');
   // Chave estável por lista: exportar de novo não perde o andamento.
   const storageKey = listaStorageKey(input.listId);
@@ -275,11 +270,6 @@ footer .side{text-align:right;padding-bottom:3px}footer .side small{font-size:13
 .result{display:flex;justify-content:space-between;gap:10px;background:#fff;border-radius:16px;padding:13px 14px;margin-top:10px;align-items:center;box-shadow:0 2px 8px rgba(27,42,32,.05)}
 .result small{color:#84938a;display:block;margin-top:3px}
 .plus{border:0;background:#15965c;color:#fff;width:38px;height:38px;border-radius:50%;font-size:22px;font-weight:800;flex:none;cursor:pointer}
-.free{margin-top:18px;background:#fff;border-radius:16px;padding:14px;box-shadow:0 2px 8px rgba(27,42,32,.05)}
-.free p{color:#84938a;font-size:13px;margin:4px 0 10px}
-.free input,.free select{width:100%;border:1.5px solid #cfd9d1;border-radius:10px;padding:11px;font-size:16px;margin-top:8px;background:#fff;color:#1b2a20}
-.free .grid{display:flex;gap:8px}.free .grid>*{flex:1;min-width:0}
-.free button{width:100%;margin-top:12px;border:0;background:#0a5c40;color:#fff;font-size:15px;font-weight:800;border-radius:12px;padding:12px;cursor:pointer}
 .result .rname{font-weight:700}
 .result .val{text-align:right;white-space:nowrap;flex:none}.result .val b{font-size:16px;color:#073d2b}
 .result.inlist{background:#eef2ee;box-shadow:none;cursor:default}
@@ -306,14 +296,6 @@ footer .side{text-align:right;padding-bottom:3px}footer .side small{font-size:13
 <h3>Adicionar item</h3>
 <input class="search" id="q" placeholder="Buscar no catálogo…" oninput="renderResults()">
 <div id="results"></div>
-<div class="free"><b>Não achou? Escreve aqui</b>
-<p>Item fora do catálogo entra pra classificar depois.</p>
-<input id="fname" placeholder="Nome do item">
-<div class="grid"><input id="fqty" inputmode="decimal" placeholder="Qtd" value="1">
-<select id="funit"><option value="un">un</option><option value="kg">kg</option><option value="L">L</option></select>
-<input id="fprice" inputmode="numeric" placeholder="R$ 0,00" onfocus="selectPrice(this)" oninput="maskPrice(this)"></div>
-<select id="fcat"></select>
-<button onclick="addFree()">Adicionar à lista</button></div>
 </div></div>
 <div class="toast" id="toast"></div>
 
@@ -674,12 +656,6 @@ function calc(){
 }
 function openSheet(){
   document.getElementById('sheet').classList.add('open');
-  var fcat=document.getElementById('fcat');
-  if(!fcat.options.length){
-    fcat.innerHTML=DATA.categories.map(function(c){
-      return '<option>'+esc(c)+'</option>';
-    }).join('')+'<option>Sem categoria</option>';
-  }
   renderResults();
   setTimeout(function(){document.getElementById('q').focus()},50);
 }
@@ -707,7 +683,7 @@ function renderResults(){
     return '<div class="result"><div><span class="rname">'+esc(c.name)+'</span>'
       +meta+'</div>'+val
       +'<button class="plus" onclick="addCatalog(\\''+c.id.replace(/'/g,"\\'")+'\\')" aria-label="Adicionar">＋</button></div>';
-  }).join('')||'<p class="note">Nada no catálogo com esse nome. Escreve abaixo.</p>';
+  }).join('')||'<p class="note">Nada no catálogo com esse nome.</p>';
 }
 function addCatalog(id){
   var c=null;
@@ -726,20 +702,6 @@ function addCatalog(id){
     missing:c.price==null,added:true,free:false,done:false});
   save();render();renderResults();
   toast(c.name+' incluído'+(c.price!=null?' · '+brl(c.price)+'/'+c.unit:''));
-}
-function addFree(){
-  var name=document.getElementById('fname').value.trim();
-  if(!name)return;
-  var unit=document.getElementById('funit').value;
-  var priceText=document.getElementById('fprice').value.trim();
-  state.rows.push({id:null,name:name,
-    category:document.getElementById('fcat').value||'Sem categoria',
-    ref:'item escrito no mercado',
-    qty:num(document.getElementById('fqty').value)||1,unit:unit,baseUnit:unit,
-    price:priceText===''?null:num(priceText),lastPrice:null,predictedCents:0,missing:false,
-    added:true,free:true,done:false});
-  save();closeSheet();setView('comprar');
-  window.scrollTo(0,document.body.scrollHeight);
 }
 save();render();
 </script></body></html>`;
