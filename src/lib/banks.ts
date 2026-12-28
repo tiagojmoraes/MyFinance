@@ -13,7 +13,7 @@ export interface BankInfo {
 }
 export const BANK_CATALOG: BankInfo[] = [
   { code: '260', name: 'Nubank', short: 'Nu', color: '#820AD1', type: 'DIGITAL' },
-  { code: '341', name: 'Itaú', short: 'Itaú', color: '#EC7000', type: 'BANK' },
+  { code: '341', name: 'Itaú', short: 'Itaú', color: '#FF6200', type: 'BANK' },
   { code: '237', name: 'Bradesco', short: 'Bra', color: '#CC092F', type: 'BANK' },
   { code: '033', name: 'Santander', short: 'San', color: '#EC0000', type: 'BANK' },
   { code: '001', name: 'Banco do Brasil', short: 'BB', color: '#FFEF00', textColor: '#003399', type: 'BANK' },

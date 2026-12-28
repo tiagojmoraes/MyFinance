@@ -19,10 +19,11 @@ const LOGOS: Record<string, ReturnType<typeof require>> = {
   '104': require('../../assets/banks/caixa.png'),
   '237': require('../../assets/banks/bradesco.png'),
   '001': require('../../assets/banks/bb.png'),
+  '380': require('../../assets/banks/picpay.png'),
 };
 
 /** Bancos da carteira, na ordem do print aprovado. */
-export const WALLET_BANK_CODES = ['077', '341', '260', '104', '237', '001', '000'] as const;
+export const WALLET_BANK_CODES = ['077', '341', '260', '104', '237', '001', '380', '000'] as const;
 
 /** Logo que já é o bloco da marca (Itaú: quadrado laranja com o nome
  *  branco dentro): tingir viraria um bloco branco, então vai o original
@@ -56,10 +57,18 @@ export function BankLogo({ code, width = 92, plaque = true, soft = false, onBran
   // BB amarelo pede o azul da marca.
   const fgOnBrand = bank?.textColor ?? '#ffffff';
   const tinted = (plaque && !soft) || onBrand;
+  const bloco = !!(code && LOGO_BLOCO.has(code));
+  // Bloco quadrado (Itaú) na caixa larga dos wordmarks ficava miúdo no
+  // meio da plaquinha: ele ocupa a altura da peça, na mesma cor dela.
+  const blocoSize = soft ? 26 : plaque ? 40 : 46;
   const inner = logo ? (
     <Image
       source={logo}
-      style={{ width, height: soft ? 20 : width * 0.42, tintColor: tinted && !(code && LOGO_BLOCO.has(code)) ? fgOnBrand : undefined }}
+      style={{
+        width: bloco ? blocoSize : width,
+        height: bloco ? blocoSize : soft ? 20 : width * 0.42,
+        tintColor: tinted && !bloco ? fgOnBrand : undefined,
+      }}
       resizeMode="contain"
     />
   ) : (
