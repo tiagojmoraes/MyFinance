@@ -27,7 +27,7 @@ import Reanimated, {
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '../../src/components/icons';
 import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, RollingAmount, Skeleton, HeaderAction, CountBadge as SeloQtd } from '../../src/components/ui';
-import { CreditCardRow } from '../../src/components/CreditCardRow';
+import { CreditCardDeck } from '../../src/components/CreditCardRow';
 import { BankLogo, hasBankLogo } from '../../src/components/BankWallet';
 import { bankByName } from '../../src/lib/banks';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
@@ -160,6 +160,9 @@ export default function HomeScreen() {
   // Cartoes aglutinados (aprovado 2026-12-24): grupo com selo da
   // quantidade e total a pagar; tocar expande quais sao os cartoes.
   const [cardsOpen, setCardsOpen] = React.useState(false);
+  // Arrastando/tocando no baralho de cartoes, o recolhimento espera
+  // soltar, igual aos atalhos: nao fecha no meio da troca de carta.
+  const [cardsHeld, setCardsHeld] = React.useState(false);
   // Todos recolhem sozinhos em 2,5s (pedido 2026-12-24; era 1,5s e ele
   // achou rapido demais no aparelho; 3s ele achou dobrar demais):
   // atalhos, Conta Corrente, Poupanca, Cartoes e as fechinhas internas (reserva/meta) — espaco nobre so com
@@ -168,14 +171,14 @@ export default function HomeScreen() {
   // soltar e so entao conta de novo.
   React.useEffect(() => {
     const anyOpen = shortcutsOpen || cardsOpen || Object.values(accountOpen).some(Boolean);
-    if (!anyOpen || shortcutsHeld) return;
+    if (!anyOpen || shortcutsHeld || cardsHeld) return;
     const timer = setTimeout(() => {
       setShortcutsOpen(false);
       setCardsOpen(false);
       setAccountOpen((cur) => (Object.values(cur).some(Boolean) ? {} : cur));
     }, 2500);
     return () => clearTimeout(timer);
-  }, [shortcutsOpen, shortcutsHeld, cardsOpen, accountOpen]);
+  }, [shortcutsOpen, shortcutsHeld, cardsOpen, cardsHeld, accountOpen]);
 
   // v173 — sincronização automática (syncAll unificado da v170), em segundo
   // plano: atualiza o saldo guardado dos investimentos e conta os pendentes.
@@ -579,6 +582,7 @@ export default function HomeScreen() {
           showBalance={showBalance}
           onToggle={toggleCards}
           onOpenInvoice={openInvoice}
+          onHoldChange={setCardsHeld}
         />
       )}
 
@@ -761,11 +765,11 @@ function CountBadge({ count }: { count: number }) {
 
 /** Cartoes de Credito aglutinados (aprovado 2026-12-24): mesma peca
  *  das contas — icone com selo da quantidade, total a pagar da fatura
- *  do mes a direita; tocar no cabecalho expande quais sao os cartoes
- *  (cada um na cor do seu banco) e tocar de novo recolhe. O icone do
- *  grupo veste a cor do primeiro cartao, suave. */
+ *  do mes a direita; tocar no cabecalho expande o baralho de cartas
+ *  (restaurado 2026-12-28, slim, arrastando na horizontal) e tocar
+ *  de novo recolhe. */
 const CardsGroup = React.memo(function CardsGroup({
-  cards, totalDueCents, open, showBalance, onToggle, onOpenInvoice,
+  cards, totalDueCents, open, showBalance, onToggle, onOpenInvoice, onHoldChange,
 }: {
   cards: CardInvoiceSummary[];
   totalDueCents: number;
@@ -773,6 +777,7 @@ const CardsGroup = React.memo(function CardsGroup({
   showBalance: boolean;
   onToggle: () => void;
   onOpenInvoice: (cardId: string) => void;
+  onHoldChange: (held: boolean) => void;
 }) {
   return (
     <ListGroup>
@@ -802,16 +807,14 @@ const CardsGroup = React.memo(function CardsGroup({
         </View>
       </Pressable>
       <Collapsible open={open}>
-          <View className="px-3.5 pb-3.5 gap-2.5">
-            <View className="border-t border-dashed" style={{ borderColor: '#d7e3dc' }} />
-            {cards.map((card) => (
-              <CreditCardRow
-                key={card.cardId}
-                card={card}
-                showBalance={showBalance}
-                onOpenInvoice={onOpenInvoice}
-              />
-            ))}
+          <View className="px-3.5 pb-3.5">
+            <View className="border-t border-dashed" style={{ borderColor: '#d7e3dc', marginBottom: 14 }} />
+            <CreditCardDeck
+              cards={cards}
+              showBalance={showBalance}
+              onOpenInvoice={onOpenInvoice}
+              onHoldChange={onHoldChange}
+            />
           </View>
       </Collapsible>
     </ListGroup>

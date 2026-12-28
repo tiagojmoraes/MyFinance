@@ -7,7 +7,10 @@
  *  o grupo se explica pelo selo com a quantidade, igual as contas. */
 
 import React from 'react';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import {
+  View, Text, Pressable, StyleSheet, ScrollView,
+  type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance,
+} from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from './icons';
 import { colors, STATUS_LABELS } from '../theme';
@@ -72,26 +75,47 @@ export function bankCardPaint(cardName: string, bankCode?: string | null): BankC
   return paint;
 }
 
-export const CreditCardRow = React.memo(function CreditCardRow({ card, showBalance, onOpenInvoice }: {
+const CARD_HEIGHT = 116;
+const CARD_GAP = 12;
+const DECK_SIDE = 14;
+/** Quanto da proxima carta espia alem da separacao (print aprovado:
+ *  frente de 284 numa tela de 390, espiando 48 da seguinte). */
+const PEEK = 48;
+
+const DeckCard = React.memo(function DeckCard({ card, width, showBalance, front, onPress }: {
   card: CardSummary;
+  width: number;
   showBalance: boolean;
-  onOpenInvoice: (cardId: string) => void;
+  front: boolean;
+  onPress: () => void;
 }) {
   // Numero correndo (aprovado 2026-12-24): a fatura do mes sobe de zero
   // ao valor real junto com os outros numeros ao revelar pelo olho.
   const dueShown = useRollingCents(card.dueCents, showBalance && card.hasInvoice);
-  const handlePress = React.useCallback(() => onOpenInvoice(card.cardId), [onOpenInvoice, card.cardId]);
   const paint = bankCardPaint(card.cardName, card.bankCode);
-  const statusLabel = card.liveStatus ? STATUS_LABELS[card.liveStatus] : null;
-  const subtitle = !card.hasInvoice
+  const statusLabel = card.hasInvoice && card.liveStatus ? STATUS_LABELS[card.liveStatus] : null;
+  const dueLabel = !card.hasInvoice
     ? 'sem fatura no mês'
-    : `${statusLabel ? `${statusLabel} · ` : ''}vence ${card.dueDate ? ymdToBr(card.dueDate).slice(0, 5) : '—'}`;
+    : `vence ${card.dueDate ? ymdToBr(card.dueDate).slice(0, 5) : '—'}`;
   return (
     <Pressable
-      onPress={handlePress}
+      onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`Abrir fatura do cartão ${card.cardName}`}
-      className="rounded-card px-3.5 py-3 active:opacity-80 overflow-hidden flex-row items-center gap-3"
+      accessibilityLabel={front
+        ? `Abrir fatura do cartão ${card.cardName}`
+        : `Trazer o cartão ${card.cardName} para a frente`}
+      className="rounded-[18px] overflow-hidden active:opacity-90"
+      style={{
+        width,
+        height: CARD_HEIGHT,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        shadowColor: paint.gradient[1],
+        shadowOpacity: front ? 0.28 : 0,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: front ? 5 : 0,
+      }}
     >
       <LinearGradient
         colors={paint.gradient}
@@ -100,25 +124,143 @@ export const CreditCardRow = React.memo(function CreditCardRow({ card, showBalan
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
-      <View
-        className="items-center justify-center rounded-full shrink-0"
-        style={{ width: 43, height: 43, backgroundColor: paint.iconBackground }}
-      >
-        <MaterialCommunityIcons name="credit-card-outline" size={22} color={paint.foreground} />
-      </View>
-      <View className="flex-1 min-w-0">
-        <Text className="font-bold" style={{ fontSize: 15.5, color: paint.foreground }} numberOfLines={1}>
+      <View className="flex-row items-center gap-2">
+        <MaterialCommunityIcons name="credit-card-outline" size={20} color={paint.foreground} />
+        <Text className="font-extrabold flex-1" style={{ fontSize: 18, color: paint.foreground }} numberOfLines={1}>
           {card.cardName}
           {card.lastFour ? ` ••${card.lastFour}` : ''}
         </Text>
-        <Text style={{ fontSize: 12.5, color: paint.muted }} numberOfLines={1}>{subtitle}</Text>
       </View>
-      <View className="items-end shrink-0">
-        <Text className="font-semibold" style={{ fontSize: 11.5, color: paint.muted }}>A pagar</Text>
-        <Text className="font-extrabold tabular-nums" style={{ fontSize: 16, color: card.hasInvoice ? paint.foreground : paint.faint }}>
+      <Text style={{ fontSize: 13, color: paint.muted, marginTop: 4 }} numberOfLines={1}>{dueLabel}</Text>
+      {statusLabel ? (
+        <View
+          className="self-start rounded-full"
+          style={{ marginTop: 7, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: paint.iconBackground }}
+        >
+          <Text className="font-extrabold" style={{ fontSize: 11, color: paint.foreground }}>{statusLabel}</Text>
+        </View>
+      ) : null}
+      <View className="absolute flex-row items-end justify-between" style={{ left: 16, right: 16, bottom: 12 }}>
+        <Text style={{ fontSize: 12, color: paint.muted }}>A pagar</Text>
+        <Text
+          className="font-extrabold tabular-nums"
+          style={{ fontSize: 20, color: card.hasInvoice ? paint.foreground : paint.faint }}
+        >
           {card.hasInvoice ? (showBalance ? formatBRL(dueShown) : 'R$ ••••••') : '—'}
         </Text>
       </View>
     </Pressable>
+  );
+});
+
+/** Baralho horizontal: a rolagem nativa arrasta e encaixa carta a
+ *  carta (snap pelo passo carta + separacao); a carta da frente e a
+ *  do indice atual, a seguinte espia depois da separacao branca. */
+export const CreditCardDeck = React.memo(function CreditCardDeck({
+  cards, showBalance, onOpenInvoice, onHoldChange,
+}: {
+  cards: CardSummary[];
+  showBalance: boolean;
+  onOpenInvoice: (cardId: string) => void;
+  /** Segurando/arrastando/tocando: o pai pausa o recolhimento. */
+  onHoldChange?: (held: boolean) => void;
+}) {
+  const [deckWidth, setDeckWidth] = React.useState(0);
+  const [frontIndex, setFrontIndex] = React.useState(0);
+  const scrollRef = React.useRef<ScrollViewInstance>(null);
+  const many = cards.length > 1;
+  // Carta da frente: sobra a margem da esquerda, a separacao e a
+  // espiada da proxima. Com um cartao so, ocupa a largura toda.
+  const cardWidth = deckWidth > 0
+    ? (many ? deckWidth - DECK_SIDE - CARD_GAP - PEEK : deckWidth - DECK_SIDE * 2)
+    : 0;
+  const step = cardWidth + CARD_GAP;
+
+  // Conjunto mudou (cartao novo/removido): indice nunca aponta para
+  // fora da lista.
+  React.useEffect(() => {
+    if (frontIndex > cards.length - 1) setFrontIndex(Math.max(0, cards.length - 1));
+  }, [cards.length, frontIndex]);
+
+  const goTo = React.useCallback((index: number) => {
+    setFrontIndex(index);
+    if (step > 0) scrollRef.current?.scrollTo({ x: index * step, animated: true });
+  }, [step]);
+
+  const settle = React.useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (step <= 0) return;
+    const index = Math.round(e.nativeEvent.contentOffset.x / step);
+    setFrontIndex(Math.min(Math.max(index, 0), cards.length - 1));
+  }, [step, cards.length]);
+
+  const hold = React.useCallback((held: boolean) => onHoldChange?.(held), [onHoldChange]);
+  React.useEffect(() => () => onHoldChange?.(false), [onHoldChange]);
+
+  return (
+    <View>
+      <View
+        style={{ height: CARD_HEIGHT, marginHorizontal: -DECK_SIDE }}
+        onLayout={(e) => setDeckWidth(e.nativeEvent.layout.width)}
+      >
+        {deckWidth > 0 ? (
+          <ScrollView
+            ref={scrollRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            bounces={false}
+            decelerationRate="fast"
+            snapToInterval={many ? step : undefined}
+            snapToAlignment="start"
+            onTouchStart={() => hold(true)}
+            onTouchEnd={() => hold(false)}
+            onTouchCancel={() => hold(false)}
+            onMomentumScrollEnd={settle}
+            onScrollEndDrag={settle}
+            contentContainerStyle={{
+              paddingHorizontal: DECK_SIDE,
+              gap: CARD_GAP,
+              // Respiro no fim para a ultima carta encaixar na frente
+              // deixando a separacao + espiada vazias a direita.
+              paddingRight: many ? CARD_GAP + PEEK : DECK_SIDE,
+            }}
+          >
+            {cards.map((card, index) => (
+              <DeckCard
+                key={card.cardId}
+                card={card}
+                width={cardWidth}
+                showBalance={showBalance}
+                front={index === frontIndex}
+                onPress={() => (index === frontIndex ? onOpenInvoice(card.cardId) : goTo(index))}
+              />
+            ))}
+          </ScrollView>
+        ) : null}
+      </View>
+      {many ? (
+        <View className="flex-row items-center justify-center" style={{ gap: 7, marginTop: 12 }}>
+          {cards.map((card, index) => (
+            <Pressable
+              key={card.cardId}
+              onPress={() => goTo(index)}
+              onPressIn={() => hold(true)}
+              onPressOut={() => hold(false)}
+              accessibilityRole="button"
+              accessibilityLabel={`Mostrar o cartão ${card.cardName}`}
+              hitSlop={8}
+              style={{
+                width: index === frontIndex ? 10 : 8,
+                height: index === frontIndex ? 10 : 8,
+                borderRadius: 999,
+                backgroundColor: index === frontIndex ? '#07503a' : '#cbd5e1',
+              }}
+            />
+          ))}
+          <Text style={{ fontSize: 12, color: '#64748b', marginLeft: 2 }}>
+            {frontIndex + 1} de {cards.length}
+          </Text>
+        </View>
+      ) : null}
+    </View>
   );
 });
