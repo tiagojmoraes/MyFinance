@@ -157,50 +157,76 @@ const DeckCard = React.memo(function DeckCard({ card, width, showBalance }: {
   );
 });
 
-/** Uma carta do leque: a posicao nasce da distancia dela para a
- *  frente (progresso continuo). Frente = girada -3,4; proxima =
- *  atras a direita girada +5; a que ja passou fica espiando a
- *  esquerda. A ordem das camadas e sempre a mesma (quem esta a
- *  esquerda passa por cima de quem esta a direita, como carta de
- *  leque na mao): a carta da frente desliza por cima da de tras
- *  revelando ela, sem troca de camada no meio do giro — era essa
- *  troca que fazia uma carta "surgir" na frente da outra. */
-const FanCard = React.memo(function FanCard({ card, index, width, showBalance, progress }: {
+/** Posicao de uma carta na pilha pela distancia dela para a frente
+ *  (0 = frente, 1 = proxima espiando a direita, 2+ = fundo). */
+function slotPose(s: number) {
+  'worklet';
+  const t = Math.min(s, 1);
+  const u = Math.min(Math.max(s - 1, 0), 1);
+  return {
+    x: FAN_BACK_X * t + 16 * u,
+    y: 6 + 10 * t + 6 * u,
+    rot: -3.4 + 8.4 * t + 2.6 * u,
+    scale: 1 - 0.02 * t - 0.025 * u,
+    opacity: Math.max(0, 1 - 0.25 * u - 0.35 * Math.max(s - 2, 0)),
+  };
+}
+
+/** Uma carta do baralho em ciclo (carteado, 2026-12-28): pega a
+ *  carta de cima e joga para tras. A fase q da carta no ciclo
+ *  (0 = frente) nasce do progresso continuo, sem comeco nem fim de
+ *  fila: q em [0,1) e a carta saindo — desliza por cima para a
+ *  esquerda levantando, e quando ja esta quase toda fora a camada
+ *  cai para o fundo e ela volta deslizando por tras ate assentar
+ *  no fundo da pilha, espiando. q em [1,n) e a carta na pilha,
+ *  subindo do fundo para a frente conforme o ciclo anda. Nenhuma
+ *  carta mora espiando a esquerda; a troca de camada acontece com
+ *  a carta quase fora do palco, para nao voltar o "surge na
+ *  frente" da versao anterior. */
+const FanCard = React.memo(function FanCard({ card, index, count, width, showBalance, progress }: {
   card: CardSummary;
   index: number;
+  count: number;
   width: number;
   showBalance: boolean;
   progress: SharedValue<number>;
 }) {
   const style = useAnimatedStyle(() => {
-    const d = index - progress.value;
-    // Com carta anterior espiando a esquerda, a da frente senta um
-    // pouco a direita para a espiada nao cobrir o icone/nome dela.
-    const frontX = index > 0 ? 18 : 0;
-    let x: number; let y: number; let rot: number; let scale: number; let opacity = 1;
-    if (d >= 0) {
-      const t = Math.min(d, 1);
-      const u = Math.min(Math.max(d - 1, 0), 1);
-      x = frontX + FAN_BACK_X * t + 16 * u;
-      y = 6 + 10 * t + 6 * u;
-      rot = -3.4 + 8.4 * t + 2.6 * u;
-      scale = 1 - 0.02 * t - 0.025 * u;
-      opacity = 1 - 0.25 * u;
+    const n = count;
+    const q = (((progress.value - index) % n) + n) % n;
+    let x: number; let y: number; let rot: number; let scale: number; let opacity = 1; let zIndex: number;
+    if (q >= 1) {
+      // Na pilha: q=1 e o fundo, q perto de n e a proxima a assumir.
+      const s = n - q;
+      const pose = slotPose(s);
+      x = pose.x; y = pose.y; rot = pose.rot; scale = pose.scale; opacity = pose.opacity;
+      zIndex = 60 - Math.round(s * 20);
     } else {
-      const t = Math.min(-d, 1);
-      const u = Math.min(Math.max(-d - 1, 0), 1);
-      // Sai deslizando por cima ate sobrar so a espiada a esquerda
-      // (22), levantando um pouco no meio do caminho.
-      const peekX = -(width - 22);
-      x = frontX + (peekX - frontX) * t - 18 * u;
-      y = 6 - 8 * Math.sin(Math.PI * t) + 10 * t + 6 * u;
-      rot = -3.4 - 6.1 * t - 2.5 * u;
-      scale = 1 + 0.015 * Math.sin(Math.PI * t) - 0.02 * t - 0.02 * u;
-      opacity = 1 - 0.25 * u;
+      // Saindo da frente para o fundo: primeiro por cima, depois por tras.
+      const back = slotPose(n - 1);
+      const exitX = -(width - 28);
+      if (q < 0.55) {
+        const t = q / 0.55;
+        const e = t * t * (3 - 2 * t);
+        x = exitX * e;
+        y = 6 - 14 * Math.sin(Math.PI * t);
+        rot = -3.4 - 8.6 * e;
+        scale = 1 + 0.02 * Math.sin(Math.PI * t);
+        zIndex = 80;
+      } else {
+        const t = (q - 0.55) / 0.45;
+        const e = t * t * (3 - 2 * t);
+        x = exitX + (back.x - exitX) * e;
+        y = 6 + (back.y - 6) * e;
+        rot = -12 + (back.rot + 12) * e;
+        scale = 1 + (back.scale - 1) * e;
+        opacity = back.opacity;
+        zIndex = 60 - Math.round((n - 1) * 20) - 5;
+      }
     }
     return {
       opacity,
-      zIndex: 60 - Math.round(d * 20),
+      zIndex,
       transform: [
         { translateX: x },
         { translateY: y },
@@ -219,9 +245,11 @@ const FanCard = React.memo(function FanCard({ card, index, width, showBalance, p
   );
 });
 
-/** Baralho em leque carteado: arrastar na horizontal gira o leque e
- *  a carta de tras vem para a frente (soltando, encaixa com mola);
- *  tocar na carta que espia traz ela para a frente; tocar na da
+/** Baralho carteado em ciclo: arrastar para a esquerda pega a carta
+ *  de cima e joga para tras, a proxima assume a frente; continua
+ *  scrollando no mesmo sentido sem bater em fim de fila (soltando,
+ *  encaixa com mola). Arrastar para a direita faz o caminho inverso.
+ *  Tocar na carta que espia joga a da frente para tras; tocar na da
  *  frente abre a fatura. Bolinhas e "1 de 2" acompanham. */
 export const CreditCardDeck = React.memo(function CreditCardDeck({
   cards, showBalance, onOpenInvoice, onHoldChange,
@@ -242,36 +270,52 @@ export const CreditCardDeck = React.memo(function CreditCardDeck({
   const hold = React.useCallback((held: boolean) => onHoldChange?.(held), [onHoldChange]);
   React.useEffect(() => () => onHoldChange?.(false), [onHoldChange]);
 
-  const goTo = React.useCallback((index: number, velocity = 0) => {
-    const target = Math.min(Math.max(index, 0), cards.length - 1);
-    setFrontIndex(target);
+  // Progresso continuo sem clamp: cada inteiro e uma carta na
+  // frente, e o ciclo gira quantas voltas o dedo quiser. Ao
+  // assentar, normaliza para dentro de uma volta (visual identico).
+  const goToStep = React.useCallback((target: number, velocity = 0) => {
+    const n = cards.length;
+    if (n === 0) return;
+    setFrontIndex(((Math.round(target) % n) + n) % n);
     // Mola macia e sem repique: a carta desliza e assenta, nao
     // balanca depois de chegar.
     progress.value = withSpring(target, {
       damping: 27, stiffness: 165, mass: 0.7, velocity,
+    }, (finished) => {
+      if (finished) progress.value = ((Math.round(target) % n) + n) % n;
     });
   }, [cards.length, progress]);
+
+  // Bolinha: gira pelo caminho mais curto ate aquela carta.
+  const goToIndex = React.useCallback((index: number) => {
+    const n = cards.length;
+    const current = Math.round(progress.value);
+    const frontNow = ((current % n) + n) % n;
+    let delta = (((index - frontNow) % n) + n) % n;
+    if (delta > n / 2) delta -= n;
+    goToStep(current + delta);
+  }, [cards.length, progress, goToStep]);
 
   // Conjunto mudou (cartao novo/removido): frente nunca aponta para
   // fora da lista.
   React.useEffect(() => {
-    if (frontIndex > cards.length - 1) goTo(Math.max(0, cards.length - 1));
-  }, [cards.length, frontIndex, goTo]);
+    if (frontIndex > cards.length - 1) goToStep(Math.max(0, cards.length - 1));
+  }, [cards.length, frontIndex, goToStep]);
 
   const front = cards[frontIndex];
   const tapStage = React.useCallback((x: number) => {
     if (!front) return;
-    // Toque na faixa que espia a direita: traz a proxima para a
-    // frente. Na faixa da esquerda, volta a anterior. No meio da
-    // carta da frente, abre a fatura dela.
-    if (many && x > deckWidth - FAN_BACK_X - 24 && frontIndex < cards.length - 1) {
-      goTo(frontIndex + 1);
-    } else if (many && x < 28 && frontIndex > 0) {
-      goTo(frontIndex - 1);
+    // Toque na faixa que espia a direita: joga a carta da frente
+    // para tras e a proxima assume. Na faixa da esquerda, o ciclo
+    // anda ao contrario. No meio da carta da frente, abre a fatura.
+    if (many && x > deckWidth - FAN_BACK_X - 24) {
+      goToStep(Math.round(progress.value) + 1);
+    } else if (many && x < 28) {
+      goToStep(Math.round(progress.value) - 1);
     } else {
       onOpenInvoice(front.cardId);
     }
-  }, [front, many, deckWidth, frontIndex, cards.length, goTo, onOpenInvoice]);
+  }, [front, many, deckWidth, progress, goToStep, onOpenInvoice]);
 
   const gesture = React.useMemo(
     () => Gesture.Exclusive(
@@ -282,14 +326,13 @@ export const CreditCardDeck = React.memo(function CreditCardDeck({
         .onBegin(() => { runOnJS(hold)(true); })
         .onStart(() => { startProgress.value = progress.value; })
         .onUpdate((e) => {
-          const next = startProgress.value - e.translationX / 190;
-          progress.value = Math.min(Math.max(next, 0), cards.length - 1);
+          progress.value = startProgress.value - e.translationX / 190;
         })
         .onEnd((e) => {
           let target = Math.round(progress.value);
           if (e.velocityX < -450) target = Math.floor(progress.value) + 1;
           else if (e.velocityX > 450) target = Math.ceil(progress.value) - 1;
-          runOnJS(goTo)(target, -e.velocityX / 190);
+          runOnJS(goToStep)(target, -e.velocityX / 190);
         })
         .onFinalize(() => { runOnJS(hold)(false); }),
       Gesture.Tap()
@@ -298,7 +341,7 @@ export const CreditCardDeck = React.memo(function CreditCardDeck({
         .onEnd((e) => { runOnJS(tapStage)(e.x); })
         .onFinalize(() => { runOnJS(hold)(false); }),
     ),
-    [many, cards.length, progress, startProgress, hold, goTo, tapStage],
+    [many, progress, startProgress, hold, goToStep, tapStage],
   );
 
   return (
@@ -322,6 +365,7 @@ export const CreditCardDeck = React.memo(function CreditCardDeck({
                   key={card.cardId}
                   card={card}
                   index={index}
+                  count={cards.length}
                   width={cardWidth}
                   showBalance={showBalance}
                   progress={progress}
@@ -338,7 +382,7 @@ export const CreditCardDeck = React.memo(function CreditCardDeck({
           {cards.map((card, index) => (
             <Pressable
               key={card.cardId}
-              onPress={() => goTo(index)}
+              onPress={() => goToIndex(index)}
               onPressIn={() => hold(true)}
               onPressOut={() => hold(false)}
               accessibilityRole="button"
