@@ -21,7 +21,7 @@ export class AutoBackupService {
     return targetPath;
   }
   async exportJson(): Promise<string> {
-    const tables = ['accounts','transactions','financial_moves','categories','cards','invoices','installments','installment_plans','recurrence_rules','budgets','savings_plans','savings_entries'];
+    const tables = ['accounts','transactions','financial_moves','categories','cards','invoices','installments','installment_plans','recurrence_rules','budgets','budget_versions','savings_plans','savings_entries'];
     const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), version: 46 };
     for (const t of tables) {
       try { out[t] = await this.db.getAllAsync(`SELECT * FROM ${t}`); } catch { out[t] = []; }

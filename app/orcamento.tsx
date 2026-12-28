@@ -4,8 +4,8 @@
  * "Orçamento" da tela inicial vem para cá.
  *
  * Regras (confirmadas com o usuário):
- *  · um orçamento por categoria, com valor mensal único que SE REPETE todo
- *    mês até desativar (sem calendário mês a mês);
+ *  · um orçamento por categoria, com vigência: alterar vale do mês visto
+ *    para frente e não reescreve os meses anteriores;
  *  · "gastou" = tudo da categoria no mês (à vista em conta + contas fixas +
  *    parcelas + fatura de cartão) — cálculo no BudgetService;
  *  · abaixo do cadastro, o resumo do mês vigente com a BARRINHA de conclusão
@@ -58,8 +58,9 @@ export default function OrcamentoScreen() {
   // resumo e detalhe usam o MESMO mês do card que abriu a tela. Antes lia
   // sempre o mês de hoje — vendo jan/2027 no Fluxo, a tela mostrava
   // dez/2026 já preenchido, como se janeiro viesse gasto de dezembro.
-  // Sem parâmetro (ou inválido), cai no mês de hoje. O cadastro em si é
-  // mensal e se repete; só a leitura "como está" segue o mês visto.
+  // Sem parâmetro (ou inválido), cai no mês de hoje. Lista, resumo,
+  // detalhe e qualquer alteração seguem o mês visto: salvar aqui grava
+  // vigência deste mês para frente, sem tocar os anteriores.
   const { month: fluxoMonthParam } = useLocalSearchParams<{ month?: string }>();
   const month =
     typeof fluxoMonthParam === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(fluxoMonthParam)
@@ -78,7 +79,7 @@ export default function OrcamentoScreen() {
   const load = React.useCallback(async (_svc?: unknown, _isCurrent?: unknown, dataVersion?: number) => {
     const [rows, list, summary] = await Promise.all([
       services.categories.listActive(),
-      services.budgets.list(),
+      services.budgets.list(month),
       services.budgets.getMonthSummary(month, dataVersion),
     ]);
     setCatRows(rows.map((c: { id: string; name: string; parent_id?: string | null; icon?: string | null; direction?: string | null }) => ({
@@ -124,7 +125,7 @@ export default function OrcamentoScreen() {
     }
     setBusy(true);
     try {
-      await services.budgets.save(catId, amount);
+      await services.budgets.save(catId, amount, month);
       resetForm();
       bump(); // recarrega pelo useDataEffect, sem load dobrado
     } catch (err) {
@@ -136,7 +137,7 @@ export default function OrcamentoScreen() {
 
   const toggleActive = async (b: BudgetRow) => {
     try {
-      await services.budgets.setActive(b.id, b.is_active !== 1);
+      await services.budgets.setActive(b.id, b.is_active !== 1, month);
       bump(); // recarrega pelo useDataEffect, sem load dobrado
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
@@ -147,7 +148,7 @@ export default function OrcamentoScreen() {
     if (!deleting) return;
     try {
       // v67 (BUG 4): padrão seguro — exclui SÓ o item; subitens ficam independentes.
-      await services.budgets.removeWithStrategy(deleting.id, 'ONLY_THIS');
+      await services.budgets.removeWithStrategy(deleting.id, 'ONLY_THIS', month);
       if (deleting.id === editingId) resetForm();
       setDeleting(null);
       bump(); // recarrega pelo useDataEffect, sem load dobrado
@@ -160,7 +161,7 @@ export default function OrcamentoScreen() {
   const removeWithSubitems = async () => {
     if (!deleting) return;
     try {
-      await services.budgets.removeWithStrategy(deleting.id, 'WITH_SUBITEMS');
+      await services.budgets.removeWithStrategy(deleting.id, 'WITH_SUBITEMS', month);
       if (deleting.id === editingId) resetForm();
       setDeleting(null);
       bump(); // recarrega pelo useDataEffect, sem load dobrado

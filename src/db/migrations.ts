@@ -3350,6 +3350,108 @@ UPDATE transactions
 DELETE FROM app_settings WHERE key = 'pluggy_last_review';
 `,
     },
+    // Orçamento com vigência (2026-12-28, Tiago: alterar em jan/2027
+    // alterava dez/2026): cada alteração vale do mês editado para
+    // frente; o passado fica com o valor que tinha. `budgets` vira a
+    // identidade e `budget_versions` guarda valor/ativo por mês de
+    // início. A versão inicial nasce no mês de criação do orçamento
+    // com o valor atual — histórico anterior a esta migração não
+    // existe para recuperar. O livro suja só do mês da versão em
+    // diante (gatilhos novos), nunca mais do zero por orçamento.
+    {
+      version: 111,
+      name: 'v111_orcamento_vigencia',
+      sql: `
+CREATE TABLE IF NOT EXISTS budget_versions (
+  id TEXT PRIMARY KEY NOT NULL,
+  budget_id TEXT NOT NULL REFERENCES budgets(id),
+  effective_month TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  is_active INTEGER NOT NULL DEFAULT 1,
+  is_deleted INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE (budget_id, effective_month)
+);
+INSERT OR IGNORE INTO budget_versions
+  (id, budget_id, effective_month, amount_cents, is_active, is_deleted, created_at)
+SELECT id || ':v:' || substr(created_at, 1, 7), id, substr(created_at, 1, 7),
+       amount_cents, is_active, 0, created_at
+  FROM budgets;
+CREATE INDEX IF NOT EXISTS idx_budget_versions_budget
+  ON budget_versions(budget_id, effective_month);
+DROP TRIGGER IF EXISTS trg_ledger_dirty_budgets_insert;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_budgets_update;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_budgets_delete;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_budget_versions_insert;
+CREATE TRIGGER trg_ledger_dirty_budget_versions_insert
+AFTER INSERT ON budget_versions
+FOR EACH ROW
+BEGIN
+  UPDATE app_settings
+  SET value = CASE
+    WHEN value = '0000-00' THEN value
+    WHEN NEW.effective_month < value THEN NEW.effective_month
+    ELSE value
+  END
+  WHERE key = 'ledger_dirty_from';
+END;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_budget_versions_update;
+CREATE TRIGGER trg_ledger_dirty_budget_versions_update
+AFTER UPDATE ON budget_versions
+FOR EACH ROW
+WHEN OLD.amount_cents IS NOT NEW.amount_cents
+  OR OLD.is_active IS NOT NEW.is_active
+  OR OLD.is_deleted IS NOT NEW.is_deleted
+  OR OLD.effective_month IS NOT NEW.effective_month
+BEGIN
+  UPDATE app_settings
+  SET value = CASE
+    WHEN value = '0000-00' THEN value
+    WHEN MIN(OLD.effective_month, NEW.effective_month) < value
+      THEN MIN(OLD.effective_month, NEW.effective_month)
+    ELSE value
+  END
+  WHERE key = 'ledger_dirty_from';
+END;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_budget_versions_delete;
+CREATE TRIGGER trg_ledger_dirty_budget_versions_delete
+AFTER DELETE ON budget_versions
+FOR EACH ROW
+BEGIN
+  UPDATE app_settings
+  SET value = CASE
+    WHEN value = '0000-00' THEN value
+    WHEN OLD.effective_month < value THEN OLD.effective_month
+    ELSE value
+  END
+  WHERE key = 'ledger_dirty_from';
+END;
+DROP TRIGGER IF EXISTS trg_ledger_counter_budget_versions_ins;
+CREATE TRIGGER trg_ledger_counter_budget_versions_ins
+AFTER INSERT ON budget_versions
+FOR EACH ROW
+BEGIN
+  INSERT INTO app_settings (key, value) VALUES ('ledger_write_counter', '1')
+  ON CONFLICT(key) DO UPDATE SET value = CAST(app_settings.value AS INTEGER) + 1;
+END;
+DROP TRIGGER IF EXISTS trg_ledger_counter_budget_versions_upd;
+CREATE TRIGGER trg_ledger_counter_budget_versions_upd
+AFTER UPDATE ON budget_versions
+FOR EACH ROW
+BEGIN
+  INSERT INTO app_settings (key, value) VALUES ('ledger_write_counter', '1')
+  ON CONFLICT(key) DO UPDATE SET value = CAST(app_settings.value AS INTEGER) + 1;
+END;
+DROP TRIGGER IF EXISTS trg_ledger_counter_budget_versions_del;
+CREATE TRIGGER trg_ledger_counter_budget_versions_del
+AFTER DELETE ON budget_versions
+FOR EACH ROW
+BEGIN
+  INSERT INTO app_settings (key, value) VALUES ('ledger_write_counter', '1')
+  ON CONFLICT(key) DO UPDATE SET value = CAST(app_settings.value AS INTEGER) + 1;
+END;
+`,
+    },
 ];
 
 /**

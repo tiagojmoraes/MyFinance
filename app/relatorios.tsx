@@ -182,20 +182,31 @@ export default function RelatoriosScreen() {
 
     const aux = await svc.panel.reportAux(from.slice(0, 7), to.slice(0, 7));
     const catById = new Map(aux.catRowsDb.map((c) => [c.id, c]));
-    // Orçamento do período pra fatia do comprometido: meta mensal dos
-    // orçamentos ativos (subitem de pai também orçado não soma de
-    // novo) × meses do período; módulo desligado, fatia zero.
-    const [budgetRows, budgetsOn] = await Promise.all([
-      svc.budgets.list().catch(() => []),
+    const months: string[] = [];
+    for (let m = from.slice(0, 7); m < to.slice(0, 7); m = monthAdd(m, 1)) months.push(m);
+    // Orçamento do período pra fatia do comprometido: meta de CADA mês
+    // pela vigência daquele mês (alterar jan/2027 não muda dez/2026),
+    // somada no período; subitem de pai também orçado não soma de
+    // novo naquele mês; módulo desligado, fatia zero.
+    const [budgetRowsByMonth, budgetsOn] = await Promise.all([
+      Promise.all(months.map((m) => svc.budgets.list(m).catch(() => []))),
       svc.settings.getBool('orcamentos_ativado').catch(() => false),
     ]);
-    const activeBudgets = budgetRows.filter((b) => b.is_active === 1);
-    const budgetedCatIds = new Set(activeBudgets.map((b) => b.category_id));
-    const topBudgets = activeBudgets.filter((b) => {
-      const parentId = catById.get(b.category_id)?.parentId;
-      return !parentId || !budgetedCatIds.has(parentId);
-    });
-    const orcamentoMetaMensal = budgetsOn ? topBudgets.reduce((a, b) => a + b.amount_cents, 0) : 0;
+    const topBudgetTotals = new Map<string, { name: string; cents: number }>();
+    if (budgetsOn) {
+      for (const budgetRows of budgetRowsByMonth) {
+        const activeBudgets = budgetRows.filter((b) => b.is_active === 1);
+        const budgetedCatIds = new Set(activeBudgets.map((b) => b.category_id));
+        for (const b of activeBudgets) {
+          const parentId = catById.get(b.category_id)?.parentId;
+          if (parentId && budgetedCatIds.has(parentId)) continue;
+          const cur = topBudgetTotals.get(b.category_id) ?? { name: b.category_name, cents: 0 };
+          cur.cents += b.amount_cents;
+          topBudgetTotals.set(b.category_id, cur);
+        }
+      }
+    }
+    const orcamentoMetaPeriodo = [...topBudgetTotals.values()].reduce((a, b) => a + b.cents, 0);
     const planCat = new Map(aux.planCats.map((r) => [r.planId, r]));
 
     // Agregação assinada por categoria-mãe (identidade). Parte =
@@ -268,8 +279,6 @@ export default function RelatoriosScreen() {
       same.forEach((c, i) => addSigned(b, c.catId, c.catName, totalSigned > 0 ? alloc[i] : -alloc[i], c.part));
     };
 
-    const months: string[] = [];
-    for (let m = from.slice(0, 7); m < to.slice(0, 7); m = monthAdd(m, 1)) months.push(m);
     for (const month of months) {
       const [rows, instRows] = await Promise.all([
         svc.transactions.listFlow(month),
@@ -411,7 +420,6 @@ export default function RelatoriosScreen() {
       // Caixa intacto: compromisso nenhum, pizza é o que saiu.
       const extra = b === 'COMPETENCIA' ? -ajuste : 0;
       const compromissoFatura = b === 'COMPETENCIA' ? faturaFalta : 0;
-      const orcamentoMetaPeriodo = orcamentoMetaMensal * months.length;
       const compromissoOrcamento = b === 'COMPETENCIA'
         ? Math.min(orcamentoMetaPeriodo, Math.max(0, extra - compromissoFatura))
         : 0;
@@ -431,8 +439,8 @@ export default function RelatoriosScreen() {
         comprometido: saiu + compromissoFatura + compromissoOrcamento + compromissoDemais,
         compromissoFatura, compromissoOrcamento, compromissoDemais, liberado,
         faturaVence: faturaAberta ? `${faturaAberta.dueDate.slice(8, 10)}/${faturaAberta.dueDate.slice(5, 7)}` : null,
-        orcamentoCount: topBudgets.length,
-        orcamentoItens: topBudgets.map((x) => ({ name: x.category_name, cents: x.amount_cents * months.length })),
+        orcamentoCount: topBudgetTotals.size,
+        orcamentoItens: [...topBudgetTotals.values()].map((x) => ({ name: x.name, cents: x.cents })),
       };
     };
     const resultado: DadosPeriodo = { competencia: finalize('COMPETENCIA'), caixa: finalize('CAIXA') };

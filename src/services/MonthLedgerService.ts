@@ -602,7 +602,7 @@ export class MonthLedgerService {
     }>(
       `SELECT
          (SELECT MIN(occurred_on) FROM transactions WHERE status != 'VOIDED') AS tx,
-         (SELECT MIN(created_at) FROM budgets WHERE is_active = 1) AS budget,
+         (SELECT MIN(effective_month) || '-01' FROM budget_versions WHERE is_active = 1 AND is_deleted = 0) AS budget,
          (SELECT MIN(created_at) FROM savings_plans WHERE is_active = 1) AS plan,
          (SELECT MIN(created_at) FROM wishlist_items WHERE status = 'OPEN') AS wish`
     );
@@ -671,7 +671,7 @@ export class MonthLedgerService {
     // o que as faixas devolveriam. A transitória velha, se houver, o
     // próximo sync do Fluxo limpa — no livro ela já não entra.
     const budgetCtx = budgetsOn ? await this.budgets.loadRecalcContext(opts.dataVersion) : undefined;
-    const budgetsEmpty = budgetsOn && (budgetCtx?.budgets.length ?? 0) === 0;
+    const budgetsEmpty = budgetsOn && !(budgetCtx?.budgets.some((b) => b.is_active === 1 && b.is_deleted !== 1) ?? false);
     const budgetsActive = budgetsOn && !budgetsEmpty;
     // Materializou regra ele mesmo (escrita sem bump): as linhas do ajuste
     // guardadas por versão estão velhas e a transitória precisa ressincronizar.

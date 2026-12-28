@@ -31,7 +31,6 @@ import { BankMessageService } from './BankMessageService';
 import { WishlistService } from './WishlistService';
 import { ShoppingListService } from './ShoppingListService';
 import { MonthLedgerService } from './MonthLedgerService';
-import { monthOf, todaySP } from '../lib/dates';
 import { enqueueLoad } from '../lib/loadQueue';
 import {
   runMaintenanceOncePerDay,
@@ -200,7 +199,7 @@ export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsSto
     await installments.ensureYearlyCycles(month);
     await installments.ensureThrough(month);
   };
-  budgets.setLedgerDirtyHook(() => monthLedger.markDirty(monthOf(todaySP())));
+  budgets.setLedgerDirtyHook((month) => monthLedger.markDirty(month as Parameters<typeof monthLedger.markDirty>[0]));
   // v17: o Savings agora LÊ o livro-razão (computeMonthEndRemainderBefore-
   // Closing usa o ledger em vez de recalcular hierarquia).
   savings.hydrateLedger(monthLedger);

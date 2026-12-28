@@ -2,8 +2,9 @@
  * BudgetService (v42) — ORÇAMENTOS MENSAIS por categoria (item ▸ subitem).
  *
  * Regras confirmadas pelo usuário:
- *  · o orçamento aponta para UMA categoria (item ou subitem) com um VALOR MENSAL
- *    único que se repete todo mês até ser desativado (sem calendário mês a mês);
+ *  · o orçamento aponta para UMA categoria (item ou subitem) com VIGÊNCIA:
+ *    alterar vale do mês editado para frente, o passado fica como estava
+ *    (budget_versions; regra do Tiago em 2026-12-28);
  *  · "GASTOU" no mês = TUDO daquela categoria:
  *      - despesas SIMPLES do mês (à vista em conta, compras no cartão,
  *        ocorrências de contas fixas, linhas de grupos consolidados) pela
@@ -30,7 +31,7 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { nowIso, lastDayNumberOf, monthRange, todaySP, addMonths, addDays, monthAdd, dayInMonth } from '../lib/dates';
+import { nowIso, lastDayNumberOf, monthRange, monthOf, todaySP, addMonths, addDays, monthAdd, dayInMonth } from '../lib/dates';
 import { VersionedCache } from '../lib/versionedCache';
 import { normalizeUnitToken } from '../parsers/nfceText';
 
@@ -65,6 +66,9 @@ export interface BudgetRow {
   category_id: string;
   amount_cents: number;
   is_active: number;
+  /** Mês (YYYY-MM) a partir do qual esta versão vale. */
+  effective_month: string;
+  is_deleted: number;
   created_at: string;
   category_name: string;
   parent_name: string | null;
@@ -162,15 +166,15 @@ export class BudgetService {
 
   /** v98: chamada após uma escrita (save/setActive/remove). Limpa TUDO: a
    *  lista de orçamentos mudou, e cada mês já cacheado precisa recalcular. */
-  private ledgerDirtyHook: (() => Promise<void>) | null = null;
-  setLedgerDirtyHook(fn: () => Promise<void>): void { this.ledgerDirtyHook = fn; }
-  invalidateAll(): void {
+  private ledgerDirtyHook: ((month: string) => Promise<void>) | null = null;
+  setLedgerDirtyHook(fn: (month: string) => Promise<void>): void { this.ledgerDirtyHook = fn; }
+  invalidateAll(month: string = monthOf(todaySP())): void {
     this.summaryCache.clear();
     this.adjustCache.clear();
     this.contextCache.clear();
     this.adjustRowsCache.clear();
     this.transitorySyncedAt = null;
-    void this.ledgerDirtyHook?.();
+    void this.ledgerDirtyHook?.(month);
   }
 
   /** Manutenção escreveu lançamento sem bump (previsão/promovido/parcela):
@@ -182,89 +186,177 @@ export class BudgetService {
     this.adjustCache.clear();
   }
 
-  /** Lista de orçamentos (ativos primeiro, depois por nome da categoria). */
-  async list(): Promise<BudgetRow[]> {
+  private static validMonth(month: string): string {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Mês do orçamento inválido');
+    return month;
+  }
+
+  /** Todas as versões, da mais antiga para a mais nova. */
+  private async listVersions(): Promise<BudgetRow[]> {
     return this.db.getAllAsync<BudgetRow>(
-      `SELECT b.id, b.category_id, b.amount_cents, b.is_active, b.created_at,
+      `SELECT b.id, b.category_id, v.amount_cents, v.is_active,
+              v.effective_month, v.is_deleted, b.created_at,
               c.name AS category_name, p.name AS parent_name
          FROM budgets b
+         JOIN budget_versions v ON v.budget_id = b.id
          JOIN categories c ON c.id = b.category_id
          LEFT JOIN categories p ON p.id = c.parent_id
-        ORDER BY b.is_active DESC, COALESCE(p.name, c.name), c.name`
+        ORDER BY v.effective_month, b.id`
     );
   }
 
-  /** Cria ou atualiza o orçamento da categoria (um orçamento por categoria). */
-  async save(categoryId: string, amountCents: number): Promise<string> {
+  /** Versão vigente de cada orçamento no mês: a última que começou
+   *  até ele. Alteração em jan/2027 não reescreve dez/2026. */
+  private static atMonth(rows: BudgetRow[], month: string, activeOnly = false): BudgetRow[] {
+    const byId = new Map<string, BudgetRow>();
+    for (const row of rows) {
+      if (row.effective_month > month) continue;
+      const cur = byId.get(row.id);
+      if (!cur || row.effective_month >= cur.effective_month) byId.set(row.id, row);
+    }
+    return [...byId.values()].filter((b) =>
+      b.is_deleted !== 1 && (!activeOnly || b.is_active === 1));
+  }
+
+  /** Lista vigente no mês visto (ativos primeiro, depois por nome). */
+  async list(month: string = monthOf(todaySP())): Promise<BudgetRow[]> {
+    const rows = BudgetService.atMonth(await this.listVersions(), BudgetService.validMonth(month));
+    return rows.sort((a, b) =>
+      b.is_active - a.is_active
+      || (a.parent_name ?? a.category_name).localeCompare(b.parent_name ?? b.category_name)
+      || a.category_name.localeCompare(b.category_name));
+  }
+
+  private async upsertVersion(
+    budgetId: string,
+    effectiveMonth: string,
+    amountCents: number,
+    active: boolean,
+    deleted = false,
+  ): Promise<void> {
+    await this.db.runAsync(
+      `INSERT INTO budget_versions
+         (id, budget_id, effective_month, amount_cents, is_active, is_deleted, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(budget_id, effective_month) DO UPDATE SET
+         amount_cents = excluded.amount_cents,
+         is_active = excluded.is_active,
+         is_deleted = excluded.is_deleted`,
+      [genId(), budgetId, effectiveMonth, amountCents, active ? 1 : 0, deleted ? 1 : 0, nowIso()]
+    );
+    // `budgets` continua sendo a identidade (e espelho da versão mais
+    // nova) para uso/contagem; quem manda no mês é budget_versions.
+    const newer = await this.db.getFirstAsync<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM budget_versions WHERE budget_id = ? AND effective_month > ?',
+      [budgetId, effectiveMonth]
+    );
+    if (!newer?.n) {
+      await this.db.runAsync(
+        'UPDATE budgets SET amount_cents = ?, is_active = ? WHERE id = ?',
+        [amountCents, active && !deleted ? 1 : 0, budgetId]
+      );
+    }
+  }
+
+  /** Cria ou altera valendo do mês informado para frente. Uma versão
+   *  futura já gravada continua valendo quando o mês dela chegar. */
+  async save(
+    categoryId: string,
+    amountCents: number,
+    effectiveMonth: string = monthOf(todaySP()),
+  ): Promise<string> {
+    BudgetService.validMonth(effectiveMonth);
     if (amountCents <= 0) throw new Error('O valor do orçamento deve ser maior que zero');
     const cat = await this.db.getFirstAsync<{ id: string }>(
       'SELECT id FROM categories WHERE id = ?',
       [categoryId]
     );
     if (!cat) throw new Error('Categoria não encontrada');
-    this.invalidateAll();
-    return this.db.transactionAsync(async () => {
+    const id = await this.db.transactionAsync(async () => {
       const existing = await this.db.getFirstAsync<{ id: string }>(
         'SELECT id FROM budgets WHERE category_id = ?',
         [categoryId]
       );
-      if (existing) {
+      const budgetId = existing?.id ?? genId();
+      if (!existing) {
         await this.db.runAsync(
-          'UPDATE budgets SET amount_cents = ?, is_active = 1 WHERE id = ?',
-          [amountCents, existing.id]
+          `INSERT INTO budgets (id, category_id, amount_cents, is_active, created_at)
+           VALUES (?, ?, ?, 1, ?)`,
+          [budgetId, categoryId, amountCents, nowIso()]
         );
-        return existing.id;
       }
-      const id = genId();
-      await this.db.runAsync(
-        `INSERT INTO budgets (id, category_id, amount_cents, is_active, created_at)
-         VALUES (?, ?, ?, 1, ?)`,
-        [id, categoryId, amountCents, nowIso()]
-      );
-      return id;
+      await this.upsertVersion(budgetId, effectiveMonth, amountCents, true);
+      return budgetId;
     });
+    this.invalidateAll(effectiveMonth);
+    return id;
   }
 
-  async setActive(budgetId: string, active: boolean): Promise<void> {
-    await this.db.runAsync('UPDATE budgets SET is_active = ? WHERE id = ?', [active ? 1 : 0, budgetId]);
-    this.invalidateAll();
+  async setActive(
+    budgetId: string,
+    active: boolean,
+    effectiveMonth: string = monthOf(todaySP()),
+  ): Promise<void> {
+    BudgetService.validMonth(effectiveMonth);
+    const current = BudgetService.atMonth(await this.listVersions(), effectiveMonth)
+      .find((b) => b.id === budgetId);
+    if (!current) throw new Error('Orçamento não encontrado neste mês');
+    await this.db.transactionAsync(async () => {
+      await this.upsertVersion(budgetId, effectiveMonth, current.amount_cents, active);
+    });
+    this.invalidateAll(effectiveMonth);
   }
 
-  async remove(budgetId: string): Promise<void> {
-    await this.db.runAsync('DELETE FROM budgets WHERE id = ?', [budgetId]);
-    this.invalidateAll();
+  async remove(
+    budgetId: string,
+    effectiveMonth: string = monthOf(todaySP()),
+  ): Promise<void> {
+    await this.removeWithStrategy(budgetId, 'ONLY_THIS', effectiveMonth);
   }
 
   /**
-   * v67 (BUG 4) — EXCLUIR orçamento do item com o DESTINO DOS SUBITENS:
-   *  · 'ONLY_THIS'     — exclui SÓ o orçamento do item; os orçamentos dos
-   *                      subitens seguem como independentes (promovidos);
-   *  · 'WITH_SUBITEMS' — exclui o do item E os de TODAS as subcategorias dele.
+   * EXCLUIR valendo do mês informado para frente: o passado continua
+   * com o orçamento que tinha; versões futuras são canceladas.
+   *  · 'ONLY_THIS'     — só o item; subitens seguem independentes;
+   *  · 'WITH_SUBITEMS' — item e subcategorias juntos.
    * Lançamentos nunca são afetados (orçamento é meta, não lançamento).
-   * Retorna quantos orçamentos foram excluídos.
    */
-  async removeWithStrategy(budgetId: string, strategy: 'ONLY_THIS' | 'WITH_SUBITEMS'): Promise<number> {
+  async removeWithStrategy(
+    budgetId: string,
+    strategy: 'ONLY_THIS' | 'WITH_SUBITEMS',
+    effectiveMonth: string = monthOf(todaySP()),
+  ): Promise<number> {
+    BudgetService.validMonth(effectiveMonth);
     const budget = await this.db.getFirstAsync<{ category_id: string }>(
       'SELECT category_id FROM budgets WHERE id = ?',
       [budgetId]
     );
     if (!budget) throw new Error('Orçamento não encontrado');
+    const versions = await this.listVersions();
+    const current = BudgetService.atMonth(versions, effectiveMonth);
+    const targetIds = new Set<string>([budgetId]);
+    if (strategy === 'WITH_SUBITEMS') {
+      const subs = await this.db.getAllAsync<{ id: string }>(
+        'SELECT id FROM categories WHERE parent_id = ?',
+        [budget.category_id]
+      );
+      const subCatIds = new Set(subs.map((s) => s.id));
+      for (const b of current) if (subCatIds.has(b.category_id)) targetIds.add(b.id);
+    }
     let affected = 0;
     await this.db.transactionAsync(async () => {
-      if (strategy === 'WITH_SUBITEMS') {
-        const subs = await this.db.getAllAsync<{ id: string }>(
-          'SELECT id FROM categories WHERE parent_id = ?',
-          [budget.category_id]
+      for (const id of targetIds) {
+        const row = current.find((b) => b.id === id);
+        if (!row) continue;
+        await this.db.runAsync(
+          'DELETE FROM budget_versions WHERE budget_id = ? AND effective_month > ?',
+          [id, effectiveMonth]
         );
-        for (const s of subs) {
-          const r = await this.db.runAsync('DELETE FROM budgets WHERE category_id = ?', [s.id]);
-          affected += r?.changes ?? 0;
-        }
+        await this.upsertVersion(id, effectiveMonth, row.amount_cents, false, true);
+        affected++;
       }
-      const r0 = await this.db.runAsync('DELETE FROM budgets WHERE id = ?', [budgetId]);
-      affected += r0?.changes ?? 0;
     });
-    this.invalidateAll();
+    this.invalidateAll(effectiveMonth);
     return affected;
   }
 
@@ -286,11 +378,10 @@ export class BudgetService {
     const [cats, budgets] = await Promise.all([
       this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
         `SELECT id, parent_id, name FROM categories`, [] as never),
-      this.db.getAllAsync<{ category_id: string }>(
-        `SELECT category_id FROM budgets WHERE is_active=1`, [] as never),
+      this.list(month),
     ]);
     const cat = cats.find((c) => c.id === categoryId);
-    const budgetCats = new Set(budgets.map((b) => b.category_id));
+    const budgetCats = new Set(budgets.filter((b) => b.is_active === 1).map((b) => b.category_id));
     let target: string[];
     if (cat?.name === 'Restante' && cat.parent_id) {
       // Mesma composição do resumo: subcategorias sem orçamento + resíduo
@@ -356,8 +447,8 @@ export class BudgetService {
    *  sem orçamento ativo nem lê categorias — módulo vazio pula o resto). */
   async loadRecalcContext(dataVersion?: number): Promise<BudgetRecalcContext> {
     return this.contextCache.get('ctx', dataVersion, async () => {
-      const budgets = (await this.list()).filter((b) => b.is_active === 1);
-      if (budgets.length === 0) return { budgets, catRows: [] };
+      const budgets = await this.listVersions();
+      if (!budgets.some((b) => b.is_active === 1 && b.is_deleted !== 1)) return { budgets, catRows: [] };
       const catRows = await this.db.getAllAsync<{ id: string; parent_id: string | null; name: string; icon: string | null }>(
         'SELECT id, parent_id, name, icon FROM categories');
       return { budgets, catRows };
@@ -369,7 +460,7 @@ export class BudgetService {
     const budgets = context.budgets;
     const months: string[] = [];
     for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
-    if (budgets.length === 0) {
+    if (!budgets.some((b) => b.is_active === 1 && b.is_deleted !== 1)) {
       const empty = { items: [], budgetedCents: 0, spentCents: 0, previstoCents: 0, efetivadoCents: 0, remainingCents: 0 };
       return new Map(months.map((m) => [m, empty]));
     }
@@ -425,7 +516,7 @@ export class BudgetService {
 
   private async computeMonthSummary(month: string, prefetch?: BudgetSummaryPrefetch, dataVersion?: number): Promise<BudgetMonthSummary> {
     const context = prefetch ? null : await this.loadRecalcContext(dataVersion);
-    const budgets = prefetch?.budgets ?? context!.budgets;
+    const budgets = BudgetService.atMonth(prefetch?.budgets ?? context!.budgets, month, true);
     if (budgets.length === 0) {
       return { items: [], budgetedCents: 0, spentCents: 0, previstoCents: 0, efetivadoCents: 0, remainingCents: 0 };
     }
@@ -717,77 +808,29 @@ export class BudgetService {
    * dia). O mês corrente mantém a regra v72 da âncora.
    */
   async getFutureDueCommitmentCents(month: string): Promise<number> {
-    const budgets = (await this.list()).filter((b) => b.is_active === 1);
-    if (budgets.length === 0) return 0;
-    const ids = budgets.map((b) => b.category_id);
-    const marks = ids.map(() => '?').join(',');
-    const range = monthRange(month);
-
-    // 1) Parcelas EM CONTA (plano sem cartão) com débito agendado no mês —
-    //    mesma semântica do dual (installment PENDING + financial_moves
-    //    CONFIRMED pela effective_date; sinal pela direção: receita parcelada
-    //    DEVOLVE capacidade). SÓ planos com âncora ANTES do mês: a âncora
-    //    datada no próprio mês já contou o plano INTEIRO no gasto deste mês
-    //    (regra v72 da âncora) — abater de novo seria dupla contagem.
-    const parcelas = await this.db.getFirstAsync<{ total: number | null }>(
-      `SELECT COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN -fm.amount_cents ELSE fm.amount_cents END), 0) AS total
-         FROM installments i
-         JOIN installment_plans p ON p.id = i.plan_id
-         JOIN transactions t ON t.id = p.original_transaction_id
-         JOIN financial_moves fm ON fm.installment_id = i.id
-        WHERE p.card_id IS NULL
-          AND i.status = 'PENDING'
-          AND fm.status = 'CONFIRMED'
-          AND fm.effective_date >= ? AND fm.effective_date < ?
-          AND t.occurred_on < ?
-          AND t.category_id IN (${marks})`,
-      [range.start, range.end, range.start, ...ids] as never
-    );
-
-    // 2) Faturas vencendo no mês: por fatura, a parte das categorias orçadas
-    //    limitada ao valor EM ABERTO (o dual desconta total − crédito
-    //    anterior − pago na data de vencimento). Só entra item cuja COMPRA
-    //    (à vista pela occurred_on; parcela pela âncora) é ANTERIOR ao mês —
-    //    compra dentro do próprio mês já está no previstoCents/spent deste
-    //    mês (sem contar duas vezes).
-    const faturas = await this.db.getFirstAsync<{ total: number | null }>(
-      `SELECT COALESCE(SUM(MIN(cat_due, open_due)), 0) AS total
-         FROM (
-           SELECT i.id,
-                  MAX(0, i.total_cents - i.credit_from_prev_cents - i.paid_cents) AS open_due,
-                  COALESCE(SUM(CASE
-                      WHEN COALESCE(t.category_id, t2.category_id) IN (${marks})
-                       AND (CASE WHEN ii.transaction_id IS NOT NULL THEN t.occurred_on ELSE t2.occurred_on END) < ?
-                      THEN ii.amount_cents ELSE 0 END), 0) AS cat_due
-             FROM invoices i
-             LEFT JOIN invoice_items ii ON ii.invoice_id = i.id
-             LEFT JOIN transactions t ON t.id = ii.transaction_id
-             LEFT JOIN installments ist ON ist.id = ii.installment_id
-             LEFT JOIN installment_plans pl ON pl.id = ist.plan_id
-             LEFT JOIN transactions t2 ON t2.id = pl.original_transaction_id
-            WHERE i.due_date >= ? AND i.due_date < ?
-              AND i.status != 'PAID'
-            GROUP BY i.id
-         )`,
-      [...ids, range.start, range.start, range.end] as never
-    );
-
-    return Math.max(0, parcelas?.total ?? 0) + Math.max(0, faturas?.total ?? 0);
+    return (await this.getFutureDueCommitmentsRange(month, month)).get(month) ?? 0;
   }
-  /** Compromisso futuro de uma faixa em 3 consultas (livro em cadeia):
-   *  mesma regra de getFutureDueCommitmentCents, agrupada por mês. */
+
+  /** Compromisso futuro de uma faixa: categoria só conta nos meses em
+   *  que o orçamento dela está vigente e ativo. */
   async getFutureDueCommitmentsRange(fromMonth: string, toMonth: string, ctx?: BudgetRecalcContext): Promise<Map<string, number>> {
     const months: string[] = [];
     for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
     const out = new Map(months.map((m) => [m, 0]));
-    const budgets = ctx?.budgets ?? (await this.list()).filter((b) => b.is_active === 1);
-    if (budgets.length === 0) return out;
-    const ids = budgets.map((b) => b.category_id);
+    const context = ctx ?? await this.loadRecalcContext();
+    const activeByMonth = new Map(months.map((m) => [
+      m,
+      new Set(BudgetService.atMonth(context.budgets, m, true).map((b) => b.category_id)),
+    ]));
+    const ids = [...new Set(context.budgets
+      .filter((b) => b.is_active === 1 && b.is_deleted !== 1)
+      .map((b) => b.category_id))];
+    if (ids.length === 0) return out;
     const marks = ids.map(() => '?').join(',');
     const start = monthRange(fromMonth).start;
     const end = monthRange(toMonth).end;
-    const parcelas = await this.db.getAllAsync<{ ym: string; total: number | null }>(
-      `SELECT substr(fm.effective_date,1,7) AS ym,
+    const parcelas = await this.db.getAllAsync<{ ym: string; cid: string; total: number | null }>(
+      `SELECT substr(fm.effective_date,1,7) AS ym, t.category_id AS cid,
               COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN -fm.amount_cents ELSE fm.amount_cents END), 0) AS total
          FROM installments i
          JOIN installment_plans p ON p.id = i.plan_id
@@ -797,27 +840,40 @@ export class BudgetService {
           AND fm.effective_date >= ? AND fm.effective_date < ?
           AND t.occurred_on < substr(fm.effective_date,1,7) || '-01'
           AND t.category_id IN (${marks})
-        GROUP BY ym`, [start, end, ...ids] as never);
-    for (const r of parcelas) out.set(r.ym, (out.get(r.ym) ?? 0) + Math.max(0, r.total ?? 0));
-    const faturas = await this.db.getAllAsync<{ ym: string; total: number | null }>(
-      `SELECT ym, COALESCE(SUM(MIN(cat_due, open_due)), 0) AS total FROM (
-           SELECT substr(i.due_date,1,7) AS ym, i.id,
-                  MAX(0, i.total_cents - i.credit_from_prev_cents - i.paid_cents) AS open_due,
-                  COALESCE(SUM(CASE
-                      WHEN COALESCE(t.category_id, t2.category_id) IN (${marks})
-                       AND (CASE WHEN ii.transaction_id IS NOT NULL THEN t.occurred_on ELSE t2.occurred_on END)
-                           < substr(i.due_date,1,7) || '-01'
-                      THEN ii.amount_cents ELSE 0 END), 0) AS cat_due
-             FROM invoices i
-             LEFT JOIN invoice_items ii ON ii.invoice_id = i.id
-             LEFT JOIN transactions t ON t.id = ii.transaction_id
-             LEFT JOIN installments ist ON ist.id = ii.installment_id
-             LEFT JOIN installment_plans pl ON pl.id = ist.plan_id
-             LEFT JOIN transactions t2 ON t2.id = pl.original_transaction_id
-            WHERE i.due_date >= ? AND i.due_date < ? AND i.status != 'PAID'
-            GROUP BY i.id
-         ) GROUP BY ym`, [...ids, start, end] as never);
-    for (const r of faturas) out.set(r.ym, (out.get(r.ym) ?? 0) + Math.max(0, r.total ?? 0));
+        GROUP BY ym, t.category_id`, [start, end, ...ids] as never);
+    for (const r of parcelas) {
+      if (!activeByMonth.get(r.ym)?.has(r.cid)) continue;
+      out.set(r.ym, (out.get(r.ym) ?? 0) + Math.max(0, r.total ?? 0));
+    }
+    const faturas = await this.db.getAllAsync<{
+      ym: string; invoice_id: string; open_due: number; cid: string | null; cat_due: number;
+    }>(
+      `SELECT substr(i.due_date,1,7) AS ym, i.id AS invoice_id,
+              MAX(0, i.total_cents - i.credit_from_prev_cents - i.paid_cents) AS open_due,
+              COALESCE(t.category_id, t2.category_id) AS cid,
+              COALESCE(SUM(CASE
+                  WHEN COALESCE(t.category_id, t2.category_id) IN (${marks})
+                   AND (CASE WHEN ii.transaction_id IS NOT NULL THEN t.occurred_on ELSE t2.occurred_on END)
+                       < substr(i.due_date,1,7) || '-01'
+                  THEN ii.amount_cents ELSE 0 END), 0) AS cat_due
+         FROM invoices i
+         LEFT JOIN invoice_items ii ON ii.invoice_id = i.id
+         LEFT JOIN transactions t ON t.id = ii.transaction_id
+         LEFT JOIN installments ist ON ist.id = ii.installment_id
+         LEFT JOIN installment_plans pl ON pl.id = ist.plan_id
+         LEFT JOIN transactions t2 ON t2.id = pl.original_transaction_id
+        WHERE i.due_date >= ? AND i.due_date < ? AND i.status != 'PAID'
+        GROUP BY i.id, cid`, [...ids, start, end] as never);
+    const byInvoice = new Map<string, { ym: string; open: number; catDue: number }>();
+    for (const r of faturas) {
+      if (!r.cid || !activeByMonth.get(r.ym)?.has(r.cid)) continue;
+      const cur = byInvoice.get(r.invoice_id) ?? { ym: r.ym, open: r.open_due, catDue: 0 };
+      cur.catDue += r.cat_due;
+      byInvoice.set(r.invoice_id, cur);
+    }
+    for (const inv of byInvoice.values()) {
+      out.set(inv.ym, (out.get(inv.ym) ?? 0) + Math.min(inv.catDue, inv.open));
+    }
     return out;
   }
 
@@ -921,6 +977,36 @@ export class BudgetService {
     return run;
   }
 
+  /** Cobertura (categoria -> categoria do orçamento) vigente no mês:
+   *  subárvore de cada orçamento ativo + pai inteira quando o
+   *  orçamento é de subcategoria, igual ao resumo. */
+  private coveredByForMonth(context: BudgetRecalcContext, month: string): Map<string, string> {
+    const parentOf = new Map(context.catRows.map((c) => [c.id, c.parent_id]));
+    const childrenOf = new Map<string, string[]>();
+    for (const c of context.catRows) {
+      if (!c.parent_id) continue;
+      const arr = childrenOf.get(c.parent_id) ?? [];
+      arr.push(c.id);
+      childrenOf.set(c.parent_id, arr);
+    }
+    const coveredBy = new Map<string, string>();
+    for (const b of BudgetService.atMonth(context.budgets, month, true)) {
+      const roots = [b.category_id];
+      const pid = parentOf.get(b.category_id);
+      if (pid) roots.push(pid);
+      const queue = [...roots];
+      const seen = new Set<string>();
+      while (queue.length) {
+        const id = queue.shift()!;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (!coveredBy.has(id)) coveredBy.set(id, b.category_id);
+        queue.push(...(childrenOf.get(id) ?? []));
+      }
+    }
+    return coveredBy;
+  }
+
   private async syncTransitoryEntriesInner(ctx?: BudgetRecalcContext): Promise<number> {
     if (!this.transitoryTableExists) {
       const table = await this.db.getFirstAsync<{ name: string }>(
@@ -928,18 +1014,22 @@ export class BudgetService {
       if (!table) return 0;
       this.transitoryTableExists = true;
     }
-    const budgets = ctx?.budgets ?? (await this.list()).filter((b) => b.is_active === 1);
-    const catRows = ctx?.catRows ?? await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
-      'SELECT id, parent_id FROM categories');
-    const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
-    const coveredBy = new Map<string, string>();
-    for (const b of budgets) {
-      const roots = [b.category_id];
-      const pid = parentOf.get(b.category_id);
-      if (pid) roots.push(pid);
-      for (const id of await this.expandBudgetSubtree(roots, catRows)) {
-        if (!coveredBy.has(id)) coveredBy.set(id, b.category_id);
+    const context = ctx ?? await this.loadRecalcContext();
+    const coveredCache = new Map<string, Map<string, string>>();
+    const coveredByMonth = (month: string) => {
+      let covered = coveredCache.get(month);
+      if (!covered) {
+        covered = this.coveredByForMonth(context, month);
+        coveredCache.set(month, covered);
       }
+      return covered;
+    };
+    // União de tudo que já foi coberto em algum mês (a consulta traz o
+    // superconjunto; cada compra é julgada pela vigência do mês dela).
+    const coveredUnion = new Set<string>();
+    for (const b of context.budgets) {
+      if (b.is_active !== 1 || b.is_deleted === 1) continue;
+      for (const id of coveredByMonth(b.effective_month).keys()) coveredUnion.add(id);
     }
     type Desired = {
       origin: string; tx: string | null; plan: string | null; inst: string | null;
@@ -948,8 +1038,8 @@ export class BudgetService {
       invoice: string | null; closedOn: string | null; paidOn: string | null;
     };
     const desired = new Map<string, Desired>();
-    if (coveredBy.size) {
-      const ids = [...coveredBy.keys()];
+    if (coveredUnion.size) {
+      const ids = [...coveredUnion];
       const marks = ids.map(() => '?').join(',');
       const rows = await this.db.getAllAsync<{
         id: string; d: string; type: string; amount: number; category_id: string | null;
@@ -975,6 +1065,7 @@ export class BudgetService {
             AND NOT EXISTS (SELECT 1 FROM transactions ch WHERE ch.parent_transaction_id=t.id)
           GROUP BY t.id`, ids as never);
       for (const r of rows) {
+        const coveredBy = coveredByMonth(r.d.slice(0, 7));
         const parts = parseSplitJson(r.split_json);
         const budgeted = parts.length
           ? parts.filter((p) => coveredBy.has(p.categoryId)).reduce((a, p) => a + p.cents, 0)
@@ -1040,6 +1131,8 @@ export class BudgetService {
       }
       for (const p of plans) {
         if (p.anchor_sequence == null || !p.anchor_due_date) continue;
+        const coveredBy = coveredByMonth(p.purchased.slice(0, 7));
+        if (!p.category_id || !coveredBy.has(p.category_id)) continue;
         const physical = physicalByPlan.get(p.id) ?? [];
         const bySeq = new Map(physical.map((i) => [i.sequence_number, i]));
         for (let seq = p.anchor_sequence; seq <= p.total_installments; seq++) {
@@ -1133,7 +1226,11 @@ export class BudgetService {
       // velhos — invalida para a tela segurar o valor na mesma carga.
       this.adjustCache.clear();
       this.summaryCache.clear();
-      await this.ledgerDirtyHook?.().catch(() => undefined);
+      const changedMonths = [
+        ...deletes.map((e) => e.purchased_on.slice(0, 7)),
+        ...upserts.map(({ d }) => d.purchased.slice(0, 7)),
+      ].sort();
+      await this.ledgerDirtyHook?.(changedMonths[0] ?? monthOf(todaySP())).catch(() => undefined);
     }
     return changed;
   }
@@ -1204,7 +1301,7 @@ export class BudgetService {
       out.set(month, value);
       this.adjustCache.set(`adjust|${month}|${scopeKey}`, dataVersion, value);
     };
-    if (budgets.length === 0) {
+    if (!budgets.some((b) => b.is_active === 1 && b.is_deleted !== 1)) {
       for (const m of months) seed(m, { previsto: {}, efetivado: {} });
       return out;
     }
@@ -1213,7 +1310,7 @@ export class BudgetService {
     for (const month of months) {
       const endDate = `${month}-${String(lastDayNumberOf(month)).padStart(2, '0')}`;
       const monthRows = rows.filter((r) => r.d <= endDate && (!r.invoice_due || r.invoice_due > `${month}-01`));
-      seed(month, this.computeFluxAdjustFromRows(month, scopeAccountIds, monthRows, new Set(ids)));
+      seed(month, this.computeFluxAdjustFromRows(month, scopeAccountIds, monthRows, context));
     }
     return out;
   }
@@ -1227,7 +1324,7 @@ export class BudgetService {
     if (!skipTransitorySync) await this.syncTransitoryEntries(undefined, { dataVersion });
     const context = await this.loadRecalcContext(dataVersion);
     const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
-    if (context.budgets.length === 0) return out;
+    if (!context.budgets.some((b) => b.is_active === 1 && b.is_deleted !== 1)) return out;
     // Cobertura IGUAL à do resumo (computeMonthSummary): subárvore de cada
     // orçamento E, quando o orçamento é de subcategoria, a categoria-pai
     // inteira — o cabeçalho sintético/Restante conta o gasto de todas as
@@ -1235,7 +1332,6 @@ export class BudgetService {
     // split para Padaria cai no Restante). Sem a pai, a falta da meta caía
     // no resumo mas a transitória não segurava nada: disponível não descia.
     const ids = await this.coveredBudgetIds(context);
-    const covered = new Set(ids);
     const lastDay = lastDayNumberOf(month);
     const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
     const monthStart = `${month}-01`;
@@ -1248,7 +1344,7 @@ export class BudgetService {
     const rows = typeof dataVersion === 'number'
       ? allRows.filter((r) => r.d <= endDate && (!r.invoice_due || r.invoice_due > monthStart))
       : allRows;
-    return this.computeFluxAdjustFromRows(month, scopeAccountIds, rows, covered);
+    return this.computeFluxAdjustFromRows(month, scopeAccountIds, rows, context);
   }
 
   /** Cobertura do ajuste: subárvore de cada orçamento + categoria-pai
@@ -1257,6 +1353,7 @@ export class BudgetService {
     const parentOf = new Map(context.catRows.map((c) => [c.id, c.parent_id]));
     const roots = new Set<string>();
     for (const b of context.budgets) {
+      if (b.is_active !== 1 || b.is_deleted === 1) continue;
       roots.add(b.category_id);
       const pid = parentOf.get(b.category_id);
       if (pid) roots.add(pid);
@@ -1332,7 +1429,7 @@ export class BudgetService {
     month: string,
     scopeAccountIds: string[],
     rows: Awaited<ReturnType<BudgetService['loadFluxAdjustRows']>>,
-    covered: Set<string>
+    context: BudgetRecalcContext
   ): { previsto: Record<string, number>; efetivado: Record<string, number> } {
     const out = { previsto: {} as Record<string, number>, efetivado: {} as Record<string, number> };
     const lastDay = lastDayNumberOf(month);
@@ -1343,7 +1440,14 @@ export class BudgetService {
     // da data do lançamento em diante (o saldo do Fluxo nunca sente).
     const prevIv: Array<{ s: string; e: string | null; v: number }> = [];
     const efetIv: Array<{ s: string; e: string | null; v: number }> = [];
+    const coveredCache = new Map<string, Set<string>>();
     for (const r of rows) {
+      const rowMonth = r.d.slice(0, 7);
+      let covered = coveredCache.get(rowMonth);
+      if (!covered) {
+        covered = new Set(this.coveredByForMonth(context, rowMonth).keys());
+        coveredCache.set(rowMonth, covered);
+      }
       // Valor orçado da linha: com split de NFC-e, só as partes em categoria
       // coberta (igual ao resumo); sem split, o valor inteiro se a categoria
       // é coberta. Parte fora do orçamento não segura transitória.
