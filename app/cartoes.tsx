@@ -11,7 +11,7 @@
 import React from 'react';
 import { View, Text,  Pressable } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, EmptyState } from '../src/components/ui';
+import { Screen, Card, EmptyState, ArchivedGroupHeader } from '../src/components/ui';
 import { BankLogo } from '../src/components/BankWallet';
 import { bankByName } from '../src/lib/banks';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
@@ -124,26 +124,13 @@ export default function CartoesScreen() {
 
       {archived.length > 0 ? (
         <Card className="!p-0 overflow-hidden">
-          <Pressable
-            onPress={() => setArchivedOpen((v) => !v)}
-            accessibilityRole="button"
+          <ArchivedGroupHeader
+            count={archived.length}
+            title="Arquivados"
+            subtitle="Fora das escolhas"
             accessibilityLabel={`Arquivados, ${archived.length} cartões`}
-            style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
-            className="flex-row items-center gap-3 px-4 py-3.5"
-          >
-            <View className="relative">
-              <View className="w-[52px] h-[52px] rounded-full bg-[#E6F2EC] items-center justify-center">
-                <Text className="text-[22px]">{ICONS.arquivar}</Text>
-              </View>
-              <View className="absolute -top-1 -right-1 bg-[#D97706] rounded-full min-w-[22px] h-[22px] px-1 items-center justify-center">
-                <Text className="text-white text-xs font-bold">{archived.length}</Text>
-              </View>
-            </View>
-            <View className="flex-1 min-w-0">
-              <Text className="font-bold text-slate-900 text-[15px]">Arquivados</Text>
-              <Text className="text-[13px] text-slate-500">Fora das escolhas</Text>
-            </View>
-          </Pressable>
+            onPress={() => setArchivedOpen((v) => !v)}
+          />
           {archivedOpen
             ? archived.map((card) => (
                 <View key={card.id} className="flex-row items-center border-t border-slate-100 pr-4">

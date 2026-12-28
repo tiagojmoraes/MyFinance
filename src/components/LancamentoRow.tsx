@@ -28,7 +28,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { Card } from './ui';
+import { Card, useTruncatedName } from './ui';
 import { ICONS } from '../theme/icons';
 
 export interface LancamentoRowProps {
@@ -165,38 +165,9 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
   const bodyPress = a.onBodyPress ?? undefined;
   // Nome cortado com (...): tocar no card mostra o nome inteiro num balão
   // acima do card, que some sozinho em 1,2 s (pedido do Tiago).
-  // O corte é MEDIDO no texto desenhado (onTextLayout), não por contagem
-  // de caracteres: o limiar fixo de 30 deixava nome de 23–30 cortado na
-  // tela sem balão (a largura útil muda com símbolo, valor e recuo).
-  // Sem estado de largura: onLayout + setState repintava TODA linha
-  // montada uma segunda vez só para medir o título. Quem mede é o
-  // onTextLayout do texto desenhado; só linha cortada repinta.
-  const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
-  const truncValid = !!a.compact && !!trunc && trunc.title === a.title;
-  const truncated = truncValid || (!!a.compact && a.title.length > 30);
-  const shownChars = truncValid ? trunc.shown : 31;
-  // Espaço antes do (...): "Tiago Julio (...)", nunca colado na última
-  // letra (pedido do Tiago). O corte recua 1 caractere para compensar.
-  const displayTitle = truncated
-    ? `${a.title.slice(0, Math.max(6, shownChars - 5)).trimEnd()} (...)`
-    : a.title;
-  const onTitleLayout = React.useCallback(
-    (e: { nativeEvent: { lines: Array<{ text: string }> } }) => {
-      if (!a.compact) return;
-      const line = e.nativeEvent.lines[0];
-      if (!line || line.text === a.title) return;
-      // Só mede com o título inteiro na tela; depois do (...) o texto
-      // desenhado é outro e não pode desfazer a medição.
-      if (displayTitle !== a.title) return;
-      const shown = line.text.replace(/…$/, '').length;
-      setTrunc((cur) =>
-        cur && cur.title === a.title && cur.shown === shown
-          ? cur
-          : { title: a.title, shown }
-      );
-    },
-    [a.compact, a.title, displayTitle]
-  );
+  // Corte/medição/limiar: fonte única useTruncatedName (ui.tsx) — este
+  // card era a peça de referência dos 3 lugares (rodada 5).
+  const { displayTitle, truncated, onTitleLayout } = useTruncatedName(a.title, !!a.compact);
   const [showFullName, setShowFullName] = React.useState(false);
   const hideTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearHide = React.useCallback(() => {

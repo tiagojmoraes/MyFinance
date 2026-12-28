@@ -42,7 +42,7 @@ import { colors } from '../../../../../src/theme';
 import { showToast } from '../../../../../lib/toast';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '../../../../../src/components/icons';
-import { Screen, Card, Badge, InstallmentPill, HeaderAction, DottedVerticalDivider, CardLimitAvailable, SearchField, NameBalloon, useNameBalloon, type NameRect } from '../../../../../src/components/ui';
+import { Screen, Card, Badge, InstallmentPill, HeaderAction, DottedVerticalDivider, CardLimitAvailable, SearchField, NameBalloon, useNameBalloon, useTruncatedName, type NameRect } from '../../../../../src/components/ui';
 import { ConfirmDialog } from '../../../../../src/components/ConfirmDialog';
 import { FlowSwipeRow, type SwipeAction } from '../../../../../src/components/FlowSwipeRow';
 import { MonthScroller, MONTH_SCROLLER_COLLAPSE_RANGE, createSortDirStore, type SortDir, type SortDirStore } from '../../../../../src/components/MonthScroller';
@@ -317,25 +317,11 @@ const InvoiceItemRow = React.memo(function InvoiceItemRow({ description, locked,
   first: boolean;
   onShowFullName: (title: string, rect: NameRect) => void;
 }) {
-  const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
-  const truncValid = !!trunc && trunc.title === description;
-  const displayTitle = truncValid
-    ? `${description.slice(0, Math.max(6, trunc.shown - 5)).trimEnd()} (...)`
-    : description;
+  // Corte/medicao/limiar: fonte unica useTruncatedName (ui.tsx, rodada
+  // 5) — limiar do card do Fluxo (>30 medido); antes aqui era so
+  // medicao, sem limiar. Toque/balao desta tela nao mudam.
+  const { displayTitle, truncated: truncValid, onTitleLayout } = useTruncatedName(description);
   const rootRef = React.useRef<React.ElementRef<typeof View>>(null);
-  const onTitleLayout = React.useCallback(
-    (e: { nativeEvent: { lines: Array<{ text: string }> } }) => {
-      const line = e.nativeEvent.lines[0];
-      if (!line || line.text === description || displayTitle !== description) return;
-      const shown = line.text.replace(/…$/, '').length;
-      setTrunc((cur) =>
-        cur && cur.title === description && cur.shown === shown
-          ? cur
-          : { title: description, shown }
-      );
-    },
-    [description, displayTitle]
-  );
   const handlePress = React.useCallback(() => {
     if (!truncValid) return;
     rootRef.current?.measureInWindow((x, y, width, height) => {

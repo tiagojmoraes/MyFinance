@@ -107,6 +107,82 @@ function Donut({ slices, total, centerLabel, centerSub, onSlice, size }: {
 }
 const DonutMemo = React.memo(Donut);
 
+/** Tag de percentual das fatias — FONTE ÚNICA (rodada 5: a mesma
+ *  pílula rosa/verde era copiada na fatia, na agrupada de "Outras
+ *  categorias" e no Total comprometido). Medidas/cores aprovadas:
+ *  rounded-full px-2.5 py-0.5, texto 14 extrabold; rosa #fde7f0/
+ *  #c2185b (% da despesa/comprometido), verde #e2f2e9/#087a55
+ *  (% da receita). */
+function PctTag({ tone, label }: { tone: 'rosa' | 'verde'; label: string }) {
+  return (
+    <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: tone === 'rosa' ? '#fde7f0' : '#e2f2e9' }}>
+      <Text className="text-sm font-extrabold" style={{ color: tone === 'rosa' ? '#c2185b' : '#087a55' }}>{label}</Text>
+    </View>
+  );
+}
+
+/**
+ * Linha de fatia — FONTE ÚNICA (rodada 5: existia duplicada, a da
+ * lista principal e a da agrupada dentro de "Outras categorias",
+ * mais a de um andar só quando não há tipo escolhido). Desenho
+ * aprovado intacto em cada forma:
+ * - dois andares (modelo dois percentuais): nome inteiro + selo em
+ *   cima; valor + tags embaixo (recuo 24 alinhado ao nome, depois
+ *   do quadradinho da cor). Aberta: nome extrabold slate-900.
+ * - `nested` (agrupada): sem quadradinho, py-2, filete slate-200,
+ *   segundo andar sem recuo.
+ * - `single` (sem tipo): um andar — quadradinho, nome, valor,
+ *   % em largura 44 à direita e selo fechado.
+ * Fatura não mostra selo (quem chama decide `showBadge`).
+ */
+function SliceRow({ name, color, count, showBadge, open, cents, despesa, pctBase, pctReceitaValue, onPress, nested = false, single = false }: {
+  name: string;
+  color?: string;
+  count: number;
+  showBadge: boolean;
+  open: boolean;
+  cents: number;
+  despesa: boolean;
+  pctBase: number;
+  pctReceitaValue?: string;
+  onPress: () => void;
+  nested?: boolean;
+  single?: boolean;
+}) {
+  if (single) {
+    return (
+      <Pressable onPress={onPress} className="flex-row items-center gap-2.5 py-2.5 border-t border-slate-100">
+        <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: color }} />
+        <Text numberOfLines={1} className="text-[15px] flex-1 text-slate-700">{name}</Text>
+        <Text className="text-[15px] font-bold text-slate-900">{formatBRL(cents)}</Text>
+        <Text className="text-sm font-bold text-slate-500 w-11 text-right">{pctBase}%</Text>
+        <CountBadge count={count} open={false} />
+      </Pressable>
+    );
+  }
+  return (
+    <Pressable
+      onPress={onPress}
+      className={nested ? 'py-2 border-t border-slate-200' : 'py-2.5 border-t border-slate-100'}
+    >
+      <View className="flex-row items-center gap-2.5">
+        {nested ? null : <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: color }} />}
+        <Text numberOfLines={1} className={`text-[15px] flex-1 ${open ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
+          {name}
+        </Text>
+        {showBadge ? <CountBadge count={count} open={open} /> : null}
+      </View>
+      <View className="flex-row items-center gap-2 mt-1" style={nested ? undefined : { paddingLeft: 24 }}>
+        <Text className="text-[15px] font-bold text-slate-900">{formatBRL(cents)}</Text>
+        <View className="flex-row items-center gap-2 ml-auto">
+          {despesa ? <PctTag tone="rosa" label={`${pctBase}%`} /> : null}
+          <PctTag tone="verde" label={despesa ? (pctReceitaValue ?? '') : `${pctBase}%`} />
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
 /** Categoria agregada com sinal: + receita líquida, − despesa líquida. */
 interface CatAgg {
   id: string; name: string; signed: number;
@@ -959,46 +1035,31 @@ export default function RelatoriosScreen() {
                 {kind ? (
                   /* Linha em dois andares (modelo dois percentuais):
                      nome inteiro + selo em cima; valor + tags embaixo. */
-                  <Pressable
+                  <SliceRow
+                    name={s.name}
+                    color={s.color}
+                    count={s.count}
+                    showBadge={s.compromisso !== 'FATURA'}
+                    open={expanded}
+                    cents={s.cents}
+                    despesa={kind === 'DESPESA'}
+                    pctBase={pctSlices[idx]}
+                    pctReceitaValue={pctReceita(s.cents)}
                     onPress={() => onSlice(s)}
-                    className="py-2.5 border-t border-slate-100"
-                  >
-                    <View className="flex-row items-center gap-2.5">
-                      <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: s.color }} />
-                      <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
-                        {s.name}
-                      </Text>
-                      {s.compromisso !== 'FATURA' ? <CountBadge count={s.count} open={expanded} /> : null}
-                    </View>
-                    <View className="flex-row items-center gap-2 mt-1" style={{ paddingLeft: 24 }}>
-                      <Text className="text-[15px] font-bold text-slate-900">{formatBRL(s.cents)}</Text>
-                      <View className="flex-row items-center gap-2 ml-auto">
-                        {kind === 'DESPESA' ? (
-                          <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#fde7f0' }}>
-                            <Text className="text-sm font-extrabold" style={{ color: '#c2185b' }}>{pctSlices[idx]}%</Text>
-                          </View>
-                        ) : null}
-                        <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#e2f2e9' }}>
-                          <Text className="text-sm font-extrabold" style={{ color: '#087a55' }}>
-                            {kind === 'DESPESA' ? pctReceita(s.cents) : `${pctSlices[idx]}%`}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-                  </Pressable>
+                  />
                 ) : (
-                  <Pressable
+                  <SliceRow
+                    single
+                    name={s.name}
+                    color={s.color}
+                    count={s.count}
+                    showBadge
+                    open={false}
+                    cents={s.cents}
+                    despesa={false}
+                    pctBase={pctSlices[idx]}
                     onPress={() => onSlice(s)}
-                    className="flex-row items-center gap-2.5 py-2.5 border-t border-slate-100"
-                  >
-                    <View className="w-3.5 h-3.5 rounded" style={{ backgroundColor: s.color }} />
-                    <Text numberOfLines={1} className="text-[15px] flex-1 text-slate-700">
-                      {s.name}
-                    </Text>
-                    <Text className="text-[15px] font-bold text-slate-900">{formatBRL(s.cents)}</Text>
-                    <Text className="text-sm font-bold text-slate-500 w-11 text-right">{pctSlices[idx]}%</Text>
-                    <CountBadge count={s.count} open={false} />
-                  </Pressable>
+                  />
                 )}
                 {expanded && s.id === '__outros__' ? (
                   /* Outras categorias aberta: cada agrupada com valor,
@@ -1012,35 +1073,21 @@ export default function RelatoriosScreen() {
                       const pctBase = pctAgrupadas[rowIdx] ?? 0;
                       return (
                         <View key={row.id}>
-                          <Pressable
+                          <SliceRow
+                            nested
+                            name={row.name}
+                            count={row.count}
+                            showBadge={row.compromisso !== 'FATURA'}
+                            open={nestedOpen}
+                            cents={row.cents}
+                            despesa={kind === 'DESPESA'}
+                            pctBase={pctBase}
+                            pctReceitaValue={pctReceita(row.cents)}
                             onPress={() => {
                               if (row.compromisso === 'FATURA') return;
                               setOutrosDrill((cur) => (cur?.id === row.id ? null : { id: row.id, name: row.name }));
                             }}
-                            className="py-2 border-t border-slate-200"
-                          >
-                            <View className="flex-row items-center gap-2.5">
-                              <Text numberOfLines={1} className={`text-[15px] flex-1 ${nestedOpen ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
-                                {row.name}
-                              </Text>
-                              {row.compromisso !== 'FATURA' ? <CountBadge count={row.count} open={nestedOpen} /> : null}
-                            </View>
-                            <View className="flex-row items-center gap-2 mt-1">
-                              <Text className="text-[15px] font-bold text-slate-900">{formatBRL(row.cents)}</Text>
-                              <View className="flex-row items-center gap-2 ml-auto">
-                                {kind === 'DESPESA' ? (
-                                  <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#fde7f0' }}>
-                                    <Text className="text-sm font-extrabold" style={{ color: '#c2185b' }}>{pctBase}%</Text>
-                                  </View>
-                                ) : null}
-                                <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#e2f2e9' }}>
-                                  <Text className="text-sm font-extrabold" style={{ color: '#087a55' }}>
-                                    {kind === 'DESPESA' ? pctReceita(row.cents) : `${pctBase}%`}
-                                  </Text>
-                                </View>
-                              </View>
-                            </View>
-                          </Pressable>
+                          />
                           {nestedOpen ? renderDetalhe(row, false) : null}
                         </View>
                       );
@@ -1054,12 +1101,8 @@ export default function RelatoriosScreen() {
         {kind === 'DESPESA' && basis === 'COMPETENCIA' ? (
           <View className="flex-row items-center gap-2 mt-1 pt-3" style={{ borderTopWidth: 2, borderTopColor: '#d8e2dc' }}>
             <Text className="text-[15px] font-extrabold text-slate-900 flex-1">Total comprometido</Text>
-            <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#fde7f0' }}>
-              <Text className="text-sm font-extrabold" style={{ color: '#c2185b' }}>100%</Text>
-            </View>
-            <View className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: '#e2f2e9' }}>
-              <Text className="text-sm font-extrabold" style={{ color: '#087a55' }}>{pctReceita(kpi.comprometido)}</Text>
-            </View>
+            <PctTag tone="rosa" label="100%" />
+            <PctTag tone="verde" label={pctReceita(kpi.comprometido)} />
           </View>
         ) : null}
         {kind ? (

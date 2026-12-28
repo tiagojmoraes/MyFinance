@@ -121,7 +121,7 @@ import Animated, {
   useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar, SearchField, NameBalloon, useNameBalloon } from '../../src/components/ui';
+import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar, SearchField, NameBalloon, useNameBalloon, useTruncatedName } from '../../src/components/ui';
 import { Ionicons } from '../../src/components/icons';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { LancamentoRow } from '../../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
@@ -543,11 +543,9 @@ const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid,
   onHideFullName: () => void;
 }) {
   const ref = React.useRef<React.ElementRef<typeof View>>(null);
-  const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
-  const valid = (!!trunc && trunc.title === description) || description.length > 28;
-  const display = valid
-    ? `${description.slice(0, Math.max(6, (trunc?.shown ?? 29) - 5)).trimEnd()} (...)`
-    : description;
+  // Corte/medicao/limiar: fonte unica useTruncatedName (ui.tsx, rodada
+  // 5) — limiar do card do Fluxo (>30 medido), nao mais o >28 daqui.
+  const { displayTitle: display, truncated: valid, onTitleLayout } = useTruncatedName(description);
   // Mesmo padrão dos cards: balão no pouso do dedo (não ao soltar);
   // se o toque virar arrasto da carta/rolagem, cancela e apaga.
   const pressRef = React.useRef<{ pending: boolean; completed: boolean; shown: boolean; timer: ReturnType<typeof setTimeout> | null }>({ pending: false, completed: false, shown: false, timer: null });
@@ -590,12 +588,7 @@ const InvoiceItemName = React.memo(function InvoiceItemName({ description, paid,
       <Text
         numberOfLines={1}
         ellipsizeMode="tail"
-        onTextLayout={(e) => {
-          if (valid) return;
-          const line = e.nativeEvent.lines[0];
-          if (!line || line.text === description) return;
-          setTrunc({ title: description, shown: line.text.replace(/…$/, '').length });
-        }}
+        onTextLayout={onTitleLayout}
         className={paid ? 'text-slate-400' : 'text-slate-700'}
         style={{ fontSize: 14.5, lineHeight: 17, fontWeight: '600' }}
       >

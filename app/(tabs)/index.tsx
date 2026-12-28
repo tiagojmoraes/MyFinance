@@ -26,7 +26,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons, Feather } from '../../src/components/icons';
-import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, RollingAmount, Skeleton, HeaderAction, CountBadge as SeloQtd } from '../../src/components/ui';
+import { Screen, SectionTitle, EmptyState, ProgressBar, ListGroup, ListRow, RollingAmount, Skeleton, HeaderAction, CountBadge, GroupHeader, RollingOrHiddenAmount } from '../../src/components/ui';
 import { CreditCardDeck } from '../../src/components/CreditCardRow';
 import { BankLogo, hasBankLogo } from '../../src/components/BankWallet';
 import { bankByName } from '../../src/lib/banks';
@@ -462,9 +462,7 @@ export default function HomeScreen() {
               </HeaderAction>
               {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}
               {pendingCount + undecidedCount > 0 ? (
-                <View className="absolute -top-1.5 -right-1.5 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
-                  <Text className="text-white text-xs font-bold">{pendingCount + undecidedCount > 99 ? '99+' : String(pendingCount + undecidedCount)}</Text>
-                </View>
+                <CountBadge count={pendingCount + undecidedCount} variant="alert" />
               ) : null}
             </View>
           ) : null}
@@ -750,18 +748,6 @@ function SaldoTile({ state, children }: { state: SaldoState; children: React.Rea
   );
 }
 
-/** Selo da quantidade grudado embaixo do icone do grupo. */
-function CountBadge({ count }: { count: number }) {
-  return (
-    <View
-      className="absolute items-center justify-center rounded-full bg-emerald-800"
-      style={{ right: -3, bottom: -3, width: 20, height: 20, borderWidth: 2.5, borderColor: '#fff' }}
-    >
-      <Text className="text-white font-extrabold" style={{ fontSize: 11, lineHeight: 13 }}>{count}</Text>
-    </View>
-  );
-}
-
 /** Cartoes de Credito aglutinados (aprovado 2026-12-24): mesma peca
  *  das contas — icone com selo da quantidade, total a pagar da fatura
  *  do mes a direita; tocar no cabecalho expande o baralho de cartas
@@ -780,31 +766,23 @@ const CardsGroup = React.memo(function CardsGroup({
 }) {
   return (
     <ListGroup>
-      <Pressable
-        onPress={onToggle}
-        accessibilityRole="button"
-        accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} cartões de crédito`}
-        className="flex-row items-center gap-3 px-4 py-2 min-h-[56px] active:opacity-70"
-      >
-        <View className="relative shrink-0">
-          {/* Cinza: "A pagar" nao soma no Saldo Geral (print aprovado). */}
+      {/* Cinza: "A pagar" nao soma no Saldo Geral (print aprovado). */}
+      <GroupHeader
+        variant="card"
+        tile={(
           <SaldoTile state="out">
             <MaterialCommunityIcons name="credit-card-outline" size={24} color={SALDO_ICON_COLOR.out} />
           </SaldoTile>
-          <CountBadge count={cards.length} />
-        </View>
-        <View className="flex-1 min-w-0">
-          <Text className="font-semibold text-slate-600 text-base" numberOfLines={1}>Cartões de Crédito</Text>
-        </View>
-        <View className="items-end shrink-0">
-          <Text className="text-xs text-slate-400 font-semibold">A pagar</Text>
-          {showBalance ? (
-            <RollingAmount cents={totalDueCents} active={showBalance} muted className="text-base shrink-0" />
-          ) : (
-            <Text className="text-base shrink-0 font-bold text-slate-400">R$ ••••••</Text>
-          )}
-        </View>
-      </Pressable>
+        )}
+        count={cards.length}
+        title="Cartões de Crédito"
+        dimmed
+        valueCents={totalDueCents}
+        showValue={showBalance}
+        valueLabel="A pagar"
+        onPress={onToggle}
+        accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} cartões de crédito`}
+      />
       <Collapsible open={open}>
           <View className="px-3.5 pb-2.5">
             <View className="border-t border-dashed" style={{ borderColor: '#d7e3dc', marginBottom: 8 }} />
@@ -845,7 +823,7 @@ const AccountRow = React.memo(function AccountRow({
       )}
       title={acc.name}
       dimmed={!acc.includeInGeneral}
-      value={showBalance ? <RollingAmount cents={acc.balanceCents} active={showBalance} muted={!acc.includeInGeneral} className="text-base shrink-0" /> : <Text className={`text-base shrink-0 font-bold ${acc.includeInGeneral ? '' : 'text-slate-400'}`}>R$ ••••••</Text>}
+      value={<RollingOrHiddenAmount cents={acc.balanceCents} show={showBalance} muted={!acc.includeInGeneral} />}
     >
       {reserva ? (
         <ReservaChevron
@@ -890,19 +868,18 @@ const CheckingAccountsRow = React.memo(function CheckingAccountsRow({
   const handlePress = React.useCallback(() => onToggleGroup('checking'), [onToggleGroup]);
   const state = saldoStateOf(accounts);
   return (
-    <ListRow
+    <GroupHeader
       last={last}
-      avatar={(
-        <View className="relative shrink-0">
-          <SaldoTile state={state}>
-            <MaterialCommunityIcons name="bank" size={24} color={SALDO_ICON_COLOR[state]} />
-          </SaldoTile>
-          <CountBadge count={accounts.length} />
-        </View>
+      tile={(
+        <SaldoTile state={state}>
+          <MaterialCommunityIcons name="bank" size={24} color={SALDO_ICON_COLOR[state]} />
+        </SaldoTile>
       )}
+      count={accounts.length}
       title="Conta Corrente"
       dimmed={state === 'out'}
-      value={showBalance ? <RollingAmount cents={totalCents} active={showBalance} muted={state === 'out'} className="text-base shrink-0" /> : <Text className={`text-base shrink-0 font-bold ${state === 'out' ? 'text-slate-400' : ''}`}>R$ ••••••</Text>}
+      valueCents={totalCents}
+      showValue={showBalance}
       onPress={handlePress}
       accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} contas correntes, ${SALDO_STATE_LABEL[state]}`}
     >
@@ -942,7 +919,7 @@ const CheckingAccountsRow = React.memo(function CheckingAccountsRow({
           ))}
         </View>
       </Collapsible>
-    </ListRow>
+    </GroupHeader>
   );
 });
 
@@ -963,23 +940,22 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
 }) {
   const handlePress = React.useCallback(() => onToggleGroup('savings'), [onToggleGroup]);
   const state = saldoStateOf(accounts);
+  // Modelo 2 aprovado (2026-12-24): selo com a quantidade de contas
+  // vinculadas grudado no porquinho, no lugar da flechinha solta e
+  // do "1 poupança" do subtítulo.
   return (
-    <ListRow
+    <GroupHeader
       last
-      avatar={(
-        <View className="relative shrink-0">
-          <SaldoTile state={state}>
-            <MaterialCommunityIcons name="piggy-bank-outline" size={26} color={SALDO_ICON_COLOR[state]} />
-          </SaldoTile>
-          {/* Modelo 2 aprovado (2026-12-24): selo com a quantidade de
-              contas vinculadas grudado no porquinho, no lugar da
-              flechinha solta e do "1 poupança" do subtítulo. */}
-          <CountBadge count={accounts.length} />
-        </View>
+      tile={(
+        <SaldoTile state={state}>
+          <MaterialCommunityIcons name="piggy-bank-outline" size={26} color={SALDO_ICON_COLOR[state]} />
+        </SaldoTile>
       )}
+      count={accounts.length}
       title="Poupança"
       dimmed={state === 'out'}
-      value={showBalance ? <RollingAmount cents={totalCents} active={showBalance} muted={state === 'out'} className="text-base shrink-0" /> : <Text className={`text-base shrink-0 font-bold ${state === 'out' ? 'text-slate-400' : ''}`}>R$ ••••••</Text>}
+      valueCents={totalCents}
+      showValue={showBalance}
       onPress={handlePress}
       accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} poupanças, ${SALDO_STATE_LABEL[state]}`}
     >
@@ -1006,7 +982,7 @@ const SavingsAccountsRow = React.memo(function SavingsAccountsRow({
           })}
         </View>
       </Collapsible>
-    </ListRow>
+    </GroupHeader>
   );
 });
 
@@ -1594,9 +1570,7 @@ const TileShortcut = React.memo(function TileShortcut({ id, icon, label, onPress
       >
         {icon}
         {badge != null && badge > 0 ? (
-          <View className="absolute -top-1.5 -right-1.5 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
-            <Text className="text-white text-xs font-bold">{badge > 99 ? '99+' : String(badge)}</Text>
-          </View>
+          <CountBadge count={badge} variant="alert" />
         ) : null}
       </View>
       <Text className={`text-xs text-center leading-tight ${selected ? 'font-bold text-brand-800' : 'font-medium text-ink'}`} numberOfLines={2}>{label}</Text>
@@ -1627,7 +1601,7 @@ const ReservaChevron = React.memo(function ReservaChevron({ accName, accBalance,
         accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} reserva da Programação de Compra em ${accName}`}
         className="flex-row items-center gap-2 self-start"
       >
-        <SeloQtd count={info.items.length} open={open} />
+        <CountBadge count={info.items.length} open={open} />
         <Text className="text-xs font-semibold text-violet-700">
           {ICONS.reserva} Reserva Programação de Compra: {hidden ? 'R$ ••••••' : formatBRL(info.totalCents)}
         </Text>

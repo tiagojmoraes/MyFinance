@@ -450,11 +450,50 @@ export const Badge = React.memo(function Badge({ status, className = '' }: { sta
 });
 
 /**
- * Selo de quantidade (padrão 2026-12-26): grupo expansível mostra
- * quantos itens tem dentro, sem flechinha — a pessoa já sabe que
- * toca ali. Aberto enche de verde-escuro; fechado fica claro.
+ * Selo de quantidade — FONTE ÚNICA (rodada 5 de refatoração,
+ * 2026-12-28: havia dois homônimos, este e um local na Visão Geral,
+ * mais cópias exatas do alerta vermelho e do âmbar de arquivados).
+ * Cada variante guarda EXATAMENTE as medidas/cores aprovadas da
+ * peça que substitui — unificar o código, não o desenho:
+ * - `pill` (padrão 2026-12-26): grupo expansível mostra quantos
+ *   itens tem dentro, sem flechinha; aberto enche de verde-escuro,
+ *   fechado fica claro. 24 de altura, largura mínima 24.
+ * - `tile`: grudado embaixo do ícone do grupo na Visão Geral
+ *   (20×20, emerald-800, borda branca de 2,5, canto -3/-3).
+ * - `alert`: bolinha vermelha de pendentes no canto do botão/atalho
+ *   (-top-1.5/-right-1.5, mínimo 20×20, teto "99+").
+ * - `archived`: âmbar #D97706 no canto do ícone de arquivados
+ *   (-top-1/-right-1, mínimo 22×22).
  */
-export const CountBadge = React.memo(function CountBadge({ count, open = false }: { count: number; open?: boolean }) {
+export const CountBadge = React.memo(function CountBadge({ count, open = false, variant = 'pill' }: {
+  count: number;
+  open?: boolean;
+  variant?: 'pill' | 'tile' | 'alert' | 'archived';
+}) {
+  if (variant === 'tile') {
+    return (
+      <View
+        className="absolute items-center justify-center rounded-full bg-emerald-800"
+        style={{ right: -3, bottom: -3, width: 20, height: 20, borderWidth: 2.5, borderColor: '#fff' }}
+      >
+        <Text className="text-white font-extrabold" style={{ fontSize: 11, lineHeight: 13 }}>{count}</Text>
+      </View>
+    );
+  }
+  if (variant === 'alert') {
+    return (
+      <View className="absolute -top-1.5 -right-1.5 bg-expense rounded-full min-w-[20px] h-5 px-1 items-center justify-center">
+        <Text className="text-white text-xs font-bold">{count > 99 ? '99+' : String(count)}</Text>
+      </View>
+    );
+  }
+  if (variant === 'archived') {
+    return (
+      <View className="absolute -top-1 -right-1 bg-[#D97706] rounded-full min-w-[22px] h-[22px] px-1 items-center justify-center">
+        <Text className="text-white text-xs font-bold">{count}</Text>
+      </View>
+    );
+  }
   return (
     <View
       className="rounded-full items-center justify-center px-1.5"
@@ -991,6 +1030,128 @@ export function ListRow({ avatar, title, subtitle, value, chevron = false, onPre
   return <View className={wrapClass}>{content}</View>;
 }
 
+/** Valor da Visão Geral: correndo ao revelar, ou "R$ ••••••" com o
+ *  olho fechado (apagado quando o grupo não soma no Saldo Geral).
+ *  FONTE ÚNICA (rodada 5): era a mesma expressão copiada no cabeçalho
+ *  dos cartões, da Conta Corrente, da Poupança e da conta avulsa. */
+export function RollingOrHiddenAmount({ cents, show, muted = false }: {
+  cents: number;
+  show: boolean;
+  muted?: boolean;
+}) {
+  return show ? (
+    <RollingAmount cents={cents} active={show} muted={muted} className="text-base shrink-0" />
+  ) : (
+    <Text className={`text-base shrink-0 font-bold ${muted ? 'text-slate-400' : ''}`}>R$ ••••••</Text>
+  );
+}
+
+/**
+ * Cabeçalho de grupo aglutinado da Visão Geral — FONTE ÚNICA
+ * (rodada 5: o mesmo cabeçalho existia 3×, cartões à mão e
+ * Conta Corrente/Poupança via ListRow). Ícone no quadradinho com o
+ * selo da quantidade grudado, título e total à direita.
+ * As duas cascas guardam EXATAMENTE o desenho/gesto aprovados:
+ * - `row` (Conta Corrente/Poupança): delega ao ListRow de sempre
+ *   (px-4 py-3, min-h 56, toque esmaece a 0,55, filete embaixo
+ *   salvo `last`, conteúdo expandido dentro do mesmo toque).
+ * - `card` (Cartões): Pressable próprio px-4 py-2 min-h 56 com
+ *   active:opacity-70 e rótulo "A pagar" sobre o valor; o conteúdo
+ *   expandido (baralho) fica FORA do cabeçalho, como já era —
+ *   nada do gesto do baralho nem do recolhimento muda aqui.
+ */
+export function GroupHeader({ tile, count, title, dimmed = false, valueCents, showValue, valueLabel, onPress, accessibilityLabel, variant = 'row', last = false, children }: {
+  tile: React.ReactNode;
+  count: number;
+  title: string;
+  dimmed?: boolean;
+  valueCents: number;
+  showValue: boolean;
+  valueLabel?: string;
+  onPress: () => void;
+  accessibilityLabel: string;
+  variant?: 'row' | 'card';
+  last?: boolean;
+  children?: React.ReactNode;
+}) {
+  const avatar = (
+    <View className="relative shrink-0">
+      {tile}
+      <CountBadge count={count} variant="tile" />
+    </View>
+  );
+  const value = <RollingOrHiddenAmount cents={valueCents} show={showValue} muted={dimmed} />;
+  if (variant === 'card') {
+    return (
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        className="flex-row items-center gap-3 px-4 py-2 min-h-[56px] active:opacity-70"
+      >
+        {avatar}
+        <View className="flex-1 min-w-0">
+          <Text className={`font-semibold text-base ${dimmed ? 'text-slate-600' : 'text-ink'}`} numberOfLines={1}>{title}</Text>
+        </View>
+        {valueLabel ? (
+          <View className="items-end shrink-0">
+            <Text className="text-xs text-slate-400 font-semibold">{valueLabel}</Text>
+            {value}
+          </View>
+        ) : value}
+      </Pressable>
+    );
+  }
+  return (
+    <ListRow
+      last={last}
+      avatar={avatar}
+      title={title}
+      dimmed={dimmed}
+      value={value}
+      onPress={onPress}
+      accessibilityLabel={accessibilityLabel}
+    >
+      {children}
+    </ListRow>
+  );
+}
+
+/**
+ * Cabeçalho "Arquivadas/Arquivados" — FONTE ÚNICA (rodada 5: bloco
+ * idêntico copiado em Contas e Cartões, só título/subtítulo mudavam).
+ * Ícone de arquivar em círculo 52 #E6F2EC com selo âmbar da
+ * quantidade, título 15 negrito e subtítulo 13; toque esmaece a 0,65.
+ */
+export function ArchivedGroupHeader({ count, title, subtitle, accessibilityLabel, onPress }: {
+  count: number;
+  title: string;
+  subtitle: string;
+  accessibilityLabel: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+      className="flex-row items-center gap-3 px-4 py-3.5"
+    >
+      <View className="relative">
+        <View className="w-[52px] h-[52px] rounded-full bg-[#E6F2EC] items-center justify-center">
+          <Text className="text-[22px]">{ICONS.arquivar}</Text>
+        </View>
+        <CountBadge count={count} variant="archived" />
+      </View>
+      <View className="flex-1 min-w-0">
+        <Text className="font-bold text-slate-900 text-[15px]">{title}</Text>
+        <Text className="text-[13px] text-slate-500">{subtitle}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
 /** Campo de busca das listas — FONTE ÚNICA (rodada 7 de
  *  otimização, 2026-12-25: era quase idêntico copiado no Fluxo
  *  e na Fatura). Só muda o que já mudava entre as telas: fundo
@@ -1029,6 +1190,48 @@ export function SearchField({ value, onChangeText, placeholder, accessibilityLab
       </Pressable>
     </View>
   );
+}
+
+/**
+ * Nome cortado com " (...)" — FONTE ÚNICA (rodada 5: existia em 3
+ * lugares com limiares divergentes — card do Fluxo >30, faturinha
+ * inline >28 e item da Fatura sem limiar, só medição). Vale o
+ * comportamento da peça principal/mais usada (LancamentoRow):
+ * o corte é MEDIDO no texto desenhado (onTextLayout), não por
+ * contagem — a largura útil muda com símbolo, valor e recuo; nome
+ * com mais de 30 caracteres já nasce cortado (mostrando 31) até a
+ * medição refinar, e o espaço antes do "(...)" recua 1 caractere
+ * ("Tiago Julio (...)", nunca colado). Só linha cortada repinta.
+ * Quem mostra o balão e com qual gesto continua decisão de cada
+ * tela (pouso do dedo no Fluxo/faturinha, toque na Fatura) —
+ * gesto aprovado não muda nesta unificação.
+ */
+export function useTruncatedName(title: string, enabled = true) {
+  const [trunc, setTrunc] = React.useState<{ title: string; shown: number } | null>(null);
+  const truncValid = enabled && !!trunc && trunc.title === title;
+  const truncated = truncValid || (enabled && title.length > 30);
+  const shownChars = truncValid ? trunc.shown : 31;
+  const displayTitle = truncated
+    ? `${title.slice(0, Math.max(6, shownChars - 5)).trimEnd()} (...)`
+    : title;
+  const onTitleLayout = React.useCallback(
+    (e: { nativeEvent: { lines: Array<{ text: string }> } }) => {
+      if (!enabled) return;
+      const line = e.nativeEvent.lines[0];
+      if (!line || line.text === title) return;
+      // Só mede com o título inteiro na tela; depois do (...) o texto
+      // desenhado é outro e não pode desfazer a medição.
+      if (displayTitle !== title) return;
+      const shown = line.text.replace(/…$/, '').length;
+      setTrunc((cur) =>
+        cur && cur.title === title && cur.shown === shown
+          ? cur
+          : { title, shown }
+      );
+    },
+    [enabled, title, displayTitle]
+  );
+  return { displayTitle, truncated, onTitleLayout };
 }
 
 /** Retângulo medido do nome tocado (measureInWindow da linha). */
