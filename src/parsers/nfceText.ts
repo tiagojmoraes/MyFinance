@@ -169,43 +169,49 @@ export function parseBrDateTime(raw: string): string | null {
 
 /** Extrai o Header da página da NFC-e (Passo 1 do ARQ-008). */
 
+/**
+ * Conversão unidade da nota → unidade base (fonte única: o
+ * PantryService gera o CASE da consulta de ofertas a partir daqui,
+ * para a SQL e este conversor nunca divergirem).
+ */
+export const BASE_UNIT_CONVERSIONS: Record<string, { factor: number; base: 'G' | 'ML' | 'UN' }> = {
+  G: { factor: 1, base: 'G' },
+  GR: { factor: 1, base: 'G' },
+  GRAMAS: { factor: 1, base: 'G' },
+  KG: { factor: 1000, base: 'G' },
+  KGS: { factor: 1000, base: 'G' },
+  QUILO: { factor: 1000, base: 'G' },
+  QUILOS: { factor: 1000, base: 'G' },
+  ML: { factor: 1, base: 'ML' },
+  MILILITRO: { factor: 1, base: 'ML' },
+  MILILITROS: { factor: 1, base: 'ML' },
+  L: { factor: 1000, base: 'ML' },
+  LT: { factor: 1000, base: 'ML' },
+  LITRO: { factor: 1000, base: 'ML' },
+  LITROS: { factor: 1000, base: 'ML' },
+  UN: { factor: 1, base: 'UN' },
+  UND: { factor: 1, base: 'UN' },
+  UNIDADE: { factor: 1, base: 'UN' },
+  UNIDADES: { factor: 1, base: 'UN' },
+  CX: { factor: 1, base: 'UN' },
+  PC: { factor: 1, base: 'UN' },
+  // v31: embalagens comuns em NFC-e — contam como 1 unidade (embalagem), não o conteúdo
+  UNID: { factor: 1, base: 'UN' },
+  PCT: { factor: 1, base: 'UN' },
+  PACOTE: { factor: 1, base: 'UN' },
+  BDJ: { factor: 1, base: 'UN' },
+  BANDEJA: { factor: 1, base: 'UN' },
+  FD: { factor: 1, base: 'UN' },
+  FARDO: { factor: 1, base: 'UN' },
+  SC: { factor: 1, base: 'UN' },
+  DZ: { factor: 12, base: 'UN' }, // dúzia
+};
+
 export function convertToBaseUnit(qty: number, unitOriginal: string | null): { deltaBase: number; baseUnit: 'G' | 'ML' | 'UN' } | null {
   // v31: ignora ponto/espaços no fim ("UN.", "PCT.") e normaliza maiúsculas
   // v33: ignora também o dígito de nota de rodapé ("BDJ9" → "BDJ")
   const unit = normalizeUnitToken(unitOriginal) ?? 'UN';
-  const factorMap: Record<string, { factor: number; base: 'G' | 'ML' | 'UN' }> = {
-    G: { factor: 1, base: 'G' },
-    GR: { factor: 1, base: 'G' },
-    GRAMAS: { factor: 1, base: 'G' },
-    KG: { factor: 1000, base: 'G' },
-    KGS: { factor: 1000, base: 'G' },
-    QUILO: { factor: 1000, base: 'G' },
-    QUILOS: { factor: 1000, base: 'G' },
-    ML: { factor: 1, base: 'ML' },
-    MILILITRO: { factor: 1, base: 'ML' },
-    MILILITROS: { factor: 1, base: 'ML' },
-    L: { factor: 1000, base: 'ML' },
-    LT: { factor: 1000, base: 'ML' },
-    LITRO: { factor: 1000, base: 'ML' },
-    LITROS: { factor: 1000, base: 'ML' },
-    UN: { factor: 1, base: 'UN' },
-    UND: { factor: 1, base: 'UN' },
-    UNIDADE: { factor: 1, base: 'UN' },
-    UNIDADES: { factor: 1, base: 'UN' },
-    CX: { factor: 1, base: 'UN' },
-    PC: { factor: 1, base: 'UN' },
-    // v31: embalagens comuns em NFC-e — contam como 1 unidade (embalagem), não o conteúdo
-    UNID: { factor: 1, base: 'UN' },
-    PCT: { factor: 1, base: 'UN' },
-    PACOTE: { factor: 1, base: 'UN' },
-    BDJ: { factor: 1, base: 'UN' },
-    BANDEJA: { factor: 1, base: 'UN' },
-    FD: { factor: 1, base: 'UN' },
-    FARDO: { factor: 1, base: 'UN' },
-    SC: { factor: 1, base: 'UN' },
-    DZ: { factor: 12, base: 'UN' }, // dúzia
-  };
-  const entry = factorMap[unit];
+  const entry = BASE_UNIT_CONVERSIONS[unit];
   if (!entry) return null;
   return { deltaBase: Math.round(qty * entry.factor), baseUnit: entry.base };
 }

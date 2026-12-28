@@ -11,7 +11,7 @@ import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { nowIso } from '../lib/dates';
 import { PantryService } from './PantryService';
-import { escolherCesta } from '../lib/listaCesta';
+import { precificarLista } from '../lib/listaPreco';
 
 export type ShoppingListStatus = 'OPEN' | 'CLOSED';
 
@@ -31,17 +31,9 @@ export interface ShoppingListItemRow {
   qty_base: number;
 }
 
-export interface ShoppingListItemWithProduct extends ShoppingListItemRow {
-  name: string;
-  base_unit: 'G' | 'ML' | 'UN' | null;
-  category_id: string | null;
-  category_name: string | null;
-  parent_name: string | null;
-}
-
 export interface ShoppingListSummary extends ShoppingListRow {
   itemCount: number;
-  /** Total estimado em CENTAVOS: cesta inteira no estabelecimento escolhido. */
+  /** Total previsto em CENTAVOS: menor última compra de cada item. */
   estimatedTotalCents: number;
 }
 
@@ -49,8 +41,8 @@ export class ShoppingListService {
   private pantry: PantryService;
 
   constructor(private db: DbDriver, pantry?: PantryService) {
-    // Total estimado usa a MESMA regra do detalhe: cesta inteira num
-    // estabelecimento só (cobertura primeiro, menor total depois).
+    // Total previsto usa a MESMA regra do detalhe e do link:
+    // última compra em cada loja, a mais barata entre elas.
     this.pantry = pantry ?? new PantryService(db);
   }
 
@@ -97,8 +89,8 @@ export class ShoppingListService {
   // ---------------- LISTAGEM ----------------
 
   /**
-   * Listas salvas com nº de itens e total estimado da cesta inteira no
-   * estabelecimento escolhido. Item sem preço ali conta 0 no total.
+   * Listas salvas com nº de itens e total previsto (menor última
+   * compra de cada item; item sem compra conhecida conta 0).
    */
   /** Só a contagem (aba da Despensa): sem montar resumos/preços. */
   async countLists(): Promise<number> {
@@ -132,31 +124,41 @@ export class ShoppingListService {
       return {
         ...l,
         itemCount: arr.length,
-        estimatedTotalCents: roundedCents(escolherCesta(listData).totalCents),
+        estimatedTotalCents: precificarLista(listData).totalCents,
       };
     });
   }
 
-  async getList(listId: string): Promise<ShoppingListRow | null> {
-    return this.db.getFirstAsync<ShoppingListRow>(
-      'SELECT id, name, created_at, updated_at, status FROM shopping_lists WHERE id = ?',
-      [listId]
-    );
-  }
-
-  async getItems(listId: string): Promise<ShoppingListItemWithProduct[]> {
-    return this.db.getAllAsync<ShoppingListItemWithProduct>(
-      `SELECT sli.id, sli.list_id, sli.product_id, sli.qty_base,
-              pc.name AS name, pc.base_unit AS base_unit, pc.category_id AS category_id,
-              c.name AS category_name, p.name AS parent_name
-         FROM shopping_list_items sli
-         JOIN products_catalog pc ON pc.id = sli.product_id
-         LEFT JOIN categories c ON c.id = pc.category_id
-         LEFT JOIN categories p ON p.id = c.parent_id
-        WHERE sli.list_id = ?
+  /**
+   * Lista + itens numa consulta só (preview e exportar buscavam os
+   * dois em separado). Itens na ordem do nome do produto; item cujo
+   * produto saiu do catálogo não entra. Null = lista não existe.
+   */
+  async getListWithItems(
+    listId: string,
+  ): Promise<{ list: ShoppingListRow; items: ShoppingListItemRow[] } | null> {
+    const rows = await this.db.getAllAsync<ShoppingListRow & {
+      item_id: string | null; product_id: string | null; qty_base: number | null;
+      catalog_id: string | null;
+    }>(
+      `SELECT l.id, l.name, l.created_at, l.updated_at, l.status,
+              sli.id AS item_id, sli.product_id, sli.qty_base,
+              pc.id AS catalog_id
+         FROM shopping_lists l
+         LEFT JOIN shopping_list_items sli ON sli.list_id = l.id
+         LEFT JOIN products_catalog pc ON pc.id = sli.product_id
+        WHERE l.id = ?
         ORDER BY pc.name`,
       [listId]
     );
+    if (rows.length === 0) return null;
+    const { item_id: _i, product_id: _p, qty_base: _q, catalog_id: _c, ...list } = rows[0];
+    return {
+      list,
+      items: rows.flatMap((r) => (r.item_id && r.product_id && r.qty_base != null && r.catalog_id
+        ? [{ id: r.item_id, list_id: listId, product_id: r.product_id, qty_base: r.qty_base }]
+        : [])),
+    };
   }
 
   // ---------------- EDIÇÃO DE ITENS ----------------
@@ -193,16 +195,5 @@ export class ShoppingListService {
   async touch(listId: string): Promise<void> {
     await this.db.runAsync('UPDATE shopping_lists SET updated_at = ? WHERE id = ?', [nowIso(), listId]);
   }
-}
-
-function roundedCents(c: number): number {
-  return Math.round(c * 100) / 100;
-}
-
-/** Rótulo curto da unidade na tela: Kilos → kg, Litros → L, Unidade → un. */
-export function unitLabel(u: 'G' | 'ML' | 'UN' | null | undefined): string {
-  if (u === 'G') return 'kg';
-  if (u === 'ML') return 'L';
-  return 'un';
 }
 

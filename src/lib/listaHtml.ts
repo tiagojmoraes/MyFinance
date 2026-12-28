@@ -1,6 +1,9 @@
 import { displayProductName } from './productName';
 import { ymdToBr } from './dates';
-import type { CestaEscolhida, CestaItem } from './listaCesta';
+import {
+  chaveLoja, melhorOfertaUltimas,
+  type ItemListaPrecificado, type ListaPrecificada,
+} from './listaPreco';
 import type { ListaCompraOffer, ListaCompraProduct } from '../services/PantryService';
 
 /** Chave do andamento no aparelho de quem compra (e no link sincronizado). */
@@ -11,8 +14,10 @@ export function listaStorageKey(listId: string): string {
 export interface ListaHtmlInput {
   listId: string;
   listName: string;
-  updatedAt: string;
-  cesta: CestaEscolhida;
+  /** Lista já precificada pela regra única (lib/listaPreco). */
+  precificada: ListaPrecificada;
+  /** Resumo calculado uma vez, o mesmo da mensagem do link. */
+  resumo: { itens: number; previstoCents: number };
   /** Catálogo inteiro classificado, para incluir item na hora no HTML. */
   catalog?: ListaCompraProduct[];
 }
@@ -30,8 +35,6 @@ interface HtmlItem {
   price: number | null;
   /** Preço da última compra: referência pra destacar o ajuste de hoje. */
   lastPrice: number | null;
-  predictedCents: number;
-  missing: boolean;
 }
 
 interface HtmlCatalogEntry {
@@ -39,16 +42,15 @@ interface HtmlCatalogEntry {
   name: string;
   category: string;
   unit: HtmlUnit;
-  /** Último preço conhecido (loja escolhida ou menor em outro lugar). */
+  /** Menor entre as últimas compras por loja. */
   price: number | null;
   ref: string;
 }
 
 interface HtmlStore {
   label: string;
-  chosen: boolean;
-  /** productId -> última compra naquele lugar. */
-  prices: Record<string, { price: number; date: string }>;
+  /** productId -> última compra naquele lugar (ts = yyyymmdd, desempate). */
+  prices: Record<string, { price: number; date: string; ts: number }>;
 }
 
 function unitOf(p: ListaCompraProduct): HtmlUnit {
@@ -77,21 +79,13 @@ function shortStore(name: string): string {
     ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
 }
 
-const offerStoreKey = (o: ListaCompraOffer) => `${o.cnpj ?? '_'}::${o.storeName}`;
-
-function lowestOffer(p: ListaCompraProduct): ListaCompraOffer | null {
-  return p.offers.slice().sort((a, b) =>
-    a.unitPriceBaseCents - b.unitPriceBaseCents
-    || (a.date < b.date ? 1 : -1))[0] ?? null;
-}
-
-function toHtmlItem(item: CestaItem): HtmlItem {
+function toHtmlItem(item: ItemListaPrecificado): HtmlItem {
   const p = item.product;
   const unit = unitOf(p);
   const qty = unit === 'un' ? p.qtyBase : p.qtyBase / 1000;
-  // Na lista, o valor que nasce é o menor preço conhecido do item;
+  // Na lista, o valor que nasce é a menor última compra do item;
   // a aba Por estabelecimento diz onde esse preço foi visto.
-  const offer = lowestOffer(p);
+  const offer = item.offer;
   return {
     id: p.productId,
     name: displayProductName(p.name),
@@ -103,8 +97,6 @@ function toHtmlItem(item: CestaItem): HtmlItem {
     unit,
     price: offer ? priceOf(offer, unit) : null,
     lastPrice: offer ? priceOf(offer, unit) : null,
-    predictedCents: offer ? Math.round(p.qtyBase * offer.unitPriceBaseCents) : 0,
-    missing: !offer,
   };
 }
 
@@ -125,30 +117,16 @@ function toHtmlItem(item: CestaItem): HtmlItem {
  *   Item sem última compra em lugar nenhum simplesmente não aparece.
  * Estado salvo no aparelho de quem compra (localStorage).
  */
-/** Resumo da mensagem de compartilhamento: mesma conta do cabeçalho. */
-export function resumoLista(cesta: CestaEscolhida): { itens: number; previstoCents: number } {
-  const items = cesta.chosen ? cesta.chosen.items.map(toHtmlItem) : cesta.missing.map(toHtmlItem);
-  return {
-    itens: items.length,
-    previstoCents: items.reduce((a, i) => a + i.predictedCents, 0),
-  };
-}
-
 export function buildListaHtml(input: ListaHtmlInput): string {
-  const { cesta } = input;
-  const chosenKey = cesta.chosen?.key ?? null;
-  const items: HtmlItem[] = cesta.chosen
-    ? cesta.chosen.items.map(toHtmlItem)
-    : cesta.missing.map(toHtmlItem);
-  const predictedCents = resumoLista(cesta).previstoCents;
-  const predictedLabel = (predictedCents / 100).toLocaleString('pt-BR', {
+  const items: HtmlItem[] = input.precificada.items.map(toHtmlItem);
+  const predictedLabel = (input.resumo.previstoCents / 100).toLocaleString('pt-BR', {
     style: 'currency', currency: 'BRL',
   });
 
   const catalogProducts = input.catalog ?? [];
   const catalog: HtmlCatalogEntry[] = catalogProducts.map((p) => {
     const unit = unitOf(p);
-    const lowest = lowestOffer(p);
+    const lowest = melhorOfertaUltimas(p);
     return {
       id: p.productId,
       name: displayProductName(p.name),
@@ -161,41 +139,43 @@ export function buildListaHtml(input: ListaHtmlInput): string {
     };
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
-  // Por estabelecimento: última compra de cada produto do catálogo em
-  // cada loja, para o HTML agrupar cada item onde ele é mais barato.
+  // Por estabelecimento: última compra de cada produto (lista +
+  // catálogo inteiro) em cada loja, numa passada pelas ofertas —
+  // loja que só tem item do catálogo também entra, senão item
+  // incluído no mercado agrupava na loja errada.
+  const lojas = new Map<string, { storeName: string; prices: HtmlStore['prices'] }>();
+  const vistos = new Set<string>();
+  for (const p of [...catalogProducts, ...input.precificada.items.map((i) => i.product)]) {
+    if (vistos.has(p.productId)) continue;
+    vistos.add(p.productId);
+    const unit = unitOf(p);
+    for (const offer of p.offers) {
+      const key = chaveLoja(offer);
+      const loja = lojas.get(key) ?? { storeName: offer.storeName, prices: {} };
+      loja.prices[p.productId] = {
+        price: priceOf(offer, unit),
+        date: offer.date ? ymdToBr(offer.date) : '',
+        ts: offer.date ? Number(offer.date.replace(/-/g, '')) : 0,
+      };
+      lojas.set(key, loja);
+    }
+  }
+  const lojasOrdenadas = [...lojas.entries()]
+    .sort((a, b) => a[1].storeName.localeCompare(b[1].storeName, 'pt-BR')
+      || a[0].localeCompare(b[0]));
   const nameCount = new Map<string, number>();
-  for (const loja of cesta.ranking) {
+  for (const [, loja] of lojasOrdenadas) {
     nameCount.set(loja.storeName, (nameCount.get(loja.storeName) ?? 0) + 1);
   }
   const nameSeen = new Map<string, number>();
-  const stores: HtmlStore[] = cesta.ranking.map((loja) => {
+  const stores: HtmlStore[] = lojasOrdenadas.map(([, loja]) => {
     const seen = (nameSeen.get(loja.storeName) ?? 0) + 1;
     nameSeen.set(loja.storeName, seen);
-    const prices: HtmlStore['prices'] = {};
-    for (const p of catalogProducts) {
-      const offer = p.offers.find((o) => offerStoreKey(o) === loja.key);
-      if (offer) {
-        prices[p.productId] = {
-          price: priceOf(offer, unitOf(p)),
-          date: offer.date ? ymdToBr(offer.date) : '',
-        };
-      }
-    }
-    // Itens da lista entram mesmo se o catálogo não veio.
-    for (const item of loja.items) {
-      if (item.offer && !prices[item.product.productId]) {
-        prices[item.product.productId] = {
-          price: priceOf(item.offer, unitOf(item.product)),
-          date: item.offer.date ? ymdToBr(item.offer.date) : '',
-        };
-      }
-    }
     return {
       label: (nameCount.get(loja.storeName) ?? 0) > 1
         ? `${shortStore(loja.storeName)} (${seen})`
         : shortStore(loja.storeName),
-      chosen: chosenKey === loja.key,
-      prices,
+      prices: loja.prices,
     };
   });
 
@@ -312,7 +292,7 @@ var norm=function(s){return String(s).normalize('NFD').replace(/[\\u0300-\\u036f
 function freshRows(){
   return DATA.items.map(function(it){
     return {id:it.id,name:it.name,category:it.category,ref:it.ref,qty:it.qty,unit:it.unit,
-      baseUnit:it.unit,price:it.price,lastPrice:it.lastPrice,predictedCents:it.predictedCents,missing:it.missing,
+      baseUnit:it.unit,price:it.price,lastPrice:it.lastPrice,
       added:false,free:false,done:false};
   });
 }
@@ -378,8 +358,7 @@ state.rows.forEach(function(row){
   if(!src)DATA.catalog.forEach(function(c){if(c.id===row.id)src=c});
   if(!src||src.price==null)return;
   if(row.price==null||row.price===row.lastPrice)row.price=src.price;
-  row.ref=src.ref;row.lastPrice=src.price;row.missing=false;
-  if(!row.added&&src.predictedCents!=null)row.predictedCents=src.predictedCents;
+  row.ref=src.ref;row.lastPrice=src.price;
 });
 // Salva em silêncio, sem mensagem na tela: no aparelho a cada toque
 // e, no link sincronizado, também no servidor (criptografado, com a
@@ -466,7 +445,9 @@ function qtyInBase(row){
   if(row.baseUnit==='L'&&row.unit==='ml')return row.qty/1000;
   return row.qty;
 }
-function subtotal(row){return qtyInBase(row)*(row.price||0)}
+// Linha arredondada ao centavo: o total é a soma das linhas exibidas,
+// igual ao total previsto do app.
+function subtotal(row){return Math.round(qtyInBase(row)*(row.price||0)*100)/100}
 function unitOptions(row){
   if(row.baseUnit==='kg')return['kg','g'];
   if(row.baseUnit==='L')return['L','ml'];
@@ -558,9 +539,10 @@ function pricedPlaces(row){
   if(!row.id)return out;
   DATA.stores.forEach(function(st){
     var entry=st.prices[row.id];
-    if(entry)out.push({label:st.label,chosen:st.chosen,price:entry.price,date:entry.date});
+    if(entry)out.push({label:st.label,price:entry.price,date:entry.date,ts:entry.ts||0});
   });
-  out.sort(function(a,b){return a.price-b.price||a.label.localeCompare(b.label,'pt-BR')});
+  // Mesmo desempate da regra de preço: menor, última mais recente, nome.
+  out.sort(function(a,b){return a.price-b.price||b.ts-a.ts||a.label.localeCompare(b.label,'pt-BR')});
   return out;
 }
 function renderPrecos(){
@@ -735,8 +717,7 @@ function addCatalog(id){
   state.removedIds=state.removedIds.filter(function(id){return id!==c.id});
   state.rows.push({id:c.id,name:c.name,category:c.category,ref:c.ref,qty:1,unit:c.unit,
     baseUnit:c.unit,price:c.price,lastPrice:c.price,
-    predictedCents:c.price!=null?Math.round(c.price*100):0,
-    missing:c.price==null,added:true,free:false,done:false});
+    added:true,free:false,done:false});
   save();render();renderResults(false);
   toast(c.name+' incluído'+(c.price!=null?' · '+brl(c.price)+'/'+c.unit:''));
 }

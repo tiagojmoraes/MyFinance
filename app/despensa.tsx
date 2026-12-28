@@ -25,8 +25,8 @@ import { displayProductName, productKey } from '../src/lib/productName';
 import { ymdToBr } from '../src/lib/dates';
 import type { ListaCompraProduct, ListaCompraOffer } from '../src/services/PantryService';
 import type { ShoppingListSummary } from '../src/services/ShoppingListService';
-import { escolherCesta, type CestaEscolhida } from '../src/lib/listaCesta';
-import { buildListaHtml, listaStorageKey, resumoLista } from '../src/lib/listaHtml';
+import { precificarLista, resumoDaLista, type ListaPrecificada } from '../src/lib/listaPreco';
+import { buildListaHtml, listaStorageKey } from '../src/lib/listaHtml';
 import { criarLinkLista } from '../src/lib/listaSync';
 
 /** v106 — junta mensagem + códigos de erro do nativo (expo-modules). Usado
@@ -84,7 +84,7 @@ function priceLabel(offer: ListaCompraOffer): string {
   return `${formatBRL(Math.round(offer.unitPriceBaseCents * 100) / 100)}/UN`;
 }
 
-const fmtListTotal = (c: number) => formatBRL(Math.round(c * 100) / 100);
+const fmtListTotal = (c: number) => formatBRL(Math.round(c));
 
 export default function DespensaScreen() {
   const services = useServices();
@@ -106,9 +106,7 @@ export default function DespensaScreen() {
   const [listCount, setListCount] = React.useState(0);
   const [previewListId, setPreviewListId] = React.useState<string | null>(null);
   const [previewListData, setPreviewListData] = React.useState<ListaCompraProduct[]>([]);
-  const [previewListMeta, setPreviewListMeta] = React.useState<{
-    name: string; updatedAt: string;
-  } | null>(null);
+  const [previewListName, setPreviewListName] = React.useState<string | null>(null);
   /** Anti duplo toque do exportar HTML (gera + compartilha). */
   const [exportBusy, setExportBusy] = React.useState(false);
   const scrollRef = React.useRef<ScrollViewInstance | null>(null);
@@ -128,21 +126,18 @@ export default function DespensaScreen() {
 
   const reloadPreview = React.useCallback(async (listId: string) => {
     try {
-      const [meta, items] = await Promise.all([
-        services.shoppingList.getList(listId),
-        services.shoppingList.getItems(listId),
-      ]);
-      if (!meta) {
+      const found = await services.shoppingList.getListWithItems(listId);
+      if (!found) {
         setPreviewListId(null);
         setPreviewListData([]);
-        setPreviewListMeta(null);
+        setPreviewListName(null);
         return;
       }
       const data = await services.pantry.getListaCompraData(
-        items.map((it) => ({ productId: it.product_id, qtyBase: it.qty_base }))
+        found.items.map((it) => ({ productId: it.product_id, qtyBase: it.qty_base }))
       );
       setPreviewListData(data);
-      setPreviewListMeta({ name: meta.name, updatedAt: meta.updated_at });
+      setPreviewListName(found.list.name);
     } catch {
       setPreviewListData([]);
     }
@@ -184,7 +179,7 @@ export default function DespensaScreen() {
   const closeList = React.useCallback(() => {
     setPreviewListId(null);
     setPreviewListData([]);
-    setPreviewListMeta(null);
+    setPreviewListName(null);
   }, []);
 
   const deleteList = React.useCallback(async (listId: string) => {
@@ -224,11 +219,11 @@ export default function DespensaScreen() {
     }
   }, [services, bump]);
 
-  // Preview: só a visão ATIVA é agrupada (a outra não é montada); fora do
-  // preview (aba Estoque ou lista de listas) nenhum agrupamento roda.
+  // Preview: precifica só com a lista aberta (aba Estoque ou lista de
+  // listas não calcula preço nenhum).
   const previewActive = listaTab === 'COMPRA' && previewListId != null;
-  const cesta = React.useMemo<CestaEscolhida | null>(
-    () => (previewActive ? escolherCesta(previewListData) : null),
+  const precificada = React.useMemo<ListaPrecificada | null>(
+    () => (previewActive ? precificarLista(previewListData) : null),
     [previewActive, previewListData]
   );
 
@@ -238,25 +233,22 @@ export default function DespensaScreen() {
     if (exportBusy) return;
     setExportBusy(true);
     try {
-      const [meta, items] = await Promise.all([
-        services.shoppingList.getList(listId),
-        services.shoppingList.getItems(listId),
-      ]);
-      if (!meta) { showToast('Lista não encontrada', 'err'); return; }
-      const data = await services.pantry.getListaCompraData(
-        items.map((it) => ({ productId: it.product_id, qtyBase: it.qty_base }))
+      const found = await services.shoppingList.getListWithItems(listId);
+      if (!found) { showToast('Lista não encontrada', 'err'); return; }
+      // Lista + catálogo classificado ativo inteiro numa busca só,
+      // reaproveitando as ofertas (incluir item na hora no mercado).
+      const { items: data, catalog } = await services.pantry.getListaCompraComCatalogo(
+        found.items.map((it) => ({ productId: it.product_id, qtyBase: it.qty_base }))
       );
-      // Catálogo inteiro embutido no HTML: incluir item na hora no mercado.
-      const catalogo = await services.pantry.listClassifiedActive();
-      const catalog = await services.pantry.getListaCompraData(
-        catalogo.map((p) => ({ productId: p.product_id, qtyBase: 0 }))
-      );
-      const cestaExport = escolherCesta(data);
+      // Precifica e resume uma vez: o mesmo resumo vai no cabeçalho
+      // do HTML e na mensagem do link.
+      const precificadaExport = precificarLista(data);
+      const resumo = resumoDaLista(precificadaExport);
       const html = buildListaHtml({
         listId,
-        listName: meta.name,
-        updatedAt: meta.updated_at,
-        cesta: cestaExport,
+        listName: found.list.name,
+        precificada: precificadaExport,
+        resumo,
         catalog,
       });
       // Link sincronizado: quem abre marca/ajusta e o andamento salva
@@ -264,7 +256,7 @@ export default function DespensaScreen() {
       // parou. Sem rede ou servidor fora, cai para o arquivo HTML
       // para a exportação nunca ficar morta.
       try {
-        const mensagem = await criarLinkLista(html, listaStorageKey(listId), resumoLista(cestaExport));
+        const mensagem = await criarLinkLista(html, listaStorageKey(listId), resumo);
         await Share.share({ message: mensagem }, { dialogTitle: 'Compartilhar lista' });
         return;
       } catch (err) {
@@ -412,10 +404,9 @@ export default function DespensaScreen() {
            * carrinho antigo + botões para ajustar quantidade, incluir e
            * remover itens, e exportar HTML. */
           <ListPreview
-            listName={previewListMeta?.name ?? 'Lista'}
-            updatedAt={previewListMeta?.updatedAt ?? ''}
+            listName={previewListName ?? 'Lista'}
             data={previewListData}
-            cesta={cesta}
+            precificada={precificada}
             exportBusy={exportBusy}
             onClose={closeList}
             onExport={() => { if (previewListId) void exportList(previewListId); }}
@@ -605,22 +596,21 @@ const ListRow = React.memo(function ListRow({ list, onPress, onExport, exportBus
   );
 });
 
-/** Preview da lista: só o estabelecimento mais barato escolhido e os
- *  itens uma vez só. Item sem preço ali entra pelo menor preço conhecido
- *  em outro lugar. Sem comparação. */
+/** Preview da lista: cada item uma vez só, pelo preço da menor
+ *  última compra entre as lojas (regra única, lib/listaPreco).
+ *  Sem comparação nem ranking de lojas. */
 const ListPreview = React.memo(function ListPreview(props: {
   listName: string;
-  updatedAt: string;
   data: ListaCompraProduct[];
-  cesta: CestaEscolhida | null;
+  precificada: ListaPrecificada | null;
   exportBusy: boolean;
   onClose: () => void;
   onExport: () => void;
   onRemoveItem: (productId: string) => Promise<void>;
   onSetQty: (productId: string, qtyBase: number) => Promise<void>;
 }) {
-  const cesta = props.cesta;
-  const chosen = cesta?.chosen ?? null;
+  const precificada = props.precificada;
+  const temPreco = precificada?.items.some((i) => i.offer) ?? false;
   return (
     <>
       <Card className="gap-2">
@@ -651,27 +641,24 @@ const ListPreview = React.memo(function ListPreview(props: {
           <Card className="!py-3 flex-row justify-between items-center">
             <View className="flex-1 pr-2">
               <Text className="text-sm font-semibold text-slate-700">
-                {chosen ? `Comprar no ${chosen.storeName}` : 'Sem preço em notas lidas'}
+                {temPreco ? 'Menor última compra de cada item' : 'Sem preço em notas lidas'}
               </Text>
             </View>
             <Text className="text-xl font-bold text-emerald-700">
-              {fmtListTotal(Math.round((cesta?.totalCents ?? 0) * 100) / 100)}
+              {fmtListTotal(precificada?.totalCents ?? 0)}
             </Text>
           </Card>
 
-          {(chosen?.items ?? cesta?.missing ?? []).map(({ product: p, offer, reference, subtotalCents }) => {
-            const priced = offer ?? reference;
+          {(precificada?.items ?? []).map(({ product: p, offer, subtotalCents }) => {
             return (
               <PreviewItemCard
                 key={p.productId}
                 p={p}
-                rightLabel={priced ? priceLabel(priced) : 'preencher o preço de hoje'}
+                rightLabel={offer ? priceLabel(offer) : 'preencher o preço de hoje'}
                 rightSubLabel={offer
-                  ? (offer.date ? `última compra aqui · ${ymdToBr(offer.date)}` : 'última compra aqui')
-                  : reference
-                    ? `última no ${reference.storeName}${reference.date ? ` · ${ymdToBr(reference.date)}` : ''}`
-                    : undefined}
-                subtotalLabel={priced ? fmtListTotal(Math.round(subtotalCents * 100) / 100) : undefined}
+                  ? `última no ${offer.storeName}${offer.date ? ` · ${ymdToBr(offer.date)}` : ''}`
+                  : undefined}
+                subtotalLabel={offer ? fmtListTotal(subtotalCents) : undefined}
                 onRemove={props.onRemoveItem}
                 onSetQty={props.onSetQty}
               />

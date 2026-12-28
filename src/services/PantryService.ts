@@ -9,11 +9,18 @@
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { nowIso, spDateOfIso } from '../lib/dates';
-import { convertToBaseUnit, normalizeUnitToken } from '../parsers/nfce';
+import { BASE_UNIT_CONVERSIONS, convertToBaseUnit, normalizeUnitToken } from '../parsers/nfce';
 import { PantryStockRepo, PantryLedgerRepo } from '../repos/misc';
 import type { PantryLedgerRow } from '../repos/misc';
 
 export type MovementReason = PantryLedgerRow['reason_code'];
+
+/** CASEs da consulta de ofertas gerados do mapa único de conversão
+ *  (parsers/nfceText) — SQL e convertToBaseUnit nunca divergem. */
+const UNIT_DIM_CASE = Object.entries(BASE_UNIT_CONVERSIONS)
+  .map(([unit, c]) => `WHEN '${unit}' THEN '${c.base}'`).join(' ');
+const UNIT_FACTOR_CASE = Object.entries(BASE_UNIT_CONVERSIONS)
+  .map(([unit, c]) => `WHEN '${unit}' THEN ${c.factor}`).join(' ');
 
 export class PantryService {
   private stock: PantryStockRepo;
@@ -204,138 +211,183 @@ export class PantryService {
 
   // ------------------------------------------------------ lista de compra ----
 
-  /** v104 — LISTA DE COMPRA com quantidade por item.
-   *  Recebe uma lista de itens (`items`) com `productId` e `qtyBase`
-   *  (quantidade na UNIDADE BASE — gramas para KG, ml para L, unidades para
-   *  UN). O retorno inclui o preço unitário por BASE para cada loja, com a
-   *  MELHOR oferta destacada (menor preço entre lojas).
+  /**
+   * LISTA DE COMPRA com quantidade por item (`qtyBase` na UNIDADE
+   * BASE — g para Kilos, ml para Litros, un para Unidade).
    *
-   *  v32 — preço por base = `total_cents / deltaBase` (preço EFETIVO pago).
-   *  Antes usava `nfce_items.unit_price_cents` cru com /1000 fixo para peso/
-   *  volume, o que errava por DZ (12×), por nota com unidade em gramas
-   *  (1000×) e quando o "Vl. Unit." vinha arredondado/inconsistente. O total
-   *  é o campo conferido contra o total da nota na leitura. KG nunca mistura
-   *  com UN. */
+   * `offers` traz SÓ a última compra de cada produto em cada loja
+   * (CNPJ + nome), já filtrada pela dimensão do produto — é o
+   * contrato que a regra de preço (lib/listaPreco) consome: entre
+   * essas últimas, a mais barata. A última por loja sai da SQL
+   * (ROW_NUMBER), sem carregar o histórico inteiro das notas.
+   *
+   * Preço por base = valor pago do item ÷ quantidade convertida
+   * (total bruto menos desconto do item): o total é o campo
+   * conferido contra o total da nota na leitura; usar o "Vl. Unit."
+   * cru errava por DZ (12×), por nota em gramas (1000×) e quando o
+   * unitário vinha arredondado. KG nunca mistura com UN: compra de
+   * outra dimensão não vira oferta (e não bloqueia a anterior da
+   * mesma loja na dimensão certa). Produto sem unidade base
+   * cadastrada assume a dimensão da compra válida mais recente.
+   */
   async getListaCompraData(items: ListaCompraItemInput[]): Promise<ListaCompraProduct[]> {
     if (items.length === 0) return [];
-    const ids = items.map((i) => i.productId);
+    return (await this.buscarListaCompra(items, false)).items;
+  }
+
+  /**
+   * Exportar: itens da lista + catálogo classificado ativo INTEIRO
+   * numa busca só (2 consultas), reaproveitando as ofertas de quem
+   * está nos dois — antes eram duas buscas completas, com os itens
+   * da lista consultados de novo dentro do catálogo.
+   */
+  async getListaCompraComCatalogo(
+    items: ListaCompraItemInput[],
+  ): Promise<{ items: ListaCompraProduct[]; catalog: ListaCompraProduct[] }> {
+    return this.buscarListaCompra(items, true);
+  }
+
+  private async buscarListaCompra(
+    items: ListaCompraItemInput[],
+    comCatalogo: boolean,
+  ): Promise<{ items: ListaCompraProduct[]; catalog: ListaCompraProduct[] }> {
+    const ids = [...new Set(items.map((i) => i.productId))];
     const marks = ids.map(() => '?').join(',');
+    const catalogoSql = `(COALESCE(pc.origin, 'USER') = 'USER'
+          AND COALESCE(pc.status, 'ATIVO') = 'ATIVO')`;
     const prods = await this.db.getAllAsync<{
-      id: string; name: string; base_unit: 'G' | 'ML' | 'UN' | null; category_id: string | null;
-      category_name: string | null; parent_name: string | null;
-      quantity_base: number | null; low_threshold_base: number | null;
+      id: string; name: string; base_unit: 'G' | 'ML' | 'UN' | null;
+      category_name: string | null; no_catalogo: number;
     }>(
-      `SELECT pc.id, pc.name, pc.base_unit, pc.category_id,
-              c.name AS category_name, p.name AS parent_name,
-              ps.quantity_base AS quantity_base,
-              ps.low_threshold_base AS low_threshold_base
+      `SELECT pc.id, pc.name, pc.base_unit,
+              c.name AS category_name,
+              CASE WHEN ${catalogoSql} THEN 1 ELSE 0 END AS no_catalogo
          FROM products_catalog pc
          LEFT JOIN categories c ON c.id = pc.category_id
-         LEFT JOIN categories p ON p.id = c.parent_id
-         LEFT JOIN pantry_stock ps ON ps.product_id = pc.id
-        WHERE pc.id IN (${marks})`,
+        WHERE ${ids.length ? `pc.id IN (${marks})` : '0'}
+           ${comCatalogo ? `OR ${catalogoSql}` : ''}
+        ORDER BY pc.name`,
       [...ids] as never
     );
-    const qtyByProduct = new Map<string, number>();
-    for (const it of items) qtyByProduct.set(it.productId, Math.max(0, it.qtyBase || 0));
 
     const byProduct = new Map<string, ListaCompraProduct>();
-    for (const it of items) {
-      const cat = prods.find((p) => p.id === it.productId);
-      byProduct.set(it.productId, {
-        productId: it.productId,
-        name: cat?.name ?? 'Produto',
-        baseUnit: cat?.base_unit ?? null,
-        categoryId: cat?.category_id ?? null,
-        categoryName: cat?.category_name ?? null,
-        parentCategoryName: cat?.parent_name ?? null,
+    const catalog: ListaCompraProduct[] = [];
+    for (const p of prods) {
+      const entry: ListaCompraProduct = {
+        productId: p.id,
+        name: p.name,
+        baseUnit: p.base_unit,
+        categoryName: p.category_name,
         dim: null,
+        qtyBase: 0,
         offers: [],
-        currentBase: cat?.quantity_base ?? 0,
-        minBase: cat?.low_threshold_base ?? null,
-        qtyBase: qtyByProduct.get(it.productId) ?? 0,
-        aggregate: null,
-      });
-    }
-
-    const rows = await this.db.getAllAsync<{
-      product_id: string; qty: number | null; unit_original: string | null;
-      total_cents: number | null; unit_price_cents: number | null;
-      discount_cents: number | null;
-      store_name: string | null; issued_at: string | null; access_key: string;
-      doc_cnpj: string | null;
-    }>(
-      `SELECT ni.product_id, ni.qty, ni.unit_original, ni.total_cents, ni.unit_price_cents,
-              ni.discount_cents,
-              d.store_name, d.issued_at, d.access_key, d.cnpj AS doc_cnpj
-         FROM nfce_items ni
-         JOIN nfce_documents d ON d.access_key = ni.access_key
-        WHERE ni.product_id IN (${marks})
-          AND ni.status = 'PARSED' AND ni.qty > 0 AND ni.total_cents > 0
-          AND d.issued_at IS NOT NULL
-        ORDER BY ni.product_id, d.issued_at DESC, ni.line_number ASC`,
-      [...ids] as never
-    );
-
-    const seenStore = new Map<string, Set<string>>();
-    for (const r of rows) {
-      const entry = byProduct.get(r.product_id);
-      if (!entry) continue;
-      const conv = convertToBaseUnit(r.qty ?? 0, r.unit_original);
-      if (!conv || conv.deltaBase <= 0) continue;
-      const dim = entry.baseUnit ?? entry.dim;
-      if (dim && conv.baseUnit !== dim) continue;
-      if (!entry.dim) entry.dim = conv.baseUnit;
-      const loja = r.store_name ?? 'Loja não identificada';
-      const storeKey = `${r.doc_cnpj ?? '_'}::${loja}`;
-      const lojas = seenStore.get(r.product_id) ?? new Set<string>();
-      if (lojas.has(storeKey)) continue;
-      lojas.add(storeKey);
-      seenStore.set(r.product_id, lojas);
-      // v32 (BUG): o preço unitário vinha do "Vl. Unit." cru, com /1000 fixo
-      // para peso/volume. Isso errava por DZ (12×), por nota com unidade em
-      // gramas (1000×) e quando o "Vl. Unit." vinha arredondado/inconsistente.
-      // Agora o preço efetivo por unidade BASE é o valor PAGO pelo item dividido
-      // pela quantidade convertida — o total é o campo conferido contra o total
-      // da nota na leitura. v33: desconta o desconto do ITEM (o total_cents é
-      // bruto), então 2 BDJ de 23,80 com 2,80 de desconto = 21,00 ÷ 2 = 10,50/un.
-      // O preço por embalagem da nota (R$/BDJ, R$/DZ) fica separado para a tela.
-      const qtyNota = r.qty ?? 0;
-      const itemPaidCents = r.total_cents != null && r.total_cents > 0
-        ? Math.max(0, r.total_cents - (r.discount_cents ?? 0))
-        : null;
-      const priceBase = itemPaidCents != null
-        ? itemPaidCents / conv.deltaBase
-        : ((r.unit_price_cents ?? 0) * qtyNota) / conv.deltaBase;
-      const notePriceCents = itemPaidCents != null && qtyNota > 0
-        ? itemPaidCents / qtyNota
-        : (r.unit_price_cents ?? 0);
-      entry.offers.push({
-        storeName: loja,
-        cnpj: r.doc_cnpj,
-        // issued_at é ISO-UTC; a data da oferta é a de São Paulo.
-        date: r.issued_at ? spDateOfIso(r.issued_at) : '',
-        accessKey: r.access_key,
-        unitPriceBaseCents: priceBase,
-        notePriceCents,
-        unitOriginal: normalizeUnitToken(r.unit_original),
-        unitFactor: qtyNota > 0 ? conv.deltaBase / qtyNota : 1,
-        dim: conv.baseUnit,
-      });
-    }
-    for (const entry of byProduct.values()) {
-      if (entry.offers.length === 0) continue;
-      const prices = entry.offers.map((o) => o.unitPriceBaseCents);
-      const minB = Math.min(...prices);
-      const maxB = Math.max(...prices);
-      const avg = prices.reduce((a, b) => a + b, 0) / prices.length;
-      const last = entry.offers.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0];
-      entry.aggregate = {
-        last, averageBaseCents: avg, minBaseCents: minB, maxBaseCents: maxB,
-        storeCount: new Set(entry.offers.map((o) => o.cnpj ?? o.storeName)).size,
       };
+      byProduct.set(p.id, entry);
+      // Catálogo compartilha o array de ofertas com o item da lista.
+      if (comCatalogo && p.no_catalogo === 1) catalog.push(entry);
     }
-    return items.map((it) => byProduct.get(it.productId)!);
+    // Item cujo produto sumiu do catálogo segue na lista.
+    for (const it of items) {
+      const entry = byProduct.get(it.productId) ?? {
+        productId: it.productId,
+        name: 'Produto',
+        baseUnit: null,
+        categoryName: null,
+        dim: null,
+        qtyBase: 0,
+        offers: [],
+      };
+      entry.qtyBase = Math.max(0, it.qtyBase || 0);
+      byProduct.set(it.productId, entry);
+    }
+    const offerIds = [...byProduct.keys()];
+    if (offerIds.length > 0) {
+      const offerMarks = offerIds.map(() => '?').join(',');
+      const rows = await this.db.getAllAsync<{
+        product_id: string; qty: number; unit_original: string | null;
+        total_cents: number; discount_cents: number | null;
+        store_name: string | null; issued_at: string; doc_cnpj: string | null;
+        dim: 'G' | 'ML' | 'UN'; delta_base: number;
+      }>(
+        `WITH norm AS (
+           SELECT ni.product_id, ni.qty, ni.unit_original, ni.total_cents,
+                  ni.discount_cents, ni.line_number,
+                  d.store_name, d.issued_at, d.access_key, d.cnpj AS doc_cnpj,
+                  COALESCE(NULLIF(rtrim(rtrim(
+                    upper(trim(COALESCE(ni.unit_original, ''))), '. '),
+                    '0123456789'), ''), 'UN') AS unit_token
+             FROM nfce_items ni
+             JOIN nfce_documents d ON d.access_key = ni.access_key
+            WHERE ni.product_id IN (${offerMarks})
+              AND ni.status = 'PARSED' AND ni.qty > 0 AND ni.total_cents > 0
+              AND d.issued_at IS NOT NULL
+         ),
+         conv AS (
+           SELECT *,
+                  CASE unit_token ${UNIT_DIM_CASE} END AS dim,
+                  CAST(ROUND(qty * CASE unit_token ${UNIT_FACTOR_CASE} END)
+                    AS INTEGER) AS delta_base
+             FROM norm
+         ),
+         valid AS (
+           SELECT * FROM conv WHERE dim IS NOT NULL AND delta_base > 0
+         ),
+         dim_recente AS (
+           SELECT product_id, dim FROM (
+             SELECT v.product_id, v.dim,
+                    ROW_NUMBER() OVER (
+                      PARTITION BY v.product_id
+                      ORDER BY v.issued_at DESC, v.line_number ASC, v.access_key ASC
+                    ) AS rn
+               FROM valid v
+               LEFT JOIN products_catalog pc ON pc.id = v.product_id
+              WHERE pc.base_unit IS NULL
+           ) WHERE rn = 1
+         ),
+         ranked AS (
+           SELECT v.*,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY v.product_id, v.doc_cnpj,
+                                 COALESCE(v.store_name, 'Loja não identificada')
+                    ORDER BY v.issued_at DESC, v.line_number ASC, v.access_key ASC
+                  ) AS rn
+             FROM valid v
+             LEFT JOIN products_catalog pc ON pc.id = v.product_id
+             LEFT JOIN dim_recente dr ON dr.product_id = v.product_id
+            WHERE v.dim = COALESCE(pc.base_unit, dr.dim)
+         )
+         SELECT product_id, qty, unit_original, total_cents, discount_cents,
+                store_name, issued_at, doc_cnpj, dim, delta_base
+           FROM ranked
+          WHERE rn = 1
+          ORDER BY product_id, issued_at DESC, line_number ASC`,
+        [...offerIds] as never
+      );
+      for (const r of rows) {
+        const entry = byProduct.get(r.product_id);
+        if (!entry) continue;
+        entry.dim = r.dim;
+        const itemPaidCents = Math.max(0, r.total_cents - (r.discount_cents ?? 0));
+        entry.offers.push({
+          storeName: r.store_name ?? 'Loja não identificada',
+          cnpj: r.doc_cnpj,
+          // issued_at é ISO-UTC; a data da oferta é a de São Paulo.
+          date: spDateOfIso(r.issued_at),
+          unitPriceBaseCents: itemPaidCents / r.delta_base,
+          notePriceCents: itemPaidCents / r.qty,
+          unitOriginal: normalizeUnitToken(r.unit_original),
+          unitFactor: r.delta_base / r.qty,
+          dim: r.dim,
+        });
+      }
+    }
+    return {
+      items: items.map((it) => byProduct.get(it.productId)!),
+      // Entrada do catálogo não carrega quantidade da lista, mas
+      // compartilha o array de ofertas já preenchido.
+      catalog: catalog.map((entry) =>
+        entry.qtyBase === 0 ? entry : { ...entry, qtyBase: 0 }),
+    };
   }
 
   /** Histórico do produto. */
@@ -347,11 +399,11 @@ export class PantryService {
 export interface ListaCompraOffer {
   storeName: string;
   cnpj: string | null;
+  /** Data (São Paulo) da última compra naquela loja, yyyy-mm-dd. */
   date: string;
-  accessKey: string;
-  /** Preço na UNIDADE BASE (R$/g · R$/ml · R$/un). */
+  /** Preço na UNIDADE BASE (centavos por g · ml · un). */
   unitPriceBaseCents: number;
-  /** Preço por unidade da NOTA (R$/BDJ, R$/DZ, R$/KG). */
+  /** Preço por unidade da NOTA (R$/BDJ, R$/DZ, R$/KG), em centavos. */
   notePriceCents: number;
   /** Unidade da nota (BDJ, DZ, KG...) — null quando veio sem unidade. */
   unitOriginal: string | null;
@@ -360,18 +412,10 @@ export interface ListaCompraOffer {
   dim: 'G' | 'ML' | 'UN';
 }
 
-export interface OfferAggregate {
-  last: ListaCompraOffer;
-  averageBaseCents: number;
-  minBaseCents: number;
-  maxBaseCents: number;
-  storeCount: number;
-}
-
-/** v104 — entrada da lista de compra (produto + quantidade na unidade base). */
+/** Entrada da lista de compra (produto + quantidade na unidade base). */
 export interface ListaCompraItemInput {
   productId: string;
-  /** Quantidade na UNIDADE BASE: g (Kilos) · ml (Litros/ML) · un (Unidade). */
+  /** Quantidade na UNIDADE BASE: g (Kilos) · ml (Litros) · un (Unidade). */
   qtyBase: number;
 }
 
@@ -379,14 +423,11 @@ export interface ListaCompraProduct {
   productId: string;
   name: string;
   baseUnit: 'G' | 'ML' | 'UN' | null;
-  categoryId: string | null;
   categoryName: string | null;
-  parentCategoryName: string | null;
+  /** Dimensão das ofertas (baseUnit, ou a da compra mais recente). */
   dim: 'G' | 'ML' | 'UN' | null;
-  currentBase: number;
-  minBase: number | null;
-  /** Quantidade da LISTA na unidade base (originada em shopping_list_items.qty_base). */
+  /** Quantidade da LISTA na unidade base (shopping_list_items.qty_base). */
   qtyBase: number;
-  aggregate: OfferAggregate | null;
+  /** Última compra em cada loja, na dimensão do produto. */
   offers: ListaCompraOffer[];
 }

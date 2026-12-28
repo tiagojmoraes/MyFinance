@@ -127,7 +127,7 @@ describe('v72 — Lista de Compra: preços por nfce_items', () => {
     expect(await services.pantry.getListaCompraData([])).toEqual([]);
   });
 
-  test('categoria do produto vem junto (pai ▸ filho para a visão por categoria)', async () => {
+  test('categoria do produto vem junto (agrupamento da lista/HTML)', async () => {
     const { db, services } = await makeCtx();
     const cat = await services.categories.create({ name: 'Mercado V72', direction: 'DEBIT' });
     const sub = await services.categories.create({ name: 'Hortifruti V72', direction: 'DEBIT', parentId: cat.id });
@@ -141,7 +141,6 @@ describe('v72 — Lista de Compra: preços por nfce_items', () => {
     });
     const [d] = await services.pantry.getListaCompraData([{ productId: prod.id, qtyBase: 0 }]);
     expect(d.categoryName).toBe('Hortifruti V72');
-    expect(d.parentCategoryName).toBe('Mercado V72');
   });
 
   test('carrinho sobrevive ao fechar e voltar (persistido em app_settings, sem tabela nova)', async () => {
@@ -158,17 +157,15 @@ describe('v72 — Lista de Compra: preços por nfce_items', () => {
   });
 });
 
-describe('v72 — tela Despensa: abas, carrinho e as duas visões', () => {
-  test('a tela tem a aba Lista de Compra, o botão "Abaixo do mínimo" e as visões', () => {
+describe('tela Despensa: abas e preview da lista', () => {
+  test('a tela tem a aba Lista de Compra e o preview pela regra única', () => {
     const src = readSrc('app/despensa.tsx');
     expect(src).toContain("'ESTOQUE' | 'COMPRA'");
     expect(src).toContain('Lista de Compra');
     // v104: o alerta de estoque baixo virou chip "⚠ Estoque baixo" na linha.
     expect(src).toContain('Estoque baixo');
-    expect(src).toContain('Por categoria');
-    expect(src).toContain('Por loja');
-    expect(src).toContain('total da lista nesta loja');
-    // guarda de dimensão documentada na tela (KG nunca mistura com UN)
-    expect(src).toContain('nunca mistura');
+    // Regra única: menor última compra de cada item, sem loja da cesta.
+    expect(src).toContain('Menor última compra de cada item');
+    expect(src).not.toContain('Comprar no');
   });
 });
