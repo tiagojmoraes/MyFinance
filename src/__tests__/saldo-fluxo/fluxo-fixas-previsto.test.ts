@@ -159,11 +159,12 @@ describe('Req 3.1 — Consolidado agrupa TODAS as linhas vinculadas', () => {
       [planId]
     );
     expect(planAfter?.group_transaction_id).toBeNull();
+    await services.installments.ensurePlanAll(planId); // parcela nasce quando o mês chega
     const planStill = await ctx.db.getFirstAsync<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM installments WHERE plan_id = ? AND status = 'PENDING'",
+      'SELECT COUNT(*) AS n FROM installments WHERE plan_id = ?',
       [planId]
     );
-    // parcelas pendentes do plano vinculado NÃO são tocadas pela exclusão do grupo
+    // parcelas do plano vinculado NÃO são tocadas pela exclusão do grupo
     expect(planStill?.n).toBe(3);
   });
 });

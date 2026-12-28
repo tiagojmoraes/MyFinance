@@ -83,10 +83,11 @@ describe('v26 — crédito parcelado e mês da fatura (Fixo/Parcelado no cartão
     const { db, services } = await makeCtx();
     const acc = await seedAccount(db, 'A', 0);
     const card = await seedCard(db, acc, 'C', 15, 25);
-    await services.installments.createPlan({
+    const { planId: tvId } = await services.installments.createPlan({
       description: 'tv', mode: 'DIVIDE_TOTAL', totalCents: 30000, totalInstallments: 3,
       firstDueDate: '2027-03-05', purchaseDate: '2027-03-05', cardId: card, firstInvoiceMonth: '2027-05',
     } as never);
+    await services.installments.ensurePlanAll(tvId); // parcela nasce quando o mês chega
     expect(await invoicesOf(db)).toEqual([
       { rm: '2027-05', tot: 10000 }, { rm: '2027-06', tot: 10000 }, { rm: '2027-07', tot: 10000 },
     ]);
@@ -96,10 +97,11 @@ describe('v26 — crédito parcelado e mês da fatura (Fixo/Parcelado no cartão
     const { db, services } = await makeCtx();
     const acc = await seedAccount(db, 'A', 0);
     const card = await seedCard(db, acc, 'C', 15, 25);
-    await services.installments.createPlan({
+    const { planId: tv2Id } = await services.installments.createPlan({
       description: 'tv', mode: 'DIVIDE_TOTAL', totalCents: 20000, totalInstallments: 2,
       firstDueDate: '2027-03-05', purchaseDate: '2027-03-05', cardId: card,
     } as never);
+    await services.installments.ensurePlanAll(tv2Id);
     expect((await invoicesOf(db)).map((i) => i.rm)).toEqual(['2027-03', '2027-04']);
   });
 
@@ -107,16 +109,18 @@ describe('v26 — crédito parcelado e mês da fatura (Fixo/Parcelado no cartão
     const { db, services } = await makeCtx();
     const acc = await seedAccount(db, 'A', 0);
     const card = await seedCard(db, acc, 'C', 15, 25);
-    await services.installments.createPlan({
+    const { planId: aluguelId } = await services.installments.createPlan({
       description: 'aluguel', mode: 'FIXED_PER_MONTH', fixedAmountCents: 100000, totalInstallments: 2,
       firstDueDate: '2027-03-05', accountId: acc, type: 'INCOME',
     } as never);
+    await services.installments.ensurePlanAll(aluguelId);
     const dirs = await db.getAllAsync<{ d: string }>("SELECT DISTINCT direction d FROM financial_moves WHERE installment_id IS NOT NULL");
     expect(dirs.map((x) => x.d)).toEqual(['CREDIT']);
-    await services.installments.createPlan({
+    const { planId: estornoId } = await services.installments.createPlan({
       description: 'estorno', mode: 'FIXED_PER_MONTH', fixedAmountCents: 5000, totalInstallments: 2,
       firstDueDate: '2027-03-05', cardId: card, type: 'INCOME',
     } as never);
+    await services.installments.ensurePlanAll(estornoId);
     expect((await invoicesOf(db)).every((i) => i.tot === -5000)).toBe(true);
   });
 

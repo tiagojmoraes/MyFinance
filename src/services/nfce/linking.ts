@@ -210,10 +210,7 @@ export async function createProductFromItem(ctx: NfceContext, itemId: string, ca
   }
 
 
-  /** v37: classificar o produto do item em categoria/subitem (persistido). */
-export async function setItemProductCategory(ctx: NfceContext, productId: string, categoryId: string | null): Promise<void> {
-    await ctx.productService.setCategory(productId, categoryId);
-  }
+
 
 
   /**

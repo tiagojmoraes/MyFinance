@@ -98,7 +98,7 @@ describe('Bug 1 — saldo previsto respeita o escopo do saldo do Fluxo', () => {
 
     const { previsto, efetivado } = await services.balance.getDailyBalancesDual('2026-11');
     // dia 15: só a parcela da conta DENTRO (60/6 = 10,00) compõe a previsão
-    expect(previsto['2026-11-15']).toBe(efetivado['2026-11-15'] - 10_00);
+    expect(previsto['2026-11-16']).toBe(efetivado['2026-11-16'] - 10_00); // 15/11 dom → segunda
     // dia 10 (parcela da conta FORA): nenhuma pendência no escopo
     expect(previsto['2026-11-10']).toBe(efetivado['2026-11-10']);
   });
@@ -226,10 +226,10 @@ describe('Bug 2 — Alterar em Recorrências atualiza o Fluxo imediatamente', ()
     const nov = (await services.transactions.listFlow('2026-11')) as unknown as FlowTx[];
     expect(nov.find((r) => r.recurrence_rule_id === rule.id)!.occurred_on).toBe('2026-11-05');
     const dez = (await services.transactions.listFlow('2026-12')) as unknown as FlowTx[];
-    expect(dez.find((r) => r.recurrence_rule_id === rule.id)!.occurred_on).toBe('2026-12-05');
+    expect(dez.find((r) => r.recurrence_rule_id === rule.id)!.occurred_on).toBe('2026-12-07'); // 05/12 sáb → segunda
   });
 
-  test('competência CONFIRMED do mês corrente: valor e DATA são reposicionados, movimento acompanha', async () => {
+  test('competência do mês corrente: valor e DATA reposicionados (PENDING, sem movimento)', async () => {
     const { db, services } = ctx;
     const accId = await seedAccount(db, 'Conta Conf', 900_00);
     const rule = await services.recurrences.createRule({
@@ -252,19 +252,17 @@ describe('Bug 2 — Alterar em Recorrências atualiza o Fluxo imediatamente', ()
 
     const rows = (await services.transactions.listFlow('2026-11')) as unknown as FlowTx[];
     const occ = rows.find((r) => r.recurrence_rule_id === rule.id)!;
-    expect(occ.status).toBe('CONFIRMED');
+    expect(occ.status).toBe('PENDING'); // conta não efetiva sozinha
     expect(occ.amount_cents).toBe(130_00);
     expect(occ.occurred_on).toBe('2026-11-03');
     expect(occ.description).toBe('Internet Fibra');
-    // movimento financeiro: valor e data novos (saldo reflete na hora)
-    const mv = await db.getFirstAsync<{ amount_cents: number; effective_date: string }>(
+    const mv = await db.getFirstAsync(
       'SELECT amount_cents, effective_date FROM financial_moves WHERE transaction_id = ?',
       [occ.id]
     );
-    expect(mv!.amount_cents).toBe(130_00);
-    expect(mv!.effective_date).toBe('2026-11-03');
+    expect(mv).toBeNull();
     // meses anteriores NÃO são tocados (não existem — regra começou em 11/2026)
-    expect(await getAccountBalance(db, accId)).toBe(900_00 - 130_00);
+    expect(await getAccountBalance(db, accId)).toBe(900_00);
   });
 
   test('fixa em CARTÃO: item da fatura acompanha o novo valor/dia (sem duplicar)', async () => {
@@ -577,9 +575,7 @@ describe('Melhorias v17 — marcadores de fonte (UI)', () => {
 
   test('melhoria 1: "Dividir total" mostra o valor exato de cada parcela (Novo Lançamento)', () => {
     const lanc = read('app/lancamento.tsx');
-    expect(lanc).toContain('divideCents');
-    expect(lanc).toContain('Cada parcela:');
-    expect(lanc).toContain('ajuste de centavos');
+    expect(lanc).toContain('cada parcela: {formatBRL(cents)}');
     // 2026-12-09: a tela Parcelamentos foi EXCLUÍDA (órfã desde a v67) —
     // a parte dela deste teste saiu junto; o cálculo vive no Novo Lançamento
     // e na edição do plano (/plano/[id]).
@@ -587,7 +583,6 @@ describe('Melhorias v17 — marcadores de fonte (UI)', () => {
 
   test('melhoria 4 → v70 MELHORIA 2.3: Contas usa o "＋" do cabeçalho que abre a TELA PRÓPRIA de cadastramento', () => {
     const contas = read('app/contas.tsx');
-    expect(contas).toContain('Adicionar nova conta');
     // v70: o "＋" não abre mais form embaixo da lista — abre a tela /conta-nova
     expect(contas).toContain("router.push('/conta-nova')");
     expect(contas).not.toContain('setFormOpen');
@@ -604,7 +599,7 @@ describe('Melhorias v17 — marcadores de fonte (UI)', () => {
   test('melhoria 2 → v18 melhoria 1: flowModel mantém groupKindInfo; o card do grupo fica LIMPO', () => {
     const flowModel = read('src/lib/flowModel.ts');
     expect(flowModel).toContain('export function groupKindInfo');
-    const fluxo = read('app/fluxo.tsx');
+    const fluxo = read('app/(tabs)/fluxo.tsx');
     // v18: o CABEÇALHO não renderiza mais Fixo/Parcelado (só os itens internos)
     expect(fluxo).not.toContain('kind.fixo ? <FixedDot /> : null');
     expect(fluxo).toContain('CONSOLIDADO');

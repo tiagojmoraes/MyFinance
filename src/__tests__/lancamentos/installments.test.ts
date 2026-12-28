@@ -54,10 +54,12 @@ describe('InstallmentService', () => {
   test('parcelas em CONTA geram moves future-dated (saldo não cai antes)', async () => {
     const { services } = await makeCtx();
     const acc = await seedAccount(services.db, 'Conta', 1000);
-    await services.installments.createPlan({
+    const { planId: dividaId } = await services.installments.createPlan({
       description: 'Dívida amigo', mode: 'FIXED_PER_MONTH', fixedAmountCents: 10000,
       totalInstallments: 4, firstDueDate: '2026-12-05', accountId: acc,
     });
+    // parcela nasce quando o mês chega: materializa o plano inteiro p/ conferir
+    await services.installments.ensurePlanAll(dividaId);
     // Hoje (out/2026) não deve incluir as parcelas de dezembro — liquidez usa todaySP()
     const bal = await services.balance.getAccountBalance(acc);
     expect(bal).toBe(1000);
@@ -65,7 +67,7 @@ describe('InstallmentService', () => {
       "SELECT effective_date, amount_cents FROM financial_moves WHERE installment_id IS NOT NULL ORDER BY effective_date"
     );
     expect(moves).toHaveLength(4);
-    expect(moves[0].effective_date).toBe('2026-12-05');
+    expect(moves[0].effective_date).toBe('2026-12-07'); // 05/12 sáb → segunda
     expect(moves.every((m) => m.amount_cents === 10000)).toBe(true);
   });
 
@@ -112,6 +114,8 @@ describe('InstallmentService', () => {
     });
     // eslint-disable-next-line no-console
     console.log(`[stress 360x] plano criado em ${Date.now() - t0}ms`);
+    // parcela nasce quando o mês chega (horizonte): materializa tudo p/ conferir o total
+    await services.installments.ensurePlanAll(planId);
 
     const insts = await services.db.getAllAsync<{ amount_cents: number; due_date: string; sequence_number: number }>(
       'SELECT amount_cents, due_date, sequence_number FROM installments WHERE plan_id = ? ORDER BY sequence_number',
@@ -121,8 +125,8 @@ describe('InstallmentService', () => {
     // Soma exata: nada se perde em 30 anos (ARQ-001)
     expect(insts.reduce((a, b) => a + b.amount_cents, 0)).toBe(total);
     // Datas: 1ª = 10/01/2026 → 360ª = 10/12/2055 (360 meses corridos a partir da 1ª)
-    expect(insts[0].due_date).toBe('2026-01-10');
-    expect(insts[359].due_date).toBe('2055-12-10');
+    expect(insts[0].due_date).toBe('2026-01-12'); // 10/01/2026 sáb → segunda
+    expect(insts[359].due_date).toBe('2055-12-13'); // âncora 12/01/2026 (seg) + 359 meses = 12/12/2055 dom → segunda
     // Resto da divisão inteira vai para a última parcela (padrão bancário)
     const base = Math.floor(total / 360);
     expect(insts[0].amount_cents).toBe(base);

@@ -20,7 +20,7 @@
  */
 
 import { makeCtx, seedAccount, seedCard, seedCategory, getAccountBalance } from '../helpers';
-import { todaySP, monthOf, monthAdd, dayInMonth } from '../../lib/dates';
+import { todaySP, monthOf, monthAdd, dayInMonth, nextBusinessDay } from '../../lib/dates';
 import { clearLancamentos } from '../../db/seed';
 import {
   buildGroupMonths,
@@ -227,7 +227,7 @@ describe('Bug 2 — receita PARCELADA no consolidado (conta)', () => {
     expect(moves.length).toBe(2);
     expect(moves[0].direction).toBe('CREDIT');
     expect(moves[0].amount_cents).toBe(300_000);
-    expect(moves[1].effective_date).toBe(dayInMonth(monthAdd(cur, 1), 10));
+    expect(moves[1].effective_date).toBe(nextBusinessDay(dayInMonth(monthAdd(cur, 1), 10))); // fim de semana → segunda
 
     // Fluxo no mês seguinte: o grupo APARECE com a parcela 2/36
     const next = monthAdd(cur, 1);
@@ -301,6 +301,7 @@ describe('Bug 2 — receita PARCELADA no consolidado (conta)', () => {
       accountId: accId,
       type: 'INCOME',
     });
+    await services.installments.ensurePlanAll(planId); // parcela nasce quando o mês chega
     const insts = await db.getAllAsync<{ id: string; due_date: string }>(
       'SELECT id, due_date FROM installments WHERE plan_id = ? ORDER BY sequence_number', [planId]
     );
@@ -728,6 +729,8 @@ describe('Reflexão no FUTURO — todos os tipos de lançamento', () => {
     });
     await services.recurrences.runDueRecurrences();
     await services.recurrences.runForecast();
+    await services.recurrences.ensureForecastThrough(monthAdd(cur, 3));
+    await services.installments.ensureThrough(monthAdd(cur, 3));
 
     // Mês 1: fixa + 2ª parcela; mês 2: só a fixa (parcelado 2x acabou); mês 3: só a fixa
     for (const [i, occN, instN, debits] of [
@@ -763,6 +766,7 @@ describe('Reflexão no FUTURO — todos os tipos de lançamento', () => {
       totalInstallments: 36, firstDueDate: dayInMonth(cur, 10), accountId: accId,
       type: 'INCOME', groupTransactionId: grupo!.id,
     });
+    await services.installments.ensureThrough(monthAdd(cur, 36)); // parcela nasce quando o mês chega
     // Amostragem: mês 1, 12, 24 e 36 têm parcela; mês 37 não
     for (const i of [0, 11, 23, 35]) {
       const rows = (await services.transactions.listFlow(monthAdd(cur, i))) as unknown as FlowTx[];

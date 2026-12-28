@@ -94,47 +94,9 @@ export class TransactionRepo {
     );
   }
 
-  /** v106: candidatos à amarração de uma linha externa (Pluggy/OFX) — mesmo
-   *  valor, mesma direção implícita no tipo, janela de datas. v176: `status`
-   *  permite enxergar também os PREVISTOS (PENDING) — só depois de tentar
-   *  casar com um efetivado (CONFIRMED, padrão). */
-  listMatchCandidates(
-    local: { kind: 'account' | 'card'; localId: string },
-    amountCents: number,
-    fromDate: string,
-    toDate: string,
-    status: 'CONFIRMED' | 'PENDING' = 'CONFIRMED'
-  ): Promise<Array<{ id: string; amountCents: number; occurredOn: string; type: string; description: string | null; cardId: string | null; accountId: string | null; transferAccountId: string | null }>> {
-    // Transferência: as duas pernas são candidatas — origem (account_id,
-    // débito) e destino (transfer_account_id, crédito).
-    const scope = local.kind === 'account' ? '(t.account_id = ? OR t.transfer_account_id = ?)' : 't.card_id = ?';
-    return this.db.getAllAsync(
-      `SELECT t.id AS "id", t.amount_cents AS "amountCents", t.occurred_on AS "occurredOn",
-              t.type AS "type", t.description AS "description",
-              t.card_id AS "cardId", t.account_id AS "accountId",
-              t.transfer_account_id AS "transferAccountId"
-         FROM transactions t
-        WHERE ${scope}
-          AND t.amount_cents = ?
-          AND t.status = ?
-          AND julianday(t.occurred_on) BETWEEN julianday(?) AND julianday(?)`,
-      local.kind === 'account'
-        ? [local.localId, local.localId, amountCents, status, fromDate, toDate]
-        : [local.localId, amountCents, status, fromDate, toDate]
-    );
-  }
+  
 
-  /** v86 (DESEMPENHO): todas as referências REC:{ruleId}:... já existentes.
-   *  Permite ao runForecast decidir em memória o que criar, com UMA leitura
-   *  por regra (antes era uma consulta por mês). */
-  listRecurrenceRefs(ruleId: string): Promise<Array<{ external_ref_id: string }>> {
-    return this.db.getAllAsync(
-      `SELECT external_ref_id FROM transactions
-        WHERE source_system = 'RECURRENCE' AND external_ref_id IS NOT NULL
-          AND external_ref_id LIKE ?`,
-      [`REC:${ruleId}:%`]
-    );
-  }
+  
 
   insert(row: TransactionRow): Promise<unknown> {
     return this.db.runAsync(
@@ -342,13 +304,6 @@ export class FinancialMoveRepo {
     return this.db.runAsync('DELETE FROM financial_moves WHERE installment_id = ?', [installmentId]);
   }
 
-  voidByInstallment(installmentId: string): Promise<unknown> {
-    return this.db.runAsync(
-      "UPDATE financial_moves SET status = 'VOIDED' WHERE installment_id = ? AND status = 'CONFIRMED'",
-      [installmentId]
-    );
-  }
-
   /** Reposiciona o débito future-dated da parcela em planos na CONTA (v7.0.5). */
   updateAmountByInstallment(installmentId: string, amountCents: number): Promise<unknown> {
     return this.db.runAsync('UPDATE financial_moves SET amount_cents = ? WHERE installment_id = ?', [amountCents, installmentId]);
@@ -363,13 +318,6 @@ export class FinancialMoveRepo {
   /** Reposiciona o move da competência atual de uma conta fixa (v7.0.5). */
   updateAmountByTransaction(transactionId: string, amountCents: number): Promise<unknown> {
     return this.db.runAsync('UPDATE financial_moves SET amount_cents = ? WHERE transaction_id = ?', [amountCents, transactionId]);
-  }
-
-  voidByInvoicePayment(invoicePaymentId: string): Promise<unknown> {
-    return this.db.runAsync(
-      "UPDATE financial_moves SET status = 'VOIDED' WHERE invoice_payment_id = ? AND status = 'CONFIRMED'",
-      [invoicePaymentId]
-    );
   }
 
   /** v10: estorno de pagamento de fatura — remove os movimentos do pagamento (exclusão física). */
@@ -506,13 +454,6 @@ export class InstallmentRepo {
     return this.db.runAsync(
       "UPDATE installments SET status = 'PENDING' WHERE invoice_id = ? AND status = 'PAID'",
       [invoiceId]
-    );
-  }
-
-  cancelByPlan(planId: string): Promise<unknown> {
-    return this.db.runAsync(
-      "UPDATE installments SET status = 'CANCELED' WHERE plan_id = ? AND status = 'PENDING'",
-      [planId]
     );
   }
 

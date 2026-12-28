@@ -339,10 +339,6 @@ export class NfceItemRepo {
     return this.db.runAsync('UPDATE nfce_items SET status = ? WHERE id = ?', [status, id]);
   }
 
-  markStockApplied(id: string): Promise<unknown> {
-    return this.db.runAsync('UPDATE nfce_items SET stock_applied = 1 WHERE id = ?', [id]);
-  }
-
   countByStatus(accessKey: string): Promise<{ parsed: number; error: number; ignored: number }> {
     return this.db
       .getFirstAsync<{ parsed: number; error: number; ignored: number }>(

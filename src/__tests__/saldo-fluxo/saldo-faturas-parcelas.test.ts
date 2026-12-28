@@ -9,7 +9,7 @@
  */
 
 import { makeCtx, seedAccount, seedCard } from '../helpers';
-import { todaySP, monthOf, dayInMonth } from '../../lib/dates';
+import { todaySP, monthOf, dayInMonth, nextBusinessDay } from '../../lib/dates';
 
 let ctx: ReturnType<typeof makeCtx> extends Promise<infer T> ? T : never;
 
@@ -65,7 +65,7 @@ describe('v87 — parcela em aberto não abaixa o saldo da conta', () => {
     expect(await services.balance.getAccountBalance(acc)).toBe(100_000);
     // o previsto do Fluxo (por dia) também não mexe no efetivado
     const dual = await services.balance.getDailyBalancesDual(monthOf(todaySP()));
-    const dia = `${monthOf(todaySP())}-05`;
+    const dia = nextBusinessDay(`${monthOf(todaySP())}-05`); // fim de semana → segunda
     expect((dual.efetivado[dia] ?? 0) - (dual.previsto[dia] ?? 0)).toBe(10_000);
 
     // ao PAGAR a parcela, o saldo passa a contar

@@ -543,7 +543,6 @@ export default function HomeScreen() {
               showBalance={showBalance}
               reserva={reservas[acc.accountId]}
               reservaOpen={!!accountOpen[acc.accountId]}
-              metaOpen={!!accountOpen[`meta:${acc.accountId}`]}
               onToggle={toggleAccountOpen}
             />
           ))}
@@ -822,16 +821,18 @@ const CardsGroup = React.memo(function CardsGroup({
 });
 
 /** Linha de conta memoizada: abrir uma fechinha/olho/bolinha não
- *  repinta as outras contas (avatar/valor nascem aqui dentro). */
+ *  repinta as outras contas (avatar/valor nascem aqui dentro).
+ *  Só recebe contas que NÃO são corrente nem poupança (otherAccounts) —
+ *  a meta da poupança mora na SavingsAccountRow, com olho fechado
+ *  escondendo valor, % e barrinha. */
 const AccountRow = React.memo(function AccountRow({
-  acc, last, showBalance, reserva, reservaOpen, metaOpen, onToggle,
+  acc, last, showBalance, reserva, reservaOpen, onToggle,
 }: {
   acc: AccountBalance;
   last: boolean;
   showBalance: boolean;
   reserva?: ReservaAccountInfo;
   reservaOpen: boolean;
-  metaOpen: boolean;
   onToggle: (key: string) => void;
 }) {
   return (
@@ -854,17 +855,6 @@ const AccountRow = React.memo(function AccountRow({
           hidden={!showBalance}
           open={reservaOpen}
           toggleKey={acc.accountId}
-          onToggle={onToggle}
-        />
-      ) : null}
-      {acc.type === 'SAVINGS' && acc.targetCents != null && acc.targetCents > 0 ? (
-        <MetaChevron
-          accName={acc.name}
-          accBalance={acc.balanceCents}
-          targetCents={acc.targetCents}
-          hidden={!showBalance}
-          open={metaOpen}
-          toggleKey={`meta:${acc.accountId}`}
           onToggle={onToggle}
         />
       ) : null}
@@ -1674,40 +1664,3 @@ const ReservaChevron = React.memo(function ReservaChevron({ accName, accBalance,
   );
 });
 
-/** v179 — META da poupança: setinha que abre a barrinha de progresso
- *  (saldo atual de meta, porcentagem) — mesmo padrão da fechinha da
- *  Programação de Compra (v69). O saldo é o da conta (da sincronização
- *  quando vinculada, v168); acima da meta, a barrinha fica vermelha
- *  (o ProgressBar já faz isso). */
-const MetaChevron = React.memo(function MetaChevron({ accName, accBalance, targetCents, hidden, open, toggleKey, onToggle }: {
-  accName: string;
-  accBalance: number;
-  targetCents: number;
-  hidden: boolean;
-  open: boolean;
-  toggleKey: string;
-  onToggle: (key: string) => void;
-}) {
-  const handleToggle = React.useCallback(() => onToggle(toggleKey), [onToggle, toggleKey]);
-  const pct = targetCents > 0 ? Math.round((accBalance / targetCents) * 100) : 0;
-  return (
-    <View className="mt-2 border-t border-dashed border-line pt-2 gap-1">
-      <Pressable
-        onPress={handleToggle}
-        accessibilityRole="button"
-        accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} meta da poupança ${accName}`}
-        className="flex-row items-center gap-2 self-start"
-      >
-        <Text className="text-xs font-bold text-emerald-700">{open ? ICONS.recolher : ICONS.expandir}</Text>
-        <Text className="text-xs font-semibold text-emerald-700">
-          {hidden ? `Meta: R$ •••••• de ${formatBRL(targetCents)}` : `Meta: ${formatBRL(accBalance)} de ${formatBRL(targetCents)} (${pct}%)`}
-        </Text>
-      </Pressable>
-      <Collapsible open={open && !hidden} gap={4}>
-        <View className="gap-1.5">
-          <ProgressBar pct={pct} />
-        </View>
-      </Collapsible>
-    </View>
-  );
-});

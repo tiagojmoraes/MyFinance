@@ -183,39 +183,7 @@ export class ProductService {
     ) ?? null;
   }
 
-  /** v100 — criação a partir do formulário do Catálogo quando o item é novo
-   *          (vem da NF, sem produto canônico). Grava o alias (CNPJ, código)
-   *          automaticamente. Idempotente via índice único. */
-  async createFromItem(input: {
-    itemId: string;
-    name: string;
-    ean?: string | null;
-    baseUnit?: 'G' | 'ML' | 'UN' | null;
-    categoryId?: string | null;
-    subcategoryId?: string | null;
-    stockControl?: 0 | 1;
-  }): Promise<{ product: ProductRow; applied: number }> {
-    // v201.1 — EAN já cadastrado: reaproveita o produto dono dele.
-    const ean = canonicalBarcode(input.ean);
-    if (ean) {
-      const byEan = await this.products.getByEan(ean);
-      if (byEan) return { product: byEan, applied: 0 };
-    }
-    const row: ProductRow = {
-      id: genId(),
-      ean,
-      name: input.name, // exibição via displayName()
-      brand: null,
-      category_id: input.subcategoryId ?? input.categoryId ?? null,
-      base_unit: input.baseUnit ?? null,
-      origin: 'NFCE',
-      pantry_policy: 'NEVER',
-      stock_control: input.stockControl ?? 0,
-      status: 'ATIVO',
-    };
-    await this.products.insert(row);
-    return { product: row, applied: 0 };
-  }
+  
 
   /**
    * v67 (MELHORIA 2) — EXCLUIR DO CATÁLOGO = SÓ DESVINCULAR. Mantido em v100.
@@ -527,16 +495,7 @@ export class ProductService {
     await this.aliasRepo.ensureCnpjCodeAlias(productId, input.cnpj ?? null, input.storeProductCode ?? '', input.storeName ?? null, input.aliasText ?? null);
   }
 
-  /**
-   * Compat: legacy resolve(), agora só lê não cria. Resolve por EAN ou
-   * CNPJ+código (TABELA DA VERDADE) e devolve PENDING quando não acha.
-   * Sem fuzzy: a semelhança de nome só aparece na tela "＋ Criar produto".
-   * Testes antigos ainda passam: EAN não casa mais (spec §5.6 — NÃO usar EAN
-   * como chave); a versão cheia do fluxo da NF usa `resolve` direto.
-   */
-  async resolveCompat(storeName: string | null | undefined, input: ItemInput, ctx?: ResolveCtx) {
-    return this.resolve(storeName, input, ctx);
-  }
+  
 
   /** Unidade da nota compatível com a unidade master do produto. */
   private unitCompatible(product: ProductRow, input: ItemInput): boolean {

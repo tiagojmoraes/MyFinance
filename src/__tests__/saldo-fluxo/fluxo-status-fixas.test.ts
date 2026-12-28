@@ -72,7 +72,7 @@ describe('v9 — Propagação de contas fixas para meses futuros', () => {
       description: 'Aluguel', type: 'EXPENSE', amountCents: 100_000,
       dayOfMonth: 10, startDate: '2026-01-10', accountId: acc,
     });
-    await services.recurrences.runDueRecurrences('2026-03-20'); // jan, fev, mar efetivados
+    await services.recurrences.runDueRecurrences('2026-03-20'); // jan, fev, mar (PENDING, conta não efetiva sozinha)
     const fc = await services.recurrences.runForecast(3, '2026-03-20'); // abr, mai, jun
     expect(fc.createdForecast).toBe(3);
 
@@ -81,18 +81,18 @@ describe('v9 — Propagação de contas fixas para meses futuros', () => {
     );
     expect(futures.map((f) => [f.occurred_on, f.status])).toEqual([
       ['2026-04-10', 'PENDING'],
-      ['2026-05-10', 'PENDING'],
+      ['2026-05-11', 'PENDING'], // 10/05 dom → segunda
       ['2026-06-10', 'PENDING'],
     ]);
-    // Previsão não afeta o saldo
-    expect(await getAccountBalance(services.db, acc)).toBe(-300_000);
+    // Previsão (e vencida em conta) não afeta o saldo até o usuário marcar
+    expect(await getAccountBalance(services.db, acc)).toBe(0);
 
     // Idempotência
     const fc2 = await services.recurrences.runForecast(3, '2026-03-20');
     expect(fc2.createdForecast).toBe(0);
   });
 
-  test('previsão vencida é PROMOVIDA para efetivada (CONFIRMED + movimento)', async () => {
+  test('previsão vencida em conta NÃO é promovida sozinha (fica PENDING, sem movimento)', async () => {
     const { services } = ctx;
     const acc = await seedAccount(services.db, 'Banco', 0);
     await services.recurrences.createRule({
@@ -102,18 +102,18 @@ describe('v9 — Propagação de contas fixas para meses futuros', () => {
     await services.recurrences.runDueRecurrences('2026-03-20');
     await services.recurrences.runForecast(2, '2026-03-20'); // abr, mai previstos
 
-    // Chegou 20/04: a previsão de abril vira efetivada
+    // Chegou 20/04: em conta nada efetiva sozinho — segue PENDING
     await services.recurrences.runDueRecurrences('2026-04-20');
     const abril = await services.db.getFirstAsync<{ status: string }>(
       "SELECT status FROM transactions WHERE occurred_on = '2026-04-15'"
     );
-    expect(abril?.status).toBe('CONFIRMED');
+    expect(abril?.status).toBe('PENDING');
     const movesAbril = await services.db.getFirstAsync<{ c: number }>(
       `SELECT COUNT(*) AS c FROM financial_moves m JOIN transactions t ON t.id = m.transaction_id
         WHERE t.occurred_on = '2026-04-15' AND m.status = 'CONFIRMED'`
     );
-    expect(movesAbril?.c).toBe(1);
-    expect(await getAccountBalance(services.db, acc)).toBe(-19_980); // mar + abr
+    expect(movesAbril?.c).toBe(0);
+    expect(await getAccountBalance(services.db, acc)).toBe(0);
   });
 });
 

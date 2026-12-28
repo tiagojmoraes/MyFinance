@@ -179,7 +179,7 @@ describe('v37 — mamão Assaí 8142 = Carrefour 456 = Empório 789', () => {
     expect(doc2?.needs_review).toBe(0);
   });
 
-  test('OUTRA loja (Carrefour, código 456) → fuzzy SUGERE a verdade; confirmar grava o alias', async () => {
+  test('OUTRA loja (Carrefour, código 456) → nome exato+unidade vincula sozinho e grava o alias', async () => {
     const { services, db } = ctx!;
     const key1 = genKey();
     await ingest(key1, MAMAO_ASSAI);
@@ -191,21 +191,16 @@ describe('v37 — mamão Assaí 8142 = Carrefour 456 = Empório 789', () => {
 
     const keyC = genKey();
     const pC = await ingest(keyC, MAMAO_CARREFOUR);
-    // v100: sem passo fuzzy — o item vai para os PENDENTES do Catálogo; a
-    // semelhança aparece como SUGESTÃO na tela "＋ Criar produto".
-    expect(pC.needsReview).toBe(1);
+    // Camada do nome exato: mesmo nome normalizado + mesma unidade, um único
+    // produto ativo → vincula sozinho (não é fuzzy) e grava o alias da loja.
+    expect(pC.needsReview).toBe(0);
     const itemCRow = await db.getFirstAsync<{ id: string; product_id: string; match_type: string | null; match_score: number | null; stock_applied: number }>(
       'SELECT id, product_id, match_type, match_score, stock_applied FROM nfce_items WHERE access_key = ?', [keyC]);
-    expect(itemCRow?.match_type).toBe('PENDING');
-    expect(itemCRow?.product_id).toBeNull(); // ← SUGESTÃO, não vinculação
-    expect(itemCRow?.stock_applied).toBe(0); // não aplica antes da decisão
-    // a SUGESTÃO aponta para a verdade (mesma fruta vendida em outra loja)
+    expect(itemCRow?.match_type).toBe('ALIAS');
+    expect(itemCRow?.product_id).toBe(item1!.product_id);
     const sugC = await services.products.suggestTop3('MAMAO PAPAYA KG');
     expect(sugC[0]?.product.id).toBe(item1!.product_id);
     expect(sugC[0]?.score).toBeGreaterThanOrEqual(0.94);
-    // usuário decide (vincula à sugestão) → grava o alias do Carrefour (CNPJ, 456) + aplica estoque
-    await services.nfce.linkItemToProduct(itemCRow!.id, item1!.product_id);
-    await services.nfce.confirmItemProduct(itemCRow!.id);
 
     // 2ª nota do Carrefour: agora é ALIAS (código 456 aprendido para o CNPJ do Carrefour)
     const keyC2 = genKey();
@@ -227,21 +222,17 @@ describe('v37 — mamão Assaí 8142 = Carrefour 456 = Empório 789', () => {
     await services.nfce.confirmItemProduct(item1Row!.id);
     const truthId = (await db.getFirstAsync<{ product_id: string }>('SELECT product_id FROM nfce_items WHERE access_key = ?', [key1]))!.product_id;
 
-    // v100: Carrefour — item PENDENTE, o usuário decide (grava alias 456)
+    // Nome exato+unidade: Carrefour e Empório vinculam sozinhos ao mesmo
+    // produto e gravam os aliases 456/789 sem decisão manual.
     const keyC = genKey();
     await ingest(keyC, MAMAO_CARREFOUR);
     const itemCRow = await db.getFirstAsync<{ id: string; product_id: string }>('SELECT id, product_id FROM nfce_items WHERE access_key = ?', [keyC]);
-    expect(itemCRow!.product_id).toBeNull();
-    await services.nfce.linkItemToProduct(itemCRow!.id, truthId);
-    await services.nfce.confirmItemProduct(itemCRow!.id);
+    expect(itemCRow!.product_id).toBe(truthId);
 
-    // v100: Empório — idem (grava alias 789)
     const keyE = genKey();
     await ingest(keyE, MAMAO_EMPORIO);
     const itemERow = await db.getFirstAsync<{ id: string; product_id: string }>('SELECT id, product_id FROM nfce_items WHERE access_key = ?', [keyE]);
-    expect(itemERow!.product_id).toBeNull();
-    await services.nfce.linkItemToProduct(itemERow!.id, truthId);
-    await services.nfce.confirmItemProduct(itemERow!.id);
+    expect(itemERow!.product_id).toBe(truthId);
 
     const aliases = await db.getAllAsync<{ cnpj: string | null; store_product_code: string | null; product_id: string }>(
       `SELECT cnpj, store_product_code, product_id FROM product_aliases

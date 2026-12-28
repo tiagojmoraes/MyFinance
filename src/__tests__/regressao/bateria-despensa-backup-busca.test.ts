@@ -102,8 +102,8 @@ describe('v53 PRODUTOS FUZZY — EAN > alias > fuzzy > novo', () => {
   });
   test('PRODUTO: resolve por EAN exato vence fuzzy', async () => {
     const { services } = await makeCtx();
-    await services.products.createManualProduct({ name: 'Arroz EAN', unitBase: 'G', ean: '1111111111111' } as any);
-    const r = await services.products.resolve(null, { ean: '1111111111111', name: 'Arroz Qualquer' } as any);
+    await services.products.createManualProduct({ name: 'Arroz EAN', unitBase: 'G', ean: '1111111111116' } as any);
+    const r = await services.products.resolve(null, { ean: '1111111111116', name: 'Arroz Qualquer' } as any);
     expect((r as any).matchType).toBe('EAN');
   });
 });

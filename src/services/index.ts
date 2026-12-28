@@ -73,7 +73,7 @@ class DeferredDriver implements DbDriver {
   closeAsync(): Promise<void> {
     return this.d().closeAsync();
   }
-  /** v30: o backup (Ajustes e AutoBackupService) fala com ESTE proxy, não com o
+  /** v30: o backup (Ajustes) fala com ESTE proxy, não com o
    *  driver real — sem repassar o `vacuumInto`, o app dizia "Driver não suporta
    *  VACUUM INTO" mesmo com o driver suportando. */
   vacuumInto(targetPath: string): Promise<void> {

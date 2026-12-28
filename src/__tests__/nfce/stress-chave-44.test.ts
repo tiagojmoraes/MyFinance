@@ -225,7 +225,7 @@ describe('NFC-e — convertToBaseUnit', () => {
     ['CX', 1, 'CX', 1, 'UN'],
     ['PC', 4, 'PC', 4, 'UN'],
     ['PAR', 2, 'PAR', null, null],
-    ['SC', 1, 'SC', null, null],
+    ['SC', 1, 'SC', 1, 'UN'], // saco = embalagem (v31)
     ['null → UN', 5, null, 5, 'UN'],
     ['unidade vazia', 5, '', 5, 'UN'],
     ['fracionária 0,25 KG', 0.25, 'KG', 250, 'G'],
@@ -517,6 +517,14 @@ describe('NFC-e — ingestão ponta a ponta (ingestFromHtml + processItems), 30 
     for (let d = 0; d < 10; d++) {
       const h = genHeader(r);
       const items = genItems(r, 1 + Math.floor(r() * 5));
+      // Nota de verdade é coerente: total/pago = soma dos itens. O sorteio
+      // solto gerava cabeçalho sem relação com os itens e a reconciliação
+      // pelo líquido (decisão 2026-12-14) trocava o valor pela soma.
+      h.grossCents = items.reduce((a, b) => a + b.totalCents, 0);
+      h.paidCents = h.grossCents;
+      h.withPaid = true;
+      h.withDiscount = false;
+      h.discountCents = 0;
       const html = gen(h, items);
       const amount = h.paidCents;
       test(`ponta a ponta ${name} doc#${d} — total ${amount}`, async () => {

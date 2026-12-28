@@ -268,7 +268,7 @@ describe('v52 BUG — Cascata e integridade', () => {
     const card = await seedCard(services.db, acc, 'Nubank', 15, 10);
     const { planId } = await services.installments.createPlan({ description: 'TV', mode: 'FIXED_PER_MONTH', fixedAmountCents: 10000, totalInstallments: 3, firstDueDate: '2026-11-10', cardId: card, purchaseDate: '2026-10-20' });
     const before = await services.db.getAllAsync<any>('SELECT * FROM installments WHERE plan_id=? ORDER BY sequence_number', [planId]);
-    expect(before.map((x: any) => x.due_date)).toEqual(['2026-11-10', '2026-12-10', '2027-01-10']);
+    expect(before.map((x: any) => x.due_date)).toEqual(['2026-11-10', '2026-12-10', '2027-01-11']); // 10/01 dom → segunda
   });
   test('BUG v52-27 recorrência dia 31 não pula fevereiro (clamp, não pulo)', async () => {
     const { services } = await makeCtx();
@@ -277,7 +277,7 @@ describe('v52 BUG — Cascata e integridade', () => {
     await services.recurrences.runDueRecurrences('2026-03-15');
     const txs = await services.db.getAllAsync<any>('SELECT * FROM transactions WHERE recurrence_rule_id IS NOT NULL ORDER BY occurred_on');
     // Deve ter jan (31), fev (28), mar (15 ainda não? mar 31 > 15 então não) — fev deve ser 28, não pular
-    const fev = txs.find((t: any) => t.occurred_on === '2026-02-28');
+    const fev = txs.find((t: any) => t.occurred_on === '2026-03-02'); // clamp 28/fev sáb → segunda
     expect(fev).toBeDefined();
   });
   test('BUG v52-28 saldo diário não muda se só mudar descrição', async () => {

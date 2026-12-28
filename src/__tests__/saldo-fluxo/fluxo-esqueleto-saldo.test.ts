@@ -28,7 +28,7 @@ import { categoryMatchesFilter, filterForKind } from '../../lib/categories';
 import { monthOf, monthAdd, todaySP } from '../../lib/dates';
 
 const root = path.join(__dirname, '..', '..', '..');
-const fluxoSrc = () => fs.readFileSync(path.join(root, 'app', 'fluxo.tsx'), 'utf8');
+const fluxoSrc = () => fs.readFileSync(path.join(root, 'app', '(tabs)', 'fluxo.tsx'), 'utf8');
 const lancSrc = () => fs.readFileSync(path.join(root, 'app', 'lancamento.tsx'), 'utf8');
 const nfceSrc = () => fs.readFileSync(path.join(root, 'app', 'nfce', '[key].tsx'), 'utf8');
 
@@ -88,22 +88,20 @@ describe('v67 BUG 2 — esqueleto único LancamentoRow no Fluxo', () => {
     const comp = fs.readFileSync(compPath, 'utf8');
     expect(comp).toContain('export function LancamentoRow');
     // O esqueleto (card de linha) vive APENAS no componente — sem cópia na tela
-    expect(comp).toContain('flex-row justify-between items-start gap-2');
+    expect(comp).toContain('flex-row justify-between items-start ${a.compact ?');
     expect(fluxoSrc()).not.toContain('rounded-lg bg-violet-50 items-center justify-center');
   });
 
   test('fluxo.tsx usa LancamentoRow em TODAS as linhas (tx/grupo/parcela/fatura/orçamento/poupança)', () => {
     const src = fluxoSrc();
-    expect(src).toContain("import { LancamentoRow } from '../src/components/LancamentoRow'");
-    // renderFlowCard delega ao componente (adaptador com a assinatura antiga)
-    expect(src).toMatch(/const renderFlowCard = \(a: \{[\s\S]*?\}\) => \(\s*<LancamentoRow/);
-    // fatura usa o MESMO esqueleto (antes era card próprio)
-    expect(src).toMatch(/const renderInvoiceCard = \(inv: InvoiceAgg\) => \{[\s\S]*?<LancamentoRow/);
-    // cards de Orçamento e Poupança também (v90: condicionam por
-    // `showBudgetCard`/`showSavingsCard` para esconder em meses anteriores
-    // à criação do plano/orçamento — sequência equivalente).
-    expect(src).toMatch(/const budgetCard = showBudgetCard \? \(\s*<LancamentoRow/);
-    expect(src).toMatch(/const savingsCard = showSavingsCard \? \(\s*<LancamentoRow/);
+    expect(src).toContain("import { LancamentoRow } from '../../src/components/LancamentoRow'");
+    // renderFlowRow é o adaptador único: tx/grupo/parcela/fatura passam por ele
+    expect(src).toMatch(/const renderFlowRow = \(a: \{[\s\S]*?<LancamentoRow/);
+    expect(src).toMatch(/const renderInvoiceCard = \(inv: InvoiceAgg,[\s\S]*?return renderFlowRow\(/);
+    // Orçamento/Poupança viraram cards-resumo próprios (v127), condicionados
+    // por `showBudgetCard`/`showSavingsCard` (meses anteriores à criação).
+    expect(src).toMatch(/const budgetCard = buildModule\('orcamento'\) && showBudgetCard \? \(\s*<BudgetResumoCard/);
+    expect(src).toMatch(/const savingsCard = buildModule\('poupanca'\) && showSavingsCard \? \(\s*<SavingsResumoCard/);
   });
 });
 
@@ -119,25 +117,25 @@ describe('v67 BUG 1 (atualizado na v68) — saldo do dia sem bloco de orçamento
     expect(src).not.toContain('Resumo de orçamentos do mês');
     expect(src).not.toContain('Orçamentos: falta');
     // os dois saldos continuam em linhas empilhadas (v67 mantido)
-    expect(src).toContain('Saldo do dia Previsto:');
-    expect(src).toContain('Saldo do dia Efetivado:');
+    // desenho atual: pílula dividida Prev./Efet. no cabeçalho do dia
+    expect(src).toContain('Prev. {formatBRL(prev)}');
+    expect(src).toContain('Efet. {formatBRL(efet)}');
   });
 
-  test('v89: o saldo EXIBIDO é o dailyShown (base + Orçamento apenas — a Poupança NÃO compensa mais)', () => {
+  test('o saldo EXIBIDO é o dailyShown (Previsto com ajustes; Efetivado intocável)', () => {
     const src = fluxoSrc();
     expect(src).toContain('const dailyShown = React.useMemo(');
     expect(src).toMatch(/dailyShown\.previsto\[day\]/);
     expect(src).toMatch(/dailyShown\.efetivado\[day\]/);
-    // v89: regra nova — o número exibido recebe SÓ o ajuste do Orçamento
-    // (mergeDailyAdjust); a compensação da Poupança ficou SÓ nos cálculos
-    // internos de "sobra" (fechamento/wishlist).
+    // paradigma atual: Previsto recebe orçamento + poupança previstos;
+    // Efetivado é base pura, sem ajuste nenhum (intocável).
     expect(src).toContain('mergeDailyAdjust(prev, budAdj?.previsto)');
-    expect(src).toContain('mergeDailyAdjust(efet, budAdj?.efetivado)');
+    expect(src).toContain('mergeDailyAdjust(prev, savAdj?.previsto)');
+    expect(src).not.toContain('mergeDailyAdjust(efet');
     expect(src).not.toMatch(/prev\[d\] = \(prev\[d\] \?\? 0\) \+ \(budAdj\?\.previsto\[d\] \?\? 0\) \+ \(savAdj\?\.previsto\[d\] \?\? 0\)/);
     // v17 — o dia-alvo vem do closing do LIVRO-RAZÃO (fonte única mensal),
     // não mais do ajuste da Poupança em memória.
-    expect(src).toContain('monthLedgerRow.closingPrevCents');
-    expect(src).toContain('monthLedgerRow.closingEfetCents');
+    expect(src).toContain('prev[lastActivityDate] = ledgerRow.closingPrevCents;');
   });
 
   test('v94: card Poupança — só cabeçalho mostra "Guardado no mês"; expandido tem 2 linhas consolidadas + Efetivar', () => {
@@ -224,17 +222,15 @@ describe('Saldo final e itens do Consolidado', () => {
 
   test('Consolidado não oferece +Incluir e permite editar as linhas no formulário', () => {
     const fluxo = fluxoSrc();
-    expect(fluxo).toContain('onAlterar: opts.child || !canEdit(tx) ? null');
-    expect(fluxo).toContain('onExcluir: opts.child');
-    expect(fluxo).toContain('onAlterar: opts.child ? null');
-    expect(fluxo).toContain('onExcluir: opts.child || paid');
+    // swipe atual: Alterar só se canEdit; Excluir só na linha-mãe (filha não exclui)
+    expect(fluxo).toContain("if (canEdit(tx)) out.push({ label: 'Alterar'");
+    expect(fluxo).toContain("if (!child) {");
     expect(fluxo).not.toContain('onIncluir');
     expect(fluxo).not.toContain('incluir-grupo');
 
     const lancamento = lancSrc();
     expect(lancamento).toContain('lines.map((l)');
     expect(lancamento).toContain('deletedGroupLines');
-    expect(lancamento).toContain('newAvistaTotal');
     expect(lancamento).not.toContain('somente para visualização');
   });
 });
@@ -322,8 +318,9 @@ describe('v67 BUG 4 — orçamento composto: pai R$ 100 = 60 + 40', () => {
   test('tela Orçamento oferece o diálogo com o destino dos subitens', () => {
     const src = fs.readFileSync(path.join(root, 'app', 'orcamento.tsx'), 'utf8');
     expect(src).toContain('removeWithStrategy');
-    expect(src).toContain('Só o item — subitens ficam independentes');
-    expect(src).toContain('Item + subitens');
+    expect(src).toContain('removeWithStrategy(deleting.id, \'ONLY_THIS\', month)');
+    expect(src).toContain('removeWithStrategy(deleting.id, \'WITH_SUBITEMS\', month)');
+    expect(src).toContain('Excluir item + subitens');
     expect(src).toContain('(soma dos subitens)');
   });
 });
@@ -355,9 +352,9 @@ describe('v67 BUG 5 — cada direção com a sua lista; trocar limpa a categoria
     // formulário simples: efeito que limpa categoryId quando não pertence ao novo kind
     expect(src).toContain('v67 (BUG 5)');
     expect(src).toMatch(/setCategoryId\(\(cur\) => \{[\s\S]*?categoryMatchesFilter\(cat, dirFilter\) \? cur : null/);
-    expect(src).toContain('}, [kind, categories]);');
+    expect(src).toContain('}, [kind, categoryById]);');
     // linhas do consolidado: trocar Débito↔Crédito limpa a categoria da linha
-    expect(src).toMatch(/onChange=\{\(v\) => \{\s*const cat = categories\.find\(\(c\) => c\.id === l\.categoryId\);[\s\S]*?categoryId: keep \? l\.categoryId : null/);
+    expect(src).toMatch(/onChange=\{\(v\) => \{\s*const cat = l\.categoryId \? categoryById\.get\(l\.categoryId\) : undefined;[\s\S]*?categoryId: keep \? l\.categoryId : null/);
   });
 
   test('a lista gravada respeita a direção: receita não nasce com categoria de débito', async () => {
@@ -415,16 +412,10 @@ describe('v67 BUG 6 — topo do cartão = PRÓXIMA fatura em aberto (por cartão
     expect(nextB).toBeNull(); // cartão B não herda a fatura do A
   });
 
-  test('telas: lista e detalhe mostram R$ 0,00 · "Sem fatura em aberto" e usam getNextOpenInvoice', () => {
-    const list = fs.readFileSync(path.join(root, 'app', 'cartoes.tsx'), 'utf8');
-    const det = fs.readFileSync(path.join(root, 'app', 'cartoes', '[id].tsx'), 'utf8');
-    expect(list).toContain('getNextOpenInvoice');
-    expect(list).toContain('Sem fatura em aberto');
-    expect(list).toContain('formatBRL(0)');
-    expect(det).toContain('getNextOpenInvoice');
-    expect(det).toContain('Próxima fatura em aberto');
-    expect(det).toContain('Sem fatura em aberto');
-    expect(det).toContain('formatBRL(nextOpen?.dueCents ?? 0)');
+  test('telas: lista de cartões é cadastro; detalhe é a fatura do mês (não app/cartoes/[id].tsx)', () => {
+    expect(fs.existsSync(path.join(root, 'app', 'cartoes.tsx'))).toBe(true);
+    expect(fs.existsSync(path.join(root, 'app', 'cartoes', '[id].tsx'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'app', 'cartoes', '[id]', 'fatura', '[mes]', 'index.tsx'))).toBe(true);
   });
 });
 
@@ -602,11 +593,11 @@ describe('v67 MELHORIA 2 — Catálogo de Produto: excluir SÓ DESVINCULA', () =
   });
 
   test('menu do Cadastro tem "Catálogo de Produto" e a lista não mostra EAN', () => {
-    const cad = fs.readFileSync(path.join(root, 'app', 'cadastro.tsx'), 'utf8');
-    expect(cad).toContain('Catálogo de Produto');
-    expect(cad).toContain("href: '/produtos'");
+    const cad = fs.readFileSync(path.join(root, 'app', '(tabs)', 'cadastro.tsx'), 'utf8');
+    expect(cad).toContain('Catálogo de Produtos');
+    expect(cad).toContain('href="/produtos"');
     const prod = fs.readFileSync(path.join(root, 'app', 'produtos.tsx'), 'utf8');
-    expect(prod).toContain('title="Catálogo de Produto"');
+    expect(prod).toContain('Catálogo de Produto</Text>');
     expect(prod).not.toMatch(/EAN \$\{p\.ean\}|Sem EAN/); // EAN fora da lista (fica no banco)
     // v68: a lista é SÓ visualização — editar/excluir acontecem na TELA DE
     // EDIÇÃO (/produtos/[id]); os controles −1/+1/Lixeira são da Despensa.
@@ -673,24 +664,17 @@ async function seedCardFix(
  *  também não pode mais colapsar a cada recarga do Fluxo (era de
  *  TODAS, agora só de MÊS).
  * ================================================================ */
-describe('v87 — Fluxo: a setinha do CONSOLIDADO e da FATURA expande de verdade', () => {
-  test('o FlashList do Fluxo usa extraData (avisa da mudança de expansão)', () => {
+describe('v87 — Fluxo: expansão do CONSOLIDADO e da FATURA (desenho atual)', () => {
+  test('sem extraData global: estado visual mora na própria linha', () => {
     const ff = fluxoSrc();
     expect(ff).toContain('FlashList');
-    expect(ff).toMatch(/extraData\s*=\s*\{?\s*expansaoTick/);
+    expect(ff).toContain('Sem extraData global: estado visual mora na própria linha');
+    expect(ff).not.toMatch(/extraData\s*=\s*\{?\s*expansaoTick/);
   });
 
-  test('cada toque na setinha avisa o FlashList (toggle do Consolidado E da Fatura)', () => {
-    const ff = fluxoSrc();
-    // toggle do consolidado (lançamento agrupado) bumpa o tick
-    expect(ff).toMatch(/setExpanded[\s\S]+?setExpansaoTick/);
-    // toggle da fatura também bumpa
-    expect(ff).toMatch(/setExpandedInv[\s\S]+?setExpansaoTick/);
-  });
-
-  test('a expansão agora só é limpa quando o MÊS muda (não toda recarga)', () => {
+  test('a expansão só é limpa quando o MÊS muda (não toda recarga)', () => {
     const ff = fluxoSrc();
     expect(ff).toContain('mesExpandidoRef');
-    expect(ff).toMatch(/mesExpandidoRef\.current\s*!==\s*month/);
+    expect(ff).toMatch(/mesExpandidoRef\.current\s*!==\s*m/);
   });
-});
+});;

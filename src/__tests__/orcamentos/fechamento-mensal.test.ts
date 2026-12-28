@@ -60,7 +60,7 @@ describe('v70 · 5 — Fechamento Mensal RECALCULA na hora (nada travado)', () =
 
     const savings = new SavingsService(ctx.db, ctx.services.transactions, ctx.services.balance);
     await savings.createClosingPlan({ fromAccountId: origem, toAccountId: destino });
-    const overview = await savings.getMonthOverview('2026-11');
+    const overview = await savings.getMonthOverview(new Date().toISOString().slice(0, 7));
 
     expect(overview.closingSuggestion?.amountCents).toBe(30_000);
   });

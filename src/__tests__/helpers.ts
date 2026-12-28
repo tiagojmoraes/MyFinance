@@ -15,6 +15,16 @@ export interface TestCtx {
 export async function makeCtx(): Promise<TestCtx> {
   const db = BetterSQLiteDriver.memory();
   await runMigrations(db);
+  // Isolamento (rodada 3): as migrações de histórico/classificação semeiam
+  // um banco novo com os dados do Tiago (35 categorias, 8 contas históricas
+  // arquivadas, 1.987 lançamentos/movimentos — decisão de produto pendente,
+  // dado histórico do bundle não se remove aqui). Teste que conta linhas
+  // parte do banco LIMPO; quem quer o banco cru usa runMigrations direto
+  // (ver migracoes-schema, que trava essas contagens do seed).
+  await db.runAsync('DELETE FROM financial_moves');
+  await db.runAsync('DELETE FROM transactions');
+  await db.runAsync('DELETE FROM accounts');
+  await db.runAsync('DELETE FROM categories');
   const services = buildServices(db);
   return { db, services };
 }

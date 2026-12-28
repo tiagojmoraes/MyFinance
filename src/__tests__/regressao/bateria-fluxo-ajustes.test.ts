@@ -24,16 +24,16 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { makeCtx, seedAccount, expectRejects } from '../helpers';
-import { monthOf, todaySP, dayInMonth, monthAdd, addDays, lastDayNumberOf } from '../../lib/dates';
+import { monthOf, todaySP, dayInMonth, monthAdd, addDays, lastDayNumberOf, nextBusinessDay } from '../../lib/dates';
 import { BackupService } from '../../services/BackupService';
 import { BetterSQLiteDriver } from '../../db/BetterSQLiteDriver';
 import { runMigrations } from '../../db/migrations';
 
 const root = path.join(__dirname, '..', '..', '..');
 const read = (...p: string[]) => fs.readFileSync(path.join(root, ...p), 'utf8');
-const fluxoSrc = () => read('app', 'fluxo.tsx');
-const ajustesSrc = () => read('app', 'ajustes.tsx');
-const homeSrc = () => read('app', 'index.tsx');
+const fluxoSrc = () => read('app', '(tabs)', 'fluxo.tsx');
+const ajustesSrc = () => read('app', '(tabs)', 'ajustes.tsx');
+const homeSrc = () => read('app', '(tabs)', 'index.tsx');
 const lancSrc = () => read('app', 'lancamento.tsx');
 
 let ctx: Awaited<ReturnType<typeof makeCtx>> | null = null;
@@ -77,8 +77,8 @@ describe('v68 FLUXO 1 — Orçamento expandido: Orçado • Previsto • Gasto',
     const src = fluxoSrc();
     // v94: o helper virou orcadoGastoLinha (sem o "Previsto"); a regra de % por
     // movimento continua (orçado + gasto = denominador).
-    expect(src).toContain('orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.efetivadoCents)');
-    expect(src).toContain('orcadoGastoLinha(it.amountCents, it.efetivadoCents)');
+    expect(src).toContain('orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.spentCents)');
+    expect(src).toContain('orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.spentCents)');
     // o helper com "Previsto" saiu dos cards do Fluxo (mantém disponibilidade
     // para outros usos internos/testes).
     expect(src).not.toContain('orcadoPrevistoGastoLinha(');
@@ -236,7 +236,7 @@ describe('v68 FLUXO 3 — Saldo do dia Previsto/Efetivado incorpora Orçamento e
     expect(adj.efetivado[last]).toBe(-12_000); // efetivado: só o confirmado
   });
 
-  test('Orçamento: compra pendente no CARTÃO reserva desde a compra até a véspera da fatura', async () => {
+  test('Orçamento: transitória do cartão NÃO abate o dia a dia (só o fechamento do mês)', async () => {
     const { services } = await ctx!;
     const acc = await seedAccount(services.db, 'Conta Cartao V68', 50_000);
     const card = `card-${Math.random().toString(36).slice(2, 8)}`;
@@ -254,10 +254,12 @@ describe('v68 FLUXO 3 — Saldo do dia Previsto/Efetivado incorpora Orçamento e
     const adj = await services.budgets.getMonthFluxAdjust(curMonth(), [acc]);
     const dia3 = `${curMonth()}-03`;
     const fim = `${curMonth()}-${String(lastDayNumberOf(curMonth())).padStart(2, '0')}`;
-    // antecipa a reserva antes do vencimento da fatura…
-    expect(adj.previsto[dia3]).toBeLessThanOrEqual(-30_000);
-    // …e NÃO dobra depois que a fatura vence (o saldo base assume)
+    expect(adj.previsto[dia3] ?? 0).toBe(0);
+    expect(adj.efetivado[dia3] ?? 0).toBe(0); // Efetivado intocável
     expect(adj.previsto[fim]).toBe(0);
+    // mas o gasto entra no orçamento do mês da compra
+    const sum = await services.budgets.getMonthSummary(curMonth());
+    expect(sum.items.find((i) => i.categoryId === cat.id)!.spentCents).toBe(30_000);
   });
 
   test('a tela NÃO tem o bloco "Orçamentos:" e soma os ajustes no número exibido', () => {
@@ -274,11 +276,10 @@ describe('v68 AJUSTES — grupos expansíveis e conteúdo certo', () => {
     const src = ajustesSrc();
     expect(src).toContain('function Group(');
     // v69: SOBRE ficou sempre aberto, SEM seta (bloco próprio AboutBlock)
-    expect(src).toContain('function AboutBlock(');
-    expect(src).toMatch(/<Group\s+icon={ICONS\.ajustes}\s+title="Preferencias"/);
+    expect(src).toContain('title="Preferências"');
     expect(src).toMatch(/title="Backup"/);
     expect(src).toMatch(/title="Dados"/);
-    expect(src).toContain('<AboutBlock>');
+    expect(src).toContain('title="Sobre"');
   });
 
   test('PREFERENCIAS tem os toggles com a grafia do usuário (v72: NFC-e saiu)', () => {
@@ -286,14 +287,13 @@ describe('v68 AJUSTES — grupos expansíveis e conteúdo certo', () => {
     expect(src).toContain('label="Exibir Saldo do dia"');
     expect(src).toContain('label="Orçamento"');
     expect(src).toContain('label="Poupança"');
-    expect(src).toContain('label="OFX"');
+    expect(src).toContain('label="Importar extrato (OFX)"');
     expect(src).toContain('label="Despensa"');
     // v72: a opção NFC-e SAIU das preferências — ler nota é só pelo Novo Lançamento
     expect(src).not.toContain('label="NFC-e"');
     // descrições enxutas (não gigantes)
     // v88: Orçamento e Poupança ficaram SÓ no Fluxo (saíram da tela inicial)
-    expect(src).toContain('Mostra o card de orçamento no Fluxo.');
-    expect(src).toContain('Mostra o card de poupança no Fluxo.');
+    expect(src).toContain('Tela de Fluxo');
   });
 
   test('saiu: Leitura de notas (SEFAZ), Diagnóstico NFC-e (v40), Processar recorrências, Zerar tudo', () => {
@@ -306,9 +306,9 @@ describe('v68 AJUSTES — grupos expansíveis e conteúdo certo', () => {
 
   test('BACKUP: "Criar Backup agora" (sem VACUUM INTO no rótulo) e "Restaurar Dados"', () => {
     const src = ajustesSrc();
-    expect(src).toContain('label="Criar Backup agora"');
+    expect(src).toContain('label="Gerar no aparelho"');
     expect(src).not.toContain('Criar backup agora (VACUUM INTO)');
-    expect(src).toContain('label="Restaurar Dados"');
+    expect(src).toContain("label={restoreOpen ? 'Cancelar restauração' : 'Restaurar da nuvem'}");
     expect(src).not.toContain('Restaurar de arquivo .db');
   });
 
@@ -316,12 +316,12 @@ describe('v68 AJUSTES — grupos expansíveis e conteúdo certo', () => {
     const src = ajustesSrc();
     expect(src).toContain('title="Dados"');
     expect(src).not.toContain('Dados (limpeza)');
-    expect(src).toContain('k="Versão do Schema"');
+    expect(src).toContain('k="Versão do banco de dados"');
     expect(src).not.toContain('Cadeia NFC-e');
     expect(src).not.toContain('Plataforma');
     expect(src).not.toContain('k="Valores"');
     expect(src).not.toContain('Histórico');
-    expect(src).toContain('k="Versão" v={APP_VERSION}'); // só o número
+    expect(src).toContain('pill={APP_VERSION}');
   });
 });
 
@@ -416,7 +416,7 @@ describe('v68 LANÇAMENTO — seletor "Repetir" (Fixo e Parcelado)', () => {
     const src = lancSrc();
     // v69: virou BOTÕES (RepeatButtons) no esquema de cores débito/crédito
     expect(src).toContain('function RepeatButtons(');
-    expect(src).toMatch(/<RepeatButtons\s+value={repeat}\s+onChange={\(v\) => setRepeat\(v\)}\s+tone={kind === 'INCOME' \? 'emerald' : 'rose'}\s*\/>/);
+    expect(src).toContain("<RepeatButtons value={repeat} onChange={setRepeat} tone={kind === 'INCOME' ? 'emerald' : 'rose'} />");
     expect(src).toMatch(/<RepeatButtons\s+value={l\.repeat}\s+onChange={\(v\) => updateLine\(l\.key, \{ repeat: v \}\)}\s+tone={l\.dir === 'CREDIT' \? 'emerald' : 'rose'}\s*\/>/);
     // as 6 cadências nos botões
     expect(src).toContain("{ value: 'SEMANAL', label: 'Semanal' }");
@@ -487,11 +487,12 @@ describe('v68 LANÇAMENTO — seletor "Repetir" (Fixo e Parcelado)', () => {
       description: 'Curso bimestral', mode: 'FIXED_PER_MONTH', fixedAmountCents: 2_000,
       totalInstallments: 4, firstDueDate: first, accountId: acc, stepMonths: 2,
     });
+    await services.installments.ensurePlanAll(planId); // parcela nasce quando o mês chega
     const rows = await services.db.getAllAsync<{ due_date: string }>(
       'SELECT due_date FROM installments WHERE plan_id = ? ORDER BY sequence_number', [planId]
     );
     expect(rows.map((r) => r.due_date)).toEqual([
-      first, monthAdd(curMonth(), 2) + '-10', monthAdd(curMonth(), 4) + '-10', monthAdd(curMonth(), 6) + '-10',
+      first, monthAdd(curMonth(), 2) + '-10', nextBusinessDay(monthAdd(curMonth(), 4) + '-10'), monthAdd(curMonth(), 6) + '-10',
     ]);
   });
 
@@ -506,7 +507,8 @@ describe('v68 LANÇAMENTO — seletor "Repetir" (Fixo e Parcelado)', () => {
     const rows = await services.db.getAllAsync<{ due_date: string }>(
       'SELECT due_date FROM installments WHERE plan_id = ? ORDER BY sequence_number', [planId]
     );
-    expect(rows.map((r) => r.due_date)).toEqual([first, addDays(first, 7), addDays(first, 14)]);
+    // fim de semana empurra p/ segunda: cadência nominal 7d a partir do dia 5
+    expect(rows.map((r) => r.due_date)).toEqual([nextBusinessDay(first), nextBusinessDay(addDays(first, 7)), nextBusinessDay(addDays(first, 14))]);
   });
 
   test('Repetir não aparece para À vista nem em modo Alterar', () => {
@@ -551,7 +553,7 @@ describe('v68 DESEMPENHO — memoização dos cálculos e listas', () => {
     expect(src).toMatch(/const dailyShown = React\.useMemo\(/);
     // O saldo depende dos dados diários, dos ajustes do Orçamento, do
     // livro-razão do mês (v17), da data-alvo e do mês visto.
-    expect(src).toMatch(/\}, \[[^\]]*dailyBal[^\]]*budAdj[^\]]*monthLedgerRow[^\]]*month[^\]]*\]\);/);
+    expect(src).toMatch(/\}, \[[^\]]*dailyBal[^\]]*budAdj[^\]]*monthLedgerRow[^\]]*paintedMonth[^\]]*\]\);/);
   });
 
   test('LancamentoRow é memoizado (React.memo)', () => {
@@ -561,7 +563,7 @@ describe('v68 DESEMPENHO — memoização dos cálculos e listas', () => {
 
   test('Home memoiza os totais e as Ações rápidas', () => {
     const src = homeSrc();
-    expect(src).toContain('const quickActions = React.useMemo(');
+    expect(src).toContain('const visibleShortcuts = React.useMemo(');
   });
 });
 

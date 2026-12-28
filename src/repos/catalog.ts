@@ -219,13 +219,7 @@ export class ProductAliasRepo {
       [new Date().toISOString(), aliasId]
     );
   }
-  getAllWithProduct(): Promise<(ProductAliasRow & { product_name: string })[]> {
-    return this.db.getAllAsync(
-      `SELECT pa.*, pc.name AS product_name
-         FROM product_aliases pa
-         JOIN products_catalog pc ON pa.product_id = pc.id`
-    );
-  }
+
   insert(row: Omit<ProductAliasRow, 'match_count' | 'last_matched_at'> & Partial<Pick<ProductAliasRow, 'match_count' | 'last_matched_at'>>): Promise<unknown> {
     const r = row as ProductAliasRow;
     return this.db.runAsync(

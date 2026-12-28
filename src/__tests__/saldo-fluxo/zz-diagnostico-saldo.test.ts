@@ -1,5 +1,24 @@
+/**
+ * Mover a data do consolidado arrasta fixa e parcela do grupo junto
+ * (antes era só diagnóstico com console.log, sem asserção — rodada 3).
+ * Regras travadas aqui:
+ *  · a ocorrência da fixa cai no dia novo do grupo;
+ *  · a parcela cai no dia novo, empurrada para segunda se cair em
+ *    sábado/domingo (regra aprovada de vencimento);
+ *  · o Previsto do fim do mês é o mesmo nos dois sentidos:
+ *    100.000 − 10.000 (linha do grupo) − 5.000 (fixa) − 10.000 (parcela).
+ */
 import { makeCtx, seedAccount } from '../helpers';
 import { todaySP } from '../../lib/dates';
+
+const empurraFimDeSemana = (ymd: string): string => {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  const dow = d.getUTCDay();
+  if (dow === 6) d.setUTCDate(d.getUTCDate() + 2);
+  else if (dow === 0) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+};
+
 const run = async (startDay: number, toDay: number) => {
   const { db, services } = await makeCtx();
   const month = todaySP().slice(0, 7);
@@ -16,7 +35,14 @@ const run = async (startDay: number, toDay: number) => {
   const out = await services.balance.getDailyBalancesDual(month);
   const occ = await db.getAllAsync<any>("SELECT occurred_on o,status s FROM transactions WHERE recurrence_rule_id IS NOT NULL AND substr(occurred_on,1,7)=?", [month]);
   const ins = await db.getAllAsync<any>("SELECT due_date o,status s FROM installments WHERE substr(due_date,1,7)=?", [month]);
-  const days = Object.keys(out.previsto).filter((k, i, a) => i === 0 || out.previsto[k] !== out.previsto[a[i - 1]]);
-  console.log(`MOVE ${startDay}->${toDay}`, 'fixa', JSON.stringify(occ), 'parc', JSON.stringify(ins), 'mudancas', days.map((k) => k.slice(8) + ':' + out.previsto[k]).join(' '));
+
+  expect(occ.map((r: any) => r.o)).toEqual([d(toDay)]);
+  expect(ins.map((r: any) => r.o)).toEqual([empurraFimDeSemana(d(toDay))]);
+  const dias = Object.keys(out.previsto).sort();
+  expect(out.previsto[dias[dias.length - 1]]).toBe(75000);
 };
-test('g', async () => { await run(10, 20); await run(20, 10); });
+
+test('mover o grupo 10→20 e 20→10 arrasta fixa/parcela e o Previsto fecha igual', async () => {
+  await run(10, 20);
+  await run(20, 10);
+});

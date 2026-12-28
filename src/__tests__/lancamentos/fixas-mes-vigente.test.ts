@@ -108,7 +108,7 @@ describe('Bugs 1 e 2 — Fixo no mês vigente (dia ainda não vencido) aparece n
     expect(fixas.filter((r) => r.occurred_on === '2026-11-10').length).toBe(1);
   });
 
-  test('dia JÁ vencido no mês vigente: nasce EFETIVADO (CONFIRMED) e a previsão não duplica', async () => {
+  test('dia JÁ vencido no mês vigente: nasce PENDING (conta não efetiva sozinha) e não duplica', async () => {
     const { db, services } = ctx;
     const accId = await seedAccount(db, 'Conta Paga', 1_000_00);
     await services.recurrences.createRule({
@@ -126,15 +126,15 @@ describe('Bugs 1 e 2 — Fixo no mês vigente (dia ainda não vencido) aparece n
     const rows = (await services.transactions.listFlow('2026-11')) as unknown as FlowTx[];
     const fixas = rows.filter((r) => r.recurrence_rule_id != null);
     expect(fixas.length).toBe(1);
-    expect(fixas[0].status).toBe('CONFIRMED');
-    expect(fixas[0].occurred_on).toBe('2026-11-01');
-    // Efetivada: com movimento (entrou no saldo)
+    expect(fixas[0].status).toBe('PENDING');
+    expect(fixas[0].occurred_on).toBe('2026-11-02'); // 01/11 dom → segunda
+    // Sem movimento: não entrou no saldo
     const moves = await db.getAllAsync<{ n: number }>(
       'SELECT COUNT(*) AS n FROM financial_moves WHERE transaction_id = ?',
       [fixas[0].id]
     );
-    expect(moves[0].n).toBe(1);
-    expect(await getAccountBalance(db, accId)).toBe(1_000_00 - 100_00);
+    expect(moves[0].n).toBe(0);
+    expect(await getAccountBalance(db, accId)).toBe(1_000_00);
   });
 
   test('regra com INÍCIO FUTURO não gera previsão antes do começo (guarda start_date)', async () => {
@@ -519,11 +519,10 @@ describe('Melhorias v16 — marcadores de fonte', () => {
   const path = require('path');
   const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', '..', '..', f), 'utf8');
 
-  test('melhoria 1: itens aglutinados do grupo NÃO têm chip de status próprio', () => {
-    const fluxo = read('app/fluxo.tsx');
-    // filhos (opts.child) não renderizam renderPaymentChip nem renderInstStatusChip
-    expect(fluxo).toContain('!opts.child && tx.status === \'VOIDED\' ? <Badge status="VOIDED" /> : !opts.child ? renderPaymentChip(tx) : null');
-    expect(fluxo).toContain('{!opts.child ? renderInstStatusChip(inst) : null}');
+  test('melhoria 1: filha efetiva sozinha no swipe; Alterar/Excluir só no cabeçalho', () => {
+    const fluxo = read('app/(tabs)/fluxo.tsx');
+    expect(fluxo).toContain('actions: opts.child ? [] : leftActionsForTx(tx, !!opts.child)');
+    expect(fluxo).toContain('statusText: status.text');
   });
 
   test('melhoria 2: botão Voltar com área de toque mínima de 44px', () => {
@@ -540,9 +539,7 @@ describe('Melhorias v16 — marcadores de fonte', () => {
 
   test('melhoria 4: mensagens do Consolidado viraram EXEMPLOS de uso', () => {
     const lanc = read('app/lancamento.tsx');
-    expect(lanc).toContain('Ex.: Aluguel de R$ 1.200 no dia 5');
-    expect(lanc).toContain('Ex.: Obras de R$ 10.000 em 5x');
-    expect(lanc).toContain('Ex.: Aluguel recebido em 36x');
+    expect(lanc).toContain("isConsolidated ? 'Ex.: Feira + farmácia do mês' : 'Ex.: Mercado da esquina'");
     expect(lanc).not.toContain('vira CONTA FIXA neste dia');
     expect(lanc).not.toContain('vira PARCELAMENTO');
   });
@@ -554,8 +551,9 @@ describe('Melhorias v16 — marcadores de fonte', () => {
   });
 
   test('bug 3: Fluxo renderiza a bolinha de fixa nos itens da fatura', () => {
-    const fluxo = read('app/fluxo.tsx');
-    expect(fluxo).toContain("it.sourceSystem === 'RECURRENCE' ? <FixedDot size={14} />");
+    const fluxo = read('app/(tabs)/fluxo.tsx');
+    expect(fluxo).toContain("it.sourceSystem === 'RECURRENCE' ? (");
+    expect(fluxo).toContain('<FixedDot size={14} settled={paid} />');
   });
 });
 

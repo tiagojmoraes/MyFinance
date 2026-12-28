@@ -352,44 +352,7 @@ export class OfxService {
     );
   }
 
-  /**
-   * v42 — SUGESTÃO DE NFC-e (pedido do usuário): quando o casamento automático
-   * não achou a NFC-e já lançada, a revisão do OFX mostra as notas recentes com
-   * MESMO VALOR (±5 dias) para vincular com 1 toque — evita duplicidade.
-   * A busca ignora a CONTA da nota (o erro comum é lançar a NF na conta errada,
-   * ex.: Dinheiro, e pagar no débito da conta do extrato) e descarta notas
-   * já vinculadas a outra linha OFX.
-   */
-  async findNfceSuggestions(lineId: string): Promise<Array<{
-    id: string;
-    description: string;
-    occurred_on: string;
-    amount_cents: number;
-    account_id: string | null;
-    account_name: string | null;
-    store_name: string | null;
-  }>> {
-    const line = await this.lines.getById(lineId);
-    if (!line || line.amount_cents == null || !line.posted_on) return [];
-    return this.db.getAllAsync(
-      `SELECT t.id, t.description, t.occurred_on, t.amount_cents, t.account_id,
-              a.name AS account_name, d.store_name
-         FROM transactions t
-         LEFT JOIN accounts a ON a.id = t.account_id
-         LEFT JOIN nfce_documents d ON d.access_key = t.external_ref_id
-        WHERE t.source_system = 'NFCE'
-          AND t.status = 'CONFIRMED' AND t.type = 'EXPENSE'
-          AND t.amount_cents = ?
-          AND julianday(t.occurred_on) BETWEEN julianday(?) AND julianday(?)
-          AND NOT EXISTS (
-            SELECT 1 FROM ofx_statement_lines o
-             WHERE o.matched_transaction_id = t.id AND o.id != ?
-          )
-        ORDER BY ABS(julianday(t.occurred_on) - julianday(?))
-        LIMIT 3`,
-      [Math.abs(line.amount_cents), addDays(line.posted_on, -5), addDays(line.posted_on, 5), lineId, line.posted_on] as never
-    );
-  }
+  
 
   /**
    * v42 — vincula a linha do OFX à NFC-e sugerida (1 toque). Se a nota foi
@@ -426,7 +389,7 @@ export class OfxService {
   /**
    * Candidatos + sugestões NFC-e de TODAS as linhas da revisão em lote:
    * 2 consultas no total (antes: 1–2 por cartão, N+1 na abertura).
-   * Mesmas regras de getLineCandidates/findNfceSuggestions — valor exato,
+   * Mesmas regras de getLineCandidates — valor exato,
    * candidatos ±10 dias na conta do extrato, sugestão ±5 dias, no máximo 3
    * da mais perto para a mais longe, nota já vinculada a OUTRA linha fora.
    */

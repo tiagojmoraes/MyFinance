@@ -59,7 +59,7 @@ function instrument(): () => void {
   };
 }
 
-/** Sequência de cargas do Fluxo (app/fluxo.tsx useDataEffect), na mesma ordem. */
+/** Sequência de cargas do Fluxo (app/(tabs)/fluxo.tsx useDataEffect), na mesma ordem. */
 async function fluxoLoadSequence(svc: TestCtx['services']): Promise<void> {
   await svc.transactions.promoteDuePendings();
   await svc.recurrences.ensureForecastThrough(month);
@@ -138,9 +138,10 @@ describe('v19.1 · Fluxo não trava com poupança MENSAL + FECHAMENTO', () => {
     await seedScenario(2, false);
     const restore = instrument();
     try {
+      await ctx.services.savings.generateForecast();
       const o = await ctx.services.savings.getMonthOverview(month);
       expect(o.plans.length).toBe(2);
-      expect(o.programadoCents).toBeGreaterThanOrEqual(350_00);
+      expect(o.plans.reduce((a, p) => a + (p.amountCents ?? 0), 0)).toBe(650_00);
       expect(overviewCalls).toBeLessThanOrEqual(2);
     } finally {
       restore();
@@ -194,9 +195,8 @@ describe('v19.1 · Fluxo não trava com poupança MENSAL + FECHAMENTO', () => {
         FROM accounts WHERE id = ?`,
       [destino, destino]
     );
-    // destino recebe o fechamento (r.amountCents) + a mensal do cenário (300,00,
-    // dia 5 já vencido no mês corrente → confirmada)
-    expect(destinoBal!.bal).toBe(r.amountCents + 30_000);
+    // destino recebe só o fechamento: a mensal em conta não efetiva sozinha
+    expect(destinoBal!.bal).toBe(r.amountCents);
     // após efetivado, a sugestão do mês já confirmada é null
     const sug2 = await ctx.services.savings.getClosingSuggestion(month);
     expect(sug2).toBeNull();

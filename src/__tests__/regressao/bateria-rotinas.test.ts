@@ -65,14 +65,13 @@ describe('v50 BATERIA — Lançamentos (todos os tipos)', () => {
     const fut = '2030-01-10';
     await services.transactions.createAccountExpense({ description: 'Futuro', amountCents: 1000, accountId: a1, date: fut });
     expect(await services.balance.getAccountBalance(a1)).toBe(8000);
+    // conta não efetiva sozinha, nem no vencimento
     const promoted = await services.transactions.promoteDuePendings('2030-01-11');
-    expect(promoted).toBeGreaterThanOrEqual(1);
-    // v63.1: CONFIRMED só entra no saldo a partir da data do movimento (ARQ-001,
-    // effective_date <= asOf) — consultamos as-of o dia da promoção.
-    expect(await services.balance.getAccountBalance(a1, '2030-01-11')).toBe(7000);
+    expect(promoted).toBe(0);
+    expect(await services.balance.getAccountBalance(a1, '2030-01-11')).toBe(8000);
     // Transferência atômica
     await services.transactions.createTransfer({ description: 'Transf', amountCents: 3000, fromAccountId: a1, toAccountId: a2, date: todaySP() });
-    expect(await services.balance.getAccountBalance(a1, '2030-01-11')).toBe(4000);
+    expect(await services.balance.getAccountBalance(a1, '2030-01-11')).toBe(5000);
     expect(await services.balance.getAccountBalance(a2, '2030-01-11')).toBe(3000);
   });
   test('receita + despesa + transferência no mesmo mês somam no Fluxo', async () => {
@@ -180,11 +179,12 @@ describe('v50 BATERIA — Saldo dual + cache v49 + SQL v50', () => {
     const { services } = await makeCtx();
     const acc = await seedAccount(services.db, 'Banco', 10000);
     await services.transactions.createAccountExpense({ description: 'Hoje', amountCents: 1000, accountId: acc });
-    const d1 = await services.balance.getDailyBalancesDual('2026-11', 1);
-    const d2 = await services.balance.getDailyBalancesDual('2026-11', 1);
+    const mesAtual = todaySP().slice(0, 7);
+    const d1 = await services.balance.getDailyBalancesDual(mesAtual, 1);
+    const d2 = await services.balance.getDailyBalancesDual(mesAtual, 1);
     expect(d1).toEqual(d2); // mesma versão = cache, mesmo resultado
     await services.transactions.createAccountExpense({ description: 'Novo', amountCents: 500, accountId: acc });
-    const d3 = await services.balance.getDailyBalancesDual('2026-11', 2);
+    const d3 = await services.balance.getDailyBalancesDual(mesAtual, 2);
     expect(d3).not.toEqual(d1); // versão nova = recalcula
   });
   test('v50 JOIN = subquery: child_count / debits / credits idênticos', async () => {

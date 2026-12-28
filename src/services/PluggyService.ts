@@ -298,16 +298,6 @@ export function pluggyDateToYmd(iso: string): string {
 const ONLINE_STORE_RE =
   /TIKTOK|SHOPEE|MERCADO ?LIVRE|AMAZON|ALIEXPRESS|SHEIN|TEMU|MAGALU|MAGAZINE LUIZA|AMERICANAS|NETSHOES|KABUM/;
 
-/** Pagamento da fatura NÃO é compra processada de madrugada (auditoria
- *  do cru em 2026-12-27): "PAGAMENTO ON LINE" de 15/12 00:00 voltava
- *  para 14/12. Crédito nunca volta dia — nem pagamento, nem estorno. */
-const INVOICE_PAYMENT_RE =
-  /PAGAMENTO (ON ?LINE|FATURA|CARTAO|CARTÃO)|PGTO\.? ?(FATURA|CARTAO|CARTÃO)|PAGAMENTO.*FATURA|FATURA.*PAGAMENTO/;
-
-export function isPluggyInvoicePayment(description = '', type?: string): boolean {
-  return type === 'CREDIT' && INVOICE_PAYMENT_RE.test(description.toUpperCase());
-}
-
 export function pluggyCardDateToYmd(iso: string, description = '', type?: string): string {
   // Só compra (débito) volta dia. Crédito — estorno ou pagamento de
   // fatura — fica no dia entregue (regra fechada em 2026-12-27).
@@ -824,13 +814,7 @@ export class PluggyService {
     return promise;
   }
 
-  /** Token de 30 min para o widget Connect (uso futuro / Demo no painel). */
-  async getConnectToken(): Promise<string> {
-    const data = await this.proxyPost('/connect-token', { options: { clientUserId: 'myfinance-1' } });
-    const token = data.accessToken;
-    if (typeof token !== 'string' || !token) throw new Error('O proxy não devolveu o token de conexão');
-    return token;
-  }
+  
 
   private async pluggyGet(path: string): Promise<Record<string, unknown>> {
     const apiKey = await this.getApiKey();
@@ -995,10 +979,7 @@ export class PluggyService {
     return perItem.flat();
   }
 
-  /** Validação rápida: autentica e lista as contas de todos os itens. */
-  async testConnection(): Promise<PluggyAccount[]> {
-    return this.listAllAccounts();
-  }
+  
 
   // --- revisão e importação (v106) ---
 

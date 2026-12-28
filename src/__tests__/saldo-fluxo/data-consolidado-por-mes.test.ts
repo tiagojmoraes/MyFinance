@@ -75,7 +75,7 @@ describe('v88 — data do consolidado por mês', () => {
     expect(grp.isHeaderMonth).toBe(false);
     // a data exibida é a da ocorrência de DEZEMBRO (dia 5), não a do
     // lançamento (2026-11-02) — antes o card mostrava 02/11 em dezembro.
-    expect(groupMonthDate(grp)).toBe('2026-12-05');
+    expect(groupMonthDate(grp)).toBe('2026-12-07'); // 05/12 sáb → segunda
     // e, por consequência, a data está DENTRO do mês visto
     expect(groupMonthDate(grp).slice(0, 7)).toBe('2026-12');
   });

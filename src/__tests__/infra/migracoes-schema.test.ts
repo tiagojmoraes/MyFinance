@@ -24,10 +24,25 @@ describe('Migrações (sistema user_version)', () => {
     expect(applied).toEqual([]);
   });
 
-  test('v88: banco novo NÃO nasce com categorias padrão (o app não cria nenhuma)', async () => {
+  test('v88: banco de teste limpo não tem categorias (makeCtx isola o seed)', async () => {
     const { db } = await makeCtx();
     const row = await db.getFirstAsync<{ count: number }>('SELECT COUNT(*) AS count FROM categories');
     expect(row?.count).toBe(0);
+  });
+
+  test('banco CRU novo nasce com o histórico do bundle (dado do Tiago nas migrações)', async () => {
+    // Sinal honesto, sem esconder: as migrações de histórico/classificação
+    // semeiam categorias/contas/lançamentos num banco virgem. Remover isso
+    // é decisão de produto (próxima APK), não desta rodada — aqui só trava
+    // as contagens para qualquer mudança ser consciente.
+    const db = BetterSQLiteDriver.memory();
+    await runMigrations(db);
+    const count = async (table: string) =>
+      (await db.getFirstAsync<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`))?.count;
+    expect(await count('categories')).toBe(35);
+    expect(await count('accounts')).toBe(8);
+    expect(await count('transactions')).toBe(1987);
+    expect(await count('financial_moves')).toBe(1987);
   });
 
   test('v88: a migração 57 tira as categorias do seed INTACTAS e sem uso (e preserva as demais)', async () => {

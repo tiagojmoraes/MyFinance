@@ -96,11 +96,11 @@ describe('v42 — Orçamentos (BudgetService)', () => {
     expect(mercado?.spentCents).toBe(25_000); // 120 + 80 + 50
     expect(mercado?.remainingCents).toBe(25_000); // 500 − 250
     expect(mercado?.pct).toBe(50);
-    expect(compras?.spentCents).toBe(10_000); // só a parcela (âncora fora)
-    expect(compras?.remainingCents).toBe(20_000);
+    expect(compras?.spentCents).toBe(120_000); // mês da compra: plano inteiro, âncora não dobra
+    expect(compras?.remainingCents).toBe(-90_000);
     expect(sum.budgetedCents).toBe(80_000);
-    expect(sum.spentCents).toBe(35_000);
-    expect(sum.remainingCents).toBe(45_000);
+    expect(sum.spentCents).toBe(145_000);
+    expect(sum.remainingCents).toBe(-65_000);
   });
 
   test('save na mesma categoria ATUALIZA (um orçamento por categoria) e desativar sai do resumo', async () => {

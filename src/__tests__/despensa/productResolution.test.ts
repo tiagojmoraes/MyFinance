@@ -94,11 +94,11 @@ describe('ProductService — hierarquia v7 na v100', () => {
   test('Passo 4: novo produto com origin NFCE e EAN preservado', async () => {
     const { services } = await makeCtx();
     const res = await services.products.resolveOrRegister('Extra', {
-      ean: '7891234567890', storeProductCode: 'X-1', name: 'BISCOITO RECHEADO',
+      ean: '7891234567895', storeProductCode: 'X-1', name: 'BISCOITO RECHEADO',
     });
     expect(res.matchType).toBe('NEW');
     expect(res.product?.origin).toBe('NFCE');
-    expect(res.product?.ean).toBe('7891234567890');
+    expect(res.product?.ean).toBe('7891234567895');
     // Alias da loja criado no passo 4
     const alias = await services.db.getFirstAsync(
       'SELECT * FROM product_aliases WHERE store_name = ? AND store_product_code = ?',

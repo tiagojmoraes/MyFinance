@@ -172,15 +172,14 @@ describe('v71 · 2 — botões do grid (Lançar / Excluir) no serviço', () => {
     expect(deNovo.status).toBe('LANCADO');
   });
 
-  test('"Excluir" do grid é só da barra; notificação DESCARTADA no banco reaparece como NOVA', async () => {
+  test('notificação DESCARTADA não reentra pelo auto-import (Excluir funciona)', async () => {
     const r = await svc.ingest('Banco Inter', PIX_RECEBIDO);
     await svc.discard(r.id!);
     expect(await svc.listActiveBodies()).not.toContain(PIX_RECEBIDO);
-    // a captura da barra continua lá — o usuário pode lançar depois: nova linha
     const deNovo = await svc.ingest('Banco Inter', PIX_RECEBIDO);
-    expect(deNovo.inserted).toBe(true);
-    expect(deNovo.id).not.toBe(r.id);
-    expect(deNovo.status).toBe('NEW');
+    expect(deNovo.inserted).toBe(false);
+    expect(deNovo.id).toBe(r.id);
+    expect(deNovo.status).toBe('DESCARTADA');
   });
 
   test('notificação sem valor não entra na lista (motivo claro para o card "sem valor")', async () => {

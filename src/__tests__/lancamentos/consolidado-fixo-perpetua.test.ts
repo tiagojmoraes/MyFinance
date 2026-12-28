@@ -457,6 +457,6 @@ describe('UI 2.B — status do grupo vale para TODO o agrupamento contido', () =
     const info = groupStatusInfo(gm[grupo!.id], childrenByGroup[grupo!.id]);
     expect(info).not.toBeNull();
     expect(info!.isIncome).toBe(true);
-    expect(info!.allDone).toBe(true); // ocorrência do mês nasce efetivada
+    expect(info!.allDone).toBe(false); // conta não efetiva sozinha: nasce PENDING
   });
 });

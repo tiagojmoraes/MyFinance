@@ -229,11 +229,7 @@ export class MonthLedgerService {
     );
   }
 
-  /** Versão das regras gravada no `app_settings`. */
-  async getStoredRulesVersion(): Promise<number> {
-    const v = await this.getSetting('rulesVersion');
-    return Number(v) || 0;
-  }
+  
 
   /** Reseta o livro inteiro (limpa tabelas + marca = '0000-00'). */
   async invalidateAll(): Promise<void> {
@@ -1326,21 +1322,6 @@ export class MonthLedgerService {
     return { rows, entries };
   }
 
-  /**
-   * Saldo bruto (não persistido) de um mês para exibir antes do m0 — o
-   * mesmo `getDailyBalancesDual` do legado, com abertura zerá do regime
-   * do Fechamento aplicado in-memory.
-   */
-  async getPreLedgerBalance(month: Ym): Promise<{
-    openingPrev: number;
-    openingEfet: number;
-    dual: { prev: Record<string, number>; ef: Record<string, number> };
-  }> {
-    const dual = await this.balance.getDailyBalancesDual(month, undefined);
-    return {
-      openingPrev: dual.openingPrevisto ?? 0,
-      openingEfet: dual.openingEfetivado ?? 0,
-      dual: { prev: dual.previsto ?? {}, ef: dual.efetivado ?? {} },
-    };
-  }
+  
+
 }

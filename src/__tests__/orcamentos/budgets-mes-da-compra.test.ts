@@ -113,18 +113,18 @@ describe('v72 Orçamento — pai cobre a SUBÁRVORE inteira', () => {
     const s1 = sum.items.find((i) => i.categoryId === sub1.id)!;
     // pai: gasto = próprio (5) + subárvore inteira (30 orçado + 20 SEM orçamento)
     expect(paiItem.spentCents).toBe(5_500);
-    expect(paiItem.amountCents).toBe(60_00); // composto = soma dos subitens ORÇADOS
+    expect(paiItem.amountCents).toBe(100_00); // teto do pai; sub com teto desconta dele
     expect(paiItem.efetivadoCents).toBe(5_500);
     expect(s1.partOfParent).toBe(true);
     // totais: pai 1× — sub2 (sem orçamento) não vaza nem em dobro nem fora
-    expect(sum.budgetedCents).toBe(60_00);
+    expect(sum.budgetedCents).toBe(100_00);
     expect(sum.spentCents).toBe(5_500);
-    expect(sum.remainingCents).toBe(500);
+    expect(sum.remainingCents).toBe(4_500);
   });
 });
 
-describe('v72 Orçamento — saldo desce NA COMPRA e fica até o pagamento', () => {
-  test('compra EFETIVADA no cartão reserva desde a compra até a véspera da fatura', async () => {
+describe('Orçamento — transitória do cartão só no fechamento (dia a dia intacto)', () => {
+  test('compra EFETIVADA no cartão não abate o ajuste diário; entra no gasto do mês', async () => {
     const { services } = await makeCtx();
     const acc = await seedAccount(services.db, 'Conta Cartao V72', 50_000);
     const card = `card-${Math.random().toString(36).slice(2, 8)}`;
@@ -142,13 +142,14 @@ describe('v72 Orçamento — saldo desce NA COMPRA e fica até o pagamento', () 
     const adj = await services.budgets.getMonthFluxAdjust(mes(), [acc]);
     const dia3 = `${mes()}-03`;
     const fim = `${mes()}-${String(lastDayNumberOf(mes())).padStart(2, '0')}`;
-    // desce NA COMPRA (no previsto, pois já saiu da fila de pendências)…
-    expect(adj.efetivado[dia3]).toBeLessThanOrEqual(-30_000);
-    // …e não dobra depois da fatura vencer (o saldo base assume)
+    expect(adj.efetivado[dia3] ?? 0).toBe(0); // Efetivado intocável
+    expect(adj.previsto[dia3] ?? 0).toBe(0);
     expect(adj.efetivado[fim]).toBe(0);
+    const sum = await services.budgets.getMonthSummary(mes());
+    expect(sum.items.find((i) => i.categoryId === cat.id)!.spentCents).toBe(30_000);
   });
 
-  test('compra PENDENTE no cartão segue reservando (v68 intacto)', async () => {
+  test('compra PENDENTE no cartão também não abate o ajuste diário', async () => {
     const { services } = await makeCtx();
     const acc = await seedAccount(services.db, 'Conta Cartao V72b', 50_000);
     const card = `card-${Math.random().toString(36).slice(2, 8)}`;
@@ -164,7 +165,9 @@ describe('v72 Orçamento — saldo desce NA COMPRA e fica até o pagamento', () 
     await services.db.runAsync("UPDATE transactions SET status = 'PENDING' WHERE id = ?", [compra.id]);
     const adj = await services.budgets.getMonthFluxAdjust(mes(), [acc]);
     const dia3 = `${mes()}-03`;
-    expect(adj.previsto[dia3]).toBeLessThanOrEqual(-15_000);
+    expect(adj.previsto[dia3] ?? 0).toBe(0);
     expect(adj.efetivado[dia3] ?? 0).toBe(0);
+    const sum = await services.budgets.getMonthSummary(mes());
+    expect(sum.items.find((i) => i.categoryId === cat.id)!.spentCents).toBe(15_000);
   });
 });

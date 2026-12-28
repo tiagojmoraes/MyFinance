@@ -70,15 +70,6 @@ export class ShoppingListService {
     return id;
   }
 
-  async rename(listId: string, name: string): Promise<void> {
-    const trimmed = name.trim();
-    if (!trimmed) throw new Error('Informe o nome da lista');
-    await this.db.runAsync(
-      'UPDATE shopping_lists SET name = ?, updated_at = ? WHERE id = ?',
-      [trimmed, nowIso(), listId]
-    );
-  }
-
   async delete(listId: string): Promise<void> {
     await this.db.transactionAsync(async () => {
       await this.db.runAsync('DELETE FROM shopping_list_items WHERE list_id = ?', [listId]);

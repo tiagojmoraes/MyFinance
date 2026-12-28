@@ -27,7 +27,7 @@ export function matchOfxLine(line: OfxLineInput, existing: ExistingTx[], windowD
   if (!cands.length) return { status: 'NEW_TX', txId: null, score: 0, candidates: [], reason: `Sem lançamento com valor ${Math.abs(line.amountCents)} e data ±${windowDays}d` };
   const scored = cands.map(tx => ({ tx, score: 1 - absDays(line.postedOn, tx.occurredOn) * 0.1 })).sort((a,b) => b.score - a.score);
   const best = scored[0]; const second = scored[1];
-  if (!second || best.score - second.score >= 0.1) return { status: 'MATCHED_AUTO', txId: best.tx.id, score: best.score, candidates: cands, reason: '' };
+  if (!second || best.score - second.score >= 0.1 - 1e-9) return { status: 'MATCHED_AUTO', txId: best.tx.id, score: best.score, candidates: cands, reason: '' };
   return { status: 'AMBIGUOUS', txId: null, score: best.score, candidates: cands, reason: `2+ candidatos com mesmo score ${best.score.toFixed(2)}` };
 }
 

@@ -13,7 +13,7 @@ Qualquer alteração exige autorização expressa. Antes, entregue o plano assim
 Correção do que já foi autorizado não precisa de novo "Autoriza?": quando Tiago pede para alterar/corrigir algo que ele já autorizou e já foi implementado (ex.: a tela saiu diferente do esboço aprovado), a correção está coberta pela autorização original — executar direto, sem nova rodada de autorização. "Autoriza?" continua valendo para trabalho novo (tela, função ou escopo novo).
 
 ## 1. Entrega (sem pedir confirmação extra após o plano autorizado)
-1. Bump `X.0.0` em `package.json`, `package-lock.json` (`version` na linha 3 e em `packages[""]`) e `app.json` (`expo.version`). Não mexer em `AutoBackupService.ts` (`version: 46` é o formato do backup).
+1. Bump `X.0.0` em `package.json`, `package-lock.json` (`version` na linha 3 e em `packages[""]`) e `app.json` (`expo.version`).
 2. `npm run typecheck` — falhou, corrija antes. (Testes: o usuário roda à parte.)
 3. `git add -A && git commit -m "vXX - <síntese: o que alterou, ajustou, arrumou>"` (XX = major; bug relevante entra em corpo curto).
 4. `git tag vN && git push origin main vN` (N = número major da versão, ex.: `v93`; nunca o texto literal `vXX`). Sem `git remote`: pare e peça a URL.

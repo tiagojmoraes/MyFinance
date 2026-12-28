@@ -71,23 +71,7 @@ export async function hasPendingReview(ctx: NfceContext, accessKey: string): Pro
   }
 
 
-  /**
-   * v98 — ITENS JÁ IGNORADOS NESTA LOJA: devolve a contagem de regras
-   * `nfce_item_ignores` casadas com (cnpj + ean) OU (cnpj + store_product_code)
-   * OU (cnpj + description_norm). Útil para o badge da tela "nunca mais".
-   */
-export async function countIgnoredMatching(ctx: NfceContext, accessKey: string): Promise<number> {
-    const doc = await ctx.documents.getById(accessKey);
-    if (!doc || !doc.cnpj) return 0;
-    const row = await ctx.db.getFirstAsync<{ n: number }>(
-      `SELECT COUNT(*) AS n
-         FROM nfce_item_ignores
-        WHERE cnpj = ?
-          OR (ean IS NOT NULL AND ? IS NOT NULL)`,
-      [doc.cnpj, doc.cnpj] as never
-    );
-    return row?.n ?? 0;
-  }
+
 
 
 export async function getDocument(ctx: NfceContext, accessKey: string) {

@@ -58,7 +58,7 @@ describe('InstallmentService.setPaymentStatus (v10 — toggle da parcela)', () =
       'SELECT effective_date FROM financial_moves WHERE installment_id = ?',
       [inst!.id]
     );
-    expect(moveUnpaid?.effective_date).toBe('2026-05-10');
+    expect(moveUnpaid?.effective_date).toBe('2026-05-11'); // 10/05 dom → segunda
   });
 
   test('listAccountInstallmentsDueInMonth inclui pagas e pendentes com status', async () => {

@@ -13,7 +13,7 @@ describe('BalanceService', () => {
     expect(bal).toBe(10000 - 2500 + 50000);
   });
 
-  test('à vista FUTURO é previsão: não entra no efetivado até a promoção (v21, bug 2)', async () => {
+  test('à vista FUTURO é previsão: conta não efetiva sozinha nem no vencimento', async () => {
     const { services } = await makeCtx();
     const acc = await seedAccount(services.db, 'Banco', 0);
     await services.transactions.createAccountExpense({ description: 'Hoje', amountCents: 100, accountId: acc });
@@ -25,10 +25,9 @@ describe('BalanceService', () => {
     expect(bal).toBe(-100);
     const asOfFuture = await services.balance.getAccountBalance(acc, addDays(future, 1));
     expect(asOfFuture).toBe(-100);
-    // Promoção automática no dia do vencimento: vira CONFIRMED e entra no saldo
     const promoted = await services.transactions.promoteDuePendings(addDays(future, 1));
-    expect(promoted).toBe(1);
-    expect(await services.balance.getAccountBalance(acc, addDays(future, 1))).toBe(-1099);
+    expect(promoted).toBe(0);
+    expect(await services.balance.getAccountBalance(acc, addDays(future, 1))).toBe(-100);
   });
 
   test('exclusão FÍSICA remove o lançamento do saldo (v10 — sem marca "Cancelado")', async () => {

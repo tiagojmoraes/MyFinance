@@ -54,6 +54,7 @@ describe('reanchorToOccurrence — regra mensal com data movida para outro mês'
     });
     await services.recurrences.reanchorToOccurrence(ruleId, dez!.id);
 
+    await services.recurrences.ensureForecastThrough('2027-03', TODAY);
     const rows = await ruleTx(services, ruleId);
     const dates = rows.map((r) => r.occurred_on);
 
@@ -96,6 +97,6 @@ describe('reanchorToOccurrence — regra mensal com data movida para outro mês'
     await services.recurrences.reanchorToOccurrence(ruleId, dez!.id);
 
     const dates = (await ruleTx(services, ruleId)).map((r) => r.occurred_on);
-    expect(dates).toEqual(['2026-12-20', '2027-01-20', '2027-02-20', '2027-03-20']);
+    expect(dates).toEqual(['2026-12-20', '2027-01-20', '2027-02-22', '2027-03-22']); // 20/02 e 20/03 sáb → segunda
   });
 });

@@ -16,7 +16,7 @@
  *    (c) apagar o cabeçalho de parcelamento com parcelas pendentes no cartão.
  *  · Bug 5: "Alterar" no parcelamento abre a EDIÇÃO direta do plano
  *    (parâmetro ?plan= na tela Parcelamentos) — validado no contrato do
- *    roteamento via marcador de arquivo (app/fluxo.tsx / app/parcelamentos.tsx).
+ *    roteamento via marcador de arquivo (app/(tabs)/fluxo.tsx / app/parcelamentos.tsx).
  *  · Bug 6: NFC-e — chave/URL do QR Code, extração do header (estabelecimento,
  *    CNPJ, totais) e dos itens (nome, código, qtde, un, total) sobre a página
  *    da SEFAZ-SP; migração v10 (cnpj + source_url).
@@ -401,9 +401,9 @@ describe('Bug 5 — roteamento do Alterar (parcela → edição do plano)', () =
   test('v21: Fluxo e fatura abrem a TELA do plano (/plano/[id])', async () => {
     const fs = require('fs');
     const path = require('path');
-    const fluxo = fs.readFileSync(path.join(__dirname, '../../../app/fluxo.tsx'), 'utf8');
+    const fluxo = fs.readFileSync(path.join(__dirname, '../../../app/(tabs)/fluxo.tsx'), 'utf8');
     expect(fluxo).toContain("pathname: '/plano/[id]', params: { id: tx.plan_id }");
-    expect(fluxo).toContain("pathname: '/plano/[id]', params: { id: inst.planId }");
+    expect(fluxo).toContain("pathname: '/plano/[id]', params: { id: inst.planId, seq: String(inst.sequenceNumber) }");
     expect(fs.existsSync(path.join(__dirname, '../../../app/plano/[id].tsx'))).toBe(true);
     const fatura = fs.readFileSync(
       path.join(__dirname, '../../../app/cartoes/[id]/fatura/[mes]/index.tsx'),
@@ -411,7 +411,7 @@ describe('Bug 5 — roteamento do Alterar (parcela → edição do plano)', () =
     );
     // v87: a tela da fatura só navega com um id VÁLIDO (antes abria o plano
     // com id vazio quando a parcela não era encontrada) e trata o erro.
-    expect(fatura).toContain("pathname: '/plano/[id]', params: { id: row.plan_id }");
+    expect(fatura).toContain("pathname: '/plano/[id]', params: { id: item.plan_id }");
     expect(fatura).not.toContain("params: { id: row?.plan_id ?? '' }");
   });
 });
@@ -534,32 +534,33 @@ describe('Melhoria 1 — cabeçalho limpo; marcadores só nos itens internos', (
   test('fluxo.tsx: card do grupo não renderiza FixedDot/pill/kindLabel; filhos mantêm os marcadores', () => {
     const fs = require('fs');
     const path = require('path');
-    const fluxo = fs.readFileSync(path.join(__dirname, '../../../app/fluxo.tsx'), 'utf8');
+    const fluxo = fs.readFileSync(path.join(__dirname, '../../../app/(tabs)/fluxo.tsx'), 'utf8');
 
     // recorte do card do grupo (renderGroupCard) — do comentário v18 até o amount
     const inicio = fluxo.indexOf('const renderGroupCard');
     const fim = fluxo.indexOf('const renderInvoiceCard');
     const grupo = fluxo.slice(inicio, fim);
     expect(grupo).not.toContain('<FixedDot />');
-    expect(grupo).not.toContain('<InstallmentPill');
+    // cabeçalho de grupo misto mostra a pill da parcela-cabeça; resto é símbolo de grupo
+    expect(grupo).toContain('<InstallmentPill current={headInst.sequenceNumber}');
+    expect(grupo).toContain('<FlowSymbol kind="group"');
     expect(grupo).not.toContain('kindLabel');
-    expect(grupo).toContain('CONSOLIDADO');
 
     // itens internos mantêm a iconografia padrão (renderTxCard)
     const txCard = fluxo.slice(fluxo.indexOf('const renderTxCard'), inicio);
-    expect(txCard).toContain('<FixedDot />');
+    expect(txCard).toContain('<FlowSymbol kind="fixed"');
     expect(txCard).toContain('<InstallmentPill');
 
     // e as parcelas internas (renderInstallmentRow) mantêm a pill X/N
-    const instRow = fluxo.slice(fluxo.indexOf('const renderInstallmentRow'), fluxo.indexOf('const renderEntry'));
+    const instRow = fluxo.slice(fluxo.indexOf('const renderInstallmentRow'), fluxo.indexOf('const renderEntry ='));
     expect(instRow).toContain('<InstallmentPill');
   });
 
   test('parcela PAGA não oferece Excluir (evita o erro "Não há parcelas em aberto")', () => {
     const fs = require('fs');
     const path = require('path');
-    const fluxo = fs.readFileSync(path.join(__dirname, '../../../app/fluxo.tsx'), 'utf8');
-    expect(fluxo).toContain('onExcluir: opts.child || paid');
+    const fluxo = fs.readFileSync(path.join(__dirname, '../../../app/(tabs)/fluxo.tsx'), 'utf8');
+    expect(fluxo).toContain('if (!opts.child && !paid) {');
     expect(fluxo).toContain('pagas nunca são excluídas');
   });
 });

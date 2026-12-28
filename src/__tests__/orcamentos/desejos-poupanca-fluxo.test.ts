@@ -347,12 +347,11 @@ describe('v69 · 6 — Poupança do Fluxo (cabeçalho, programado, falta, transf
     const origem = await seedAccount(ctx.db, 'Conta F', 10_000);
     const destino = await seedAccount(ctx.db, 'Poupança F', 0);
     // dia 28 (ainda não venceu): a previsão do mês nasce PENDING — preciso transferir 10 mil
-    await ctx.services.savings.createMonthlyPlan({ amountCents: 10_000, dayOfMonth: 28, fromAccountId: origem, toAccountId: destino });
-    // v69: previsões determinísticas — gera a do mês visto como se hoje fosse 01/11
-    await ctx.services.savings.generateForecast('2026-11-01');
-    // transfere 500 manualmente (CONFIRMED) para a conta poupança do plano — "já transferido"
-    await tx.createTransfer({ fromAccountId: origem, toAccountId: destino, amountCents: 500, date: '2026-11-02', description: 'Poupança avulsa' });
-    const o = await ctx.services.savings.getMonthOverview('2026-11');
+    await ctx.services.savings.createMonthlyPlan({ amountCents: 10_000, dayOfMonth: 31, fromAccountId: origem, toAccountId: destino });
+    const mesFut = monthOf(todaySP());
+    await ctx.services.savings.generateForecast(todaySP());
+    await tx.createTransfer({ fromAccountId: origem, toAccountId: destino, amountCents: 500, date: todaySP(), description: 'Poupança avulsa' });
+    const o = await ctx.services.savings.getMonthOverview(mesFut);
     // programado = 10.000 (previsão do plano mensal do mês); efetivado = 500 (transferência confirmada)
     expect(o.programadoCents).toBe(10_000);
     expect(o.effectedCents).toBe(500);
@@ -369,12 +368,12 @@ describe('v69 · 6 — Poupança do Fluxo (cabeçalho, programado, falta, transf
     const origem = await seedAccount(ctx.db, 'Conta T', 20_000);
     const destino = await seedAccount(ctx.db, 'Poupança T', 0);
     // plano ativo dá o DESTINO válido para as transferências avulsas contarem
-    await ctx.services.savings.createMonthlyPlan({ amountCents: 700, dayOfMonth: 28, fromAccountId: origem, toAccountId: destino });
-    await ctx.services.savings.generateForecast('2026-11-01');
-    // uma CONFIRMED (no mês) e uma PENDING futura (mês seguinte)
-    await tx.createTransfer({ fromAccountId: origem, toAccountId: destino, amountCents: 700, date: '2026-11-05', description: 'T1' });
-    await tx.createTransfer({ fromAccountId: origem, toAccountId: destino, amountCents: 300, date: '2026-12-05', description: 'T2' });
-    const o = await ctx.services.savings.getMonthOverview('2026-11');
+    await ctx.services.savings.createMonthlyPlan({ amountCents: 700, dayOfMonth: 31, fromAccountId: origem, toAccountId: destino });
+    const mesFut = monthOf(todaySP());
+    await ctx.services.savings.generateForecast(todaySP());
+    await tx.createTransfer({ fromAccountId: origem, toAccountId: destino, amountCents: 700, date: todaySP(), description: 'T1' });
+    await tx.createTransfer({ fromAccountId: origem, toAccountId: destino, amountCents: 300, date: `${monthAdd(mesFut, 1)}-05`, description: 'T2' });
+    const o = await ctx.services.savings.getMonthOverview(mesFut);
     expect(o.effectedCents).toBe(700);
     expect(o.programadoCents).toBe(700); // previsão do plano (PENDING) + avulsa confirmada (não duplica)
     expect(o.remainingCents).toBe(0);
@@ -389,7 +388,7 @@ describe('v94 · 7 — linha "Orçado • Gasto" (uma linha, % por movimento, se
     expect(pctOf(0, 400)).toBe(0);
     const linha = orcadoGastoLinha(40_000, 0);
     expect(linha).toBe(
-      `Orçado ${formatBRL(40000)} (100%) • Gasto ${formatBRL(0)} (0%)`
+      `Orçado ${formatBRL(40000)} • Gasto ${formatBRL(0)} (0%)`
     );
   });
 
@@ -399,14 +398,14 @@ describe('v94 · 7 — linha "Orçado • Gasto" (uma linha, % por movimento, se
     expect(pctOf(100, 450)).toBe(22);
     const linha = orcadoGastoLinha(35_000, 10_000);
     expect(linha).toBe(
-      `Orçado ${formatBRL(35000)} (78%) • Gasto ${formatBRL(10000)} (22%)`
+      `Orçado ${formatBRL(35000)} • Gasto ${formatBRL(10000)} (29%)`
     );
   });
 
   test('total zerado não divide por zero', () => {
     expect(pctOf(0, 0)).toBe(0);
     expect(orcadoGastoLinha(0, 0)).toBe(
-      `Orçado ${formatBRL(0)} (0%) • Gasto ${formatBRL(0)} (0%)`
+      `Orçado ${formatBRL(0)} • Gasto ${formatBRL(0)} (0%)`
     );
   });
 

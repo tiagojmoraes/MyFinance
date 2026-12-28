@@ -94,10 +94,10 @@ import { createNfceContext, type NfceContext } from './nfce/context';
 
 /** Tira o 1º parâmetro (ctx) da função da etapa — a API pública não recebe ctx. */
 type SemCtx<F> = F extends (ctx: NfceContext, ...args: infer P) => infer R ? (...args: P) => R : never;
-import { ingestViaWebEngine, getCapturedHtml, findRegisteredTransactionId, ingestByDirectFetch, ingestFromHtml } from './nfce/ingest';
+import { findRegisteredTransactionId, ingestByDirectFetch, ingestFromHtml } from './nfce/ingest';
 import { processItems, prepareFromHtml, prepareByDirectFetch, prepareFromDocument } from './nfce/items';
-import { getRememberedCategoryByCnpj, getItemEan, getCategoryByNfceItem, countIgnoredMatching, getDocument, listDocuments, listPendingItems } from './nfce/queries';
-import { attachToTransaction, confirmItemProduct, linkItemToProduct, ignoreItem, createProductFromItem, setItemProductCategory, decideImport, classifyPendingBatch, ignorePendingBatch, listIgnoredRules, restoreIgnoreRule } from './nfce/linking';
+import { getRememberedCategoryByCnpj, getItemEan, getCategoryByNfceItem, getDocument, listDocuments, listPendingItems } from './nfce/queries';
+import { attachToTransaction, confirmItemProduct, linkItemToProduct, ignoreItem, createProductFromItem, decideImport, classifyPendingBatch, ignorePendingBatch, listIgnoredRules, restoreIgnoreRule } from './nfce/linking';
 
 export type { NfcePreparedItem } from './nfce/items';
 
@@ -110,14 +110,6 @@ export class NfceService {
 
   constructor(db: DbDriver, productService: ProductService, pantryService: PantryService) {
     this.ctx = createNfceContext(db, productService, pantryService);
-  }
-
-  async ingestViaWebEngine(...args: Parameters<SemCtx<typeof ingestViaWebEngine>>): ReturnType<SemCtx<typeof ingestViaWebEngine>> {
-    return ingestViaWebEngine(this.ctx, ...args);
-  }
-
-  async getCapturedHtml(...args: Parameters<SemCtx<typeof getCapturedHtml>>): ReturnType<SemCtx<typeof getCapturedHtml>> {
-    return getCapturedHtml(this.ctx, ...args);
   }
 
   async findRegisteredTransactionId(...args: Parameters<SemCtx<typeof findRegisteredTransactionId>>): ReturnType<SemCtx<typeof findRegisteredTransactionId>> {
@@ -160,10 +152,6 @@ export class NfceService {
     return getCategoryByNfceItem(this.ctx, ...args);
   }
 
-  async countIgnoredMatching(...args: Parameters<SemCtx<typeof countIgnoredMatching>>): ReturnType<SemCtx<typeof countIgnoredMatching>> {
-    return countIgnoredMatching(this.ctx, ...args);
-  }
-
   async getDocument(...args: Parameters<SemCtx<typeof getDocument>>): ReturnType<SemCtx<typeof getDocument>> {
     return getDocument(this.ctx, ...args);
   }
@@ -194,10 +182,6 @@ export class NfceService {
 
   async createProductFromItem(...args: Parameters<SemCtx<typeof createProductFromItem>>): ReturnType<SemCtx<typeof createProductFromItem>> {
     return createProductFromItem(this.ctx, ...args);
-  }
-
-  async setItemProductCategory(...args: Parameters<SemCtx<typeof setItemProductCategory>>): ReturnType<SemCtx<typeof setItemProductCategory>> {
-    return setItemProductCategory(this.ctx, ...args);
   }
 
   async decideImport(...args: Parameters<SemCtx<typeof decideImport>>): ReturnType<SemCtx<typeof decideImport>> {

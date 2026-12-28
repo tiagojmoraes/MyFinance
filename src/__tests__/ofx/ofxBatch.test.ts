@@ -68,8 +68,8 @@ describe('OfxService — batch v7', () => {
   test('valor igual em duas transações distintas => AMBIGUOUS', async () => {
     const { services } = await makeCtx();
     const acc = await seedAccount(services.db);
-    await services.transactions.createAccountExpense({ description: 'UBER VIAGEM 1', amountCents: 2000, accountId: acc, date: '2026-05-01' });
-    await services.transactions.createAccountExpense({ description: 'UBER VIAGEM 2', amountCents: 2000, accountId: acc, date: '2026-05-20' });
+    await services.transactions.createAccountExpense({ description: 'UBER VIAGEM 1', amountCents: 2000, accountId: acc, date: '2026-05-05' });
+    await services.transactions.createAccountExpense({ description: 'UBER VIAGEM 2', amountCents: 2000, accountId: acc, date: '2026-05-15' });
     const content = ofxFile([
       { fitid: 'U1', date: '20260510', amount: '-20.00', memo: 'UBER' },
     ]);

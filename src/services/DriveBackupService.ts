@@ -195,16 +195,6 @@ function parseHeader(blob: Uint8Array): ParsedHeader {
   };
 }
 
-/** True se os bytes têm cara de cópia criptografada deste formato. */
-export function looksLikeEncryptedBackup(blob: Uint8Array): boolean {
-  try {
-    parseHeader(blob);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function assertPassword(password: string): void {
   if (!password) {
     throw new DriveBackupError('Informe uma senha para criptografar a cópia.', { code: 'sem-senha' });
@@ -367,34 +357,6 @@ export function utf8ToBytes(text: string): Uint8Array {
       );
   }
   return Uint8Array.from(bytes);
-}
-
-export function bytesToUtf8(bytes: Uint8Array): string {
-  const parts: string[] = [];
-  let chunk = '';
-  for (let i = 0; i < bytes.length; ) {
-    const b = bytes[i];
-    let code: number;
-    let len: number;
-    if (b < 0x80) { code = b; len = 1; }
-    else if ((b & 0xe0) === 0xc0) { code = b & 0x1f; len = 2; }
-    else if ((b & 0xf0) === 0xe0) { code = b & 0x0f; len = 3; }
-    else if ((b & 0xf8) === 0xf0) { code = b & 0x07; len = 4; }
-    else { code = 0xfffd; len = 1; }
-    if (len > 1) {
-      if (i + len > bytes.length) { code = 0xfffd; len = bytes.length - i; }
-      else {
-        for (let j = 1; j < len; j++) code = (code << 6) | (bytes[i + j] & 0x3f);
-      }
-    }
-    i += len;
-    chunk += code <= 0xffff
-      ? String.fromCharCode(code)
-      : String.fromCharCode(0xd800 + ((code - 0x10000) >> 10), 0xdc00 + ((code - 0x10000) & 0x3ff));
-    if (chunk.length >= 16384) { parts.push(chunk); chunk = ''; }
-  }
-  parts.push(chunk);
-  return parts.join('');
 }
 
 // ---------------------------------------------------------------------------
@@ -692,36 +654,7 @@ export class DriveBackupService {
     return out;
   }
 
-  /**
-   * JSON mensal legível: sobe `myfinance-dados-AAAA-MM.json` se ainda não
-   * existir o deste mês (sem `force`, mês já enviado é pulado — devolve
-   * `skipped: true`). Com `force`, sobe outra cópia do mês; a rotação de
-   * 12 cuida do excedente e a restauração deve pegar a mais nova.
-   */
-  async uploadMonthlyJson(
-    json: string,
-    opts?: { interactive?: boolean; force?: boolean }
-  ): Promise<{ id: string | null; name: string; skipped: boolean; rotateError?: string }> {
-    const accessToken = await this.token(opts?.interactive ?? false);
-    const name = monthlyJsonName(this.hoje());
-    if (!opts?.force) {
-      const existing = await this.listCopies(accessToken, DRIVE_JSON_PREFIX);
-      const sameMonth = existing.find((c) => c.name === name);
-      if (sameMonth) return { id: sameMonth.id, name, skipped: true };
-    }
-    const id = await this.uploadEncrypted(accessToken, name, utf8ToBytes(json), 'application/json');
-    const out: { id: string | null; name: string; skipped: boolean; rotateError?: string } = {
-      id,
-      name,
-      skipped: false,
-    };
-    try {
-      await this.rotate(accessToken);
-    } catch (err) {
-      out.rotateError = err instanceof Error ? err.message : String(err);
-    }
-    return out;
-  }
+  
 
   /** Lista automáticas e JSONs mensais com um token só (tela de restauração). */
   async listMyCopies(interactive: boolean = false): Promise<{ auto: DriveCopy[]; dados: DriveCopy[] }> {

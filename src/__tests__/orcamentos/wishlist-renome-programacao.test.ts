@@ -97,20 +97,20 @@ describe('v72 — migração da caixinha Reserva', () => {
 describe('v72 — telas com o nome novo "Programação de Compra"', () => {
   test('tela da feature usa o nome novo (título, item, caixinha)', () => {
     const src = readSrc('app/lista-desejos.tsx');
-    expect(src).toContain('title="Programação de Compra"');
+    expect(src).toContain('>Programação de Compra</Text>');
     expect(src).toContain('Programação de Compra (fora do Saldo)');
     expect(src).not.toContain('Lista de Desejos');
   });
 
   test('bloco do Fluxo com o nome novo (v88: saiu da tela inicial)', () => {
     // v88: a Programação de Compra ficou SÓ no Fluxo (saiu das Ações rápidas)
-    expect(readSrc('app/fluxo.tsx')).toContain('Programação de Compra');
-    expect(readSrc('app/index.tsx')).toContain('Reserva Programação de Compra');
-    expect(readSrc('app/index.tsx')).not.toContain('label="Programação de Compra"');
+    expect(readSrc('app/(tabs)/fluxo.tsx')).toContain('Programação de Compra');
+    expect(readSrc('app/(tabs)/index.tsx')).toContain('Reserva Programação de Compra');
+    expect(readSrc('app/(tabs)/index.tsx')).not.toContain('label="Programação de Compra"');
   });
 
   test('Ajustes › Preferencias com o nome novo no toggle', () => {
-    const src = readSrc('app/ajustes.tsx');
+    const src = readSrc('app/(tabs)/ajustes.tsx');
     expect(src).toContain('label="Programação de Compra"');
     expect(src).not.toContain('label="Lista de Desejos"');
   });

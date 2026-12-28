@@ -14,13 +14,4 @@ export class SearchService {
       [like, limit, offset]
     );
   }
-  /** v46 #8 — paginação genérica para Fluxo: 50 por vez, sem carregar o mês inteiro. */
-  async listFlowPage(month: string, limit = 50, offset = 0) {
-    const start = `${month}-01`;
-    // last day calc simplificado — o chamador passa month YYYY-MM
-    return this.db.getAllAsync(
-      `SELECT * FROM transactions WHERE occurred_on >= ? AND occurred_on < date(?, '+1 month') AND status != 'VOIDED' ORDER BY occurred_on DESC, id DESC LIMIT ? OFFSET ?`,
-      [start, start, limit, offset]
-    );
-  }
 }

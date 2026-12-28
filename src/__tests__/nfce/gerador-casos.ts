@@ -57,9 +57,16 @@ export function genItems(r: () => number, n: number): GenItem[] {
     let totalCents = Math.round(qty * unitCents);
     if (unit === 'KG' || unit === 'L') totalCents = Math.round(qty * unitCents);
     const hasEan = r() < 0.7;
+    // GTIN-13 VÁLIDO (com dígito verificador): o parser/catalogo rejeita
+    // código com DV errado (canonicalBarcode) — gerar 13 dígitos soltos
+    // fazia 92 casos do stress esperarem um EAN que o app, certo, descarta.
+    const eanBase = String(789000000000 + Math.floor(r() * 99999999)).padStart(12, '0');
+    let dvSum = 0;
+    for (let i = 0; i < 12; i++) dvSum += Number(eanBase[i]) * ((12 - i) % 2 === 1 ? 3 : 1);
+    const ean = hasEan ? eanBase + String((10 - (dvSum % 10)) % 10) : null;
     out.push({
       description,
-      ean: hasEan ? String(7890000000000 + Math.floor(r() * 999999999)) : null,
+      ean,
       storeCode: hasEan ? null : `${Math.floor(r() * 900000 + 100000)}`,
       qty,
       unit,

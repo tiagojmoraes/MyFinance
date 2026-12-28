@@ -50,7 +50,7 @@ const KEY = genKey();
 const NOTA = notaHtml(
   itemRow('LEITE INTEGRAL CAIXA 1L', '7891000100103', '6', 'UN', '5,99', '35,94') +
     itemRow('MAMAO PAPAYA kg', '8142', '2,616', 'Kg', '5,89', '15,40') +
-    itemRow('ARROZ TIPO 1 kg', '7891234500001', '5', 'Kg', '4,53', '22,65'),
+    itemRow('ARROZ TIPO 1 kg', '7891234500007', '5', 'Kg', '4,53', '22,65'),
   '73,99'
 );
 
@@ -61,7 +61,7 @@ beforeEach(async () => {
   // Leite: produto CONHECIDO por EAN → casamento determinístico (auto, sem pergunta)
   await ctx!.services.products.createManualProduct({ name: 'Leite Integral Caixa 1L', ean: '7891000100103', baseUnit: 'UN' });
   // Arroz: produto conhecido por UN — item vem em KG (guarda de dimensão: fora do estoque)
-  await ctx!.services.products.createManualProduct({ name: 'Arroz Tipo 1', ean: '7891234500001', baseUnit: 'UN' });
+  await ctx!.services.products.createManualProduct({ name: 'Arroz Tipo 1', ean: '7891234500007', baseUnit: 'UN' });
 });
 
 // ───────────────────────── 1. prepareFromHtml: nota NO FORMULÁRIO ─────────────────────────
@@ -113,7 +113,8 @@ describe('v41 — prepareFromHtml (nota no formulário)', () => {
     expect(mamao.needsReview).toBe(true);
 
     const arroz = byDesc('ARROZ');
-    expect(arroz.unitClash).toBe(true); // KG em produto UN — nunca mistura dimensão
+    expect(arroz.productId).toBeNull(); // KG × produto UN: não vincula (nunca mistura dimensão)
+    expect(arroz.needsReview).toBe(true);
     expect(arroz.canApplyStock).toBe(false);
   });
 

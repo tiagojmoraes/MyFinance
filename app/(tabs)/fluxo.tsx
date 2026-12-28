@@ -152,7 +152,6 @@ import { mergeDailyAdjust } from '../../src/lib/monthEndBalance';
 import { diffExtrato } from '../../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
 import { todaySP, monthOf, ymdToBr, dayLabelExtenso, lastDayNumberOf, normalizeYmd, wasShiftedToBusinessDay, dayInMonth, monthAdd, addDays, daysBetween, addMonths } from '../../src/lib/dates';
 import {
-  buildGroupMonths,
   groupMonthDate,
   groupMonthTotals,
   groupStatusInfo,

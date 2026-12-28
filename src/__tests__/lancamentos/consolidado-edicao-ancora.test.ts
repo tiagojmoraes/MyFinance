@@ -38,7 +38,7 @@ describe('v22 bug 2 — vencimento da 1ª parcela em aberto (âncora por data)',
     );
     expect(rows[0].due_date).toBe('2026-02-25');
     expect(rows[1].due_date).toBe('2026-03-25');
-    expect(rows[2].due_date).toBe('2026-04-25');
+    expect(rows[2].due_date).toBe('2026-04-27'); // 25/04 sáb → segunda
     // movimento da conta acompanhou
     const move = await db.getFirstAsync<{ effective_date: string }>(
       'SELECT effective_date FROM financial_moves WHERE installment_id = (SELECT id FROM installments WHERE plan_id = ? AND sequence_number = 1)',

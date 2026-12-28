@@ -13,7 +13,7 @@ import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import {
   monthAdd, monthOf, effectiveClosingDay, dayInMonth, addDays,
-  monthLabel, lastDayNumberOf, spDateOfIso, todaySP, monthRange, noonUtcIsoOf,
+  monthLabel, spDateOfIso, todaySP, monthRange, noonUtcIsoOf,
 } from '../lib/dates';
 import { InvoiceRepo, InvoiceItemRepo, InvoicePaymentRepo } from '../repos/invoices';
 import { FinancialMoveRepo, InstallmentRepo, TransactionRepo } from '../repos/finance';
@@ -211,38 +211,9 @@ export class CardInvoiceService {
     });
   }
 
-  /**
-   * v166 — parcelas com estorno BLOQUEADO: todas as parcelas dos planos do
-   * cartão que já têm alguma parcela PAGA. O botão Estornar some de todas
-   * as parcelas do plano (só a 1ª parcela, antes de pagar, tem o botão).
-   * À vista não entra aqui.
-   */
-  async listRefundBlockedInstallmentIds(cardId: string): Promise<string[]> {
-    const rows = await this.db.getAllAsync<{ id: string }>(
-      `SELECT i2.id FROM installments i2
-        WHERE i2.plan_id IN (
-          SELECT DISTINCT i.plan_id FROM installments i
-            JOIN installment_plans p ON p.id = i.plan_id
-           WHERE p.card_id = ? AND i.status = 'PAID'
-        )`,
-      [cardId]
-    );
-    return rows.map((r) => r.id);
-  }
+  
 
-  /**
-   * v149 — chaves dos itens já estornados do cartão (`TX:<id>` / `INST:<id>`),
-   * para a tela da fatura esconder o botão e marcar o item como estornado.
-   */
-  async listRefundedItemKeys(cardId: string): Promise<string[]> {
-    const rows = await this.db.getAllAsync<{ external_ref_id: string }>(
-      `SELECT external_ref_id FROM transactions
-        WHERE card_id = ? AND source_system = 'MANUAL'
-          AND external_ref_id LIKE 'REFUND:%' AND status != 'VOIDED'`,
-      [cardId]
-    );
-    return rows.map((r) => r.external_ref_id.replace('REFUND:', ''));
-  }
+  
 
   /** Extras da tela da fatura: limites do carrossel + cartão são
    *  INVARIANTES por mês (rodada 5: guardados por versão+dia, trocar
@@ -871,28 +842,7 @@ export class CardInvoiceService {
     };
   }
 
-  /** Próxima fatura em aberto de TODOS os cartões numa consulta só
-   *  (lista de cartões: antes 1 consulta por cartão, relendo todas as
-   *  faturas de cada um em sequência). Mesma regra do getNextOpenInvoice. */
-  async listNextOpenInvoiceByCard() {
-    const rows = await this.db.getAllAsync<InvoiceRow>(
-      `SELECT * FROM invoices
-        WHERE total_cents - credit_from_prev_cents - paid_cents > 0
-        ORDER BY card_id, reference_month`
-    );
-    const byCard = new Map<string, { invoice: InvoiceRow; liveStatus: InvoiceStatusView; dueCents: number }>();
-    for (const inv of rows) {
-      if (byCard.has(inv.card_id)) continue;
-      const liveStatus = this.computeLiveStatus(inv);
-      if (liveStatus === 'PAID') continue;
-      byCard.set(inv.card_id, {
-        invoice: inv,
-        liveStatus,
-        dueCents: Math.max(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents),
-      });
-    }
-    return byCard;
-  }
+  
 
   /** Mês da fatura de um lançamento no cartão (edição do lançamento). */
   async getReferenceMonthByTransaction(transactionId: string): Promise<string | null> {
@@ -904,55 +854,9 @@ export class CardInvoiceService {
     return row?.reference_month ?? null;
   }
 
-  /** Lista faturas de um cartão com status ao vivo. */
-  async listInvoicesByCard(cardId: string) {
-    const rows = await this.invoices.listByCard(cardId);
-    return rows.map((inv) => ({
-      invoice: inv,
-      liveStatus: this.computeLiveStatus(inv),
-      dueCents: Math.max(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents),
-    }));
-  }
+  
 
-  /**
-   * Limite utilizado do cartão, numa consulta só: devido de TODAS as
-   * faturas em aberto + parcelas futuras do parcelamento que ainda não
-   * nasceram (só a regra está guardada — sem elas o disponível inflava).
-   * Parcela já nascida entra pela fatura dela; cancelada existe como
-   * linha e fica fora pelo NOT EXISTS. Receita parcelada abate.
-   */
-  async getCardLimitUsedCents(cardId: string): Promise<number> {
-    const row = await this.db.getFirstAsync<{ used_cents: number }>(
-      `WITH RECURSIVE seq(plan_id, seq, total, anchor_amount, last_amount, sign) AS (
-         SELECT p.id, p.anchor_sequence, p.total_installments,
-                COALESCE(p.anchor_amount_cents, p.fixed_amount_cents, 0),
-                p.last_amount_cents,
-                CASE WHEN t.type = 'INCOME' THEN -1 ELSE 1 END
-           FROM installment_plans p
-           LEFT JOIN transactions t ON t.id = p.original_transaction_id
-          WHERE p.card_id = ?
-            AND p.anchor_sequence IS NOT NULL
-            AND p.anchor_sequence <= p.total_installments
-         UNION ALL
-         SELECT plan_id, seq + 1, total, anchor_amount, last_amount, sign
-           FROM seq WHERE seq < total
-       )
-       SELECT
-         (SELECT COALESCE(SUM(MAX(0, total_cents - credit_from_prev_cents - paid_cents)), 0)
-            FROM invoices WHERE card_id = ?)
-         + COALESCE((
-             SELECT SUM(sign * CASE
-                      WHEN seq = total AND last_amount IS NOT NULL THEN last_amount
-                      ELSE anchor_amount END)
-               FROM seq
-              WHERE NOT EXISTS (
-                SELECT 1 FROM installments i
-                 WHERE i.plan_id = seq.plan_id AND i.sequence_number = seq.seq)
-           ), 0) AS used_cents`,
-      [cardId, cardId]
-    );
-    return row?.used_cents ?? 0;
-  }
+  
 
   /**
    * Limite utilizado NA FATURA VISTA (print aprovado por Tiago em
@@ -1080,15 +984,7 @@ export class CardInvoiceService {
     return open[0] ?? null;
   }
 
-  /** Faturas em aberto (alertas da tela Início — separadas do saldo). */
-  async listOpenInvoices() {
-    const rows = await this.invoices.listOpen();
-    return rows.map((inv) => ({
-      invoice: inv,
-      liveStatus: this.computeLiveStatus(inv),
-      dueCents: Math.max(0, inv.total_cents - inv.credit_from_prev_cents - inv.paid_cents),
-    }));
-  }
+  
 
   /**
    * v9 — FATURAS COM VENCIMENTO NO MÊS (aglutinação no Fluxo):
@@ -1234,18 +1130,6 @@ export class CardInvoiceService {
     return out;
   }
 
-  /** Períodos dos últimos N meses (para criar fatura em branco na UI). */
-  recentReferenceMonths(card: Pick<CardRow, 'closing_day'>, n = 12): string[] {
-    const out: string[] = [];
-    // v87 (BUG BAIXA): era new Date().toISOString() (UTC) — depois das 21h (BRT)
-    // a lista começava no mês seguinte. Agora parte do mês LOCAL (SP).
-    let ym = monthOf(todaySP());
-    // Mês atual como referência (cortes futuros criam na hora)
-    for (let i = 0; i < n; i++) {
-      out.push(ym);
-      ym = monthAdd(ym, -1);
-    }
-    void lastDayNumberOf; // util mantida para clareza de cálculo
-    return out;
-  }
+  
+
 }

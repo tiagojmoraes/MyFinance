@@ -43,7 +43,7 @@ describe('v21 bug 2 — à vista futuro não efetiva sozinho', () => {
     expect(await getAccountBalance(db, acc)).toBe(1_000_00);
   });
 
-  test('promoção automática: vencida vira CONFIRMED e entra no saldo', async () => {
+  test('conta não efetiva sozinha: vencida segue PENDING e fora do saldo', async () => {
     const { db, services } = ctx;
     const acc = await seedAccount(db, 'Conta', 1_000_00);
     // datas RELATIVAS a hoje (determinístico): a compra nasce NO FUTURO
@@ -57,15 +57,15 @@ describe('v21 bug 2 — à vista futuro não efetiva sozinho', () => {
       accountId: acc,
     });
     const promoted = await services.transactions.promoteDuePendings(diaPromocao);
-    expect(promoted).toBeGreaterThanOrEqual(1);
+    expect(promoted).toBe(0);
     const row = await db.getFirstAsync<{ status: string }>('SELECT status FROM transactions WHERE description = ?', ['Agendada']);
-    expect(row?.status).toBe('CONFIRMED');
+    expect(row?.status).toBe('PENDING');
     const move = await db.getFirstAsync<{ status: string }>(
       'SELECT status FROM financial_moves WHERE transaction_id = (SELECT id FROM transactions WHERE description = ?)',
       ['Agendada']
     );
-    expect(move?.status).toBe('CONFIRMED');
-    expect(await services.balance.getAccountBalance(acc, diaPromocao)).toBe(750_00);
+    expect(move?.status).not.toBe('CONFIRMED');
+    expect(await services.balance.getAccountBalance(acc, diaPromocao)).toBe(1_000_00);
   });
 
   test('receita e transferência futuras também nascem como previsão', async () => {
@@ -212,7 +212,7 @@ describe('v21 bug 1 — updatePlanFields altera cada campo refletindo nele', () 
     );
     expect(rows).toHaveLength(5);
     expect(rows[4]).toMatchObject({ sequence_number: 5, amount_cents: 5_000 });
-    expect(rows[4].due_date).toBe('2026-05-10');
+    expect(rows[4].due_date).toBe('2026-05-11'); // 10/05 dom → segunda
 
     await services.installments.updatePlanFields(planId, { totalInstallments: 4 });
     rows = await db.getAllAsync<{ sequence_number: number; amount_cents: number; due_date: string }>(
@@ -240,12 +240,12 @@ describe('v21 bug 1 — updatePlanFields altera cada campo refletindo nele', () 
     );
     expect(rows[0].due_date).toBe('2026-03-10');
     expect(rows[1].due_date).toBe('2026-04-10');
-    expect(rows[2].due_date).toBe('2026-05-10');
+    expect(rows[2].due_date).toBe('2026-05-11'); // 10/05 dom → segunda
     const move = await db.getFirstAsync<{ effective_date: string }>(
       'SELECT effective_date FROM financial_moves WHERE installment_id = (SELECT id FROM installments WHERE plan_id = ? AND sequence_number = 3)',
       [planId]
     );
-    expect(move?.effective_date).toBe('2026-05-10');
+    expect(move?.effective_date).toBe('2026-05-11'); // 10/05 dom → segunda
   });
 
   test('mudar destino conta → cartão migra as parcelas em aberto para a fatura', async () => {
@@ -320,7 +320,7 @@ describe('v87 — parcelamento: parcela nova na fatura, edição atômica e cad�
     );
     expect(novas).toHaveLength(2);
     expect(novas[0]).toMatchObject({ sequence_number: 4, amount_cents: 5_000, due_date: '2026-04-10' });
-    expect(novas[1]).toMatchObject({ sequence_number: 5, amount_cents: 5_000, due_date: '2026-05-10' });
+    expect(novas[1]).toMatchObject({ sequence_number: 5, amount_cents: 5_000, due_date: '2026-05-11' }); // 10/05 dom → segunda
     // a fatura do mês da 4ª parcela existe e tem o item
     const fatura = await services.invoices.getInvoiceDetailByCardMonth(card, '2026-04');
     expect(fatura).not.toBeNull();
@@ -409,9 +409,10 @@ describe('v21 bug 3 — alterar descrição da fixa propaga para os meses seguin
     const r = await db.getFirstAsync<{ description: string }>('SELECT description FROM recurrence_rules WHERE id = ?', [rule.id]);
     expect(r?.description).toBe('Aluguel novo');
     // as previsões (PENDING) dos meses seguintes mostram a descrição nova
+    // meses anteriores intactos: só competência atual em diante renomeia
     const pendentes = await db.getAllAsync<{ description: string }>(
-      "SELECT description FROM transactions WHERE recurrence_rule_id = ? AND status = 'PENDING'",
-      [rule.id]
+      "SELECT description FROM transactions WHERE recurrence_rule_id = ? AND status = 'PENDING' AND occurred_on >= ?",
+      [rule.id, `${monthOf(todaySP())}-01`]
     );
     expect(pendentes.length).toBeGreaterThanOrEqual(1);
     for (const p of pendentes) expect(p.description).toBe('Aluguel novo');

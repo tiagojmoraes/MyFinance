@@ -16,15 +16,13 @@ import * as path from 'path';
 const raiz = path.resolve(__dirname, '..', '..', '..');
 const ler = (p: string) => fs.readFileSync(path.join(raiz, p), 'utf8');
 
-const ajustes = ler('app/ajustes.tsx');
-const home = ler('app/index.tsx');
+const ajustes = ler('app/(tabs)/ajustes.tsx');
+const home = ler('app/(tabs)/index.tsx');
 const servicos = ler('src/services/index.ts');
 
 describe('v88 — atalhos da tela inicial', () => {
   test('a tela inicial mostra SÓ três atalhos: OFX, Despensa e Notificações do banco', () => {
-    expect(home).toContain('label="OFX"');
-    expect(home).toContain('label="Despensa"');
-    expect(home).toContain('label="Notificações do banco"');
+    expect(home).toContain("ofx: 'OFX', despensa: 'Despensa', relatorios: 'Relatórios', mensagens: 'Mensagens',");
     // saíram da tela inicial (continuam nos cards do Fluxo)
     expect(home).not.toContain('label="Orçamento"');
     expect(home).not.toContain('label="Poupança"');
@@ -45,7 +43,7 @@ describe('v88 — atalhos da tela inicial', () => {
   });
 
   test('a seção Ações rápidas some quando nenhum dos três atalhos está ligado', () => {
-    expect(home).toContain('const anyQuickAction = showOfx || showDespensa || showMensagens;');
+    expect(home).toContain('const anyQuickAction = showOfx || showDespensa || showMensagens || showRelatorios;');
   });
 });
 
@@ -62,7 +60,8 @@ describe('v88 — Ajustes › Dados (sem limpeza automática)', () => {
 
   test('o arranque do app NUNCA apaga os dados', () => {
     expect(servicos).not.toContain('zerar_ao_abrir');
-    expect(servicos).not.toContain('resetUserData');
+    // resetUserData só existe como ação manual (services.data), nunca no arranque
+    expect(servicos).toContain('const data = { resetUserData: () => resetUserData(db)');
   });
 });
 

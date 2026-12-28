@@ -76,7 +76,7 @@ describe('Consolidado — os cálculos continuam disponíveis sem resumo visual'
     const src = readSrc('app/lancamento.tsx');
     expect(src).not.toContain('Resumo do grupo (calculado)');
     expect(src).toContain('consolidatedGroupTotals(lines)');
-    expect(src).toContain('const debitTotal = grupoTotais.debitCents;');
-    expect(src).toContain('const creditTotal = grupoTotais.creditCents;');
+    expect(src).toContain('const debitTotal = groupMonthSaldo ? groupMonthSaldo.debits : grupoTotais.debitCents;');
+    expect(src).toContain('const creditTotal = groupMonthSaldo ? groupMonthSaldo.credits : grupoTotais.creditCents;');
   });
 });

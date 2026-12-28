@@ -39,7 +39,8 @@ describe('RecurrenceService', () => {
     const dates = await services.db.getAllAsync<{ occurred_on: string }>(
       'SELECT occurred_on FROM transactions ORDER BY occurred_on'
     );
-    expect(dates.map((d) => d.occurred_on)).toEqual(['2026-01-31', '2026-02-28']);
+    // clamp 31→28/fev e fim de semana empurra p/ segunda (31/jan sáb→02/fev; 28/fev sáb→02/mar)
+    expect(dates.map((d) => d.occurred_on)).toEqual(['2026-02-02', '2026-03-02']);
   });
 
   test('regra com end_date para de gerar', async () => {
@@ -54,7 +55,7 @@ describe('RecurrenceService', () => {
     expect(txs).toHaveLength(2);
   });
 
-  test('receita recorrente gera CREDIT e soma no saldo', async () => {
+  test('receita recorrente em conta nasce PENDING sem movimento (nada efetiva sozinho)', async () => {
     const { services } = await makeCtx();
     const acc = await seedAccount(services.db, 'Banco', 0);
     await services.recurrences.createRule({
@@ -62,8 +63,9 @@ describe('RecurrenceService', () => {
       startDate: `${monthOf(todaySP())}-01`, accountId: acc,
     });
     await services.recurrences.runDueRecurrences();
-    const bal = await getAccountBalance(services.db, acc);
-    expect(bal).toBe(500000);
+    const tx = await services.db.getFirstAsync<{ status: string }>('SELECT status FROM transactions');
+    expect(tx?.status).toBe('PENDING');
+    expect(await getAccountBalance(services.db, acc)).toBe(0);
   });
 
   test('editar regra (v7.0.5): meses anteriores intactos, competência atual e futuras com o novo valor', async () => {
@@ -88,11 +90,11 @@ describe('RecurrenceService', () => {
     );
     expect(depois.map((t) => t.amount_cents)).toEqual([100_000, 100_000, 120_000]);
 
-    // Move da competência atual acompanha (saldo correto)
+    // Ocorrência em conta é PENDING sem movimento: nenhum move p/ acompanhar
     const move = await services.db.getFirstAsync<{ amount_cents: number }>(
       "SELECT amount_cents FROM financial_moves WHERE effective_date LIKE '2026-03-%'"
     );
-    expect(move?.amount_cents).toBe(120_000);
+    expect(move).toBeNull();
 
     // Abril nasce com o novo valor
     await services.recurrences.runDueRecurrences('2026-04-20');
@@ -119,14 +121,14 @@ describe('RecurrenceService', () => {
       'SELECT occurred_on, status FROM transactions ORDER BY occurred_on'
     );
     expect(txs).toHaveLength(1);
-    expect(txs[0]).toEqual({ occurred_on: '2026-01-05', status: 'CONFIRMED' });
+    expect(txs[0]).toEqual({ occurred_on: '2026-01-05', status: 'PENDING' }); // conta não efetiva sozinha
 
-    // Só janeiro permanece com movimento CONFIRMED
+    // Janeiro PENDING não tem movimento
     const movesOk = await services.db.getFirstAsync<{ c: number }>(
       `SELECT COUNT(*) AS c FROM financial_moves m JOIN transactions t ON t.id = m.transaction_id
         WHERE t.recurrence_rule_id = ? AND m.status = 'CONFIRMED'`, [rule.id]
     );
-    expect(movesOk?.c).toBe(1);
+    expect(movesOk?.c).toBe(0);
 
     // Regra encerrada (end_date = véspera): abril não nasce mais
     await services.recurrences.runDueRecurrences('2026-04-20');
@@ -147,23 +149,23 @@ describe('RecurrenceService', () => {
 
     // Exclui só a ocorrência de fevereiro (exclusão física + exceção do mês)
     const fev = await services.db.getFirstAsync<{ id: string }>(
-      "SELECT id FROM transactions WHERE recurrence_rule_id = ? AND occurred_on = '2026-02-15'", [rule.id]
+      "SELECT id FROM transactions WHERE recurrence_rule_id = ? AND occurred_on = '2026-02-16'", [rule.id]
     );
     await services.transactions.deleteTransaction(fev!.id);
 
-    const fevDepois = await services.db.getFirstAsync('SELECT id FROM transactions WHERE occurred_on = ?', ['2026-02-15']);
+    const fevDepois = await services.db.getFirstAsync('SELECT id FROM transactions WHERE occurred_on = ?', ['2026-02-16']);
     expect(fevDepois).toBeNull();
 
     // A regra continua (sem end_date): março já existe e abril nasce normalmente —
     // e fevereiro NÃO é recriado (exceção registrada pela exclusão física)
     await services.recurrences.runDueRecurrences('2026-03-25');
     await services.recurrences.runDueRecurrences('2026-04-20');
-    const fevRecriada = await services.db.getFirstAsync('SELECT id FROM transactions WHERE occurred_on = ?', ['2026-02-15']);
+    const fevRecriada = await services.db.getFirstAsync('SELECT id FROM transactions WHERE occurred_on = ?', ['2026-02-16']);
     expect(fevRecriada).toBeNull();
     const abril = await services.db.getFirstAsync<{ amount_cents: number; status: string }>(
       "SELECT amount_cents, status FROM transactions WHERE occurred_on LIKE '2026-04-%'"
     );
-    expect(abril?.status).toBe('CONFIRMED');
+    expect(abril?.status).toBe('PENDING'); // conta não efetiva sozinha
     expect(abril?.amount_cents).toBe(119_90);
   });
 });
@@ -250,7 +252,8 @@ describe('v87 — recorrência: exclusão por data, "Não Pago" do usuário e ed
       const b = new Date(`${d}T12:00:00Z`).getTime();
       return Math.round((b - a) / 86_400_000);
     });
-    for (const g of gaps) expect(g).toBe(7);
+    // cadência nominal 7d; fim de semana empurra p/ segunda (gap exibido 6–8)
+    for (const g of gaps) { expect(g).toBeGreaterThanOrEqual(6); expect(g).toBeLessThanOrEqual(8); }
   });
 
   test('regra que começa dia 20 NÃO gera ocorrência antes do início', async () => {

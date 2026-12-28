@@ -14,7 +14,7 @@ const src = fs.readFileSync(path.join(root, 'app', 'produtos.tsx'), 'utf8');
 
 describe('v103 — app/produtos.tsx: carrossel com 3 abas', () => {
   test('renderiza Segmented<Tab> com as 3 abas', () => {
-    expect(src).toMatch(/<Segmented<Tab>\s+options=\{tabOptions\}\s+value=\{tab\}\s+onChange=\{setTab\}\s*\/>/);
+    expect(src).toMatch(/<Segmented<Tab> options=\{tabOptions\} value=\{tab\} onChange=\{\(t\) => \{ resetWindow\(\); setTab\(t\); \}\}/);
     expect(src).toContain("value: 'PENDENTES'");
     expect(src).toContain("value: 'CLASSIFICADOS'");
     expect(src).toContain("value: 'INATIVO'");
@@ -22,20 +22,17 @@ describe('v103 — app/produtos.tsx: carrossel com 3 abas', () => {
   test('rótulos das 3 abas estão escritos em português', () => {
     expect(src).toMatch(/Pendentes\s*\(/);
     expect(src).toMatch(/Classificados\s*\(/);
-    expect(src).toMatch(/Inativo\|Exclu[^,]+\(/);
+    expect(src).toMatch(/Inativos \(\$\{/);
   });
-  test('sub-seletor Com/Sem estoque dentro de Classificados (v106)', () => {
-    expect(src).toContain("<Segmented<'COM' | 'SEM'>");
-    expect(src).toContain('Com Estoque (${classifiedProdutos.comEstoque.length})');
-    expect(src).toContain('Sem Estoque (${classifiedProdutos.semEstoque.length})');
+  test('Classificados é lista única, sem Com/Sem estoque (catálogo não envolve estoque)', () => {
+    expect(src).not.toContain("<Segmented<'COM' | 'SEM'>");
+    expect(src).toContain('Classificados');
+    expect(src).toContain('é uma lista única (sem o Com/Sem Estoque da v106)');
   });
-  test('filtro exige origin=USER e separa por stock_control (AUTO-NFCE não aparece em Com/Sem)', () => {
-    // userDecided só aceita produtos com origin = 'USER'; a separação Com/Sem
-    // é pelos campos do próprio produto, em memória (sem query em loop).
+  test('filtro exige origin=USER e ativo (AUTO-NFCE não entra em Classificados)', () => {
     expect(src).toContain("(p.origin ?? 'NFCE') === 'USER'");
-    expect(src).toMatch(/userDecided\(p\)\s*&&\s*ativo\(p\)\s*&&\s*match\(p\)/);
-    expect(src).toMatch(/comEstoque:\s*list\.filter\(\(p\) => \(p\.stock_control \?\? 0\) === 1\)/);
-    expect(src).toMatch(/semEstoque:\s*list\.filter\(\(p\) => \(p\.stock_control \?\? 0\) === 0\)/);
+    expect(src).toContain("if ((p.status ?? 'ATIVO') === 'INATIVO') inactive.push(p);");
+    expect(src).toContain('else if ((p.origin ?? \'NFCE\') === \'USER\') classified.push(p);');
   });
   test('ProductRow declarado com campo origin (v101)', () => {
     expect(src).toMatch(/origin\?:\s*'USER'\s*\|\s*'NFCE'\s*\|\s*null/);

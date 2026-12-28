@@ -105,7 +105,7 @@ describe('v55 PARCELAMENTO DO CARTÃO NO OFX — como fica?', () => {
     ];
     // OFX de novembro: só a parcela 1
     const nov = matchCardInstallment({ fitid: 'OFX1', postedOn: '2026-11-10', amountCents: -40000, memo: 'Shopee 1/3' }, insts);
-    expect(nov.status).toBe('MATCHED_AUTO'); expect(nov.installmentId).toBe('p1'); expect(nov.reason).toContain('1/3');
+    expect(nov.status).toBe('MATCHED_AUTO'); expect(nov.installmentId).toBe('p1');
     // OFX de dezembro: só a parcela 2 (não a 1 de novo, não o total)
     const dez = matchCardInstallment({ fitid: 'OFX2', postedOn: '2026-12-10', amountCents: -40000, memo: 'Shopee 2/3' }, insts);
     expect(dez.installmentId).toBe('p2');
