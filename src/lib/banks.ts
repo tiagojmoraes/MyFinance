@@ -44,6 +44,35 @@ export function bankByName(name: string): BankInfo | null {
   const n = name.trim().toLowerCase();
   return BANK_CATALOG.find(b => b.name.toLowerCase() === n) ?? null;
 }
+
+const normalizeBankText = (value: string) => ` ${value
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase()
+  .replace(/[^a-z0-9]+/g, ' ')
+  .trim()} `;
+
+const BANK_ALIASES: Record<string, string> = {
+  bb: '001',
+  nu: '260',
+  c6: '336',
+  xp: '102',
+};
+
+/** Banco do cartão: código gravado manda; sem código, reconhece o nome
+ *  do banco dentro do nome do cartão (ex.: "Itaú", "PicPay Black"). */
+export function bankForCard(name: string, code?: string | null): BankInfo | null {
+  const byCode = bankByCode(code);
+  if (byCode && byCode.code !== '000') return byCode;
+  const normalized = normalizeBankText(name || '');
+  const banks = [...BANKS_BY_CODE.values()]
+    .filter((bank) => bank.code !== '000' && bank.code !== 'CASH')
+    .sort((a, b) => normalizeBankText(b.name).length - normalizeBankText(a.name).length);
+  const byName = banks.find((bank) => normalized.includes(normalizeBankText(bank.name)));
+  if (byName) return byName;
+  const alias = Object.keys(BANK_ALIASES).find((key) => normalized.includes(` ${key} `));
+  return alias ? bankByCode(BANK_ALIASES[alias]) : null;
+}
 export const CARD_BRANDS = [
   { id: 'VISA', label: 'Visa', color: '#1A1F71', short: 'VISA' },
   { id: 'MASTERCARD', label: 'Mastercard', color: '#EB001B', short: 'MC' },

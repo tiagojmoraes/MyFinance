@@ -1189,6 +1189,7 @@ export class CardInvoiceService {
   async listCardsWithCurrentInvoice(): Promise<Array<{
     cardId: string;
     cardName: string;
+    bankCode: string | null;
     lastFour: string | null;
     closingDay: number;
     dueDay: number;
@@ -1217,6 +1218,7 @@ export class CardInvoiceService {
       out.push({
         cardId: card.id,
         cardName: card.name,
+        bankCode: card.bank_code ?? null,
         lastFour: card.last_four_digits,
         closingDay: card.closing_day,
         dueDay: card.due_day,

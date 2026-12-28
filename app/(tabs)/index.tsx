@@ -96,6 +96,7 @@ const SHORTCUT_LABELS: Record<ShortcutId, string> = {
 interface CardInvoiceSummary {
   cardId: string;
   cardName: string;
+  bankCode: string | null;
   lastFour: string | null;
   closingDay: number;
   dueDay: number;

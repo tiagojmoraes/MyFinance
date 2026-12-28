@@ -1,6 +1,7 @@
 /** Cartao de credito dentro do grupo aglutinado da Inicio (aprovado
  *  2026-12-24): linha compacta na cor original do banco (Inter =
- *  laranja, Nubank = roxo; sem cor definida, o gradiente escuro),
+ *  laranja, Itaú = laranja, PicPay = verde; banco desconhecido,
+ *  o gradiente escuro),
  *  icone em circulo translucido, nome, estado + vencimento e o
  *  "A pagar" a direita. Tocar abre a fatura do cartao. Sem flechinha:
  *  o grupo se explica pelo selo com a quantidade, igual as contas. */
@@ -12,6 +13,7 @@ import { MaterialCommunityIcons } from './icons';
 import { colors, STATUS_LABELS } from '../theme';
 import { formatBRL } from '../lib/money';
 import { ymdToBr } from '../lib/dates';
+import { bankForCard } from '../lib/banks';
 import { useRollingCents } from './ui';
 
 /** Campos do resumo de cartao que a linha usa (o resumo completo da
@@ -19,6 +21,7 @@ import { useRollingCents } from './ui';
 export interface CardSummary {
   cardId: string;
   cardName: string;
+  bankCode?: string | null;
   lastFour: string | null;
   hasInvoice: boolean;
   dueCents: number;
@@ -26,19 +29,47 @@ export interface CardSummary {
   liveStatus: string | null;
 }
 
-/** Cor do cartao conforme o banco (predominante). */
-const gradientCache = new Map<string, [string, string]>();
-export function bankCardGradient(cardName: string): [string, string] {
-  const hit = gradientCache.get(cardName);
+interface BankCardPaint {
+  gradient: [string, string];
+  foreground: string;
+  muted: string;
+  faint: string;
+  iconBackground: string;
+}
+
+function shade(hex: string, factor: number): string {
+  const value = hex.replace('#', '');
+  const channel = (start: number) => Math.round(parseInt(value.slice(start, start + 2), 16) * factor)
+    .toString(16).padStart(2, '0');
+  return `#${channel(0)}${channel(2)}${channel(4)}`.toUpperCase();
+}
+
+function luminance(hex: string): number {
+  const value = hex.replace('#', '');
+  const [r, g, b] = [0, 2, 4].map((start) => parseInt(value.slice(start, start + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** Cor do cartão conforme o banco emissor: código gravado manda e o
+ *  nome é a reserva. A cor vem do catálogo único de bancos, então
+ *  banco novo no catálogo já nasce colorido aqui também. */
+const paintCache = new Map<string, BankCardPaint>();
+export function bankCardPaint(cardName: string, bankCode?: string | null): BankCardPaint {
+  const key = `${bankCode ?? ''}|${cardName}`;
+  const hit = paintCache.get(key);
   if (hit) return hit;
-  const name = (cardName || '').toLowerCase();
-  const gradient: [string, string] = name.includes('inter')
-    ? ['#FF7A00', '#E85D00']
-    : name.includes('nubank')
-      ? ['#820AD1', '#5A0890']
-      : ['#1E293B', colors.ink];
-  gradientCache.set(cardName, gradient);
-  return gradient;
+  const bank = bankForCard(cardName, bankCode);
+  const base = bank?.color ?? '#1E293B';
+  const darkText = !!bank?.textColor || luminance(base) > 0.62;
+  const paint: BankCardPaint = {
+    gradient: [base, bank ? shade(base, 0.78) : colors.ink],
+    foreground: bank?.textColor ?? (darkText ? '#10233B' : '#FFFFFF'),
+    muted: darkText ? 'rgba(16,35,59,0.72)' : 'rgba(255,255,255,0.80)',
+    faint: darkText ? 'rgba(16,35,59,0.52)' : 'rgba(255,255,255,0.50)',
+    iconBackground: darkText ? 'rgba(16,35,59,0.10)' : 'rgba(255,255,255,0.16)',
+  };
+  paintCache.set(key, paint);
+  return paint;
 }
 
 export const CreditCardRow = React.memo(function CreditCardRow({ card, showBalance, onOpenInvoice }: {
@@ -50,6 +81,7 @@ export const CreditCardRow = React.memo(function CreditCardRow({ card, showBalan
   // ao valor real junto com os outros numeros ao revelar pelo olho.
   const dueShown = useRollingCents(card.dueCents, showBalance && card.hasInvoice);
   const handlePress = React.useCallback(() => onOpenInvoice(card.cardId), [onOpenInvoice, card.cardId]);
+  const paint = bankCardPaint(card.cardName, card.bankCode);
   const statusLabel = card.liveStatus ? STATUS_LABELS[card.liveStatus] : null;
   const subtitle = !card.hasInvoice
     ? 'sem fatura no mês'
@@ -62,7 +94,7 @@ export const CreditCardRow = React.memo(function CreditCardRow({ card, showBalan
       className="rounded-card px-3.5 py-3 active:opacity-80 overflow-hidden flex-row items-center gap-3"
     >
       <LinearGradient
-        colors={bankCardGradient(card.cardName)}
+        colors={paint.gradient}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={StyleSheet.absoluteFill}
@@ -70,20 +102,20 @@ export const CreditCardRow = React.memo(function CreditCardRow({ card, showBalan
       />
       <View
         className="items-center justify-center rounded-full shrink-0"
-        style={{ width: 43, height: 43, backgroundColor: 'rgba(255,255,255,0.16)' }}
+        style={{ width: 43, height: 43, backgroundColor: paint.iconBackground }}
       >
-        <MaterialCommunityIcons name="credit-card-outline" size={22} color="#ffffff" />
+        <MaterialCommunityIcons name="credit-card-outline" size={22} color={paint.foreground} />
       </View>
       <View className="flex-1 min-w-0">
-        <Text className="font-bold text-white" style={{ fontSize: 15.5 }} numberOfLines={1}>
+        <Text className="font-bold" style={{ fontSize: 15.5, color: paint.foreground }} numberOfLines={1}>
           {card.cardName}
           {card.lastFour ? ` ••${card.lastFour}` : ''}
         </Text>
-        <Text className="text-white/80" style={{ fontSize: 12.5 }} numberOfLines={1}>{subtitle}</Text>
+        <Text style={{ fontSize: 12.5, color: paint.muted }} numberOfLines={1}>{subtitle}</Text>
       </View>
       <View className="items-end shrink-0">
-        <Text className="font-semibold text-white/80" style={{ fontSize: 11.5 }}>A pagar</Text>
-        <Text className={`font-extrabold tabular-nums ${card.hasInvoice ? 'text-white' : 'text-white/50'}`} style={{ fontSize: 16 }}>
+        <Text className="font-semibold" style={{ fontSize: 11.5, color: paint.muted }}>A pagar</Text>
+        <Text className="font-extrabold tabular-nums" style={{ fontSize: 16, color: card.hasInvoice ? paint.foreground : paint.faint }}>
           {card.hasInvoice ? (showBalance ? formatBRL(dueShown) : 'R$ ••••••') : '—'}
         </Text>
       </View>
