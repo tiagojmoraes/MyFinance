@@ -2,11 +2,13 @@
  * ProductService v8 — TABELA DA VERDADE.
  *
  * Hierarquia no resolver automático da NF:
- *   1. (CNPJ, código) — chave da verdade. Resolve SEM interação. ZERO interação.
- *   2. Legacy (loja, código) — só se a nota não tem CNPJ.
- *   3. Nome exato (sem EAN): nome normalizado + mesma unidade casando com UM
- *      produto ATIVO → vincula sozinho (grava o alias).
- *   4. Item PENDENTE — vai para o Catálogo (vai preferir SEMPRE 1 toque lá).
+ *   1. Código de barras (GTIN válido, fora de peso variável) — global,
+ *      qualquer loja; um produto pode ter vários códigos aprendidos.
+ *   2. (CNPJ, código) — chave da verdade da loja. Resolve SEM interação.
+ *   3. Legacy (loja, código) — só se a nota não tem CNPJ.
+ *   4. Nome exato (sem código de barras aproveitável): nome normalizado +
+ *      mesma unidade casando com UM produto ATIVO → vincula sozinho.
+ *   5. Item PENDENTE — vai para o Catálogo (vai preferir SEMPRE 1 toque lá).
  *
  * Sem fuzzy na resolução: a sugestão por semelhança existe SÓ na tela
  * "＋ Criar produto" (`suggestTop3`), nunca vira vínculo automático. O passo
@@ -20,7 +22,7 @@
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { productSimilarity, FUZZY_ASK_THRESHOLD } from '../lib/text';
-import { normalizeEan } from '../lib/productsCatalog';
+import { canonicalBarcode } from '../lib/productsCatalog';
 import { displayName, productKey } from '../lib/productName';
 import { ProductRepo, ProductAliasRepo } from '../repos/catalog';
 import type { ProductRow, ProductAliasRow } from '../repos/catalog';
@@ -75,6 +77,10 @@ export class ProductService {
   async getProduct(id: string): Promise<ProductRow | null> { return this.products.getById(id); }
 
   async getProductByEan(ean: string): Promise<ProductRow | null> { return this.products.getByEan(ean); }
+  /** Aprende mais um código de barras do produto, sem apagar os anteriores. */
+  async learnEan(productId: string, ean: string | null | undefined): Promise<boolean> {
+    return this.products.learnEan(productId, ean);
+  }
   async listProducts(limit = 500): Promise<ProductRow[]> { return this.products.getAll(limit); }
   async setCategory(productId: string, categoryId: string | null): Promise<void> {
     await this.products.update(productId, { category_id: categoryId });
@@ -143,13 +149,14 @@ export class ProductService {
     // v201.1 — EAN já é de outro produto (ex.: toque duplo no salvar, ou
     // produto criado numa tentativa anterior): mesmo caminho do duplicado,
     // em vez de estourar o UNIQUE do banco na cara do usuário.
-    if (input.ean) {
-      const byEan = await this.products.getByEan(input.ean);
+    const ean = canonicalBarcode(input.ean);
+    if (ean) {
+      const byEan = await this.products.getByEan(ean);
       if (byEan) throw new DuplicateProductError(byEan.id, byEan.name);
     }
     const row: ProductRow = {
       id: genId(),
-      ean: input.ean ?? null,
+      ean,
       name: input.name,
       brand: null,
       category_id: input.categoryId ?? null,
@@ -189,13 +196,14 @@ export class ProductService {
     stockControl?: 0 | 1;
   }): Promise<{ product: ProductRow; applied: number }> {
     // v201.1 — EAN já cadastrado: reaproveita o produto dono dele.
-    if (input.ean) {
-      const byEan = await this.products.getByEan(input.ean);
+    const ean = canonicalBarcode(input.ean);
+    if (ean) {
+      const byEan = await this.products.getByEan(ean);
       if (byEan) return { product: byEan, applied: 0 };
     }
     const row: ProductRow = {
       id: genId(),
-      ean: input.ean ?? null,
+      ean,
       name: input.name, // exibição via displayName()
       brand: null,
       category_id: input.subcategoryId ?? input.categoryId ?? null,
@@ -225,6 +233,7 @@ export class ProductService {
       const l = await this.db.runAsync('DELETE FROM pantry_ledger WHERE product_id = ?', [productId]);
       ledger = l?.changes ?? 0;
       await this.db.runAsync('DELETE FROM pantry_stock WHERE product_id = ?', [productId]);
+      await this.db.runAsync('DELETE FROM product_eans WHERE product_id = ?', [productId]);
       const u = await this.db.runAsync('UPDATE nfce_items SET product_id = NULL WHERE product_id = ?', [productId]);
       itemsUnlinked = u?.changes ?? 0;
       await this.db.runAsync('DELETE FROM products_catalog WHERE id = ?', [productId]);
@@ -313,13 +322,17 @@ export class ProductService {
       } else {
         await this.db.runAsync('DELETE FROM pantry_stock WHERE product_id = ?', [originId]);
       }
-      // 6) destino herda EAN, categoria e controle que lhe faltem.
+      // 6) todos os códigos de barras da origem passam para o destino.
+      await this.db.runAsync(
+        'UPDATE product_eans SET product_id = ? WHERE product_id = ?', [destId, originId]
+      );
+      // 7) destino herda EAN principal, categoria e controle que lhe faltem.
       const patch: Record<string, unknown> = {};
       if (!dest.ean && origin.ean) patch.ean = origin.ean;
       if (!dest.category_id && origin.category_id) patch.category_id = origin.category_id;
       if ((dest.stock_control ?? 0) === 0 && (origin.stock_control ?? 0) === 1) patch.stock_control = 1;
       if (Object.keys(patch).length > 0) await this.products.update(destId, patch as never);
-      // 7) apaga a origem.
+      // 8) apaga a origem.
       await this.db.runAsync('DELETE FROM products_catalog WHERE id = ?', [originId]);
     });
     await recomputeBudgetSplitForDocs(this.db, docKeys);
@@ -435,8 +448,9 @@ export class ProductService {
         stock_applied: number;
         doc_cnpj: string | null;
         doc_store: string | null;
+        ean_extracted: string | null;
       }>(
-        `SELECT ni.id, ni.access_key, ni.stock_applied, d.cnpj AS doc_cnpj, d.store_name AS doc_store
+        `SELECT ni.id, ni.access_key, ni.stock_applied, ni.ean_extracted, d.cnpj AS doc_cnpj, d.store_name AS doc_store
            FROM nfce_items ni
            JOIN nfce_documents d ON d.access_key = ni.access_key
           WHERE ni.product_id = ? AND ni.store_product_code IS ?`,
@@ -482,6 +496,17 @@ export class ProductService {
         unlinkedItems++;
         docKeys.push(item.access_key);
       }
+      // Desvincular também desfaz o aprendizado do código de barras dos
+      // itens soltados — senão a próxima nota religava sozinha pelo EAN.
+      // Se outro item continua vinculado ao mesmo produto com esse código,
+      // o aprendizado fica.
+      for (const code of new Set(items.map((i) => canonicalBarcode(i.ean_extracted)).filter(Boolean) as string[])) {
+        const remaining = await this.db.getFirstAsync<{ n: number }>(
+          'SELECT COUNT(*) AS n FROM nfce_items WHERE product_id = ? AND ean_extracted = ?',
+          [alias.product_id, code]
+        );
+        if ((remaining?.n ?? 0) === 0) await this.products.forgetEan(alias.product_id, code);
+      }
       await this.db.runAsync('DELETE FROM product_aliases WHERE id = ?', [aliasId]);
     });
     await recomputeBudgetSplitForDocs(this.db, docKeys);
@@ -509,6 +534,31 @@ export class ProductService {
     return this.resolve(storeName, input, ctx);
   }
 
+  /** Unidade da nota compatível com a unidade master do produto. */
+  private unitCompatible(product: ProductRow, input: ItemInput): boolean {
+    return !product.base_unit || !input.unitBase || product.base_unit === input.unitBase;
+  }
+
+  /**
+   * PRIMEIRA CAMADA — código de barras global. Só GTIN válido fora de peso
+   * variável, produto ATIVO e unidade compatível. Nome/descrição da loja
+   * não importa: o mesmo código em outra loja é o mesmo produto.
+   */
+  private async resolveByBarcode(input: ItemInput): Promise<ProductRow | null> {
+    const code = canonicalBarcode(input.ean);
+    if (!code) return null;
+    const product = await this.products.getByEan(code);
+    if (!product || (product.status ?? 'ATIVO') !== 'ATIVO') return null;
+    return this.unitCompatible(product, input) ? product : null;
+  }
+
+  /** Alias da loja resolveu: o código de barras novo fica aprendido. */
+  private async learnBarcodeFromAlias(product: ProductRow, input: ItemInput): Promise<void> {
+    if (this.unitCompatible(product, input)) {
+      await this.products.learnEan(product.id, input.ean);
+    }
+  }
+
   /**
    * Compat: o antigo `resolveOrRegister` mantinha a regra v37 de criar
    * produto novo quando não casava com nada. Em v100 isso é dividido:
@@ -519,34 +569,36 @@ export class ProductService {
    */
   async resolveOrRegister(storeName: string | null | undefined, input: ItemInput & { unitBase?: 'G' | 'ML' | 'UN' | null }, ctx?: ResolveCtx): Promise<ResolutionResult> {
     const cnpj = ctx?.cnpj ?? null;
-    // v37 (passo 1): EAN GLOBAL — casa em qualquer loja e VENCE TUDO
-    // v89: normaliza o EAN ('SEM GTIN'/vazio = sem EAN) antes de buscar.
-    const ean = normalizeEan(input.ean);
-    if (ean) {
-      const byEan = await this.products.getByEan(ean);
-      if (byEan) {
-        if (input.storeProductCode) {
-          await this.aliasRepo.ensureCnpjCodeAlias(byEan.id, cnpj, input.storeProductCode, storeName ?? null, null);
-        }
-        return { product: byEan, matchType: 'EAN', needsReview: false, score: 1 };
+    // 1ª camada: código de barras global, qualquer loja, vence tudo.
+    const byEan = await this.resolveByBarcode(input);
+    if (byEan) {
+      if (input.storeProductCode) {
+        await this.aliasRepo.ensureCnpjCodeAlias(byEan.id, cnpj, input.storeProductCode, storeName ?? null, null);
       }
+      return { product: byEan, matchType: 'EAN', needsReview: false, score: 1 };
     }
     const byCnpj = input.storeProductCode ? await this.aliasRepo.findByCnpjCode(cnpj ?? '', input.storeProductCode) : null;
     if (byCnpj) {
       const product = await this.products.getById(byCnpj.product_id);
-      if (product) return { product, matchType: 'ALIAS', needsReview: false, score: 1 };
+      if (product) {
+        await this.learnBarcodeFromAlias(product, input);
+        return { product, matchType: 'ALIAS', needsReview: false, score: 1 };
+      }
     }
     if (!cnpj && storeName && input.storeProductCode) {
       const byStore = await this.aliasRepo.findByStoreCode(storeName, input.storeProductCode);
       if (byStore) {
         const product = await this.products.getById(byStore.product_id);
-        if (product) return { product, matchType: 'ALIAS', needsReview: false, score: 1 };
+        if (product) {
+          await this.learnBarcodeFromAlias(product, input);
+          return { product, matchType: 'ALIAS', needsReview: false, score: 1 };
+        }
       }
     }
     // AUTO-CREATE (legado / testes) — a NF usa `resolve()` direto e NÃO cria.
     const row: ProductRow = {
       id: genId(),
-      ean: input.ean ?? null,
+      ean: canonicalBarcode(input.ean),
       name: input.name, // exibição sempre via displayName()
       brand: null,
       category_id: null,
@@ -567,10 +619,11 @@ export class ProductService {
    * resolve APENAS o que dá para resolver no momento da leitura.
    * Ordem:
    *  1. ignore por (CNPJ, código) ou (CNPJ, EAN) → IGNORE.
-   *  2. (CNPJ, código) → ALIAS (zero interação).
-   *  3. (loja, código) → ALIAS (legado, só nota sem CNPJ).
-   *  4. nome exato (sem EAN) + mesma unidade → ALIAS (um único produto ATIVO).
-   *  5. PENDENTE (sem produto) — usuário classifica 1 vez no Catálogo.
+   *  2. código de barras global (GTIN válido, unidade compatível) → EAN.
+   *  3. (CNPJ, código) → ALIAS (zero interação; aprende o código de barras).
+   *  4. (loja, código) → ALIAS (legado, só nota sem CNPJ).
+   *  5. nome exato (sem código aproveitável) + mesma unidade → ALIAS.
+   *  6. PENDENTE (sem produto) — usuário classifica 1 vez no Catálogo.
    * IMPORTANTE: a tabela `nfce_item_ignores` é EXCLUSIVA de "não é produto"
    * e casa por (CNPJ, código) — descrição nunca é chave.
    */
@@ -590,16 +643,14 @@ export class ProductService {
       const ignored = await this.matchesIgnore(cnpj, input.storeProductCode, input.ean);
       if (ignored) return { product: null, matchType: 'IGNORE', needsReview: false };
     }
-    if (input.ean) {
-      // v89: normaliza o EAN ('SEM GTIN'/vazio = sem EAN) antes de buscar.
-      const ean = normalizeEan(input.ean);
-      const byEan = ean ? await this.products.getByEan(ean) : null;
-      if (byEan) {
-        if (input.storeProductCode) {
-          await this.aliases.ensureCnpjCodeAlias(byEan.id, cnpj, input.storeProductCode, storeName ?? null, null);
-        }
-        return { product: byEan, matchType: 'EAN', needsReview: false, score: 1 };
+    // 1ª camada do Tiago (2026-12-28): código de barras primeiro. A
+    // descrição muda de loja para loja; o código e a unidade, não.
+    const byEan = await this.resolveByBarcode(input);
+    if (byEan) {
+      if (input.storeProductCode) {
+        await this.aliases.ensureCnpjCodeAlias(byEan.id, cnpj, input.storeProductCode, storeName ?? null, null);
       }
+      return { product: byEan, matchType: 'EAN', needsReview: false, score: 1 };
     }
     if (input.storeProductCode) {
       const byCnpj = await this.aliasRepo.findByCnpjCode(cnpj ?? '', input.storeProductCode);
@@ -607,6 +658,7 @@ export class ProductService {
         const product = await this.products.getById(byCnpj.product_id);
         if (product) {
           await this.aliasRepo.ensureCnpjCodeAlias(product.id, cnpj, input.storeProductCode, storeName ?? null, null);
+          await this.learnBarcodeFromAlias(product, input);
           await this.aliasRepo.noteAliasHit(byCnpj.id);
           return { product, matchType: 'ALIAS', needsReview: false, score: 1 };
         }
@@ -618,6 +670,7 @@ export class ProductService {
       if (byStore) {
         const product = await this.products.getById(byStore.product_id);
         if (product) {
+          await this.learnBarcodeFromAlias(product, input);
           await this.aliasRepo.noteAliasHit(byStore.id);
           return { product, matchType: 'ALIAS', needsReview: false, score: 1 };
         }
@@ -628,7 +681,7 @@ export class ProductService {
     // Nome parecido mas não exato, unidade diferente ou 2+ produtos com o
     // mesmo nome → continua PENDENTE (o usuário decide 1 vez). Não é fuzzy:
     // é igualdade de nome + unidade, sem margem para quase-igual.
-    if (!normalizeEan(input.ean) && input.name && input.unitBase) {
+    if (!canonicalBarcode(input.ean) && input.name && input.unitBase) {
       const key = productKey(input.name);
       const catalog = await this.products.getAll(1000);
       const matches = catalog.filter(

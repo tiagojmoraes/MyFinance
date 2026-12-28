@@ -9,6 +9,8 @@ import { productKey } from '../lib/productName';
 import { spDateOfIso } from '../lib/dates';
 import { distributeProportional } from '../parsers/nfceTotals';
 import { isValidEan } from '../parsers/nfceItems';
+import { canonicalBarcode } from '../lib/productsCatalog';
+import { convertToBaseUnit } from '../parsers/nfceText';
 import { recomputeBudgetSplitDb } from '../services/nfce/budgetSplit';
 
 export interface Migration {
@@ -3451,6 +3453,77 @@ BEGIN
   ON CONFLICT(key) DO UPDATE SET value = CAST(app_settings.value AS INTEGER) + 1;
 END;
 `,
+    },
+    // Código de barras é a primeira camada (2026-12-28, Tiago: a descrição
+    // muda de loja para loja; o código e a unidade, não). O catálogo só
+    // guardava UM código por produto, então o segundo código de um produto
+    // já classificado se perdia e a próxima compra voltava para classificar.
+    // product_eans guarda todos. Preenchimento inicial:
+    //  · código principal do catálogo;
+    //  · código de item já vinculado, GTIN válido fora de peso variável e
+    //    com unidade compatível com o produto;
+    //  · código ligado a mais de um produto só entra se um deles é o dono
+    //    no catálogo; ambíguo sem dono fica fora para ele decidir 1 vez.
+    // Pendente não é vinculado retroativamente aqui (estoque/split não são
+    // mexidos por migração): a próxima nota casa sozinha pela primeira camada.
+    {
+      version: 112,
+      name: 'v112_produto_varios_codigos_barras',
+      sql: '',
+      fn: async (driver) => {
+        await driver.execAsync(`
+CREATE TABLE IF NOT EXISTS product_eans (
+  ean TEXT PRIMARY KEY NOT NULL,
+  product_id TEXT NOT NULL REFERENCES products_catalog(id),
+  created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_product_eans_product ON product_eans(product_id);
+`);
+        const products = await driver.getAllAsync<{
+          id: string; ean: string | null; base_unit: 'G' | 'ML' | 'UN' | null;
+        }>('SELECT id, ean, base_unit FROM products_catalog');
+        const byId = new Map(products.map((p) => [p.id, p]));
+        const candidates = new Map<string, Set<string>>();
+        const catalogOwner = new Map<string, string>();
+        const add = (code: string | null, productId: string) => {
+          if (!code) return;
+          if (!candidates.has(code)) candidates.set(code, new Set());
+          candidates.get(code)!.add(productId);
+        };
+        for (const product of products) {
+          const code = canonicalBarcode(product.ean);
+          if (code) {
+            catalogOwner.set(code, product.id);
+            add(code, product.id);
+          }
+        }
+        const linked = await driver.getAllAsync<{
+          product_id: string; ean_extracted: string | null;
+          qty: number | null; unit_original: string | null;
+        }>(
+          `SELECT product_id, ean_extracted, qty, unit_original
+             FROM nfce_items
+            WHERE status = 'PARSED' AND product_id IS NOT NULL
+              AND ean_extracted IS NOT NULL`
+        );
+        for (const item of linked) {
+          const product = byId.get(item.product_id);
+          if (!product) continue;
+          const conv = item.qty != null ? convertToBaseUnit(item.qty, item.unit_original) : null;
+          if (product.base_unit && conv && conv.baseUnit !== product.base_unit) continue;
+          add(canonicalBarcode(item.ean_extracted), item.product_id);
+        }
+        for (const [code, productIds] of candidates) {
+          const owner = catalogOwner.get(code);
+          const productId = owner ?? (productIds.size === 1 ? [...productIds][0] : null);
+          if (!productId) continue;
+          await driver.runAsync(
+            `INSERT INTO product_eans (ean, product_id, created_at) VALUES (?, ?, ?)
+             ON CONFLICT(ean) DO UPDATE SET product_id = excluded.product_id`,
+            [code, productId, '2026-12-28T20:21:00.000Z']
+          );
+        }
+      },
     },
 ];
 

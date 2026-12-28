@@ -197,6 +197,16 @@ CREATE TABLE IF NOT EXISTS products_catalog (
   status TEXT NOT NULL DEFAULT 'ATIVO' CHECK (status IN ('ATIVO','INATIVO'))
 );
 
+-- Um produto do catálogo pode ter VÁRIOS códigos de barras (marca/variante
+-- convergida no mesmo produto): todos apontam para ele na primeira camada.
+-- products_catalog.ean continua sendo só o código principal exibido.
+CREATE TABLE IF NOT EXISTS product_eans (
+  ean TEXT PRIMARY KEY NOT NULL,
+  product_id TEXT NOT NULL REFERENCES products_catalog(id),
+  created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_product_eans_product ON product_eans(product_id);
+
 CREATE TABLE IF NOT EXISTS product_aliases (
   id TEXT PRIMARY KEY NOT NULL,
   product_id TEXT NOT NULL REFERENCES products_catalog(id),

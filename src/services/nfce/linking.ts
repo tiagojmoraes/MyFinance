@@ -3,11 +3,8 @@
 import { genId } from '../../lib/id';
 import { nowIso } from '../../lib/dates';
 import { nfceLog, nfceStep, NFCE_STEP } from '../../lib/nfcelog';
-import { normalizeEan } from '../../lib/productsCatalog';
-import {
-  convertToBaseUnit,
-  isValidEan,
-} from '../../parsers/nfce';
+import { canonicalBarcode } from '../../lib/productsCatalog';
+import { convertToBaseUnit } from '../../parsers/nfce';
 import type { NfceContext } from './context';
 import { hasPendingReview } from './queries';
 import { computeBudgetSplitDb, recomputeBudgetSplitDb } from './budgetSplit';
@@ -109,7 +106,7 @@ export async function confirmItemProduct(ctx: NfceContext, itemId: string): Prom
         storeProductCode: item.store_product_code,
       });
     }
-    await learnEan(ctx, item.product_id, item.ean_extracted);
+    await learnEan(ctx, item.product_id, item.ean_extracted, conversion.baseUnit);
     await ctx.items.setMatch(itemId, 'MANUAL', item.match_score ?? null);
     await ctx.pantryService.applySingleNfceItem(item.access_key, itemId, item.product_id, conversion.deltaBase);
     await ctx.documents.updateHeader(item.access_key, { needs_review: await hasPendingReview(ctx, item.access_key) });
@@ -119,30 +116,24 @@ export async function confirmItemProduct(ctx: NfceContext, itemId: string): Prom
 
 
   /**
-   * v89 — metade do learnAlias (productsCatalog) que faltava: ao confirmar um
-   * vínculo, se o item trouxe EAN e o produto ainda não tem, grava o EAN no
-   * produto — a próxima nota (de qualquer loja) casa por EAN sozinha.
+   * Aprende o código de barras do item para o produto — um entre vários,
+   * sem apagar os anteriores (antes só cabia um e o segundo se perdia).
+   * Só GTIN válido fora de peso variável e com unidade compatível: código
+   * interno da loja e etiqueta de peso não viram primeira camada.
+   * Decisão final move o código se estava preso em outro produto.
    */
-export async function learnEan(ctx: NfceContext, productId: string, eanRaw: string | null): Promise<void> {
-    const ean = normalizeEan(eanRaw);
-    // v124: só grava EAN de verdade (dígito verificador válido) — número que
-    // é código da loja preso em item antigo não vira "código de barras".
-    if (!ean || !isValidEan(ean)) return;
-    // v201.1 — o EAN segue o item na decisão final: se ficou preso em outro
-    // produto (vínculo provisório ao tocar num parecido), move para cá.
-    // Produto alvo que já tem OUTRO EAN não é sobrescrito nem rouba o dele.
-    const target = await ctx.db.getFirstAsync<{ ean: string | null }>(
-      'SELECT ean FROM products_catalog WHERE id = ?', [productId]
-    );
-    if (target?.ean && target.ean !== ean) return;
-    await ctx.db.runAsync(
-      'UPDATE products_catalog SET ean = NULL WHERE ean = ? AND id <> ?',
-      [ean, productId]
-    );
-    await ctx.db.runAsync(
-      "UPDATE products_catalog SET ean = ? WHERE id = ? AND (ean IS NULL OR ean = '')",
-      [ean, productId]
-    );
+export async function learnEan(
+    ctx: NfceContext,
+    productId: string,
+    eanRaw: string | null,
+    unitBase?: 'G' | 'ML' | 'UN' | null
+  ): Promise<void> {
+    const code = canonicalBarcode(eanRaw);
+    if (!code) return;
+    const target = await ctx.productService.getProduct(productId);
+    if (!target) return;
+    if (target.base_unit && unitBase && target.base_unit !== unitBase) return;
+    await ctx.productService.learnEan(productId, code);
   }
 
 
@@ -167,7 +158,8 @@ export async function linkItemToProduct(ctx: NfceContext, itemId: string, produc
       storeProductCode: item.store_product_code,
       aliasText: item.description,
     });
-    await learnEan(ctx, productId, item.ean_extracted);
+    const conversion = item.qty != null ? convertToBaseUnit(item.qty, item.unit_original) : null;
+    await learnEan(ctx, productId, item.ean_extracted, conversion?.baseUnit ?? null);
     await ctx.items.setProductId(itemId, productId);
     await ctx.items.setMatch(itemId, 'MANUAL', 1);
     await ctx.items.setStatus(itemId, 'PARSED');
@@ -360,13 +352,36 @@ export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: stri
             AND d.cnpj IS ? AND ni.store_product_code IS ?`,
         [input.fromProductId ?? null, input.cnpj, input.storeProductCode] as never
       );
+      // Mesmo código de barras pendente em OUTRA loja/código entra no lote:
+      // classificou uma vez, não classifica o mesmo código de novo. Só na
+      // decisão final e com unidade compatível com o produto.
+      if (input.learnEan !== false) {
+        const codes = [...new Set(matched.map((r) => canonicalBarcode(r.ean_extracted)).filter(Boolean) as string[])];
+        for (const code of codes) {
+          const sameBarcode = await ctx.db.getAllAsync<{ id: string; access_key: string; qty: number | null; unit_original: string | null; ean_extracted: string | null }>(
+            `SELECT id, access_key, qty, unit_original, ean_extracted
+               FROM nfce_items
+              WHERE status = 'PARSED' AND product_id IS NULL AND ean_extracted = ?`,
+            [code]
+          );
+          for (const r of sameBarcode) {
+            if (matched.some((m) => m.id === r.id)) continue;
+            const conv = r.qty != null ? convertToBaseUnit(r.qty, r.unit_original) : null;
+            if (product.base_unit && conv && conv.baseUnit !== product.base_unit) continue;
+            matched.push(r);
+          }
+        }
+      }
       // Atualiza items
       for (const r of matched) {
         await ctx.items.setProductId(r.id, input.productId);
         await ctx.items.setMatch(r.id, 'MANUAL', 1);
         // v201.1 — vínculo provisório (tocar num parecido para preencher o
         // formulário) não carimba o EAN: ele só entra na decisão final.
-        if (input.learnEan !== false) await learnEan(ctx, input.productId, r.ean_extracted);
+        if (input.learnEan !== false) {
+          const conv = r.qty != null ? convertToBaseUnit(r.qty, r.unit_original) : null;
+          await learnEan(ctx, input.productId, r.ean_extracted, conv?.baseUnit ?? null);
+        }
         linked++;
         affectedDocs.add(r.access_key);
       }

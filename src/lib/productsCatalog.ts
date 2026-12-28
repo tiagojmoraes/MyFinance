@@ -34,6 +34,28 @@ export function normalizeEan(raw: string | null | undefined): string | null {
   if (!s || s === 'SEM GTIN' || s === 'SEMGTIN' || s === '0' || s === '0000000000000') return null;
   return s;
 }
+
+/**
+ * Código de barras que pode mandar sozinho na primeira camada:
+ * GTIN válido (dígito verificador) e fora da faixa de circulação
+ * restrita/peso variável (prefixo 2 — ex.: etiqueta interna do pão,
+ * cujo código muda com peso/preço e não identifica o produto).
+ * Código da loja disfarçado de EAN também fica fora.
+ */
+export function canonicalBarcode(raw: string | null | undefined): string | null {
+  const code = normalizeEan(raw);
+  if (!code || !/^(?:\d{8}|\d{12,14})$/.test(code)) return null;
+  let sum = 0;
+  for (let i = 0; i < code.length - 1; i++) {
+    const fromRight = code.length - 1 - i;
+    sum += (code.charCodeAt(i) - 48) * (fromRight % 2 === 1 ? 3 : 1);
+  }
+  if ((10 - (sum % 10)) % 10 !== code.charCodeAt(code.length - 1) - 48) return null;
+  const gtin13 = code.length === 14 ? code.slice(1) : code.padStart(13, '0');
+  if (gtin13.startsWith('2')) return null;
+  return code;
+}
+
 /** 1º passo: EAN exato (global). */
 export function findByEan(products: CatalogProduct[], eanRaw: string | null | undefined): CatalogProduct | null {
   const ean = normalizeEan(eanRaw);

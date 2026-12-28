@@ -1,6 +1,7 @@
 /** Repositórios de categories, products_catalog e product_aliases (v100). */
 
 import type { DbDriver } from '../db/types';
+import { canonicalBarcode } from '../lib/productsCatalog';
 
 export interface ProductRow {
   id: string;
@@ -38,8 +39,52 @@ export class ProductRepo {
   getById(id: string): Promise<ProductRow | null> {
     return this.db.getFirstAsync<ProductRow>('SELECT * FROM products_catalog WHERE id = ?', [id]);
   }
-  getByEan(ean: string): Promise<ProductRow | null> {
-    return this.db.getFirstAsync<ProductRow>('SELECT * FROM products_catalog WHERE ean = ? LIMIT 1', [ean]);
+  async getByEan(ean: string): Promise<ProductRow | null> {
+    const code = canonicalBarcode(ean);
+    if (!code) return null;
+    // Primeira camada: TODOS os códigos aprendidos do produto, não só o
+    // principal em products_catalog.ean. O OR mantém banco restaurado de
+    // antes da tabela (a migração v112 preenche product_eans na abertura).
+    return this.db.getFirstAsync<ProductRow>(
+      `SELECT pc.* FROM products_catalog pc
+        WHERE pc.ean = ?
+           OR EXISTS (SELECT 1 FROM product_eans pe WHERE pe.ean = ? AND pe.product_id = pc.id)
+        LIMIT 1`,
+      [code, code]
+    );
+  }
+  /**
+   * Aprende um código de barras para o produto sem apagar os outros que ele
+   * já tem. Decisão final move o código se estava preso em outro produto;
+   * o principal exibido só nasce se o produto ainda não tiver um.
+   */
+  async learnEan(productId: string, eanRaw: string | null | undefined): Promise<boolean> {
+    const code = canonicalBarcode(eanRaw);
+    if (!code) return false;
+    await this.db.runAsync(
+      `INSERT INTO product_eans (ean, product_id, created_at) VALUES (?, ?, ?)
+       ON CONFLICT(ean) DO UPDATE SET product_id = excluded.product_id`,
+      [code, productId, new Date().toISOString()]
+    );
+    await this.db.runAsync(
+      "UPDATE products_catalog SET ean = ? WHERE id = ? AND (ean IS NULL OR ean = '')",
+      [code, productId]
+    );
+    // Se o código era o principal de outro produto, ele não pode continuar
+    // apontando para lá na reserva do getByEan.
+    await this.db.runAsync(
+      'UPDATE products_catalog SET ean = NULL WHERE ean = ? AND id <> ?',
+      [code, productId]
+    );
+    return true;
+  }
+  async forgetEan(productId: string, eanRaw: string | null | undefined): Promise<void> {
+    const code = canonicalBarcode(eanRaw);
+    if (!code) return;
+    await this.db.runAsync('DELETE FROM product_eans WHERE ean = ? AND product_id = ?', [code, productId]);
+    await this.db.runAsync(
+      'UPDATE products_catalog SET ean = NULL WHERE id = ? AND ean = ?', [productId, code]
+    );
   }
   getAll(limit = 500): Promise<ProductRow[]> {
     return this.db.getAllAsync<ProductRow>(
@@ -47,8 +92,8 @@ export class ProductRepo {
       [limit]
     );
   }
-  insert(row: ProductRow): Promise<unknown> {
-    return this.db.runAsync(
+  async insert(row: ProductRow): Promise<unknown> {
+    const result = await this.db.runAsync(
       `INSERT INTO products_catalog
          (id, ean, name, brand, category_id, base_unit, origin, pantry_policy, stock_control, status)
        VALUES (?,?,?,?,?,?,?,?,COALESCE(?,0),COALESCE(?,'ATIVO'))`,
@@ -58,8 +103,10 @@ export class ProductRepo {
         row.stock_control ?? null, row.status ?? null,
       ] as never
     );
+    if (row.ean) await this.learnEan(row.id, row.ean);
+    return result;
   }
-  update(id: string, patch: Partial<Omit<ProductRow, 'id'>>): Promise<unknown> {
+  async update(id: string, patch: Partial<Omit<ProductRow, 'id'>>): Promise<unknown> {
     const sets: string[] = [];
     const params: unknown[] = [];
     if (patch.ean !== undefined) { sets.push('ean = ?'); params.push(patch.ean); }
@@ -70,9 +117,11 @@ export class ProductRepo {
     if ((patch as any).pantry_policy !== undefined) { sets.push('pantry_policy = ?'); params.push((patch as any).pantry_policy); }
     if ((patch as any).stock_control !== undefined) { sets.push('stock_control = ?'); params.push(((patch as any).stock_control ? 1 : 0)); }
     if ((patch as any).status !== undefined) { sets.push('status = ?'); params.push((patch as any).status); }
-    if (!sets.length) return Promise.resolve({ changes: 0 });
+    if (!sets.length) return { changes: 0 };
     params.push(id);
-    return this.db.runAsync(`UPDATE products_catalog SET ${sets.join(', ')} WHERE id = ?`, params as never);
+    const result = await this.db.runAsync(`UPDATE products_catalog SET ${sets.join(', ')} WHERE id = ?`, params as never);
+    if (patch.ean) await this.learnEan(id, patch.ean);
+    return result;
   }
 }
 
