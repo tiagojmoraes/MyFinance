@@ -116,7 +116,8 @@ function toHtmlItem(item: CestaItem): HtmlItem {
  *   Em cima fica só o que falta pegar; marcado desce para "Comprados"
  *   recolhido com a bolinha da quantidade, riscado e travado —
  *   desmarcar devolve para cima e libera a edição.
- *   Previsto da lista é congelado; incluídos aparecem separados.
+ *   Rodapé só com o total que vai ficando e a contagem do carrinho;
+ *   item incluído no mercado sai pela lixeirinha na linha.
  * - Por estabelecimento: cada item que falta agrupado no lugar onde a
  *   última compra foi mais barata, com a MESMA linha clicável da Lista
  *   (um estado só: marcar/calibrar numa aba vale na outra).
@@ -251,7 +252,9 @@ h2{font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:#77867b;m
 .locked small{display:block;margin-top:3px;font-size:11.5px;font-weight:550;color:#a7b3aa}
 .item.done{background:#f7faf7}
 .sub{font-size:16px;font-weight:800;white-space:nowrap;letter-spacing:-.01em}.done .sub{color:#9aa79e}
-.remove{border:0;background:transparent;color:#b91c1c;font-weight:700;font-size:12px;cursor:pointer;padding:4px 0}
+.remove{width:38px;height:38px;border:0;border-radius:50%;background:#f7e8e5;color:#b42318;display:grid;place-items:center;flex:none;cursor:pointer;padding:0}
+.remove svg{width:19px;height:19px}
+.locked-row{display:flex;align-items:center;gap:10px}.locked-row .locked{flex:1;min-width:0}
 .add{width:100%;margin:12px 0 2px;border:1.5px dashed #9fc9ae;background:transparent;color:#0a5c40;font-size:14.5px;font-weight:750;border-radius:18px;padding:13px;cursor:pointer}
 .note{color:#77867b;font-size:12.5px;margin:10px 6px}
 .bought{margin-top:22px}
@@ -260,10 +263,10 @@ h2{font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:#77867b;m
 .bought-head .bought-hint{margin-left:auto;font-size:12.5px;font-weight:650;color:#77867b}
 .bought .card{margin-top:8px}
 .empty{padding:14px 16px}.empty small{color:#84938a;display:block;margin-top:2px;font-size:12px}
-footer{position:fixed;left:14px;right:14px;bottom:12px;max-width:592px;margin:auto;background:rgba(255,255,255,.97);border:1px solid #e2eae3;border-radius:20px;padding:12px 18px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 10px 30px rgba(7,61,43,.16);z-index:5}
+footer{position:fixed;left:14px;right:14px;bottom:12px;max-width:592px;margin:auto;background:rgba(255,255,255,.97);border:1px solid #e2eae3;border-radius:20px;padding:12px 18px;display:flex;justify-content:space-between;align-items:flex-end;box-shadow:0 10px 30px rgba(7,61,43,.16);z-index:5}
 footer small{display:block;font-size:11.5px;color:#84938a;font-weight:650;letter-spacing:.04em}
 footer .total{font-size:21px;font-weight:850;color:#073d2b;letter-spacing:-.01em;margin-top:1px}
-footer .side{text-align:right}footer .side b{font-size:15px;color:#44554a}footer .side small{margin-top:2px}
+footer .side{text-align:right;padding-bottom:3px}footer .side small{font-size:13.5px;font-weight:700;color:#66766b;letter-spacing:0}
 .sheet{position:fixed;inset:0;background:#0008;z-index:10;display:none}.sheet.open{display:block}
 .panel{position:absolute;left:0;right:0;bottom:0;top:56px;background:#f7f9f7;border-radius:24px 24px 0 0;padding:18px 14px;overflow:auto;max-width:620px;margin:auto}
 .panel h3{font-size:19px;margin:2px 4px 12px}
@@ -295,7 +298,7 @@ footer .side{text-align:right}footer .side b{font-size:15px;color:#44554a}footer
 </nav>
 <main id="content"></main>
 <footer><div><small>VAI FICANDO</small><div class="total" id="total">R$ 0,00</div></div>
-<div class="side"><small>PREVISTO</small><b id="prevTotal"></b><small id="cart"></small><small id="extraTotal"></small></div></footer>
+<div class="side"><small id="cart"></small></div></footer>
 
 <div class="sheet" id="sheet"><div class="panel">
 <button class="close" onclick="closeSheet()" aria-label="Fechar">✕</button>
@@ -493,10 +496,16 @@ function itemLine(row,i,first){
     +(row.done?'Desmarcar':'Marcar comprado')+'">'+(row.done?'✓':'')+'</button>'
     +'<div class="body"><div class="top"><div class="name">'+esc(row.name)+tags+'</div>'
     +'<div class="sub now">R$ 0,00</div></div>';
+  // Só item incluído no mercado sai pela lixeirinha; o da lista
+  // original não tem remover. Vale também já marcado/comprado.
+  var removeBtn=row.added
+    ? '<button class="remove" onclick="removeRow('+i+')" aria-label="Remover item incluído" title="Remover item incluído">'
+      +'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5M14 11v5"/></svg></button>'
+    : '';
   if(row.done){
-    return head+'<div class="locked">'+lockedQty(row)+'&nbsp;&nbsp;•&nbsp;&nbsp;'
+    return head+'<div class="locked-row"><div class="locked">'+lockedQty(row)+'&nbsp;&nbsp;•&nbsp;&nbsp;'
       +(row.price==null?'preço não preenchido':brl(row.price)+'/'+row.baseUnit)
-      +'<small>Desmarque para alterar</small></div></div></div>';
+      +'<small>Desmarque para alterar</small></div>'+removeBtn+'</div></div></div>';
   }
   // Unidade é texto só: seletor só onde converte (kg/g, L/ml).
   var unitCtl=row.baseUnit==='un'
@@ -513,12 +522,12 @@ function itemLine(row,i,first){
     +'" oninput="setQty('+i+',this.value)" aria-label="Quantidade">'
     +unitCtl
     +'<button class="step" onclick="stepQty('+i+',1)" aria-label="Aumentar quantidade">＋</button></div>'
+    +removeBtn
     +'<label class="price'+(adjusted?' adjusted':'')+'" title="Preço de hoje">R$ <input inputmode="numeric" placeholder="0,00" value="'
     +(row.price==null?'':fmtPrice(row.price))+'" onfocus="selectPrice(this)" oninput="setPrice('+i+',this)" aria-label="Preço de hoje">'
     +'<span class="per">/'+row.baseUnit+'</span>'
     +'<svg class="pen" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></label>'
     +'</div>'+(first?'<div class="hint">Toque no preço e digite sem vírgula</div>':'')
-    +(row.added?'<button class="remove" onclick="removeRow('+i+')">remover</button>':'')
     +'</div></div>';
 }
 function boughtSection(){
@@ -634,12 +643,10 @@ function setUnit(i,u){
 }
 function removeRow(i){state.rows.splice(i,1);save();render()}
 function calc(){
-  var total=0,pred=0,extra=0,cart=0,done=0;
+  var total=0,done=0;
   state.rows.forEach(function(row){
-    var v=subtotal(row);
-    total+=v;
-    if(row.added)extra+=v;else pred+=(row.predictedCents||0)/100;
-    if(row.done){cart+=v;done++}
+    total+=subtotal(row);
+    if(row.done)done++;
   });
   document.querySelectorAll('.item').forEach(function(el){
     var row=state.rows[+el.getAttribute('data-i')];
@@ -649,8 +656,6 @@ function calc(){
       row.price!=null&&row.lastPrice!=null&&Math.abs(row.price-row.lastPrice)>0.004);
   });
   document.getElementById('total').textContent=brl(total);
-  document.getElementById('prevTotal').textContent=brl(pred);
-  document.getElementById('extraTotal').textContent=extra>0?'incluídos no mercado +'+brl(extra):'';
   document.getElementById('cart').textContent=done+' de '+state.rows.length+' no carrinho';
   document.getElementById('headTotal').textContent=brl(total);
   document.getElementById('headCount').textContent=state.rows.length+(state.rows.length===1?' item':' itens');
