@@ -785,7 +785,7 @@ const CardsGroup = React.memo(function CardsGroup({
         onPress={onToggle}
         accessibilityRole="button"
         accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} cartões de crédito`}
-        className="flex-row items-center gap-3 px-4 py-3 min-h-[56px] active:opacity-70"
+        className="flex-row items-center gap-3 px-4 py-2 min-h-[56px] active:opacity-70"
       >
         <View className="relative shrink-0">
           {/* Cinza: "A pagar" nao soma no Saldo Geral (print aprovado). */}
@@ -807,8 +807,8 @@ const CardsGroup = React.memo(function CardsGroup({
         </View>
       </Pressable>
       <Collapsible open={open}>
-          <View className="px-3.5 pb-3.5">
-            <View className="border-t border-dashed" style={{ borderColor: '#d7e3dc', marginBottom: 14 }} />
+          <View className="px-3.5 pb-2.5">
+            <View className="border-t border-dashed" style={{ borderColor: '#d7e3dc', marginBottom: 8 }} />
             <CreditCardDeck
               cards={cards}
               showBalance={showBalance}

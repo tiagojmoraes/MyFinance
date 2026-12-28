@@ -77,12 +77,15 @@ export function bankCardPaint(cardName: string, bankCode?: string | null): BankC
   return paint;
 }
 
-const CARD_HEIGHT = 116;
+const CARD_HEIGHT = 104;
 /** Leque carteado (modelo 2 aprovado 2026-12-28): carta da frente
  *  girada -3,4 graus, a proxima atras girada +5 espiando a direita,
  *  borda branca de 6 em volta de cada carta = a separacao entre elas.
- *  Girar o leque com o dedo traz a de tras (o verde) para a frente. */
-const FAN_STAGE_HEIGHT = 158;
+ *  Girar o leque com o dedo traz a de tras (o verde) para a frente.
+ *  Conjunto enxuto (2026-12-28): carta 116 -> 104 e palco 158 -> 132
+ *  para o grupo expandido, bolinhas e "1 de 2" caberem na Visao
+ *  Geral sem rolar a tela. */
+const FAN_STAGE_HEIGHT = 132;
 const FAN_BACK_X = 36;
 
 const DeckCard = React.memo(function DeckCard({ card, width, showBalance }: {
@@ -115,7 +118,7 @@ const DeckCard = React.memo(function DeckCard({ card, width, showBalance }: {
     >
       <View
         className="flex-1 overflow-hidden"
-        style={{ borderRadius: 14, paddingHorizontal: 10, paddingVertical: 8 }}
+        style={{ borderRadius: 14, paddingHorizontal: 10, paddingVertical: 7 }}
       >
         <LinearGradient
           colors={paint.gradient}
@@ -125,26 +128,26 @@ const DeckCard = React.memo(function DeckCard({ card, width, showBalance }: {
           pointerEvents="none"
         />
         <View className="flex-row items-center gap-2">
-          <MaterialCommunityIcons name="credit-card-outline" size={20} color={paint.foreground} />
-          <Text className="font-extrabold flex-1" style={{ fontSize: 18, color: paint.foreground }} numberOfLines={1}>
+          <MaterialCommunityIcons name="credit-card-outline" size={19} color={paint.foreground} />
+          <Text className="font-extrabold flex-1" style={{ fontSize: 17, color: paint.foreground }} numberOfLines={1}>
             {card.cardName}
             {card.lastFour ? ` ••${card.lastFour}` : ''}
           </Text>
         </View>
-        <Text style={{ fontSize: 13, color: paint.muted, marginTop: 4 }} numberOfLines={1}>{dueLabel}</Text>
+        <Text style={{ fontSize: 13, color: paint.muted, marginTop: 2 }} numberOfLines={1}>{dueLabel}</Text>
         {statusLabel ? (
           <View
             className="self-start rounded-full"
-            style={{ marginTop: 7, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: paint.iconBackground }}
+            style={{ marginTop: 5, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: paint.iconBackground }}
           >
             <Text className="font-extrabold" style={{ fontSize: 11, color: paint.foreground }}>{statusLabel}</Text>
           </View>
         ) : null}
-        <View className="absolute flex-row items-end justify-between" style={{ left: 10, right: 10, bottom: 6 }}>
+        <View className="absolute flex-row items-end justify-between" style={{ left: 10, right: 10, bottom: 5 }}>
           <Text style={{ fontSize: 12, color: paint.muted }}>A pagar</Text>
           <Text
             className="font-extrabold tabular-nums"
-            style={{ fontSize: 20, color: card.hasInvoice ? paint.foreground : paint.faint }}
+            style={{ fontSize: 19, color: card.hasInvoice ? paint.foreground : paint.faint }}
           >
             {card.hasInvoice ? (showBalance ? formatBRL(dueShown) : 'R$ ••••••') : '—'}
           </Text>
@@ -179,7 +182,7 @@ const FanCard = React.memo(function FanCard({ card, index, width, showBalance, p
       const t = Math.min(d, 1);
       const u = Math.min(Math.max(d - 1, 0), 1);
       x = frontX + FAN_BACK_X * t + 16 * u;
-      y = 12 + 10 * t + 8 * u;
+      y = 6 + 10 * t + 6 * u;
       rot = -3.4 + 8.4 * t + 2.6 * u;
       scale = 1 - 0.02 * t - 0.025 * u;
       opacity = 1 - 0.25 * u;
@@ -190,7 +193,7 @@ const FanCard = React.memo(function FanCard({ card, index, width, showBalance, p
       // (22), levantando um pouco no meio do caminho.
       const peekX = -(width - 22);
       x = frontX + (peekX - frontX) * t - 18 * u;
-      y = 12 - 10 * Math.sin(Math.PI * t) + 10 * t + 8 * u;
+      y = 6 - 8 * Math.sin(Math.PI * t) + 10 * t + 6 * u;
       rot = -3.4 - 6.1 * t - 2.5 * u;
       scale = 1 + 0.015 * Math.sin(Math.PI * t) - 0.02 * t - 0.02 * u;
       opacity = 1 - 0.25 * u;
@@ -331,7 +334,7 @@ export const CreditCardDeck = React.memo(function CreditCardDeck({
         </View>
       </GestureDetector>
       {many ? (
-        <View className="flex-row items-center justify-center" style={{ gap: 7, marginTop: 10 }}>
+        <View className="flex-row items-center justify-center" style={{ gap: 7, marginTop: 2, height: 16 }}>
           {cards.map((card, index) => (
             <Pressable
               key={card.cardId}
