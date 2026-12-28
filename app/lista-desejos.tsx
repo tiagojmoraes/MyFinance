@@ -369,11 +369,6 @@ export default function ListaDesejosScreen() {
           <Text className="text-sm text-slate-500">Calculando a sobra do mês…</Text>
         )}
         <Button label="＋ Novo item" onPress={novoItem} bg="bg-[#064E3B]" />
-        <Button
-          label="Simular prioridades e cenários"
-          variant="outline"
-          onPress={() => router.push('/programacao-simulacao')}
-        />
       </Card>
 
       {classes.every((c) => c.itemCount === 0) ? (
