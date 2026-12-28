@@ -214,6 +214,22 @@ const CATALOG_CLASSIFY_V108: CatalogClassifyEntry[] = [
 ];
 
 /**
+ * v113 — os 4 pendentes do backup de 2026-12-28 (Tiago: "se você
+ * quiser já classificar pra mim é bom"). Dois já existiam no catálogo
+ * e só caíram para classificar por código diferente: o granulado
+ * Dori veio com zero na frente do GTIN e o suco Natus é outro código
+ * do mesmo SUCO - LARANJA - 900ML. Bolo naked cake de maracujá
+ * trufado pesado (KG vira G) e pastilha Mentos nascem novos, sem
+ * controle de estoque.
+ */
+const CATALOG_CLASSIFY_V113: CatalogClassifyEntry[] = [
+  ["03640467004777", "75940", "BOLO • NAKED CAKE • MARACUJÁ TRUFADO • KG", "Padaria", "G"],
+  ["03640467004777", "20307230", "CHOCOLATE • GRANULADO", "Doces e biscoitos", "UN"],
+  ["03640467004777", "20396970", "SUCO - LARANJA - 900ML", "Bebidas", "UN"],
+  ["71322150002022", "103761", "PASTILHA • MENTOS • 37,5G", "Doces e biscoitos", "UN"],
+];
+
+/**
  * Classificação aprovada dos pendentes do Catálogo (v94/v97): vincula
  * cada grupo (cnpj + código da loja) ao produto do nome aprovado —
  * existente de mesma unidade é reaproveitado, novo nasce sem controle
@@ -250,7 +266,7 @@ async function classifyCatalogPending(
         WHERE c.name = ? AND p.name = 'Compra Mensal'`,
       [subName] as never);
     if (!sub) continue;
-    const ean = items.map((i) => i.ean_extracted).find(
+    const ean = items.map((i) => canonicalBarcode(i.ean_extracted)).find(
       (e) => e && isValidEan(e)) ?? null;
     type ProductRow = { id: string; name: string; ean: string | null;
       base_unit: string | null; stock_control: number };
@@ -297,6 +313,19 @@ async function classifyCatalogPending(
         await driver.runAsync(
           'UPDATE products_catalog SET ean = ? WHERE id = ?',
           [ean, product.id] as never);
+      }
+    }
+    // Código de barras aprendido (v112): classificação por migração
+    // também alimenta a primeira camada, senão o código novo do suco
+    // voltava para classificar na próxima loja.
+    if (ean) {
+      const hasEans = await driver.getFirstAsync<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'product_eans'");
+      if (hasEans) {
+        await driver.runAsync(
+          `INSERT INTO product_eans (ean, product_id, created_at) VALUES (?, ?, ?)
+           ON CONFLICT(ean) DO UPDATE SET product_id = excluded.product_id`,
+          [ean, product.id, now] as never);
       }
     }
     // Alias (cnpj + código): decisão gravada para a próxima nota.
@@ -3523,6 +3552,30 @@ CREATE INDEX IF NOT EXISTS idx_product_eans_product ON product_eans(product_id);
             [code, productId, '2026-12-28T20:21:00.000Z']
           );
         }
+      },
+    },
+    // Os 4 pendentes de 2026-12-28 classificados (CATALOG_CLASSIFY_V113)
+    // e os códigos já aprendidos normalizados: GTIN-14 com zero na
+    // frente e GTIN-12 viram o GTIN-13 do mesmo produto, senão a
+    // primeira camada não casa a nota que traz o outro formato.
+    {
+      version: 113,
+      name: 'v113_classifica_pendentes_2026_12_28',
+      sql: '',
+      fn: async (driver) => {
+        const learned = await driver.getAllAsync<{ ean: string; product_id: string }>(
+          'SELECT ean, product_id FROM product_eans');
+        for (const row of learned) {
+          const code = canonicalBarcode(row.ean);
+          if (!code || code === row.ean) continue;
+          await driver.runAsync('DELETE FROM product_eans WHERE ean = ?', [row.ean] as never);
+          await driver.runAsync(
+            `INSERT INTO product_eans (ean, product_id, created_at) VALUES (?, ?, ?)
+             ON CONFLICT(ean) DO NOTHING`,
+            [code, row.product_id, '2026-12-28T20:40:00.000Z'] as never);
+        }
+        await classifyCatalogPending(
+          driver, CATALOG_CLASSIFY_V113, 'cat113', '2026-12-28T20:40:00.000Z');
       },
     },
 ];

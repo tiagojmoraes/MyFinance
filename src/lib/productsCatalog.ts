@@ -53,6 +53,12 @@ export function canonicalBarcode(raw: string | null | undefined): string | null 
   if ((10 - (sum % 10)) % 10 !== code.charCodeAt(code.length - 1) - 48) return null;
   const gtin13 = code.length === 14 ? code.slice(1) : code.padStart(13, '0');
   if (gtin13.startsWith('2')) return null;
+  // GTIN-14 com zero na frente e GTIN-12 são o mesmo código do GTIN-13:
+  // a nota do Dori veio 07896058599473 e o catálogo tinha 7896058599473,
+  // e o item caiu para classificar por causa do zero. GTIN-14 começando
+  // com outro dígito é nível de embalagem diferente e fica como veio.
+  if (code.length === 12) return gtin13;
+  if (code.length === 14 && code.startsWith('0')) return gtin13;
   return code;
 }
 
