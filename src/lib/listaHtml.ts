@@ -117,7 +117,8 @@ function toHtmlItem(item: CestaItem): HtmlItem {
  *   recolhido com a bolinha da quantidade, riscado e travado —
  *   desmarcar devolve para cima e libera a edição.
  *   Rodapé só com o total que vai ficando e a contagem do carrinho;
- *   item incluído no mercado sai pela lixeirinha na linha.
+ *   todo item — original ou incluído — altera valor/quantidade e sai
+ *   pela lixeirinha na linha, sem voltar ao reabrir o link.
  * - Por estabelecimento: cada item que falta agrupado no lugar onde a
  *   última compra foi mais barata, com a MESMA linha clicável da Lista
  *   (um estado só: marcar/calibrar numa aba vale na outra).
@@ -350,7 +351,7 @@ if(!state||!Array.isArray(state.rows)){
 if(!state||!Array.isArray(state.rows)||(state.rows.length&&typeof state.rows[0].name!=='string')){
   // Estado antigo (só qty/preço por posição) migra sem perder marcação.
   var old=state&&Array.isArray(state.rows)?state.rows:[];
-  state={rows:freshRows(),view:'comprar'};
+  state={rows:freshRows(),removedIds:[],view:'comprar'};
   if(old.length===state.rows.length){
     old.forEach(function(r,i){
       if(typeof r.qty==='number')state.rows[i].qty=r.qty;
@@ -363,7 +364,13 @@ if(!state||!Array.isArray(state.rows)||(state.rows.length&&typeof state.rows[0].
   // Reconcilia com a exportação nova sem perder o andamento: item da
   // lista mantém marcação/quantidade/preço de hoje, item novo entra,
   // item tirado da lista sai e incluído no mercado continua.
-  var savedRows=state.rows,merged=freshRows();
+  var savedRows=state.rows;
+  var removedIds=Array.isArray(state.removedIds)?state.removedIds:[];
+  // Item original removido no mercado não ressuscita ao reabrir:
+  // a remoção fica registrada no andamento sincronizado.
+  var merged=freshRows().filter(function(row){
+    return removedIds.indexOf(row.id)<0;
+  });
   merged.forEach(function(row){
     savedRows.forEach(function(r){
       if(r.id!==row.id)return;
@@ -378,6 +385,7 @@ if(!state||!Array.isArray(state.rows)||(state.rows.length&&typeof state.rows[0].
   });
   state.rows=merged;
 }
+if(!Array.isArray(state.removedIds))state.removedIds=[];
 if(state.view!=='precos')state.view='comprar';
 state.boughtOpen=!!state.boughtOpen;
 // Preço que nasceu vazio completa com a última compra — inclusive
@@ -496,12 +504,10 @@ function itemLine(row,i,first){
     +(row.done?'Desmarcar':'Marcar comprado')+'">'+(row.done?'✓':'')+'</button>'
     +'<div class="body"><div class="top"><div class="name">'+esc(row.name)+tags+'</div>'
     +'<div class="sub now">R$ 0,00</div></div>';
-  // Só item incluído no mercado sai pela lixeirinha; o da lista
-  // original não tem remover. Vale também já marcado/comprado.
-  var removeBtn=row.added
-    ? '<button class="remove" onclick="removeRow('+i+')" aria-label="Remover item incluído" title="Remover item incluído">'
-      +'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5M14 11v5"/></svg></button>'
-    : '';
+  // Todo item sai pela lixeirinha — original ou incluído, aberto ou
+  // já marcado/comprado. Valor e quantidade já alteram em todos.
+  var removeBtn='<button class="remove" onclick="removeRow('+i+')" aria-label="Remover item" title="Remover item">'
+    +'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5M14 11v5"/></svg></button>';
   if(row.done){
     return head+'<div class="locked-row"><div class="locked">'+lockedQty(row)+'&nbsp;&nbsp;•&nbsp;&nbsp;'
       +(row.price==null?'preço não preenchido':brl(row.price)+'/'+row.baseUnit)
@@ -641,7 +647,13 @@ function setUnit(i,u){
   row.qty=(u==='g'||u==='ml')?base*1000:base;
   save();render();
 }
-function removeRow(i){state.rows.splice(i,1);save();render()}
+function removeRow(i){
+  var row=state.rows[i];
+  if(row&&!row.added&&row.id&&state.removedIds.indexOf(row.id)<0){
+    state.removedIds.push(row.id);
+  }
+  state.rows.splice(i,1);save();render();
+}
 function calc(){
   var total=0,done=0;
   state.rows.forEach(function(row){
@@ -706,6 +718,8 @@ function addCatalog(id){
     renderResults();return;
   }
   // Incluído já nasce com o preço da última compra, editável pra hoje.
+  // Se era item original removido, incluir de novo limpa a remoção.
+  state.removedIds=state.removedIds.filter(function(id){return id!==c.id});
   state.rows.push({id:c.id,name:c.name,category:c.category,ref:c.ref,qty:1,unit:c.unit,
     baseUnit:c.unit,price:c.price,lastPrice:c.price,
     predictedCents:c.price!=null?Math.round(c.price*100):0,
