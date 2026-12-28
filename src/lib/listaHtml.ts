@@ -291,10 +291,10 @@ footer .side{text-align:right;padding-bottom:3px}footer .side small{font-size:13
 <footer><div><small>VAI FICANDO</small><div class="total" id="total">R$ 0,00</div></div>
 <div class="side"><small id="cart"></small></div></footer>
 
-<div class="sheet" id="sheet"><div class="panel">
+<div class="sheet" id="sheet"><div class="panel" id="panel">
 <button class="close" onclick="closeSheet()" aria-label="Fechar">✕</button>
 <h3>Adicionar item</h3>
-<input class="search" id="q" placeholder="Buscar no catálogo…" oninput="renderResults()">
+<input class="search" id="q" placeholder="Buscar no catálogo…" oninput="renderResults(true)">
 <div id="results"></div>
 </div></div>
 <div class="toast" id="toast"></div>
@@ -654,17 +654,17 @@ function calc(){
   document.getElementById('headTotal').textContent=brl(total);
   document.getElementById('headCount').textContent=state.rows.length+(state.rows.length===1?' item':' itens');
 }
+var SEARCH_BATCH=24;
+var searchFound=[],searchShown=0,searchObserver=null;
+DATA.catalog.forEach(function(c){c.searchName=norm(c.name)});
 function openSheet(){
   document.getElementById('sheet').classList.add('open');
-  renderResults();
+  renderResults(true);
   setTimeout(function(){document.getElementById('q').focus()},50);
 }
 function closeSheet(){document.getElementById('sheet').classList.remove('open')}
-function renderResults(){
-  var t=norm(document.getElementById('q').value.trim());
-  var found=DATA.catalog.filter(function(c){return !t||norm(c.name).indexOf(t)>=0}).slice(0,12);
-  document.getElementById('results').innerHTML=found.map(function(c){
-    var row=null;
+function resultHtml(c){
+  var row=null;
     state.rows.forEach(function(r){if(r.id===c.id)row=r});
     var val=c.price!=null
       ? '<div class="val"><b>'+brl(c.price)+'</b><small>/'+c.unit+'</small></div>' : '';
@@ -683,7 +683,44 @@ function renderResults(){
     return '<div class="result"><div><span class="rname">'+esc(c.name)+'</span>'
       +meta+'</div>'+val
       +'<button class="plus" onclick="addCatalog(\\''+c.id.replace(/'/g,"\\'")+'\\')" aria-label="Adicionar">＋</button></div>';
-  }).join('')||'<p class="note">Nada no catálogo com esse nome.</p>';
+}
+function appendResults(){
+  var next=searchFound.slice(searchShown,searchShown+SEARCH_BATCH);
+  if(!next.length)return;
+  searchShown+=next.length;
+  var sentinel=document.getElementById('searchSentinel');
+  sentinel.insertAdjacentHTML('beforebegin',next.map(resultHtml).join(''));
+  if(sentinel)sentinel.style.display=searchShown<searchFound.length?'block':'none';
+}
+function fillResults(){
+  var panel=document.getElementById('panel');
+  var sentinel=document.getElementById('searchSentinel');
+  while(sentinel&&searchShown<searchFound.length
+    &&sentinel.getBoundingClientRect().top<=panel.getBoundingClientRect().bottom+500){
+    appendResults();
+  }
+}
+function renderResults(reset){
+  var panel=document.getElementById('panel');
+  var scrollTop=reset?0:panel.scrollTop;
+  var target=reset?SEARCH_BATCH:Math.max(SEARCH_BATCH,searchShown);
+  var t=norm(document.getElementById('q').value.trim());
+  searchFound=DATA.catalog.filter(function(c){return !t||c.searchName.indexOf(t)>=0});
+  searchShown=0;
+  document.getElementById('results').innerHTML=searchFound.length
+    ? '<div id="searchSentinel" style="height:1px"></div>'
+    : '<p class="note">Nada no catálogo com esse nome.</p>';
+  while(searchShown<Math.min(target,searchFound.length))appendResults();
+  fillResults();
+  panel.scrollTop=scrollTop;
+  if(searchObserver)searchObserver.disconnect();
+  var sentinel=document.getElementById('searchSentinel');
+  if(sentinel&&'IntersectionObserver' in window){
+    searchObserver=new IntersectionObserver(function(entries){
+      if(entries[0].isIntersecting)fillResults();
+    },{root:panel,rootMargin:'500px'});
+    searchObserver.observe(sentinel);
+  }
 }
 function addCatalog(id){
   var c=null;
@@ -691,7 +728,7 @@ function addCatalog(id){
   if(!c)return;
   if(state.rows.some(function(r){return r.id===id})){
     toast(c.name+' já está na lista · quantidade altera na linha');
-    renderResults();return;
+    renderResults(false);return;
   }
   // Incluído já nasce com o preço da última compra, editável pra hoje.
   // Se era item original removido, incluir de novo limpa a remoção.
@@ -700,7 +737,7 @@ function addCatalog(id){
     baseUnit:c.unit,price:c.price,lastPrice:c.price,
     predictedCents:c.price!=null?Math.round(c.price*100):0,
     missing:c.price==null,added:true,free:false,done:false});
-  save();render();renderResults();
+  save();render();renderResults(false);
   toast(c.name+' incluído'+(c.price!=null?' · '+brl(c.price)+'/'+c.unit:''));
 }
 save();render();
