@@ -36,6 +36,7 @@ import { BalanceService } from './BalanceService';
 import type { BudgetMonthSummary } from './BudgetService';
 import type { SavingsMonthOverview } from './SavingsService';
 import { VersionedCache } from '../lib/versionedCache';
+import type { SimulacaoBaseMes, SimulacaoItem } from '../lib/programacaoSimulacao';
 
 export type WishlistClass = 'PRIORIDADE' | 'NECESSARIO' | 'DESEJO';
 
@@ -734,6 +735,57 @@ export class WishlistService {
       monthsUntilDone,
       done: monthsUntilDone !== null,
     };
+  }
+
+  /**
+   * Base da tela de Simulação: itens abertos + movimento real de cada mês
+   * do livro (delta antes da hierarquia, restante do orçamento e poupança
+   * mensal), do mês corrente por 48 meses. Só leitura da lista — a
+   * simulação roda em memória (`simularProgramacao`) e não grava nada.
+   */
+  async getSimulationBase(dataVersion?: number): Promise<{
+    startMonth: string;
+    openingPrevCents: number;
+    closingActive: boolean;
+    base: SimulacaoBaseMes[];
+    itens: SimulacaoItem[];
+  }> {
+    const startMonth = monthOf(todaySP());
+    const endMonth = monthAdd(startMonth, 47);
+    const views = await this.listOpen(dataVersion);
+    const itens: SimulacaoItem[] = views.flatMap((c) =>
+      c.items.map((i) => ({
+        id: i.id,
+        description: i.description,
+        faltaCents: i.faltaCents,
+        targetCents: i.target_cents,
+        classificacao: i.classificacao,
+        startMonth: i.start_month,
+        pronto: i.pronto,
+      })),
+    );
+    const closing = await this.db.getFirstAsync<{ id: string }>(
+      `SELECT id FROM savings_plans WHERE mode = 'CLOSING' AND is_active = 1 LIMIT 1`,
+    ).catch(() => null);
+    if (!this.monthLedger) {
+      return { startMonth, openingPrevCents: 0, closingActive: !!closing, base: [], itens };
+    }
+    const range = await this.monthLedger.getWishlistRange(startMonth, endMonth);
+    const base: SimulacaoBaseMes[] = [];
+    let openingPrevCents = 0;
+    for (let i = 0; i < 48; i++) {
+      const month = monthAdd(startMonth, i);
+      const row = range.rows.get(month);
+      if (!row) break;
+      if (i === 0) openingPrevCents = row.openingPrevCents;
+      base.push({
+        month,
+        deltaCents: row.balanceBeforePrevCents - row.openingPrevCents,
+        budgetRemainingCents: row.budgetRemainingCents,
+        savingsMonthlyCents: row.savingsMonthlyCents,
+      });
+    }
+    return { startMonth, openingPrevCents, closingActive: !!closing, base, itens };
   }
 }
 
