@@ -33,6 +33,7 @@ import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { nowIso, lastDayNumberOf, monthRange, monthOf, todaySP, addMonths, addDays, monthAdd, dayInMonth } from '../lib/dates';
 import { VersionedCache } from '../lib/versionedCache';
+import { budgetCoverage, type BudgetCoverage } from '../lib/budgetCoverage';
 import { normalizeUnitToken } from '../parsers/nfceText';
 
 /** Rótulo da unidade no histórico (só exibição — qty e valores nunca mudam):
@@ -380,18 +381,10 @@ export class BudgetService {
         `SELECT id, parent_id, name FROM categories`, [] as never),
       this.list(month),
     ]);
-    const cat = cats.find((c) => c.id === categoryId);
-    const budgetCats = new Set(budgets.filter((b) => b.is_active === 1).map((b) => b.category_id));
-    let target: string[];
-    if (cat?.name === 'Restante' && cat.parent_id) {
-      // Mesma composição do resumo: subcategorias sem orçamento + resíduo
-      // da categoria-pai (lançamento direto no pai).
-      target = [cat.parent_id, ...cats.filter((c) => c.parent_id === cat.parent_id && (c.id === categoryId || !budgetCats.has(c.id))).map((c) => c.id)];
-    } else if (cat && !cat.parent_id) {
-      target = [categoryId, ...cats.filter((c) => c.parent_id === categoryId).map((c) => c.id)];
-    } else {
-      target = [categoryId];
-    }
+    // Mesma composição do resumo, pela cobertura única: item + subárvore
+    // (Restante = ele + resíduo da pai; cabeçalho sintético = pai inteira).
+    const coverage = budgetCoverage(budgets.filter((b) => b.is_active === 1), cats);
+    const target = coverage.itemCategoryIds(categoryId);
     const ph = target.map(() => '?').join(',');
     const range = monthRange(month);
     // Lançamentos e itens de nota independentes: em paralelo.
@@ -623,39 +616,13 @@ export class BudgetService {
       }
     }
 
-    // v67 (BUG 4): mapa categoria-pai → orçamentos ativos dos SUBITENS
-    // v72: mapa pai → filhos e SUBÁRVORE de cada categoria (todos os
-    // descendentes, com ou sem orçamento — o pai cobre tudo o que está nele).
+    // Cobertura única do mês (rodada 4): subárvore, subitens por pai,
+    // cabeçalho sintético e resíduo do Restante saem da mesma fonte que
+    // transitória/ajuste/compromisso futuro/Relatórios consultam.
     const catRows = prefetch?.catRows ?? context!.catRows;
     const iconOf = new Map(catRows.map((c) => [c.id, c.icon ?? null]));
-    const parentOf = new Map(catRows.map((c) => [c.id, c.parent_id]));
-    const childrenOf = new Map<string, string[]>();
-    for (const c of catRows) {
-      if (!c.parent_id) continue;
-      const arr = childrenOf.get(c.parent_id) ?? [];
-      arr.push(c.id);
-      childrenOf.set(c.parent_id, arr);
-    }
-    const subtreeOf = (catId: string): string[] => {
-      const out: string[] = [];
-      const queue = [...(childrenOf.get(catId) ?? [])];
-      while (queue.length > 0) {
-        const cur = queue.shift()!;
-        out.push(cur);
-        queue.push(...(childrenOf.get(cur) ?? []));
-      }
-      return out;
-    };
-    const subBudgetsByParent = new Map<string, typeof budgets>();
-    for (const b of budgets) {
-      const pid = parentOf.get(b.category_id);
-      if (pid) {
-        const arr = subBudgetsByParent.get(pid) ?? [];
-        arr.push(b);
-        subBudgetsByParent.set(pid, arr);
-      }
-    }
-    const budgetByCat = new Map(budgets.map((b) => [b.category_id, b]));
+    const coverage = budgetCoverage(budgets, catRows);
+    const { parentOf, subBudgetsByParent, budgetByCat, subtreeOf } = coverage;
 
     let budgeted = 0;
     let spent = 0;
@@ -665,8 +632,8 @@ export class BudgetService {
       const ownSpent = spentByCat.get(b.category_id) ?? 0;
       // v67 (BUG 4): subitem com orçamento no PAI também orçado → parte do pai
       const pid = parentOf.get(b.category_id);
-      const parentBudget = pid ? budgetByCat.get(pid) : undefined;
-      const partOfParent = !!(parentBudget && (subBudgetsByParent.get(pid!)?.length ?? 0) > 0);
+      const parentBudget = coverage.parentBudgetOf(b);
+      const partOfParent = !!parentBudget;
       const parentId = partOfParent ? parentBudget!.id : null;
       const subs = subBudgetsByParent.get(b.category_id) ?? [];
       const composed = subs.length > 0;
@@ -689,17 +656,15 @@ export class BudgetService {
       // resíduo, a falta das subcategorias não somava a falta do pai e o
       // valor só "aparecia" no Restante ao classificar — já estava contado
       // no total e na previsão (caso SAC R$ 1,50, 2026-12-17).
-      const restanteCats = b.category_name === 'Restante' && pid
-        ? [pid, ...subtreeOf(pid).filter((cid) => cid !== b.category_id && !budgetByCat.has(cid))]
-        : [];
+      const restanteCats = coverage.residueCategoryIds(b.category_id);
       if (restanteCats.length > 0) {
         spentCents += restanteCats.reduce((a, c) => a + (spentByCat.get(c) ?? 0), 0);
         previstoCents += restanteCats.reduce((a, c) => a + (prevByCat.get(c) ?? 0), 0);
         efetivadoCents += restanteCats.reduce((a, c) => a + (efetByCat.get(c) ?? 0), 0);
       }
-      const restanteBreakdown = b.category_name === 'Restante' && pid
+      const restanteBreakdown = restanteCats.length > 0
         ? [b.category_id, ...restanteCats]
-            .map((cid) => ({ categoryId: cid, name: catRows.find((c) => c.id === cid)?.name ?? '', spentCents: spentByCat.get(cid) ?? 0 }))
+            .map((cid) => ({ categoryId: cid, name: coverage.nameOf.get(cid) ?? '', spentCents: spentByCat.get(cid) ?? 0 }))
             .filter((x) => x.spentCents > 0)
             .sort((a, b2) => b2.spentCents - a.spentCents)
         : undefined;
@@ -709,11 +674,10 @@ export class BudgetService {
         previsto += previstoCents;
         efetivado += efetivadoCents;
       }
-      const catNameOf = new Map(catRows.map((c) => [c.id, (c as { name?: string }).name ?? '']));
       const subBreakdown = subtree
         .map((cid) => ({
           categoryId: cid,
-          name: catNameOf.get(cid) ?? '',
+          name: coverage.nameOf.get(cid) ?? '',
           spentCents: spentByCat.get(cid) ?? 0,
           budgetCents: budgetByCat.get(cid)?.amount_cents,
         }))
@@ -742,17 +706,15 @@ export class BudgetService {
     });
     // Categoria sem orçamento-pai mas com subcategorias orçadas: cabeçalho
     // sintético somando o gasto de TODAS as subcategorias (resto automático).
-    for (const [pid, subs] of subBudgetsByParent) {
-      if (budgetByCat.has(pid)) continue;
+    for (const { parentId: pid, subs } of coverage.syntheticParents) {
       const subtree = subtreeOf(pid);
       const spentCents = subtree.reduce((a, c) => a + (spentByCat.get(c) ?? 0), 0) + (spentByCat.get(pid) ?? 0);
       const amountCents = subs.reduce((a, x) => a + x.amount_cents, 0);
-      const catNameOf = new Map(catRows.map((c) => [c.id, c.name]));
       items.push({
         budgetId: `cat-${pid}`,
         categoryId: pid,
         icon: iconOf.get(pid) ?? null,
-        label: catNameOf.get(pid) ?? '',
+        label: coverage.nameOf.get(pid) ?? '',
         amountCents,
         spentCents,
         remainingCents: amountCents - spentCents,
@@ -763,7 +725,7 @@ export class BudgetService {
         composedFromSubs: true,
         createdMonth: '',
         subBreakdown: subtree
-          .map((cid) => ({ categoryId: cid, name: catNameOf.get(cid) ?? '', spentCents: spentByCat.get(cid) ?? 0, budgetCents: budgetByCat.get(cid)?.amount_cents }))
+          .map((cid) => ({ categoryId: cid, name: coverage.nameOf.get(cid) ?? '', spentCents: spentByCat.get(cid) ?? 0, budgetCents: budgetByCat.get(cid)?.amount_cents }))
           .filter((x) => x.spentCents > 0 || x.budgetCents)
           .sort((a, b) => b.spentCents - a.spentCents),
         restBudgetCents: 0,
@@ -786,6 +748,29 @@ export class BudgetService {
       efetivadoCents: efetivado,
       remainingCents: budgeted - spent,
     };
+  }
+
+  /** Cobertura única vigente no mês (budget_versions manda na vigência;
+   *  a árvore/cobertura é de `budgetCoverage`). */
+  private coverageForMonth(context: BudgetRecalcContext, month: string): BudgetCoverage<BudgetRow> {
+    return budgetCoverage(BudgetService.atMonth(context.budgets, month, true), context.catRows);
+  }
+
+  /** União de tudo que já foi coberto em algum mês: superconjunto para
+   *  as consultas (cada linha é julgada depois pela cobertura do mês
+   *  dela). Mesmo conjunto que o antigo coveredBudgetIds expandia. */
+  private coveredUnionIds(
+    context: BudgetRecalcContext,
+    coverageOf: (month: string) => BudgetCoverage<BudgetRow> = (m) => this.coverageForMonth(context, m)
+  ): string[] {
+    const union = new Set<string>();
+    const months = new Set(context.budgets
+      .filter((b) => b.is_active === 1 && b.is_deleted !== 1)
+      .map((b) => b.effective_month));
+    for (const month of months) {
+      for (const id of coverageOf(month).coveredIds) union.add(id);
+    }
+    return [...union];
   }
 
   /**
@@ -812,19 +797,17 @@ export class BudgetService {
   }
 
   /** Compromisso futuro de uma faixa: categoria só conta nos meses em
-   *  que o orçamento dela está vigente e ativo. */
+   *  que ela está COBERTA pelo orçamento vigente naquele mês (mesma
+   *  cobertura do resumo — rodada 4: antes casava só a categoria exata
+   *  do orçamento e parcela em subcategoria sem teto, ou direto na
+   *  pai, escapava e inflava a capacidade da Programação). */
   async getFutureDueCommitmentsRange(fromMonth: string, toMonth: string, ctx?: BudgetRecalcContext): Promise<Map<string, number>> {
     const months: string[] = [];
     for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
     const out = new Map(months.map((m) => [m, 0]));
     const context = ctx ?? await this.loadRecalcContext();
-    const activeByMonth = new Map(months.map((m) => [
-      m,
-      new Set(BudgetService.atMonth(context.budgets, m, true).map((b) => b.category_id)),
-    ]));
-    const ids = [...new Set(context.budgets
-      .filter((b) => b.is_active === 1 && b.is_deleted !== 1)
-      .map((b) => b.category_id))];
+    const coveredByMonth = new Map(months.map((m) => [m, this.coverageForMonth(context, m).coveredIds]));
+    const ids = this.coveredUnionIds(context);
     if (ids.length === 0) return out;
     const marks = ids.map(() => '?').join(',');
     const start = monthRange(fromMonth).start;
@@ -842,33 +825,51 @@ export class BudgetService {
           AND t.category_id IN (${marks})
         GROUP BY ym, t.category_id`, [start, end, ...ids] as never);
     for (const r of parcelas) {
-      if (!activeByMonth.get(r.ym)?.has(r.cid)) continue;
+      if (!coveredByMonth.get(r.ym)?.has(r.cid)) continue;
       out.set(r.ym, (out.get(r.ym) ?? 0) + Math.max(0, r.total ?? 0));
     }
+    // Item a item (não agrupado por categoria): com split de NFC-e só a
+    // parte coberta conta — igual ao resumo/transitória — mesmo quando a
+    // categoria do lançamento está fora e a do produto está dentro.
     const faturas = await this.db.getAllAsync<{
-      ym: string; invoice_id: string; open_due: number; cid: string | null; cat_due: number;
+      ym: string; invoice_id: string; open_due: number; cid: string | null;
+      amount: number; occurred_on: string | null; split_json: string | null;
+      is_installment: number;
     }>(
       `SELECT substr(i.due_date,1,7) AS ym, i.id AS invoice_id,
               MAX(0, i.total_cents - i.credit_from_prev_cents - i.paid_cents) AS open_due,
               COALESCE(t.category_id, t2.category_id) AS cid,
-              COALESCE(SUM(CASE
-                  WHEN COALESCE(t.category_id, t2.category_id) IN (${marks})
-                   AND (CASE WHEN ii.transaction_id IS NOT NULL THEN t.occurred_on ELSE t2.occurred_on END)
-                       < substr(i.due_date,1,7) || '-01'
-                  THEN ii.amount_cents ELSE 0 END), 0) AS cat_due
+              ii.amount_cents AS amount,
+              CASE WHEN ii.transaction_id IS NOT NULL THEN t.occurred_on ELSE t2.occurred_on END AS occurred_on,
+              d.budget_split_json AS split_json,
+              CASE WHEN ii.installment_id IS NOT NULL THEN 1 ELSE 0 END AS is_installment
          FROM invoices i
-         LEFT JOIN invoice_items ii ON ii.invoice_id = i.id
+         JOIN invoice_items ii ON ii.invoice_id = i.id
          LEFT JOIN transactions t ON t.id = ii.transaction_id
          LEFT JOIN installments ist ON ist.id = ii.installment_id
          LEFT JOIN installment_plans pl ON pl.id = ist.plan_id
          LEFT JOIN transactions t2 ON t2.id = pl.original_transaction_id
-        WHERE i.due_date >= ? AND i.due_date < ? AND i.status != 'PAID'
-        GROUP BY i.id, cid`, [...ids, start, end] as never);
+         LEFT JOIN nfce_documents d ON d.transaction_id = t.id
+        WHERE i.due_date >= ? AND i.due_date < ? AND i.status != 'PAID'`,
+      [start, end] as never);
     const byInvoice = new Map<string, { ym: string; open: number; catDue: number }>();
     for (const r of faturas) {
-      if (!r.cid || !activeByMonth.get(r.ym)?.has(r.cid)) continue;
+      if (!r.occurred_on || r.occurred_on >= `${r.ym}-01`) continue;
+      const covered = coveredByMonth.get(r.ym);
+      if (!covered) continue;
+      const parts = r.is_installment ? [] : parseSplitJson(r.split_json);
+      let catDue: number;
+      if (parts.length) {
+        const splitTotal = parts.reduce((a, p) => a + p.cents, 0);
+        const coveredParts = parts.filter((p) => covered.has(p.categoryId)).reduce((a, p) => a + p.cents, 0);
+        if (splitTotal <= 0 || coveredParts <= 0) continue;
+        catDue = Math.round((r.amount * coveredParts) / splitTotal);
+      } else {
+        if (!r.cid || !covered.has(r.cid)) continue;
+        catDue = r.amount;
+      }
       const cur = byInvoice.get(r.invoice_id) ?? { ym: r.ym, open: r.open_due, catDue: 0 };
-      cur.catDue += r.cat_due;
+      cur.catDue += catDue;
       byInvoice.set(r.invoice_id, cur);
     }
     for (const inv of byInvoice.values()) {
@@ -912,32 +913,6 @@ export class BudgetService {
     );
   }
 
-  /** v35 — ids dos orçamentos + todos os descendentes (BFS em categories.parent_id). */
-  private async expandBudgetSubtree(
-    rootIds: string[],
-    catsLidas?: Array<{ id: string; parent_id: string | null }>
-  ): Promise<string[]> {
-    const cats = catsLidas ?? await this.db.getAllAsync<{ id: string; parent_id: string | null }>(
-      'SELECT id, parent_id FROM categories'
-    );
-    const childrenOf = new Map<string, string[]>();
-    for (const c of cats) {
-      if (!c.parent_id) continue;
-      const arr = childrenOf.get(c.parent_id) ?? [];
-      arr.push(c.id);
-      childrenOf.set(c.parent_id, arr);
-    }
-    const seen = new Set<string>(rootIds);
-    const queue = [...rootIds];
-    while (queue.length) {
-      const id = queue.shift()!;
-      for (const ch of childrenOf.get(id) ?? []) {
-        if (!seen.has(ch)) { seen.add(ch); queue.push(ch); }
-      }
-    }
-    return [...seen];
-  }
-
   /**
    * Tabela transitória (v88): sincroniza o controle de saldo gravado com os
    * lançamentos. Linha por compra simples no cartão e por parcela de plano
@@ -977,36 +952,6 @@ export class BudgetService {
     return run;
   }
 
-  /** Cobertura (categoria -> categoria do orçamento) vigente no mês:
-   *  subárvore de cada orçamento ativo + pai inteira quando o
-   *  orçamento é de subcategoria, igual ao resumo. */
-  private coveredByForMonth(context: BudgetRecalcContext, month: string): Map<string, string> {
-    const parentOf = new Map(context.catRows.map((c) => [c.id, c.parent_id]));
-    const childrenOf = new Map<string, string[]>();
-    for (const c of context.catRows) {
-      if (!c.parent_id) continue;
-      const arr = childrenOf.get(c.parent_id) ?? [];
-      arr.push(c.id);
-      childrenOf.set(c.parent_id, arr);
-    }
-    const coveredBy = new Map<string, string>();
-    for (const b of BudgetService.atMonth(context.budgets, month, true)) {
-      const roots = [b.category_id];
-      const pid = parentOf.get(b.category_id);
-      if (pid) roots.push(pid);
-      const queue = [...roots];
-      const seen = new Set<string>();
-      while (queue.length) {
-        const id = queue.shift()!;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        if (!coveredBy.has(id)) coveredBy.set(id, b.category_id);
-        queue.push(...(childrenOf.get(id) ?? []));
-      }
-    }
-    return coveredBy;
-  }
-
   private async syncTransitoryEntriesInner(ctx?: BudgetRecalcContext): Promise<number> {
     if (!this.transitoryTableExists) {
       const table = await this.db.getFirstAsync<{ name: string }>(
@@ -1015,22 +960,19 @@ export class BudgetService {
       this.transitoryTableExists = true;
     }
     const context = ctx ?? await this.loadRecalcContext();
-    const coveredCache = new Map<string, Map<string, string>>();
-    const coveredByMonth = (month: string) => {
-      let covered = coveredCache.get(month);
-      if (!covered) {
-        covered = this.coveredByForMonth(context, month);
-        coveredCache.set(month, covered);
+    const coverageCache = new Map<string, BudgetCoverage<BudgetRow>>();
+    const coverageOf = (month: string) => {
+      let coverage = coverageCache.get(month);
+      if (!coverage) {
+        coverage = this.coverageForMonth(context, month);
+        coverageCache.set(month, coverage);
       }
-      return covered;
+      return coverage;
     };
+    const coveredByMonth = (month: string) => coverageOf(month).coveredBy;
     // União de tudo que já foi coberto em algum mês (a consulta traz o
     // superconjunto; cada compra é julgada pela vigência do mês dela).
-    const coveredUnion = new Set<string>();
-    for (const b of context.budgets) {
-      if (b.is_active !== 1 || b.is_deleted === 1) continue;
-      for (const id of coveredByMonth(b.effective_month).keys()) coveredUnion.add(id);
-    }
+    const coveredUnion = new Set(this.coveredUnionIds(context, coverageOf));
     type Desired = {
       origin: string; tx: string | null; plan: string | null; inst: string | null;
       seq: number | null; cat: string | null; budgetCat: string | null;
@@ -1305,7 +1247,7 @@ export class BudgetService {
       for (const m of months) seed(m, { previsto: {}, efetivado: {} });
       return out;
     }
-    const ids = await this.coveredBudgetIds(context);
+    const ids = this.coveredUnionIds(context);
     const rows = await this.sharedAdjustRows(ids, dataVersion, monthRange(toMonth).end, `${fromMonth}-01`);
     for (const month of months) {
       const endDate = `${month}-${String(lastDayNumberOf(month)).padStart(2, '0')}`;
@@ -1331,7 +1273,7 @@ export class BudgetService {
     // subcategorias irmãs e da própria pai (ex.: NFC-e em Compra Mensal com
     // split para Padaria cai no Restante). Sem a pai, a falta da meta caía
     // no resumo mas a transitória não segurava nada: disponível não descia.
-    const ids = await this.coveredBudgetIds(context);
+    const ids = this.coveredUnionIds(context);
     const lastDay = lastDayNumberOf(month);
     const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
     const monthStart = `${month}-01`;
@@ -1345,20 +1287,6 @@ export class BudgetService {
       ? allRows.filter((r) => r.d <= endDate && (!r.invoice_due || r.invoice_due > monthStart))
       : allRows;
     return this.computeFluxAdjustFromRows(month, scopeAccountIds, rows, context);
-  }
-
-  /** Cobertura do ajuste: subárvore de cada orçamento + categoria-pai
-   *  inteira quando o orçamento é de subcategoria (igual ao resumo). */
-  private async coveredBudgetIds(context: BudgetRecalcContext): Promise<string[]> {
-    const parentOf = new Map(context.catRows.map((c) => [c.id, c.parent_id]));
-    const roots = new Set<string>();
-    for (const b of context.budgets) {
-      if (b.is_active !== 1 || b.is_deleted === 1) continue;
-      roots.add(b.category_id);
-      const pid = parentOf.get(b.category_id);
-      if (pid) roots.add(pid);
-    }
-    return this.expandBudgetSubtree([...roots], context.catRows);
   }
 
   /** Linhas do ajuste: com versão, UMA varredura superconjunto guardada e
@@ -1445,7 +1373,7 @@ export class BudgetService {
       const rowMonth = r.d.slice(0, 7);
       let covered = coveredCache.get(rowMonth);
       if (!covered) {
-        covered = new Set(this.coveredByForMonth(context, rowMonth).keys());
+        covered = this.coverageForMonth(context, rowMonth).coveredIds;
         coveredCache.set(rowMonth, covered);
       }
       // Valor orçado da linha: com split de NFC-e, só as partes em categoria

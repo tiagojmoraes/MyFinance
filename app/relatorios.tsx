@@ -37,6 +37,7 @@ import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { todaySP, monthAdd } from '../src/lib/dates';
 import { groupMonthTotals, type FlowTx } from '../src/lib/flowModel';
+import { budgetCoverage } from '../src/lib/budgetCoverage';
 
 type Period = 'MES' | 'ANO' | '12M';
 type Basis = 'COMPETENCIA' | 'CAIXA';
@@ -195,10 +196,9 @@ export default function RelatoriosScreen() {
     if (budgetsOn) {
       for (const budgetRows of budgetRowsByMonth) {
         const activeBudgets = budgetRows.filter((b) => b.is_active === 1);
-        const budgetedCatIds = new Set(activeBudgets.map((b) => b.category_id));
-        for (const b of activeBudgets) {
-          const parentId = catById.get(b.category_id)?.parentId;
-          if (parentId && budgetedCatIds.has(parentId)) continue;
+        // Quem soma no total é definição da cobertura única (sub de pai
+        // orçada não soma de novo; sem pai, as subs somam).
+        for (const b of budgetCoverage(activeBudgets, aux.catRowsDb).budgetsForTotal) {
           const cur = topBudgetTotals.get(b.category_id) ?? { name: b.category_name, cents: 0 };
           cur.cents += b.amount_cents;
           topBudgetTotals.set(b.category_id, cur);
