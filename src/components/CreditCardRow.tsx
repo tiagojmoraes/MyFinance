@@ -1,5 +1,5 @@
 /** Cartao de credito dentro do grupo aglutinado da Inicio (aprovado
- *  2026-12-24): linha compacta na cor original do banco (Inter =
+ *  2026-12-24; leque carteado 2026-12-28): carta slim na cor original do banco (Inter =
  *  laranja, Itaú = laranja, PicPay = verde; banco desconhecido,
  *  o gradiente escuro),
  *  icone em circulo translucido, nome, estado + vencimento e o
@@ -7,10 +7,12 @@
  *  o grupo se explica pelo selo com a quantidade, igual as contas. */
 
 import React from 'react';
-import {
-  View, Text, Pressable, StyleSheet, ScrollView,
-  type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance,
-} from 'react-native';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
+import Animated, {
+  runOnJS, useAnimatedStyle, useSharedValue, withSpring,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from './icons';
 import { colors, STATUS_LABELS } from '../theme';
@@ -76,18 +78,17 @@ export function bankCardPaint(cardName: string, bankCode?: string | null): BankC
 }
 
 const CARD_HEIGHT = 116;
-const CARD_GAP = 12;
-const DECK_SIDE = 14;
-/** Quanto da proxima carta espia alem da separacao (print aprovado:
- *  frente de 284 numa tela de 390, espiando 48 da seguinte). */
-const PEEK = 48;
+/** Leque carteado (modelo 2 aprovado 2026-12-28): carta da frente
+ *  girada -3,4 graus, a proxima atras girada +5 espiando a direita,
+ *  borda branca de 6 em volta de cada carta = a separacao entre elas.
+ *  Girar o leque com o dedo traz a de tras (o verde) para a frente. */
+const FAN_STAGE_HEIGHT = 158;
+const FAN_BACK_X = 36;
 
-const DeckCard = React.memo(function DeckCard({ card, width, showBalance, front, onPress }: {
+const DeckCard = React.memo(function DeckCard({ card, width, showBalance }: {
   card: CardSummary;
   width: number;
   showBalance: boolean;
-  front: boolean;
-  onPress: () => void;
 }) {
   // Numero correndo (aprovado 2026-12-24): a fatura do mes sobe de zero
   // ao valor real junto com os outros numeros ao revelar pelo olho.
@@ -98,64 +99,116 @@ const DeckCard = React.memo(function DeckCard({ card, width, showBalance, front,
     ? 'sem fatura no mês'
     : `vence ${card.dueDate ? ymdToBr(card.dueDate).slice(0, 5) : '—'}`;
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={front
-        ? `Abrir fatura do cartão ${card.cardName}`
-        : `Trazer o cartão ${card.cardName} para a frente`}
-      className="rounded-[18px] overflow-hidden active:opacity-90"
+    <View
       style={{
         width,
         height: CARD_HEIGHT,
-        paddingHorizontal: 16,
-        paddingVertical: 14,
+        borderRadius: 20,
+        backgroundColor: '#FFFFFF',
+        padding: 6,
         shadowColor: paint.gradient[1],
-        shadowOpacity: front ? 0.28 : 0,
+        shadowOpacity: 0.28,
         shadowRadius: 12,
         shadowOffset: { width: 0, height: 8 },
-        elevation: front ? 5 : 0,
+        elevation: 5,
       }}
     >
-      <LinearGradient
-        colors={paint.gradient}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      />
-      <View className="flex-row items-center gap-2">
-        <MaterialCommunityIcons name="credit-card-outline" size={20} color={paint.foreground} />
-        <Text className="font-extrabold flex-1" style={{ fontSize: 18, color: paint.foreground }} numberOfLines={1}>
-          {card.cardName}
-          {card.lastFour ? ` ••${card.lastFour}` : ''}
-        </Text>
-      </View>
-      <Text style={{ fontSize: 13, color: paint.muted, marginTop: 4 }} numberOfLines={1}>{dueLabel}</Text>
-      {statusLabel ? (
-        <View
-          className="self-start rounded-full"
-          style={{ marginTop: 7, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: paint.iconBackground }}
-        >
-          <Text className="font-extrabold" style={{ fontSize: 11, color: paint.foreground }}>{statusLabel}</Text>
+      <View
+        className="flex-1 overflow-hidden"
+        style={{ borderRadius: 14, paddingHorizontal: 10, paddingVertical: 8 }}
+      >
+        <LinearGradient
+          colors={paint.gradient}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+        <View className="flex-row items-center gap-2">
+          <MaterialCommunityIcons name="credit-card-outline" size={20} color={paint.foreground} />
+          <Text className="font-extrabold flex-1" style={{ fontSize: 18, color: paint.foreground }} numberOfLines={1}>
+            {card.cardName}
+            {card.lastFour ? ` ••${card.lastFour}` : ''}
+          </Text>
         </View>
-      ) : null}
-      <View className="absolute flex-row items-end justify-between" style={{ left: 16, right: 16, bottom: 12 }}>
-        <Text style={{ fontSize: 12, color: paint.muted }}>A pagar</Text>
-        <Text
-          className="font-extrabold tabular-nums"
-          style={{ fontSize: 20, color: card.hasInvoice ? paint.foreground : paint.faint }}
-        >
-          {card.hasInvoice ? (showBalance ? formatBRL(dueShown) : 'R$ ••••••') : '—'}
-        </Text>
+        <Text style={{ fontSize: 13, color: paint.muted, marginTop: 4 }} numberOfLines={1}>{dueLabel}</Text>
+        {statusLabel ? (
+          <View
+            className="self-start rounded-full"
+            style={{ marginTop: 7, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: paint.iconBackground }}
+          >
+            <Text className="font-extrabold" style={{ fontSize: 11, color: paint.foreground }}>{statusLabel}</Text>
+          </View>
+        ) : null}
+        <View className="absolute flex-row items-end justify-between" style={{ left: 10, right: 10, bottom: 6 }}>
+          <Text style={{ fontSize: 12, color: paint.muted }}>A pagar</Text>
+          <Text
+            className="font-extrabold tabular-nums"
+            style={{ fontSize: 20, color: card.hasInvoice ? paint.foreground : paint.faint }}
+          >
+            {card.hasInvoice ? (showBalance ? formatBRL(dueShown) : 'R$ ••••••') : '—'}
+          </Text>
+        </View>
       </View>
-    </Pressable>
+    </View>
   );
 });
 
-/** Baralho horizontal: a rolagem nativa arrasta e encaixa carta a
- *  carta (snap pelo passo carta + separacao); a carta da frente e a
- *  do indice atual, a seguinte espia depois da separacao branca. */
+/** Uma carta do leque: a posicao nasce da distancia dela para a
+ *  frente (progresso continuo). Frente = girada -3,4; proxima =
+ *  atras a direita girada +5; a que ja passou gira para tras a
+ *  esquerda. No meio do giro quem cruza passa por cima. */
+const FanCard = React.memo(function FanCard({ card, index, width, showBalance, progress }: {
+  card: CardSummary;
+  index: number;
+  width: number;
+  showBalance: boolean;
+  progress: SharedValue<number>;
+}) {
+  const style = useAnimatedStyle(() => {
+    const d = index - progress.value;
+    let x: number; let y: number; let rot: number; let scale: number; let opacity = 1;
+    if (d >= 0) {
+      const t = Math.min(d, 1);
+      const u = Math.min(Math.max(d - 1, 0), 1);
+      x = FAN_BACK_X * t + 16 * u;
+      y = 12 + 10 * t + 8 * u;
+      rot = -3.4 + 8.4 * t + 2.6 * u;
+      scale = 1 - 0.025 * u;
+    } else {
+      const t = Math.min(-d, 1);
+      const u = Math.min(Math.max(-d - 1, 0), 1);
+      x = -42 * t - 16 * u;
+      y = 12 + 10 * t + 8 * u;
+      rot = -3.4 - 6.5 * t - 2.5 * u;
+      scale = 1 - 0.02 * t - 0.02 * u;
+      opacity = 1 - 0.12 * t;
+    }
+    return {
+      opacity,
+      zIndex: 60 - Math.round(Math.abs(d) * 20) - (d < 0 ? 4 : 0),
+      transform: [
+        { translateX: x },
+        { translateY: y },
+        { rotate: `${rot}deg` },
+        { scale },
+      ],
+    };
+  });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[{ position: 'absolute', left: 0, top: 0, transformOrigin: '50% 115%' }, style]}
+    >
+      <DeckCard card={card} width={width} showBalance={showBalance} />
+    </Animated.View>
+  );
+});
+
+/** Baralho em leque carteado: arrastar na horizontal gira o leque e
+ *  a carta de tras vem para a frente (soltando, encaixa com mola);
+ *  tocar na carta que espia traz ela para a frente; tocar na da
+ *  frente abre a fatura. Bolinhas e "1 de 2" acompanham. */
 export const CreditCardDeck = React.memo(function CreditCardDeck({
   cards, showBalance, onOpenInvoice, onHoldChange,
 }: {
@@ -167,78 +220,98 @@ export const CreditCardDeck = React.memo(function CreditCardDeck({
 }) {
   const [deckWidth, setDeckWidth] = React.useState(0);
   const [frontIndex, setFrontIndex] = React.useState(0);
-  const scrollRef = React.useRef<ScrollViewInstance>(null);
+  const progress = useSharedValue(0);
+  const startProgress = useSharedValue(0);
   const many = cards.length > 1;
-  // Carta da frente: sobra a margem da esquerda, a separacao e a
-  // espiada da proxima. Com um cartao so, ocupa a largura toda.
-  const cardWidth = deckWidth > 0
-    ? (many ? deckWidth - DECK_SIDE - CARD_GAP - PEEK : deckWidth - DECK_SIDE * 2)
-    : 0;
-  const step = cardWidth + CARD_GAP;
-
-  // Conjunto mudou (cartao novo/removido): indice nunca aponta para
-  // fora da lista.
-  React.useEffect(() => {
-    if (frontIndex > cards.length - 1) setFrontIndex(Math.max(0, cards.length - 1));
-  }, [cards.length, frontIndex]);
-
-  const goTo = React.useCallback((index: number) => {
-    setFrontIndex(index);
-    if (step > 0) scrollRef.current?.scrollTo({ x: index * step, animated: true });
-  }, [step]);
-
-  const settle = React.useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (step <= 0) return;
-    const index = Math.round(e.nativeEvent.contentOffset.x / step);
-    setFrontIndex(Math.min(Math.max(index, 0), cards.length - 1));
-  }, [step, cards.length]);
+  const cardWidth = deckWidth > 0 ? (many ? deckWidth - FAN_BACK_X : deckWidth) : 0;
 
   const hold = React.useCallback((held: boolean) => onHoldChange?.(held), [onHoldChange]);
   React.useEffect(() => () => onHoldChange?.(false), [onHoldChange]);
 
+  const goTo = React.useCallback((index: number) => {
+    const target = Math.min(Math.max(index, 0), cards.length - 1);
+    setFrontIndex(target);
+    progress.value = withSpring(target, { damping: 22, stiffness: 240, mass: 0.6 });
+  }, [cards.length, progress]);
+
+  // Conjunto mudou (cartao novo/removido): frente nunca aponta para
+  // fora da lista.
+  React.useEffect(() => {
+    if (frontIndex > cards.length - 1) goTo(Math.max(0, cards.length - 1));
+  }, [cards.length, frontIndex, goTo]);
+
+  const front = cards[frontIndex];
+  const tapStage = React.useCallback((x: number) => {
+    if (!front) return;
+    // Toque na faixa que espia a direita: traz a proxima para a
+    // frente. Na faixa da esquerda, volta a anterior. No meio da
+    // carta da frente, abre a fatura dela.
+    if (many && x > deckWidth - FAN_BACK_X - 24 && frontIndex < cards.length - 1) {
+      goTo(frontIndex + 1);
+    } else if (many && x < 28 && frontIndex > 0) {
+      goTo(frontIndex - 1);
+    } else {
+      onOpenInvoice(front.cardId);
+    }
+  }, [front, many, deckWidth, frontIndex, cards.length, goTo, onOpenInvoice]);
+
+  const gesture = React.useMemo(
+    () => Gesture.Exclusive(
+      Gesture.Pan()
+        .enabled(many)
+        .activeOffsetX([-8, 8])
+        .failOffsetY([-14, 14])
+        .onBegin(() => { runOnJS(hold)(true); })
+        .onStart(() => { startProgress.value = progress.value; })
+        .onUpdate((e) => {
+          const next = startProgress.value - e.translationX / 150;
+          progress.value = Math.min(Math.max(next, 0), cards.length - 1);
+        })
+        .onEnd((e) => {
+          let target = Math.round(progress.value);
+          if (e.velocityX < -450) target = Math.floor(progress.value) + 1;
+          else if (e.velocityX > 450) target = Math.ceil(progress.value) - 1;
+          runOnJS(goTo)(target);
+        })
+        .onFinalize(() => { runOnJS(hold)(false); }),
+      Gesture.Tap()
+        .maxDistance(10)
+        .onBegin(() => { runOnJS(hold)(true); })
+        .onEnd((e) => { runOnJS(tapStage)(e.x); })
+        .onFinalize(() => { runOnJS(hold)(false); }),
+    ),
+    [many, cards.length, progress, startProgress, hold, goTo, tapStage],
+  );
+
   return (
     <View>
-      <View
-        style={{ height: CARD_HEIGHT, marginHorizontal: -DECK_SIDE }}
-        onLayout={(e) => setDeckWidth(e.nativeEvent.layout.width)}
-      >
-        {deckWidth > 0 ? (
-          <ScrollView
-            ref={scrollRef}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            bounces={false}
-            decelerationRate="fast"
-            snapToInterval={many ? step : undefined}
-            snapToAlignment="start"
-            onTouchStart={() => hold(true)}
-            onTouchEnd={() => hold(false)}
-            onTouchCancel={() => hold(false)}
-            onMomentumScrollEnd={settle}
-            onScrollEndDrag={settle}
-            contentContainerStyle={{
-              paddingHorizontal: DECK_SIDE,
-              gap: CARD_GAP,
-              // Respiro no fim para a ultima carta encaixar na frente
-              // deixando a separacao + espiada vazias a direita.
-              paddingRight: many ? CARD_GAP + PEEK : DECK_SIDE,
-            }}
-          >
-            {cards.map((card, index) => (
-              <DeckCard
-                key={card.cardId}
-                card={card}
-                width={cardWidth}
-                showBalance={showBalance}
-                front={index === frontIndex}
-                onPress={() => (index === frontIndex ? onOpenInvoice(card.cardId) : goTo(index))}
-              />
-            ))}
-          </ScrollView>
-        ) : null}
-      </View>
+      <GestureDetector gesture={gesture}>
+        <View
+          style={{ height: many ? FAN_STAGE_HEIGHT : CARD_HEIGHT }}
+          onLayout={(e) => setDeckWidth(e.nativeEvent.layout.width)}
+          accessibilityRole="button"
+          accessibilityLabel={front ? `Abrir fatura do cartão ${front.cardName}` : undefined}
+        >
+          {deckWidth > 0 && front ? (
+            many ? (
+              cards.map((card, index) => (
+                <FanCard
+                  key={card.cardId}
+                  card={card}
+                  index={index}
+                  width={cardWidth}
+                  showBalance={showBalance}
+                  progress={progress}
+                />
+              ))
+            ) : (
+              <DeckCard card={front} width={cardWidth} showBalance={showBalance} />
+            )
+          ) : null}
+        </View>
+      </GestureDetector>
       {many ? (
-        <View className="flex-row items-center justify-center" style={{ gap: 7, marginTop: 12 }}>
+        <View className="flex-row items-center justify-center" style={{ gap: 7, marginTop: 10 }}>
           {cards.map((card, index) => (
             <Pressable
               key={card.cardId}

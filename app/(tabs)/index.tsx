@@ -766,7 +766,7 @@ function CountBadge({ count }: { count: number }) {
 /** Cartoes de Credito aglutinados (aprovado 2026-12-24): mesma peca
  *  das contas — icone com selo da quantidade, total a pagar da fatura
  *  do mes a direita; tocar no cabecalho expande o baralho de cartas
- *  (restaurado 2026-12-28, slim, arrastando na horizontal) e tocar
+ *  (leque carteado slim de 2026-12-28, girando com o dedo) e tocar
  *  de novo recolhe. */
 const CardsGroup = React.memo(function CardsGroup({
   cards, totalDueCents, open, showBalance, onToggle, onOpenInvoice, onHoldChange,
