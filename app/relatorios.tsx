@@ -121,7 +121,6 @@ interface BasisData {
   comprometido: number;
   compromissoFatura: number; compromissoOrcamento: number; compromissoDemais: number;
   liberado: number;
-  faturaVence: string | null;
   orcamentoCount: number;
   orcamentoItens: Array<{ name: string; cents: number }>;
 }
@@ -429,7 +428,6 @@ export default function RelatoriosScreen() {
       const liberado = b === 'COMPETENCIA'
         ? Math.max(0, ajuste + compromissoFatura + compromissoOrcamento + compromissoDemais)
         : 0;
-      const faturaAberta = aux.invDueRows.find((r) => r.totalCents - r.creditCents - r.paidCents > 0);
       return {
         entrou, saiu, cats,
         faturaTotal: faturaTotalComp,
@@ -438,7 +436,6 @@ export default function RelatoriosScreen() {
         abertura, fechamento, ajuste,
         comprometido: saiu + compromissoFatura + compromissoOrcamento + compromissoDemais,
         compromissoFatura, compromissoOrcamento, compromissoDemais, liberado,
-        faturaVence: faturaAberta ? `${faturaAberta.dueDate.slice(8, 10)}/${faturaAberta.dueDate.slice(5, 7)}` : null,
         orcamentoCount: topBudgetTotals.size,
         orcamentoItens: [...topBudgetTotals.values()].map((x) => ({ name: x.name, cents: x.cents })),
       };
@@ -590,6 +587,9 @@ export default function RelatoriosScreen() {
     return `${v.toFixed(1).replace('.', ',')}%`;
   };
   const onSlice = React.useCallback((s: Slice) => {
+    // Fatura do cartão é só o saldo na linha (pedido dele
+    // 2026-12-28): não explode detalhe total/pago/falta.
+    if (kind && s.compromisso === 'FATURA') return;
     setOutrosDrill(null);
     if (!kind) { setKind(s.name === 'Receita' ? 'RECEITA' : 'DESPESA'); setDrill(null); setPctHelp(null); }
     else setDrill((cur) => (cur?.id === s.id ? null : { id: s.id, name: s.name }));
@@ -604,7 +604,7 @@ export default function RelatoriosScreen() {
   const kpi = active ?? {
     entrou: 0, saiu: 0, faturaTotal: 0, faturaPago: 0, faturaFalta: 0, abertura: 0, fechamento: 0, ajuste: 0,
     comprometido: 0, compromissoFatura: 0, compromissoOrcamento: 0, compromissoDemais: 0, liberado: 0,
-    faturaVence: null, orcamentoCount: 0, orcamentoItens: [],
+    orcamentoCount: 0, orcamentoItens: [],
   };
   // Competência: sobrou/faltou já com tudo contabilizado (total
   // comprometido); Caixa: sobrou do movimento pago.
@@ -663,22 +663,6 @@ export default function RelatoriosScreen() {
                 </View>
               );
             })
-          ) : s.compromisso === 'FATURA' ? (
-            <>
-              {[
-                { label: 'Total da fatura', cents: kpi.faturaTotal },
-                { label: 'Já pago', cents: kpi.faturaPago },
-                { label: kpi.faturaVence ? `Falta pagar · vence ${kpi.faturaVence}` : 'Falta pagar', cents: kpi.faturaFalta },
-              ].map((r) => (
-                <View key={r.label} className="flex-row items-center gap-3 py-1.5">
-                  <Text numberOfLines={1} className="text-[15px] text-slate-600 flex-1">{r.label}</Text>
-                  <Text className="text-[15px] font-bold text-slate-900">{formatBRL(r.cents)}</Text>
-                </View>
-              ))}
-              <Text className="text-sm text-slate-500 py-1">
-                Os itens já contaram no mês da compra; aqui é só separar o dinheiro pra pagar.
-              </Text>
-            </>
           ) : (
             <Text className="text-sm text-slate-600 py-1">
               Reserva do período além da fatura e do orçamento — poupança, programação e transitória que o fechamento já desconta.
@@ -969,7 +953,7 @@ export default function RelatoriosScreen() {
         ) : null}
         <View className="mt-2">
           {slices.map((s, idx) => {
-            const expanded = kind !== null && drill?.id === s.id;
+            const expanded = kind !== null && drill?.id === s.id && s.compromisso !== 'FATURA';
             return (
               <View key={s.id}>
                 {kind ? (
@@ -984,7 +968,7 @@ export default function RelatoriosScreen() {
                       <Text numberOfLines={1} className={`text-[15px] flex-1 ${expanded ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
                         {s.name}
                       </Text>
-                      <CountBadge count={s.count} open={expanded} />
+                      {s.compromisso !== 'FATURA' ? <CountBadge count={s.count} open={expanded} /> : null}
                     </View>
                     <View className="flex-row items-center gap-2 mt-1" style={{ paddingLeft: 24 }}>
                       <Text className="text-[15px] font-bold text-slate-900">{formatBRL(s.cents)}</Text>
@@ -1024,19 +1008,22 @@ export default function RelatoriosScreen() {
                      subcategoria. */
                   <View className="ml-6 mb-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1">
                     {outrosRows.map((row, rowIdx) => {
-                      const nestedOpen = outrosDrill?.id === row.id;
+                      const nestedOpen = outrosDrill?.id === row.id && row.compromisso !== 'FATURA';
                       const pctBase = pctAgrupadas[rowIdx] ?? 0;
                       return (
                         <View key={row.id}>
                           <Pressable
-                            onPress={() => setOutrosDrill((cur) => (cur?.id === row.id ? null : { id: row.id, name: row.name }))}
+                            onPress={() => {
+                              if (row.compromisso === 'FATURA') return;
+                              setOutrosDrill((cur) => (cur?.id === row.id ? null : { id: row.id, name: row.name }));
+                            }}
                             className="py-2 border-t border-slate-200"
                           >
                             <View className="flex-row items-center gap-2.5">
                               <Text numberOfLines={1} className={`text-[15px] flex-1 ${nestedOpen ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>
                                 {row.name}
                               </Text>
-                              <CountBadge count={row.count} open={nestedOpen} />
+                              {row.compromisso !== 'FATURA' ? <CountBadge count={row.count} open={nestedOpen} /> : null}
                             </View>
                             <View className="flex-row items-center gap-2 mt-1">
                               <Text className="text-[15px] font-bold text-slate-900">{formatBRL(row.cents)}</Text>
