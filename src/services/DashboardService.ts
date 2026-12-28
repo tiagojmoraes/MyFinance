@@ -44,13 +44,31 @@ export class PanelQueries {
            SUM(archived_at IS NULL AND parent_id IS NOT NULL) AS subcategorias,
            SUM(archived_at IS NOT NULL) AS arquivadas
          FROM categories`),
+      // Mesmos termos e mesma fonte das abas de dentro do Catálogo:
+      // "A classificar" são os grupos pendentes da NF (item ainda sem
+      // produto, agrupado por loja + código igual a listPendingItems),
+      // não produto já criado no catálogo; "Inativos" soma os produtos
+      // inativos com os ignorados da NF, igual à aba Inativos.
       this.db.getFirstAsync<{ ativos: number; classificados: number; a_classificar: number; inativos: number }>(
-        `SELECT
-           SUM(COALESCE(status, 'ATIVO') <> 'INATIVO') AS ativos,
-           SUM(COALESCE(status, 'ATIVO') <> 'INATIVO' AND COALESCE(origin, 'NFCE') = 'USER') AS classificados,
-           SUM(COALESCE(status, 'ATIVO') <> 'INATIVO' AND COALESCE(origin, 'NFCE') <> 'USER') AS a_classificar,
-           SUM(COALESCE(status, 'ATIVO') = 'INATIVO') AS inativos
-         FROM products_catalog`),
+        `WITH counts AS (
+           SELECT
+             (SELECT COUNT(*) FROM products_catalog
+               WHERE COALESCE(status, 'ATIVO') <> 'INATIVO'
+                 AND COALESCE(origin, 'NFCE') = 'USER') AS classificados,
+             (SELECT COUNT(*) FROM (
+                SELECT 1
+                  FROM nfce_items ni
+                  JOIN nfce_documents d ON d.access_key = ni.access_key
+                 WHERE ni.status = 'PARSED' AND ni.product_id IS NULL
+                 GROUP BY COALESCE(d.cnpj, '_'), COALESCE(ni.store_product_code, '_')
+              )) AS a_classificar,
+             (SELECT COUNT(*) FROM products_catalog
+               WHERE COALESCE(status, 'ATIVO') = 'INATIVO')
+             + (SELECT COUNT(*) FROM nfce_item_ignores) AS inativos
+         )
+         SELECT classificados + a_classificar AS ativos,
+                classificados, a_classificar, inativos
+           FROM counts`),
     ]);
     return { contas, cartoes, cats, prods };
   }
