@@ -2,9 +2,8 @@
  * NOVA LISTA DE COMPRA (v104) — tela PRÓPRIA para MONTAR listas salvas.
  * v107 — campo de quantidade na MESMA linha do produto (digita direto, sem
  * precisar tocar em ＋ antes). Linha com qtd válida entra na lista; apagar o
- * campo a retira. Texto não-numérico → borda vermelha, não conta. Botão "＋
- * Abaixo do mínimo" preenche o campo dos itens com estoque baixo sem apagar
- * o que o usuário já digitou. Ordem e foco do teclado preservados na rolagem.
+ * campo a retira. Texto não-numérico → borda vermelha, não conta.
+ * Ordem e foco do teclado preservados na rolagem.
  */
 
 import React from 'react';
@@ -123,40 +122,6 @@ export default function ListaCompraNovaScreen() {
     setQtyText((cur) => ({ ...cur, [productId]: text }));
   }, []);
 
-  const lowCount = React.useMemo(
-    () => classified.reduce((acc, item) => acc + (item.isLow ? 1 : 0), 0),
-    [classified],
-  );
-
-  // Qtd padrão do botão "Abaixo do mínimo": Unidade → 1; Kilos/Litros → 0,1.
-  const defaultTextFor = (item: ClassifiedItem): string =>
-    item.base_unit === 'UN' || item.base_unit == null ? '1' : '0,1';
-
-  const addBelowMinimum = () => {
-    const baixos = classified.filter((i) => i.isLow);
-    if (baixos.length === 0) {
-      showToast('Nada abaixo do mínimo — tudo em dia');
-      return;
-    }
-    setQtyText((cur) => {
-      // v107 — só preenche quem ainda não tem nada digitado. Usuário
-      // digitou → não sobrescreve; mantém a escolha dele.
-      const next = { ...cur };
-      let added = 0;
-      for (const b of baixos) {
-        if (next[b.product_id] && next[b.product_id].trim()) continue;
-        next[b.product_id] = defaultTextFor(b);
-        added += 1;
-      }
-      if (added === 0) {
-        showToast('Todos já tinham quantidade informada');
-      } else {
-        showToast(`${added} produto(s) abaixo do mínimo entraram na lista`);
-      }
-      return next;
-    });
-  };
-
   const validCount = React.useMemo(
     () => classified.reduce((acc, item) => acc + (isValidQty(item, qtyText[item.product_id]) ? 1 : 0), 0),
     [classified, qtyText],
@@ -220,9 +185,6 @@ export default function ListaCompraNovaScreen() {
         />
         <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
       </Card>
-
-      {/* v133 (item 34) — nome explica o que o botão faz. */}
-      <Button label={`＋ Colocar na lista o que está abaixo do mínimo (${lowCount})`} variant="outline" onPress={addBelowMinimum} />
 
       <SectionTitle>Produtos classificados ({classified.length})</SectionTitle>
       {/* v133 (item 33) — orientação: digitar a quantidade inclui o produto. */}
