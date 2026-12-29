@@ -146,6 +146,9 @@ import {
 // NATIVA, igual à Fatura — o progresso do Resumo é função contínua
 // da posição, sem ponte JS por evento (era o "brigando com a tela").
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList) as typeof FlashList;
+// Curva macia do abrir/fechar do Resumo: sai e chega devagar, sem
+// o arranque do out(cubic) (vídeo 2026-12-29, "nem soft").
+const RESUMO_EASING = ReanimatedEasing.bezier(0.32, 0.72, 0, 1);
 import { formatBRL } from '../../src/lib/money';
 import { orcadoGastoLinha } from '../../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../../src/lib/monthEndBalance';
@@ -3759,12 +3762,14 @@ const savingsFirstMonth = React.useMemo(() => {
 }, [savingsSum]);
 const showBudgetCard = budgetsOn && (budgetFirstMonth == null || (paintedMonth ?? month) >= budgetFirstMonth);
 const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth ?? month) >= savingsFirstMonth);
-// Resumo fechado com 2+ módulos não monta os cards: construir o JSX
-// dos três (com maps de orçamento/programação) a cada render da tela
-// era trabalho jogado fora — o nó só entra na árvore com o Resumo
-// aberto (ou módulo único, que aparece direto).
+// Módulos do Resumo SEMPRE montados, recortados em altura 0 quando
+// fechado (vídeo 2026-12-29, "não está fluido e nem soft"): montar
+// no toque fazia a caixa bege nascer vazia já em altura cheia, o
+// card surgir depois e a animação terminar antes da primeira
+// pintura. Pré-montado, abrir/fechar é só altura + deslocamento na
+// thread de UI, sem montagem nem medição no caminho do gesto.
 const resumoModuleCount = (showBudgetCard ? 1 : 0) + (wishlistOn ? 1 : 0) + (showSavingsCard ? 1 : 0);
-const buildResumoCards = !searchOpen && !loading && (resumoOpen || resumoModuleCount <= 1);
+const buildResumoCards = !searchOpen && !loading;
 const resumoKeys: string[] = [];
 if (showBudgetCard) resumoKeys.push('orcamento');
 if (wishlistOn) resumoKeys.push('programacao');
@@ -4057,17 +4062,17 @@ const configureBudget = React.useCallback(() => {
       resumoProgress.value = p;
       const d = Math.min(resumoPagerHRef.current + 12, resumoCapH + 12);
       resumoPushSV.value = withTiming(resumoPushSV.value + d * p, {
-        duration: 300, easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+        duration: 340, easing: RESUMO_EASING,
       });
       resumoProgress.value = withTiming(0, {
-        duration: 300, easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+        duration: 340, easing: RESUMO_EASING,
       }, (finished) => {
         if (finished) runOnJS(finalizarAbrirResumo)();
       });
       return;
     }
     resumoAnimSV.value = withTiming(1, {
-      duration: 320, easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+      duration: 380, easing: RESUMO_EASING,
     }, (finished) => {
       if (finished) runOnJS(finalizarAbrirResumo)();
     });
@@ -4096,7 +4101,7 @@ const configureBudget = React.useCallback(() => {
     // Pictograma selecionado só apaga no fim (estado fecha lá):
     // apagar no início piscava com o card ainda na tela.
     resumoAnimSV.value = withTiming(0, {
-      duration: 300, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
+      duration: 340, easing: RESUMO_EASING,
     }, (finished) => {
       if (finished) runOnJS(finalizarFecharResumo)();
     });
@@ -4375,10 +4380,11 @@ const configureBudget = React.useCallback(() => {
             })}
           </View>
         </View>
-        {resumoOpen ? (
+        {(
           <Animated.View
             style={[{ overflow: 'hidden' }, resumoModulosStyle]}
-            pointerEvents={resumoRecolhido ? 'none' : 'auto'}
+            pointerEvents={resumoOpen && !resumoRecolhido ? 'auto' : 'none'}
+            importantForAccessibility={resumoOpen ? 'auto' : 'no-hide-descendants'}
             onTouchStart={holdResumoIdle}
             onTouchEnd={releaseResumoIdle}
             onTouchCancel={releaseResumoIdle}
@@ -4465,7 +4471,7 @@ const configureBudget = React.useCallback(() => {
                 ))}
               </ScrollView>
           </Animated.View>
-        ) : null}
+        )}
       </View>
     ) : (
       // Um módulo só também tem teto e rola por dentro: expandido
@@ -4628,6 +4634,7 @@ const configureBudget = React.useCallback(() => {
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
       body={
         <View ref={listWrapRef} collapsable={false} style={flowListStyle}>
+        <Animated.View style={[{ flex: 1 }, resumoListStyle]}>
         <FlowList
           // Remonta só ao entrar/sair do mês atual: voltar a ele
           // nasce já no Hoje pelo initialScrollIndex, autoridade
@@ -4642,7 +4649,7 @@ const configureBudget = React.useCallback(() => {
           sortStore={sortStore}
           displayRowsRef={flowRowsRef}
           listRef={listRef}
-          style={[{ flex: 1 }, resumoListStyle] as never}
+          style={{ flex: 1 } as never}
           renderItem={renderRow}
           onScroll={resumoScrollHandler as never}
           onScrollBeginDrag={() => {
@@ -4660,11 +4667,11 @@ const configureBudget = React.useCallback(() => {
             // aprovado): sem ela, expandido no fim do mês não tem
             // rolagem para subir até liberar a faixa.
             paddingBottom: 61,
-            // Resumo aberto: altura mínima rolável garante o
-            // recolhimento completo mesmo com poucos lançamentos
-            // (igual à Fatura) — sem isso a lista curta trava no
-            // meio e o Resumo reabre sozinho.
-            ...(resumoOpen && modulosMes.length >= 2 ? { minHeight: 1600 } : null),
+            // Altura mínima rolável constante (não muda ao
+            // abrir/fechar — mudar relayoutava a lista no meio do
+            // gesto): garante o recolhimento completo mesmo com
+            // poucos lançamentos, igual à Fatura.
+            ...(modulosMes.length >= 2 ? { minHeight: 1600 } : null),
           }}
           // Header SÓ no estado vazio: vazio com pb-6 media 24dp
           // fantasmas que a estimativa de posição não contava —
@@ -4690,6 +4697,7 @@ const configureBudget = React.useCallback(() => {
             ) : null
           }
         />
+        </Animated.View>
         {/* UM container sobre a lista, fundo sólido contínuo
             (igual à Fatura): o card recolhe por cima e nenhum item
             vaza por vão/lateral nem aparece através do conteúdo. */}
