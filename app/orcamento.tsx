@@ -133,13 +133,13 @@ const SubCard = React.memo(function SubCard({
           accessibilityLabel={`Lista completa de ${sub.name}${count != null ? `, ${count} itens` : ''}`}
           className="rounded-full"
           style={{
-            paddingHorizontal: 14, paddingVertical: 6,
+            paddingHorizontal: 18, paddingVertical: 8,
             borderWidth: 1.5,
             borderColor: over ? '#FDA4AF' : '#6EE7B7',
             backgroundColor: over ? '#FFF1F2' : '#ECFDF5',
           }}
         >
-          <Text className="font-bold" style={{ fontSize: 12.5, color: over ? '#BE123C' : '#047857' }}>
+          <Text className="font-extrabold" style={{ fontSize: 14, color: over ? '#BE123C' : '#047857' }}>
             Lista completa
           </Text>
           {count != null ? (
@@ -159,9 +159,10 @@ const SubCard = React.memo(function SubCard({
           onPress={() => onEdit(sub)}
           accessibilityRole="button"
           accessibilityLabel={`Alterar orçamento de ${sub.name}`}
-          className="bg-[#064E3B] rounded-lg px-3 min-h-[36px] items-center justify-center"
+          className="rounded-full items-center justify-center"
+          style={{ backgroundColor: '#D97706', paddingHorizontal: 26, paddingVertical: 9 }}
         >
-          <Text className="text-xs font-bold text-white">Alterar</Text>
+          <Text className="font-extrabold text-white" style={{ fontSize: 14 }}>Alterar</Text>
         </Pressable>
       </View>
     </View>
@@ -746,9 +747,10 @@ export default function OrcamentoScreen() {
                 </View>
                 <Pressable
                   onPress={() => startEdit(b)}
-                  className="bg-[#064E3B] rounded-lg px-3 min-h-[44px] items-center justify-center"
+                  className="rounded-full items-center justify-center"
+                  style={{ backgroundColor: '#D97706', paddingHorizontal: 26, paddingVertical: 9 }}
                 >
-                  <Text className="text-xs font-bold text-white">Alterar</Text>
+                  <Text className="font-extrabold text-white" style={{ fontSize: 14 }}>Alterar</Text>
                 </Pressable>
               </View>
             </Card>
