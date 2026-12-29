@@ -438,7 +438,10 @@ function TotalCard({ summary, pct, over, brief }: {
         }, subStyle]}
         importantForAccessibility={brief ? 'no-hide-descendants' : 'auto'}
       >
-        Orçado {formatBRL(summary.budgetedCents)} · Gasto {formatBRL(summary.spentCents)}
+        Orçado{' '}
+        <Text className="font-extrabold text-white tabular-nums">{formatBRL(summary.budgetedCents)}</Text>
+        {' · Gasto '}
+        <Text className="font-extrabold text-white tabular-nums">{formatBRL(summary.spentCents)}</Text>
       </Animated.Text>
       <Animated.View
         style={[{
@@ -684,7 +687,10 @@ export default function OrcamentoScreen() {
                       {g.name}
                     </Text>
                     <Text className="text-xs text-slate-500" style={{ marginTop: 3 }}>
-                      Orçado {formatBRL(g.amountCents)} · Gasto {formatBRL(g.spentCents)}
+                      Orçado{' '}
+                      <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(g.amountCents)}</Text>
+                      {' · Gasto '}
+                      <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(g.spentCents)}</Text>
                     </Text>
                   </View>
                   <Seal over={over} />
