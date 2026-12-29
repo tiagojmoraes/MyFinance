@@ -396,9 +396,6 @@ export const CreditCardDeck = React.memo(function CreditCardDeck({
               }}
             />
           ))}
-          <Text style={{ fontSize: 12, color: '#64748b', marginLeft: 2 }}>
-            {frontIndex + 1} de {cards.length}
-          </Text>
         </View>
       ) : null}
     </View>
