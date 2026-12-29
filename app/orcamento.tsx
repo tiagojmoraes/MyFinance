@@ -168,9 +168,18 @@ export default function OrcamentoScreen() {
   // só um expande por vez; tocar de novo recolhe.
   const [expandedGroup, setExpandedGroup] = React.useState<string | null>(null);
   const expandedTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const armExpandedTimer = React.useCallback(() => {
+  const armExpandedTimer = React.useCallback((name?: string) => {
     if (expandedTimer.current) clearTimeout(expandedTimer.current);
-    expandedTimer.current = setTimeout(() => setExpandedGroup(null), 2500);
+    // Fecha só o grupo que armou: timer velho não mata grupo novo.
+    expandedTimer.current = setTimeout(
+      () => setExpandedGroup((cur) => (name == null || cur === name ? null : cur)),
+      2500
+    );
+  }, []);
+  // Dedo pousado dentro segura o recolhimento; soltar rearma os
+  // 2,5s parados (antes o relógio corria com o dedo na tela).
+  const holdExpandedTimer = React.useCallback(() => {
+    if (expandedTimer.current) clearTimeout(expandedTimer.current);
   }, []);
   React.useEffect(() => () => {
     if (expandedTimer.current) clearTimeout(expandedTimer.current);
@@ -329,15 +338,15 @@ export default function OrcamentoScreen() {
                       setExpandedGroup(null);
                     } else {
                       setExpandedGroup(g.name);
-                      armExpandedTimer();
+                      armExpandedTimer(g.name);
                     }
                   }}
                   accessibilityRole="button"
                   accessibilityState={{ expanded }}
                   accessibilityLabel={`${g.name}, ${subs.length} subcategoria${subs.length === 1 ? '' : 's'} orçada${subs.length === 1 ? '' : 's'}. ${expanded ? 'Recolher' : 'Expandir'}`}
-                  className="flex-row items-center"
-                  style={{ gap: 11 }}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
                 >
+                  <View className="flex-row items-center" style={{ gap: 11 }}>
                   <View
                     className="items-center justify-center rounded-2xl"
                     style={{
@@ -357,12 +366,19 @@ export default function OrcamentoScreen() {
                     </Text>
                   </View>
                   <Seal over={over} />
+                  </View>
+                  {/* Barra dentro do alvo: o card inteiro parece
+                      tocável, então o card inteiro toca. */}
+                  <ProgressBar pct={g.pct} className="mt-2" overRightLabel={`estourou ${formatBRL(Math.abs(g.remainingCents))}`} />
                 </Pressable>
-                <ProgressBar pct={g.pct} className="mt-2" overRightLabel={`estourou ${formatBRL(Math.abs(g.remainingCents))}`} />
                 {/* Recolhe deslizando (SlidingCollapse): o timer de
                     2,5s e o toque no grupo só mudam o open; a altura
                     encolhe em 280ms e os cards de baixo sobem junto. */}
-                <SlidingCollapse open={expanded} onTouchStart={armExpandedTimer}>
+                <SlidingCollapse
+                  open={expanded}
+                  onTouchStart={holdExpandedTimer}
+                  onTouchEnd={() => armExpandedTimer(g.name)}
+                >
                     <View style={{ gap: 10, marginTop: 12 }}>
                       {subs.map((sub) => (
                         <SubCard

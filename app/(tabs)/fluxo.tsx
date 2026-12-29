@@ -1277,6 +1277,14 @@ export default function FluxoScreen() {
   const resumoIdleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const resumoIdleArmAtRef = React.useRef(0);
   const armResumoIdleRef = React.useRef<(() => void) | null>(null);
+  // Dedo pousado (lista ou dentro do Resumo) segura o timer:
+  // fechar embaixo do dedo era a briga com a tela do vídeo.
+  const resumoTouchHoldRef = React.useRef(0);
+  // Compensação de rolagem aplicada no mesmo commit em que a
+  // reserva muda (layout effect), nunca num setTimeout depois —
+  // entre um e outro pintava um quadro saltado: o piscar.
+  const resumoPendingScrollRef = React.useRef<number | null>(null);
+  const resumoPagerHRef = React.useRef(76);
   // Medição das páginas do Resumo: altura fechada conhecida de cada
   // módulo e janela em que a medição é ignorada (conteúdo ainda
   // montado enquanto o contêiner encolhe — medir ali desfaria o
@@ -1326,11 +1334,19 @@ export default function FluxoScreen() {
   const renewResumoIdle = React.useCallback(() => {
     armResumoIdleRef.current?.();
   }, []);
+  const holdResumoIdle = React.useCallback(() => {
+    resumoTouchHoldRef.current += 1;
+    if (resumoIdleTimerRef.current) clearTimeout(resumoIdleTimerRef.current);
+  }, []);
+  const releaseResumoIdle = React.useCallback(() => {
+    resumoTouchHoldRef.current = Math.max(0, resumoTouchHoldRef.current - 1);
+    armResumoIdleRef.current?.();
+  }, []);
   const resumoScrollHandler = useAnimatedScrollHandler({
     onBeginDrag: (e) => {
-      // Dedo na lista renova os 2,5s do Resumo: autorrecolher no
-      // meio do gesto brigava com o dedo.
-      runOnJS(renewResumoIdle)();
+      // Dedo na lista SEGURA o autorrecolhimento (não só renova):
+      // arrastar devagar ou segurar >2,5s fechava embaixo do dedo.
+      runOnJS(holdResumoIdle)();
       resumoIgnoreSV.value = 0;
       scrollerIgnoreSV.value = 0;
       if (scrollerProgress.value === 0) {
@@ -1386,7 +1402,7 @@ export default function FluxoScreen() {
     },
     // Soltou a lista: os 2,5s parados contam daqui.
     onEndDrag: () => {
-      runOnJS(renewResumoIdle)();
+      runOnJS(releaseResumoIdle)();
     },
     onMomentumEnd: () => {
       runOnJS(renewResumoIdle)();
@@ -3937,6 +3953,7 @@ const configureBudget = React.useCallback(() => {
   const resumoPagerH = Math.min(
     resumoMeasuredH > 0 ? resumoMeasuredH : resumoFallbackH, resumoCapH
   );
+  resumoPagerHRef.current = resumoPagerH;
   // Faixa do recolhimento = altura dos módulos: 1px por px rolado.
   // Se a altura medida muda com o Resumo aberto (medição inicial,
   // módulo expandindo por dentro, troca de módulo), a lista
@@ -3990,15 +4007,13 @@ const configureBudget = React.useCallback(() => {
     setWishOpen(false);
     setWishClassOpen({});
     setSavingsOpen(false);
+    // Alvo guardado ANTES de fechar: o layout effect aplica a
+    // rolagem no mesmo commit em que a reserva cai.
+    resumoPendingScrollRef.current = alvo !== y ? alvo : null;
     applyResumoState({
       open: false, recolhido: false, progress: 0,
       anchorY: null, ignoreScrollUntil: Date.now() + 400,
     });
-    if (alvo !== y) {
-      setTimeout(() => {
-        try { listRef.current?.scrollToOffset({ offset: alvo, animated: false }); } catch {}
-      }, 0);
-    }
   }, [applyResumoState, resumoClosingSV, resumoCloseShiftSV, resumoCloseProgressSV, resumoScrollY]);
   const fecharResumoDeslizando = () => {
     const antes = resumoStateRef.current;
@@ -4006,11 +4021,12 @@ const configureBudget = React.useCallback(() => {
     if (resumoIdleTimerRef.current) clearTimeout(resumoIdleTimerRef.current);
     resumoClosingRef.current = true;
     resumoClosingSV.value = 1;
-    const delta = resumoPagerH + 12;
+    const delta = resumoPagerHRef.current + 12;
     resumoCloseDeltaRef.current = delta;
     resumoCloseShiftSV.value = Math.max(0, delta - resumoScrollY.value);
     resumoIgnoreSV.value = 1;
-    syncResumoRecolhido(true);
+    // Recolhido só no fim: marcar já no início apagava o
+    // pictograma selecionado com o card ainda na tela (piscar).
     resumoCloseProgressSV.value = 0;
     resumoCloseProgressSV.value = withTiming(1, {
       duration: 280, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
@@ -4049,7 +4065,9 @@ const configureBudget = React.useCallback(() => {
     const s = resumoStateRef.current;
     if (!s.open || s.recolhido || resumoClosingRef.current) return;
     if (wishOpen || savingsOpen || searchOpen || efetivandoFechamento) return;
+    if (resumoTouchHoldRef.current > 0) return;
     resumoIdleTimerRef.current = setTimeout(() => {
+      if (resumoTouchHoldRef.current > 0) { armResumoIdle(); return; }
       const atual = resumoStateRef.current;
       if (atual.open && !atual.recolhido) fecharResumoDeslizando();
     }, CARTA_IDLE_MS);
@@ -4096,12 +4114,16 @@ const configureBudget = React.useCallback(() => {
     const alvo = !antes.open ? y + delta
       : antes.open && !antes.recolhido ? Math.max(0, y - delta)
       : null;
-    if (alvo != null) {
-      setTimeout(() => {
-        try { listRef.current?.scrollToOffset({ offset: alvo, animated: false }); } catch {}
-      }, 0);
-    }
+    if (alvo != null) resumoPendingScrollRef.current = alvo;
   };
+  // Aplica a compensação no commit em que a reserva mudou,
+  // antes de pintar: reserva nova e rolagem nova juntas.
+  React.useLayoutEffect(() => {
+    const alvo = resumoPendingScrollRef.current;
+    if (alvo == null) return;
+    resumoPendingScrollRef.current = null;
+    try { listRef.current?.scrollToOffset({ offset: alvo, animated: false }); } catch {}
+  }, [resumoOpen]);
   const resumoModulosStyle = useAnimatedStyle(() => ({
     // Expandido: menor entre natural e teto; sem medição, a
     // estimativa — abrir nunca depende de medição nem esconde a
@@ -4158,7 +4180,7 @@ const configureBudget = React.useCallback(() => {
     }
     setResumoPageTarget(i);
     setResumoPage(i);
-    if (!resumoOpen) {
+    if (!resumoStateRef.current.open) {
       // Abrindo pelo pictograma: altura/reserva já nascem na do
       // módulo tocado (sem morfose nem deslocamento da lista) e
       // a compensação de abertura usa essa altura.
@@ -4173,7 +4195,10 @@ const configureBudget = React.useCallback(() => {
       setResumoReservaH(h);
       onPressResumo(h);
     } else {
-      if (!resumoExpandido) onPressResumo();
+      // Decide pelo ref (síncrono), não pelo render anterior:
+      // cancelar o fechamento e cair aqui fechava de novo.
+      const st = resumoStateRef.current;
+      if (st.open && st.recolhido) onPressResumo();
       resumoPagerRef.current?.scrollTo({ x: i * resumoPageStep, animated: true });
     }
   };
@@ -4291,9 +4316,9 @@ const configureBudget = React.useCallback(() => {
           <Animated.View
             style={[{ overflow: 'hidden' }, resumoModulosStyle]}
             pointerEvents={resumoRecolhido ? 'none' : 'auto'}
-            onTouchStart={touchResumoIdle}
-            onTouchMove={touchResumoIdle}
-            onTouchEnd={touchResumoIdle}
+            onTouchStart={holdResumoIdle}
+            onTouchEnd={releaseResumoIdle}
+            onTouchCancel={releaseResumoIdle}
           >
               <ScrollView
                 ref={resumoPagerRef}

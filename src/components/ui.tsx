@@ -180,11 +180,12 @@ export function Card({ children, className = '', muted = false, style, bare = fa
  *  O pai passa os filhos sempre; fechado e assentado, nada monta.
  *  Espaçamento de cima vai DENTRO (contentStyle), para encolher
  *  junto em vez de sobrar um vão que some de uma vez no fim. */
-export function SlidingCollapse({ open, children, contentStyle, onTouchStart }: {
+export function SlidingCollapse({ open, children, contentStyle, onTouchStart, onTouchEnd }: {
   open: boolean;
   children: React.ReactNode;
   contentStyle?: ViewStyle;
   onTouchStart?: () => void;
+  onTouchEnd?: () => void;
 }) {
   const [mounted, setMounted] = React.useState(open);
   const naturalRef = React.useRef(0);
@@ -220,9 +221,13 @@ export function SlidingCollapse({ open, children, contentStyle, onTouchStart }: 
   if (!mounted && !open) return null;
   return (
     <Animated.View style={style} pointerEvents={open ? 'auto' : 'none'}>
+      {/* Conteúdo absoluto: mede a altura natural mesmo com o
+          contêiner em 0 (nascendo fechado, medir dentro do
+          recorte devolvia 0 e o grupo nunca expandia). */}
       <View
-        style={[{ flexShrink: 0 }, contentStyle]}
+        style={[{ position: 'absolute', left: 0, right: 0, top: 0 }, contentStyle]}
         onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
         onLayout={(e) => {
           const h = e.nativeEvent.layout.height;
           if (h <= 0 || Math.abs(h - naturalRef.current) <= 1) return;

@@ -78,11 +78,11 @@ const DeckCardFace = React.memo(function DeckCardFace({
         borderRadius: 16,
         backgroundColor: '#FFFFFF',
         padding: 3,
-        shadowColor: '#0F172A',
-        shadowOpacity: 0.18,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 4,
+        // Sem sombra: raio maior que a bordinha de 7 sujava a
+        // faixa do vizinho e cortava embaixo no container.
+        // Borda fina separa a pilha do fundo bege.
+        borderWidth: 1,
+        borderColor: 'rgba(15,23,42,0.18)',
       }}
     >
       <View
@@ -150,28 +150,32 @@ const DeckCard = React.memo(function DeckCard({
   const style = useAnimatedStyle(() => {
     const n = count;
     const q = (((progress.value - index) % n) + n) % n;
-    let x: number; let zIndex: number; let opacity = 1;
+    let x: number; let zIndex: number;
     if (q >= 1) {
       const slot = n - q; // 0 = frente, 1 = próximo atrás…
       x = Math.min(slot, 2) * EDGE;
-      opacity = slot > 2 ? Math.max(0, 1 - (slot - 2)) : 1;
-      zIndex = 60 - Math.round(slot * 20);
+      // Sem fade: quem está além do segundo já nasce opaco em
+      // x=14, embaixo da pilha, e é revelado pelo avanço.
+      zIndex = 60 - Math.round(Math.min(slot, 3) * 10);
     } else {
       const backX = Math.min(n - 1, 2) * EDGE;
-      const exitX = -(width - 24);
-      if (q < 0.55) {
-        const t = q / 0.55;
+      // Sai INTEIRO por cima antes de cair pra trás: parar com
+      // 24px visíveis e trocar de camada engolia a faixa num
+      // frame só. Fora da tela, assenta atrás sem cruzar de
+      // volta por baixo dos outros.
+      const exitX = -(width + 16);
+      if (q < 0.5) {
+        const t = q / 0.5;
         const e = t * t * (3 - 2 * t);
         x = exitX * e;
         zIndex = 80;
       } else {
-        const t = (q - 0.55) / 0.45;
-        const e = t * t * (3 - 2 * t);
-        x = exitX + (backX - exitX) * e;
-        zIndex = 60 - Math.round(Math.min(n - 1, 2) * 20) - 5;
+        x = backX;
+        zIndex = 15;
       }
     }
-    return { opacity, zIndex, transform: [{ translateX: x }] };
+    // Pixel inteiro: faixa de 7px com x fracionário piscava.
+    return { zIndex, transform: [{ translateX: Math.round(x) }] };
   });
   return (
     <Animated.View
@@ -224,7 +228,7 @@ export const BudgetDeckCard = React.memo(function BudgetDeckCard({
   const progress = useSharedValue(0);
   const startProgress = useSharedValue(0);
   const many = items.length > 1;
-  const cardWidth = deckWidth > 0 ? deckWidth - (many ? EDGE * 2 : 0) : 0;
+  const cardWidth = deckWidth > 0 ? deckWidth - (many ? Math.min(items.length - 1, 2) * EDGE : 0) : 0;
   const closed = budgetMonthClosed(month, currentMonth);
 
   const goToStep = React.useCallback((target: number, velocity = 0) => {
@@ -242,25 +246,30 @@ export const BudgetDeckCard = React.memo(function BudgetDeckCard({
     const n = items.length;
     const current = Math.round(progress.value);
     const frontNow = ((current % n) + n) % n;
-    let delta = (((index - frontNow) % n) + n) % n;
-    if (delta > n / 2) delta -= n;
+    // Sempre carteando no mesmo sentido (sem caminho curto
+    // invertendo a direção do gesto).
+    const delta = (((index - frontNow) % n) + n) % n;
     goToStep(current + delta);
   }, [items.length, progress, goToStep]);
 
   React.useEffect(() => {
     if (frontIndex > items.length - 1) goToStep(Math.max(0, items.length - 1));
   }, [items.length, frontIndex, goToStep]);
+  // Mês novo abre no total, não na categoria onde parou.
+  React.useEffect(() => {
+    progress.value = 0;
+    setFrontIndex(0);
+  }, [month, progress]);
 
   const tapStage = React.useCallback((x: number) => {
     // Bordinha que espia à direita: carteia. Frente: tela cheia.
-    if (many && x > deckWidth - EDGE * 2 - 18) {
+    if (many && x > deckWidth - Math.min(items.length - 1, 2) * EDGE - 10) {
+      // Só a bordinha que espia carteia; o resto da frente abre.
       goToStep(Math.round(progress.value) + 1);
-    } else if (many && x < 24) {
-      goToStep(Math.round(progress.value) - 1);
     } else {
       onConfigure();
     }
-  }, [many, deckWidth, progress, goToStep, onConfigure]);
+  }, [many, deckWidth, items.length, progress, goToStep, onConfigure]);
 
   const gesture = React.useMemo(
     () => Gesture.Exclusive(
@@ -335,8 +344,8 @@ export const BudgetDeckCard = React.memo(function BudgetDeckCard({
               accessibilityLabel={`Mostrar ${item.title}`}
               hitSlop={8}
               style={{
-                width: index === frontIndex ? 10 : 8,
-                height: index === frontIndex ? 10 : 8,
+                width: 9,
+                height: 9,
                 borderRadius: 999,
                 backgroundColor: index === frontIndex ? '#07503a' : '#cbd5e1',
               }}
