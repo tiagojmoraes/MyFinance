@@ -212,7 +212,10 @@ function StackPiece({ a, index, count, top, height, onMeasure, children }: {
     <Animated.View
       style={[{
         position: 'absolute', left: 0, right: 0, top,
-        zIndex: count - index, elevation: count - index,
+        // Sem elevation: no Android ela faz a carta escapar do
+        // recorte do contêiner e desenhar por cima do card de
+        // baixo — o fantasma que Tiago viu no vídeo (2026-12-29).
+        zIndex: count - index,
       }, style]}
       onLayout={(e) => onMeasure(index, e.nativeEvent.layout.height)}
     >
@@ -312,6 +315,11 @@ function CardStackCollapse({ open, items, fallbackHeights, onTouchStart, onTouch
  *  aqui é a mesma geometria da ProgressBar sobre cor, só que
  *  em peças separadas, porque barra e rótulos viajam para
  *  lugares diferentes na faixa breve. */
+function segQ(q: number, a: number, b: number): number {
+  'worklet';
+  return Math.max(0, Math.min(1, (q - a) / (b - a)));
+}
+
 function TotalCard({ summary, pct, over, brief }: {
   summary: BudgetMonthSummary;
   pct: number;
@@ -339,23 +347,33 @@ function TotalCard({ summary, pct, over, brief }: {
   const containerStyle = useAnimatedStyle(() => ({
     height: 133 + (68 - 133) * q.value,
   }), [q]);
+  // Cada peça na sua vez: orçado/gasto e o rótulo da direita
+  // saem primeiro, o percentual sobe, o Estourou/Falta anda
+  // pela base e só depois sobe junto do valor — nenhuma peça
+  // atravessa o texto de outra no caminho.
   const subStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -24 * q.value }],
+    transform: [{ translateY: -24 * segQ(q.value, 0, 0.5) }],
   }), [q]);
   const barStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -5 * q.value }, { scaleY: 1 - 0.45 * q.value }],
+    transform: [
+      { translateY: -5 * segQ(q.value, 0.5, 1) },
+      { scaleY: 1 - 0.45 * segQ(q.value, 0.5, 1) },
+    ],
   }), [q]);
   const labelsStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -37 * q.value }],
+    transform: [{ translateY: -37 * segQ(q.value, 0.15, 0.8) }],
   }), [q]);
   const rightLabelStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: 130 * q.value }],
+    transform: [{ translateX: 130 * segQ(q.value, 0, 0.45) }],
   }), [q]);
   const footLabelStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: labelTravelX * q.value }, { translateY: -59 * q.value }],
+    transform: [
+      { translateX: labelTravelX * segQ(q.value, 0, 0.55) },
+      { translateY: -59 * segQ(q.value, 0.45, 1) },
+    ],
   }), [q, labelTravelX]);
   const valueStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -59 * q.value }],
+    transform: [{ translateY: -59 * segQ(q.value, 0.35, 1) }],
   }), [q]);
   return (
     <Animated.View
@@ -366,8 +384,11 @@ function TotalCard({ summary, pct, over, brief }: {
       <View
         className="flex-row items-center"
         style={{
-          position: 'absolute', left: 16, right: 16, top: 14, zIndex: 6,
-          gap: 7, backgroundColor: '#064E3B', paddingBottom: 4,
+          // Máscara sólida desde o topo: orçado/gasto recolhe
+          // atrás do título sem vazar por baixo dele.
+          position: 'absolute', left: 0, right: 0, top: 0, zIndex: 6,
+          gap: 7, backgroundColor: '#064E3B',
+          paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4,
         }}
       >
         <Text className="font-extrabold text-white flex-1" style={{ fontSize: 16 }} numberOfLines={1}>
@@ -386,7 +407,7 @@ function TotalCard({ summary, pct, over, brief }: {
       </Animated.Text>
       <Animated.View
         style={[{
-          position: 'absolute', left: 16, right: 16, top: 59, zIndex: 4,
+          position: 'absolute', left: 16, right: 16, top: 59, zIndex: 2,
           flexDirection: 'row', alignItems: 'center', height: 13, gap: 2,
         }, barStyle]}
       >
@@ -402,8 +423,11 @@ function TotalCard({ summary, pct, over, brief }: {
       </Animated.View>
       <Animated.View
         style={[{
+          // Fundo verde: ao cruzar a barrinha subindo, os
+          // rótulos passam na frente dela sem texto vazado.
           position: 'absolute', left: 16, right: 16, top: 75, zIndex: 3,
           flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 3,
+          backgroundColor: '#064E3B', paddingVertical: 2,
         }, labelsStyle]}
       >
         <Text className="font-extrabold" style={{ fontSize: 11.5, lineHeight: 14, color: '#FFFFFF' }}>
@@ -419,8 +443,9 @@ function TotalCard({ summary, pct, over, brief }: {
       </Animated.View>
       <Animated.Text
         style={[{
-          position: 'absolute', left: 16, top: 97, zIndex: 5,
+          position: 'absolute', left: 14, top: 97, zIndex: 5,
           fontSize: 12.5, color: 'rgba(255,255,255,0.85)',
+          backgroundColor: '#064E3B', paddingHorizontal: 2,
         }, footLabelStyle]}
         onLayout={(e) => setLabelWidth(e.nativeEvent.layout.width)}
       >
@@ -429,7 +454,8 @@ function TotalCard({ summary, pct, over, brief }: {
       <Animated.Text
         className="font-extrabold text-white tabular-nums"
         style={[{
-          position: 'absolute', right: 16, top: 94, zIndex: 5, fontSize: 18,
+          position: 'absolute', right: 14, top: 94, zIndex: 5, fontSize: 18,
+          backgroundColor: '#064E3B', paddingHorizontal: 2,
         }, valueStyle]}
         onLayout={(e) => setValueWidth(e.nativeEvent.layout.width)}
       >
@@ -591,7 +617,7 @@ export default function OrcamentoScreen() {
             );
             const parentId = parentRow ? (parentRow.parent_id ?? parentRow.category_id) : g.categoryId;
             return (
-              <Card key={g.name} className="!py-3.5">
+              <Card key={g.name} className="!py-3.5" style={{ overflow: 'hidden' }}>
                 <Pressable
                   onPress={() => {
                     if (expanded) {
