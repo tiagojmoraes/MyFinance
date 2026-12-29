@@ -114,13 +114,13 @@ const SubCard = React.memo(function SubCard({
       <View className="flex-row" style={{ marginTop: 7 }}>
         <View className="flex-1">
           <Text className="font-bold" style={{ fontSize: 9.5, letterSpacing: 0.8, color: '#94A3B8' }}>ORÇADO</Text>
-          <Text className="font-semibold text-slate-700 tabular-nums" style={{ fontSize: 13.5 }}>
+          <Text className="font-extrabold text-slate-700 tabular-nums" style={{ fontSize: 13.5 }}>
             {formatBRL(sub.budgetCents)}
           </Text>
         </View>
         <View className="flex-1">
           <Text className="font-bold" style={{ fontSize: 9.5, letterSpacing: 0.8, color: '#94A3B8' }}>GASTO</Text>
-          <Text className="font-semibold text-slate-700 tabular-nums" style={{ fontSize: 13.5 }}>
+          <Text className="font-extrabold text-slate-700 tabular-nums" style={{ fontSize: 13.5 }}>
             {formatBRL(sub.spentCents)}
           </Text>
         </View>

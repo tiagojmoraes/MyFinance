@@ -112,7 +112,10 @@ const DeckCardFace = React.memo(function DeckCardFace({
           />
         </View>
         <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.88)', marginTop: 2 }} numberOfLines={1}>
-          Orçado {formatBRL(item.amountCents)} · Gasto {formatBRL(item.spentCents)}
+          Orçado{' '}
+          <Text className="font-extrabold text-white tabular-nums">{formatBRL(item.amountCents)}</Text>
+          {' · Gasto '}
+          <Text className="font-extrabold text-white tabular-nums">{formatBRL(item.spentCents)}</Text>
         </Text>
         {/* Barra única em branco sobre a cor da faixa; o % mora
             só nela (consumido × sobrando). */}
