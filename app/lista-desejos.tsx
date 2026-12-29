@@ -4,14 +4,12 @@
  * CADASTRO: Prioridade* (classificação: Prioridade / Necessário / Desejo),
  * Descrição*, Valor* e Link (opcional). Tudo que tem * é obrigatório.
  *
- * LAYOUT (mesmo padrão do app — fechinha para expandir):
- *   > Programação de Compra (metodologia do mês no topo)
- *     > Prioridade — Total R$ 3.000,00 — 2 itens
- *         Item — R$ 2.000,00
- *             [barra de progressão]
- *             [Reservar] [Alterar] [Excluir]
- *     > Necessário — Total — itens
- *     > Desejo — Total — itens
+ * LAYOUT (repaginado aprovado em print 2026-12-29, mesma
+ * linguagem e movimentos do Orçamento): card marrom-âmbar
+ * "Como conseguir comprar" fixo abaixo do hero — cheio no
+ * topo, faixa breve resumida rolando ou com grupo aberto;
+ * grupos Prioridade/Necessário/Desejo recolhidos com bolinha,
+ * um aberto por vez, recolhe em 2,5s deslizando tipo cartão.
  *
  * METODOLOGIA (hierarquia — 5.2): Orçamento + Poupança Mensal entram primeiro
  * (obrigatórios); a sobra do mês concorre para a Programação de Compra na ordem
@@ -38,6 +36,10 @@ import { View, Text, Pressable, Linking, Modal } from 'react-native';
 import {
   Screen, Card, Button, EmptyState, Select, TextField, ProgressBar, CountBadge,
 } from '../src/components/ui';
+import {
+  CalendarioIcon, CardMesMovimento, CardStackCollapse,
+} from '../src/components/CardMesMovimento';
+import { budgetMonthClosed } from '../src/lib/budgetSummaryView';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
@@ -57,6 +59,14 @@ const CLASSES: Array<{ id: WishlistClass; label: string }> = [
   { id: 'DESEJO', label: 'Desejo' },
 ];
 
+const CLASS_ICONS: Record<WishlistClass, string> = {
+  PRIORIDADE: '⭐',
+  NECESSARIO: '🧺',
+  DESEJO: '🎁',
+};
+
+const MONTHS_LONG = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
 export default function ListaDesejosScreen() {
   const services = useServices();
   const bump = useAppStore((s) => s.bump);
@@ -73,7 +83,24 @@ export default function ListaDesejosScreen() {
 
   const [classes, setClasses] = React.useState<WishlistClassView[]>([]);
   const [method, setMethod] = React.useState<WishlistMethodology | null>(null);
-  const [openCls, setOpenCls] = React.useState<Record<string, boolean>>({ PRIORIDADE: true });
+  // Grupo aberto: começa tudo recolhido, um por vez, recolhe
+  // sozinho em 2,5s parado (dedo pousado dentro segura).
+  const [expandedCls, setExpandedCls] = React.useState<string | null>(null);
+  const [scrolled, setScrolled] = React.useState(false);
+  const expandedTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const armExpandedTimer = React.useCallback((cls?: string) => {
+    if (expandedTimer.current) clearTimeout(expandedTimer.current);
+    expandedTimer.current = setTimeout(
+      () => setExpandedCls((cur) => (cls == null || cur === cls ? null : cur)),
+      2500
+    );
+  }, []);
+  const holdExpandedTimer = React.useCallback(() => {
+    if (expandedTimer.current) clearTimeout(expandedTimer.current);
+  }, []);
+  React.useEffect(() => () => {
+    if (expandedTimer.current) clearTimeout(expandedTimer.current);
+  }, []);
   const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string; include: number; type: string }>>([]);
   const [boxId, setBoxId] = React.useState<string | null>(null);
 
@@ -216,111 +243,167 @@ export default function ListaDesejosScreen() {
   };
 
   const renderItem = (it: WishlistItemView) => (
-    <Card key={it.id} className="!py-3 gap-1.5 ml-3">
-      <View className="flex-row justify-between items-start gap-2">
-        <View className="flex-1">
-          <View className="flex-row items-center gap-1.5 flex-wrap">
-            <Text className="font-semibold text-slate-900 flex-shrink" numberOfLines={2}>{it.description}</Text>
-            {it.link ? (
-              <Pressable
-                onPress={() => Linking.openURL(it.link!).catch(() => showToast('Não foi possível abrir o link', 'err'))}
-                accessibilityRole="link"
-                accessibilityLabel="Abrir link do item"
-                className="bg-sky-50 rounded px-1.5 py-0.5"
-              >
-                <Text className="text-xs font-semibold text-sky-700">🔗 link</Text>
-              </Pressable>
-            ) : null}
-            {it.pronto ? (
-              <Text className="text-xs font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                ✓ Pronto para comprar
-              </Text>
-            ) : null}
+    <View
+      key={it.id}
+      className="rounded-2xl"
+      style={{
+        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#F8FAFC',
+        paddingHorizontal: 14, paddingVertical: 11,
+      }}
+    >
+      <View className="flex-row items-center" style={{ gap: 7 }}>
+        <Text className="font-bold text-slate-900 flex-1" style={{ fontSize: 15 }} numberOfLines={1}>
+          {it.description}
+        </Text>
+        {it.pronto ? (
+          <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#D1FAE5' }}>
+            <Text className="font-extrabold" style={{ fontSize: 11, color: '#065F46' }}>✓ Pronto para comprar</Text>
           </View>
-          {/* v69 (5.4): barra de progressão — valor do item, quanto já reservou
-              e quanto falta reservar */}
-          <Text className="text-xs text-slate-500 mt-1">
-            Valor {formatBRL(it.target_cents)} · reservado {formatBRL(it.reserved_cents)} · falta {formatBRL(it.faltaCents)}
+        ) : (
+          <Text className="font-extrabold tabular-nums" style={{ fontSize: 15, color: '#047857' }}>
+            {formatBRL(it.target_cents)}
           </Text>
-          <ProgressBar pct={it.pct} kind="meta" leftWord="reservado" className="mt-1" />
-        </View>
-        <Text className={`font-bold ${it.pronto ? 'text-emerald-700' : 'text-slate-900'}`}>{formatBRL(it.target_cents)}</Text>
+        )}
       </View>
-      <View className="flex-row gap-2 justify-end">
+      <View className="flex-row" style={{ marginTop: 7 }}>
+        <View className="flex-1">
+          <Text className="font-bold" style={{ fontSize: 9.5, letterSpacing: 0.8, color: '#94A3B8' }}>RESERVADO</Text>
+          <Text className="font-extrabold text-slate-700 tabular-nums" style={{ fontSize: 13.5 }}>
+            {formatBRL(it.reserved_cents)}
+          </Text>
+        </View>
+        <View className="flex-1">
+          <Text className="font-bold" style={{ fontSize: 9.5, letterSpacing: 0.8, color: '#94A3B8' }}>
+            {it.pronto ? 'VALOR' : 'FALTA'}
+          </Text>
+          <Text className="font-extrabold text-slate-700 tabular-nums" style={{ fontSize: 13.5 }}>
+            {formatBRL(it.pronto ? it.target_cents : it.faltaCents)}
+          </Text>
+        </View>
+      </View>
+      <ProgressBar pct={it.pct} kind="meta" leftWord="reservado" className="mt-2" />
+      <View className="flex-row items-center" style={{ gap: 8, marginTop: 10 }}>
         {!it.pronto ? (
           <Pressable
             onPress={() => abrirReserva(it)}
             accessibilityRole="button"
             accessibilityLabel={`Reservar dinheiro para ${it.description}`}
-            className="bg-emerald-600 rounded-lg px-3 py-2"
+            className="rounded-full items-center justify-center"
+            style={{ backgroundColor: '#064E3B', paddingHorizontal: 18, paddingVertical: 9 }}
           >
-            <Text className="text-xs font-bold text-white">Reservar</Text>
+            <Text className="font-extrabold text-white" style={{ fontSize: 13 }}>Reservar</Text>
           </Pressable>
         ) : (
           <Pressable
             onPress={() => router.push({ pathname: '/lancamento', params: { wish: it.id } })}
             accessibilityRole="button"
             accessibilityLabel={`Comprar ${it.description} (virar lançamento)`}
-            className="bg-violet-600 rounded-lg px-3 py-2"
+            className="rounded-full items-center justify-center"
+            style={{ backgroundColor: '#064E3B', paddingHorizontal: 18, paddingVertical: 9 }}
           >
-            <Text className="text-xs font-bold text-white">Comprar</Text>
+            <Text className="font-extrabold text-white" style={{ fontSize: 13 }}>Comprar</Text>
           </Pressable>
         )}
         <Pressable
           onPress={() => alterar(it)}
           accessibilityRole="button"
           accessibilityLabel={`Alterar ${it.description}`}
-          className="bg-slate-100 rounded-lg px-3 py-2"
+          className="rounded-full items-center justify-center"
+          style={{ backgroundColor: '#D97706', paddingHorizontal: 18, paddingVertical: 9 }}
         >
-          <Text className="text-xs font-semibold text-slate-600">Alterar</Text>
+          <Text className="font-extrabold text-white" style={{ fontSize: 13 }}>Alterar</Text>
         </Pressable>
         <Pressable
           onPress={() => setDeleting(it)}
           accessibilityRole="button"
           accessibilityLabel={`Excluir ${it.description}`}
-          className="bg-rose-50 rounded-lg px-3 py-2"
+          className="rounded-full items-center justify-center"
+          style={{
+            backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#FECDD3',
+            paddingHorizontal: 16, paddingVertical: 9,
+          }}
         >
-          <Text className="text-xs font-semibold text-rose-600">Excluir</Text>
+          <Text className="font-extrabold" style={{ fontSize: 13, color: '#B91C1C' }}>Excluir</Text>
         </Pressable>
+        {it.link ? (
+          <Pressable
+            onPress={() => Linking.openURL(it.link!).catch(() => showToast('Não foi possível abrir o link', 'err'))}
+            accessibilityRole="link"
+            accessibilityLabel="Abrir link do item"
+            className="ml-auto"
+            hitSlop={8}
+          >
+            <Text className="font-extrabold" style={{ fontSize: 12.5, color: '#0369A1' }}>🔗 link</Text>
+          </Pressable>
+        ) : null}
       </View>
-    </Card>
+    </View>
   );
 
   const renderClassGroup = (c: WishlistClassView) => {
-    const open = !!openCls[c.cls];
+    const expanded = expandedCls === c.cls;
+    const mc = method?.classes.find((m) => m.cls === c.cls);
+    const reservedCents = c.items.reduce((a, it) => a + it.reserved_cents, 0);
+    const pct = c.totalCents > 0 ? Math.round((reservedCents / c.totalCents) * 100) : 0;
+    const subtitle = c.itemCount === 0
+      ? 'Nenhum item nesta classificação'
+      : mc && mc.startMonth > 0
+        ? `do ${mc.startMonth}º ao ${mc.endMonth}º mês`
+        : 'sem sobra, não começa';
     return (
-      <View key={c.cls} className="gap-1.5">
+      <Card key={c.cls} className="!py-3.5" style={{ overflow: 'hidden' }}>
         <Pressable
-          onPress={() => setOpenCls((cur) => ({ ...cur, [c.cls]: !open }))}
+          onPress={() => {
+            if (expanded) {
+              holdExpandedTimer();
+              setExpandedCls(null);
+            } else {
+              setExpandedCls(c.cls);
+              armExpandedTimer(c.cls);
+            }
+          }}
           accessibilityRole="button"
-          accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} ${c.label}`}
-          className="flex-row items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-3"
+          accessibilityState={{ expanded }}
+          accessibilityLabel={`${c.label}, ${c.itemCount} ${c.itemCount === 1 ? 'item' : 'itens'}. ${expanded ? 'Recolher' : 'Expandir'}`}
+          style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
         >
-          <CountBadge count={c.itemCount} open={open} />
-          <View className="flex-1">
-            <Text className="font-semibold text-slate-900">{c.label}</Text>
-            <Text className="text-xs text-slate-500">Total {formatBRL(c.totalCents)}</Text>
+          <View className="flex-row items-center" style={{ gap: 11 }}>
+            <View
+              className="items-center justify-center rounded-2xl"
+              style={{ width: 48, height: 48, backgroundColor: '#FEF3C7' }}
+            >
+              <Text style={{ fontSize: 24 }}>{CLASS_ICONS[c.cls]}</Text>
+              <CountBadge count={c.itemCount} variant="tile" />
+            </View>
+            <View className="flex-1">
+              <Text className="font-extrabold text-slate-900" style={{ fontSize: 17 }} numberOfLines={1}>
+                {c.label}
+              </Text>
+              <Text className="text-xs text-slate-500" style={{ marginTop: 3 }} numberOfLines={1}>
+                {c.itemCount > 0 ? (
+                  <>
+                    Total{' '}
+                    <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(c.totalCents)}</Text>
+                    {' · '}{subtitle}
+                  </>
+                ) : subtitle}
+              </Text>
+            </View>
           </View>
-          {method ? (
-            (() => {
-              const mc = method.classes.find((m) => m.cls === c.cls);
-              if (!mc || mc.itemCount === 0) return null;
-              return (
-                <Text className="text-xs font-semibold text-violet-700 bg-violet-50 px-1.5 py-0.5 rounded">
-                  {mc.startMonth > 0 ? `começa no ${mc.startMonth}º mês` : 'sem sobra'}
-                </Text>
-              );
-            })()
+          {c.itemCount > 0 ? (
+            <ProgressBar pct={pct} kind="meta" leftWord="reservado" className="mt-2" />
           ) : null}
         </Pressable>
-        {open ? (
-          c.items.length === 0 ? (
-            <Text className="text-xs text-slate-400 ml-4">Nenhum item nesta classificação.</Text>
-          ) : (
-            c.items.map(renderItem)
-          )
-        ) : null}
-      </View>
+        {/* Recolhe tipo cartão: itens entram atrás um do outro
+            e a pilha atrás do cabeçalho do grupo. */}
+        <CardStackCollapse
+          open={expanded}
+          fallbackHeights={c.items.map(() => 160)}
+          onTouchStart={holdExpandedTimer}
+          onTouchEnd={() => armExpandedTimer(c.cls)}
+          items={c.items.map(renderItem)}
+        />
+      </Card>
     );
   };
 
@@ -339,44 +422,94 @@ export default function ListaDesejosScreen() {
         <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
       </Pressable>
       <View className="flex-1 min-w-0">
-        <Text className="text-2xl font-bold text-white" numberOfLines={1}>Programação de Compra</Text>
+        <Text className="text-xl font-bold text-white" numberOfLines={1}>Programação de Compra</Text>
         <Text className="text-sm text-white/85 mt-0.5" numberOfLines={1}>{monthLabel(month)}</Text>
       </View>
+      <Pressable
+        onPress={novoItem}
+        accessibilityRole="button"
+        accessibilityLabel="Novo item da Programação de Compra"
+        hitSlop={8}
+        className="bg-white/20 rounded-full w-11 h-11 items-center justify-center"
+      >
+        <Text className="text-2xl font-bold text-white leading-7">＋</Text>
+      </Pressable>
     </View>
   );
 
-  return (
-    <Screen hero={hero}>
-      {/* Metodologia (5.2) — hierarquia e meses para comprar */}
-      <Card className="gap-1.5 border-violet-200">
-        <Text className="font-semibold text-slate-900">{ICONS.reserva} Como conseguir comprar</Text>
-        {method ? (
-          <>
-            {/* v89: as frases "Para comprar tudo de Prioridade, você…", "Para
-                comprar tudo, você demora…" e "Sobra do mês · Orçamento… ·
-                Poupança mensal…" SAÍRAM daqui. A projeção mês a mês agora
-                aparece EXCLUSIVAMENTE no card "Programação de Compra" do
-                Fluxo (com a mesma cascata Prioridade → Necessário → Desejo).
-                Esta tela fica só com o RESUMO POR CLASSIFICAÇÃO (itens, valor,
-                meses) para consulta rápida. */}
-            {method.classes.filter((c) => c.itemCount > 0).map((c) => (
-              <Text key={c.cls} className="text-xs text-slate-600">
-                • {c.label}: {formatBRL(c.totalCents)} ({c.itemCount} item(ns)){c.startMonth > 0 ? ` — do ${c.startMonth}º ao ${c.endMonth}º mês` : ' — sem sobra, não começa'}
-              </Text>
-            ))}
-          </>
-        ) : (
-          <Text className="text-sm text-slate-500">Calculando a sobra do mês…</Text>
-        )}
-        <Button label="＋ Novo item" onPress={novoItem} bg="bg-[#064E3B]" />
-      </Card>
+  const totalItens = classes.reduce((a, c) => a + c.itemCount, 0);
+  const totalCents = classes.reduce((a, c) => a + c.totalCents, 0);
+  const reservedCents = classes.reduce(
+    (a, c) => a + c.items.reduce((b, it) => b + it.reserved_cents, 0), 0
+  );
+  const pctReservado = totalCents > 0 ? Math.round((reservedCents / totalCents) * 100) : 0;
+  const closed = budgetMonthClosed(month, monthOf(todaySP()));
 
-      {classes.every((c) => c.itemCount === 0) ? (
-        <EmptyState
-          icon={ICONS.listaDesejos}
-          title="Nenhum item na Programação de Compra"
-          hint="Cadastre o primeiro item: Prioridade, Descrição e Valor (link é opcional)."
+  return (
+    <Screen
+      hero={hero}
+      onScroll={(e) => {
+        const y = e.nativeEvent.contentOffset.y;
+        setScrolled((cur) => (cur ? y > 8 : y > 40));
+      }}
+      headerArea={totalItens > 0 ? (
+        <CardMesMovimento
+          bg="#92400E"
+          title="Como conseguir comprar"
+          icon={<CalendarioIcon />}
+          seal={(
+            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#FEF3C7' }}>
+              <Text className="font-extrabold" style={{ fontSize: 11, color: '#92400E' }}>
+                {totalItens} {totalItens === 1 ? 'item' : 'itens'}
+              </Text>
+            </View>
+          )}
+          sub={(
+            <>
+              <Text className="font-extrabold">Total</Text>{' '}
+              <Text className="font-extrabold text-white tabular-nums">{formatBRL(totalCents)}</Text>
+              {' · '}
+              <Text className="font-extrabold">Reservado</Text>{' '}
+              <Text className="font-extrabold text-white tabular-nums">{formatBRL(reservedCents)}</Text>
+            </>
+          )}
+          pct={pctReservado}
+          leftText={`${pctReservado}% reservado`}
+          rightText={`${Math.max(0, 100 - pctReservado)}% faltando`}
+          footLabel="Sobra do mês"
+          footLabelExitsBrief
+          footValueCents={method?.sobraCents ?? 0}
+          brief={expandedCls != null || scrolled}
         />
+      ) : undefined}
+    >
+      {/* Mês + selo Aberto/Fechado, uma vez só (padrão Orçamento). */}
+      <View className="flex-row items-center" style={{ gap: 8, marginTop: 2 }}>
+        <Text className="font-extrabold" style={{ fontSize: 13, letterSpacing: 0.6, color: '#475569' }}>
+          {(MONTHS_LONG[parseInt(month.slice(5, 7), 10) - 1] ?? '').toUpperCase()} DE {month.slice(0, 4)}
+        </Text>
+        <View
+          className="rounded-full"
+          style={{
+            paddingHorizontal: 8, paddingVertical: 2,
+            backgroundColor: closed ? '#E2E8F0' : '#FDE68A',
+          }}
+        >
+          <Text className="font-extrabold" style={{ fontSize: 11, color: closed ? '#64748B' : '#92400E' }}>
+            {closed ? '● Fechado' : '● Aberto'}
+          </Text>
+        </View>
+      </View>
+
+      {totalItens === 0 ? (
+        <>
+          <EmptyState
+            icon={ICONS.listaDesejos}
+            title="Nenhum item na Programação de Compra"
+            hint="Cadastre o primeiro item: Prioridade, Descrição e Valor (link é opcional)."
+          />
+          <Button label="＋ Novo item" onPress={novoItem} bg="bg-[#064E3B]" />
+        </>
       ) : (
         classes.map(renderClassGroup)
       )}
@@ -400,9 +533,9 @@ export default function ListaDesejosScreen() {
                       onPress={() => setFormCls(c.id)}
                       accessibilityRole="button"
                       accessibilityLabel={`Classificação ${c.label}`}
-                      className={`px-3 py-2 rounded-lg border ${active ? 'bg-violet-600 border-transparent' : 'bg-violet-50 border border-violet-200'}`}
+                      className={`px-3 py-2 rounded-full border ${active ? 'bg-[#92400E] border-transparent' : 'bg-[#FEF3C7] border border-[#FDE68A]'}`}
                     >
-                      <Text className={`text-xs font-bold ${active ? 'text-white' : 'text-violet-700'}`}>{c.label}</Text>
+                      <Text className={`text-xs font-extrabold ${active ? 'text-white' : 'text-[#92400E]'}`}>{c.label}</Text>
                     </Pressable>
                   );
                 })}
@@ -422,6 +555,7 @@ export default function ListaDesejosScreen() {
               label={editId ? 'Salvar alterações' : 'Cadastrar item'}
               onPress={salvarForm}
               loading={busy}
+              bg="bg-[#064E3B]"
               disabled={!formDesc.trim() || formCents <= 0}
             />
             <Button label="Cancelar" variant="ghost" onPress={resetForm} />
@@ -458,7 +592,7 @@ export default function ListaDesejosScreen() {
               onSelect={setOrigem}
               emptyLabel="Escolha a origem"
             />
-            <Button label="Reservar" onPress={confirmarReserva} loading={busy} />
+            <Button label="Reservar" onPress={confirmarReserva} loading={busy} bg="bg-[#064E3B]" />
             <Button label="Cancelar" variant="ghost" onPress={() => setReserving(null)} />
           </Pressable>
         </Pressable>
