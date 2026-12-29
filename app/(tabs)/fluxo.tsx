@@ -1204,6 +1204,11 @@ export default function FluxoScreen() {
   const [wishClassOpen, setWishClassOpen] = React.useState<Record<string, boolean>>({});
   // v68: ajustes DIÁRIOS do saldo do dia vindos de Orçamento/Poupança (null = módulo desligado)
   const [resumoOpen, setResumoOpen] = React.useState(false);
+  // Reserva da lista só assume a altura dos módulos no FIM da
+  // abertura deslizando (e só cai no fim do fechamento): durante
+  // a animação quem empurra/puxa a lista é o deslocamento na
+  // thread de UI, no mesmo quadro da altura — sem sobrepor.
+  const [resumoReservaOpen, setResumoReservaOpen] = React.useState(false);
   const [resumoRecolhido, setResumoRecolhido] = React.useState(false);
   const [savingsOpen, setSavingsOpen] = React.useState(false);
   // Opção C (aprovada 2026-12-18): Orçamento/Programação/Poupança em
@@ -1267,13 +1272,22 @@ export default function FluxoScreen() {
   // parado 2,5s, recolhe DESLIZANDO — o Orçamento mora aqui dentro
   // e era o expandido que não recolhia sozinho no Fluxo. Fechar na
   // mão usa o mesmo deslize (antes desmontava de uma vez).
+  // Coreografia (vídeo 2026-12-29, "muito feio a expansão e
+  // retração"): abrir era instantâneo — caixa bege vazia em altura
+  // cheia cobrindo a lista e o card surgindo depois; fechar
+  // encolhia POR CIMA, revelando os itens escondidos atrás. Agora
+  // uma animação só (0 fechado → 1 aberto) manda na altura dos
+  // módulos E no deslocamento da lista no mesmo quadro: abrir
+  // empurra a lista para baixo, fechar puxa para cima, conteúdo
+  // recortado deslizando — nunca sobrepondo, sem compensação de
+  // rolagem no fim (a reserva assume/cai no mesmo commit em que
+  // o deslocamento zera).
   const resumoClosingRef = React.useRef(false);
-  const resumoClosingSV = useSharedValue(0);
-  // Quanto a lista sobe junto enquanto o Resumo encolhe: só a parte
-  // que a compensação de rolagem do fim não cobre (perto do topo).
-  const resumoCloseShiftSV = useSharedValue(0);
-  const resumoCloseProgressSV = useSharedValue(0);
-  const resumoCloseDeltaRef = React.useRef(0);
+  const resumoAnimandoSV = useSharedValue(0);
+  const resumoAnimSV = useSharedValue(0);
+  // Empurrão extra ao expandir do recolhido pela rolagem: a lista
+  // desce junto e, no fim, a rolagem absorve o empurrão.
+  const resumoPushSV = useSharedValue(0);
   const resumoIdleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const resumoIdleArmAtRef = React.useRef(0);
   const armResumoIdleRef = React.useRef<(() => void) | null>(null);
@@ -1284,6 +1298,11 @@ export default function FluxoScreen() {
   // reserva muda (layout effect), nunca num setTimeout depois —
   // entre um e outro pintava um quadro saltado: o piscar.
   const resumoPendingScrollRef = React.useRef<number | null>(null);
+  // Absorção do empurrão (expandir do recolhido): rolagem e
+  // redução do deslocamento no mesmo layout effect, antes de
+  // pintar — um sem o outro pintava um quadro saltado.
+  const resumoPendingPushRef = React.useRef<{ alvo: number | null; resto: number } | null>(null);
+  const [resumoScrollTick, setResumoScrollTick] = React.useState(0);
   const resumoPagerHRef = React.useRef(76);
   // Medição das páginas do Resumo: altura fechada conhecida de cada
   // módulo e janela em que a medição é ignorada (conteúdo ainda
@@ -1375,9 +1394,10 @@ export default function FluxoScreen() {
         resumoProgress.value = 0;
         return;
       }
-      // Fechando deslizando (timer ou toque): a animação manda no
-      // progresso; evento de rolagem não desfaz nem acelera.
-      if (resumoClosingSV.value) return;
+      // Abrindo/fechando deslizando (timer ou toque): a animação
+      // manda na altura; evento de rolagem não desfaz nem acelera
+      // (a âncora é refeita no fim da animação).
+      if (resumoAnimandoSV.value) return;
       if (resumoIgnoreSV.value) {
         resumoAnchorY.value = y;
         resumoProgress.value = 0;
@@ -3914,14 +3934,15 @@ const configureBudget = React.useCallback(() => {
    *  O desaparecer ao rolar a lista continua igual (máquina de
    *  estados em src/lib/resumoMes.ts): rolar recolhe gradual até
    *  sobrar só a linha do título dentro do card; voltar ao topo
-   *  expande; toque no título abre/fecha na hora. */
+   *  expande; toque no título abre/fecha deslizando empurrando a
+   *  lista (2026-12-29). */
   const modulosMes: Array<{ key: string; label: string; node: React.ReactNode }> = [];
   if (showBudgetCard) modulosMes.push({ key: 'orcamento', label: 'Orçamento', node: budgetCard });
   if (wishlistOn) modulosMes.push({ key: 'programacao', label: 'Programação', node: wishlistCard });
   if (showSavingsCard) modulosMes.push({ key: 'poupanca', label: 'Poupança', node: savingsCard });
-  // Toque no título: fechado ou recolhido abre NA HORA (altura
-  // natural, sem depender de medição nem da posição da lista);
-  // expandido fecha na mão, como antes.
+  // Toque no título: fechado ou recolhido abre deslizando
+  // empurrando a lista (sem depender de medição); expandido
+  // fecha deslizando puxando a lista de volta.
   const resumoExpandido = resumoOpen && !resumoRecolhido;
   // Geometria do carrossel: área útil = janela menos a margem de
   // 6 dos dois lados (bem perto da borda, desenho aprovado
@@ -3990,69 +4011,101 @@ const configureBudget = React.useCallback(() => {
       }, 0);
     }
   }, [resumoReservaH, resumoCollapsePx, resumoProgress, resumoScrollY]);
-  // Fechar o Resumo DESLIZANDO (timer de 2,5s ou toque no título):
-  // o progresso anima até 1 em 280ms encolhendo a área dos módulos
-  // e a lista sobe junto na parte que a compensação de rolagem não
-  // cobre (perto do topo); só no fim o estado fecha, a reserva cai
-  // e a rolagem compensa — sem salto e sem "tá lá, não está mais".
+  // Abrir/fechar o Resumo DESLIZANDO empurrando a lista (vídeo
+  // 2026-12-29): resumoAnimSV 0→1 abrindo, 1→0 fechando, manda na
+  // altura dos módulos e no deslocamento da lista no mesmo quadro
+  // (resumoListStyle) — a lista desce/sobe junto, nunca fica
+  // escondida atrás do card. A reserva só assume/cai no fim, no
+  // mesmo commit em que o deslocamento zera: sem salto, sem
+  // compensação de rolagem, sem "tá lá, não está mais".
+  const absorverResumoPush = React.useCallback(() => {
+    const push = resumoPushSV.value;
+    if (push <= 0) return;
+    const y = resumoScrollY.value;
+    const absorvido = Math.min(y, push);
+    resumoPendingPushRef.current = {
+      alvo: absorvido > 0 ? y - absorvido : null,
+      resto: push - absorvido,
+    };
+    setResumoScrollTick((t) => t + 1);
+  }, [resumoPushSV, resumoScrollY]);
+  const finalizarAbrirResumo = React.useCallback(() => {
+    // Fechamento assumiu no meio: quem finaliza é ele.
+    if (resumoClosingRef.current) return;
+    resumoAnimandoSV.value = 0;
+    setResumoReservaOpen(true);
+    // Âncora refeita onde a lista parou: arrastar durante a
+    // abertura não pode recolher de repente no primeiro evento.
+    resumoStateRef.current = {
+      ...resumoStateRef.current,
+      recolhido: false, progress: 0, anchorY: resumoScrollY.value,
+    };
+    resumoAnchorY.value = resumoScrollY.value;
+    resumoIgnoreSV.value = 1;
+    syncResumoRecolhido(false);
+    absorverResumoPush();
+  }, [absorverResumoPush, resumoAnimandoSV, resumoAnchorY, resumoIgnoreSV, resumoScrollY, syncResumoRecolhido]);
+  const abrirResumoDeslizando = (progressRecolhido?: number) => {
+    resumoClosingRef.current = false;
+    resumoAnimandoSV.value = 1;
+    resumoIgnoreSV.value = 1;
+    if (progressRecolhido != null && progressRecolhido > 0) {
+      // Expandir do recolhido pela rolagem: a altura volta e a
+      // lista desce junto pelo empurrão (absorvido no fim). O
+      // progresso é capturado antes do applyResumoState zerar.
+      const p = progressRecolhido;
+      resumoProgress.value = p;
+      const d = Math.min(resumoPagerHRef.current + 12, resumoCapH + 12);
+      resumoPushSV.value = withTiming(resumoPushSV.value + d * p, {
+        duration: 300, easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+      });
+      resumoProgress.value = withTiming(0, {
+        duration: 300, easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+      }, (finished) => {
+        if (finished) runOnJS(finalizarAbrirResumo)();
+      });
+      return;
+    }
+    resumoAnimSV.value = withTiming(1, {
+      duration: 320, easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    }, (finished) => {
+      if (finished) runOnJS(finalizarAbrirResumo)();
+    });
+  };
   const finalizarFecharResumo = React.useCallback(() => {
     if (!resumoClosingRef.current) return;
     resumoClosingRef.current = false;
-    resumoClosingSV.value = 0;
-    const delta = resumoCloseDeltaRef.current;
-    const y = resumoScrollY.value;
-    const alvo = Math.max(0, y - delta);
-    resumoCloseShiftSV.value = 0;
-    resumoCloseProgressSV.value = 0;
+    resumoAnimandoSV.value = 0;
     setWishOpen(false);
     setWishClassOpen({});
     setSavingsOpen(false);
-    // Alvo guardado ANTES de fechar: o layout effect aplica a
-    // rolagem no mesmo commit em que a reserva cai.
-    resumoPendingScrollRef.current = alvo !== y ? alvo : null;
+    setResumoReservaOpen(false);
     applyResumoState({
       open: false, recolhido: false, progress: 0,
       anchorY: null, ignoreScrollUntil: Date.now() + 400,
     });
-  }, [applyResumoState, resumoClosingSV, resumoCloseShiftSV, resumoCloseProgressSV, resumoScrollY]);
+    absorverResumoPush();
+  }, [absorverResumoPush, applyResumoState, resumoAnimandoSV]);
   const fecharResumoDeslizando = () => {
     const antes = resumoStateRef.current;
     if (!antes.open || antes.recolhido || resumoClosingRef.current) return;
     if (resumoIdleTimerRef.current) clearTimeout(resumoIdleTimerRef.current);
     resumoClosingRef.current = true;
-    resumoClosingSV.value = 1;
-    const delta = resumoPagerHRef.current + 12;
-    resumoCloseDeltaRef.current = delta;
-    resumoCloseShiftSV.value = Math.max(0, delta - resumoScrollY.value);
+    resumoAnimandoSV.value = 1;
     resumoIgnoreSV.value = 1;
-    // Recolhido só no fim: marcar já no início apagava o
-    // pictograma selecionado com o card ainda na tela (piscar).
-    resumoCloseProgressSV.value = 0;
-    resumoCloseProgressSV.value = withTiming(1, {
-      duration: 280, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
-    });
-    resumoProgress.value = withTiming(1, {
-      duration: 280, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
+    // Pictograma selecionado só apaga no fim (estado fecha lá):
+    // apagar no início piscava com o card ainda na tela.
+    resumoAnimSV.value = withTiming(0, {
+      duration: 300, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
     }, (finished) => {
       if (finished) runOnJS(finalizarFecharResumo)();
     });
   };
-  // Tocou de novo no meio do fechamento: cancela e reabre deslizando
-  // de volta, sem completar o fechamento.
+  // Tocou de novo no meio do fechamento: cancela e reabre
+  // deslizando de volta do ponto onde estava, sem completar.
   const cancelarFecharResumo = () => {
     if (!resumoClosingRef.current) return;
-    resumoClosingRef.current = false;
-    resumoClosingSV.value = 0;
-    cancelAnimation(resumoProgress);
-    cancelAnimation(resumoCloseProgressSV);
-    resumoIgnoreSV.value = 1;
-    syncResumoRecolhido(false);
-    resumoCloseProgressSV.value = withTiming(0, {
-      duration: 220, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
-    });
-    resumoProgress.value = withTiming(0, {
-      duration: 220, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
-    });
+    abrirResumoDeslizando();
   };
   // Arma/renova os 2,5s parados do Resumo expandido. Pausa com
   // Programação/Poupança expandidos dentro (eles recolhem primeiro,
@@ -4088,9 +4141,9 @@ const configureBudget = React.useCallback(() => {
     // eventos que devem rearmar/pausar a espera.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumoOpen, resumoRecolhido, resumoPage, wishOpen, savingsOpen, searchOpen, efetivandoFechamento, month]);
-  const onPressResumo = (deltaOverride?: number) => {
+  const onPressResumo = () => {
     const antes = resumoStateRef.current;
-    // Expandido: fechar deslizando (não desmontar de uma vez).
+    // Expandido (ou abrindo): fechar deslizando puxando a lista.
     // No meio do fechamento, o toque cancela e reabre.
     if (resumoClosingRef.current) {
       cancelarFecharResumo();
@@ -4101,60 +4154,71 @@ const configureBudget = React.useCallback(() => {
       fecharResumoDeslizando();
       return;
     }
-    const y = resumoScrollY.value;
-    applyResumoState(resumoMesPress(antes, y, Date.now()));
-    // A reserva da lista muda só no toque (abrir do fechado /
-    // fechar na mão): compensa a posição na mesma medida para os
-    // lançamentos não pularem. Durante a rolagem a reserva é
-    // fixa — é isso que acaba com a briga (igual à Fatura).
-    // deltaOverride: abrir pelo pictograma de OUTRO módulo — a
-    // altura que entra na reserva é a do módulo tocado, não a
-    // da página anterior (resumoPagerH ainda é dela neste render).
-    const delta = (deltaOverride ?? resumoPagerH) + 12;
-    const alvo = !antes.open ? y + delta
-      : antes.open && !antes.recolhido ? Math.max(0, y - delta)
-      : null;
-    if (alvo != null) resumoPendingScrollRef.current = alvo;
+    // Fechado ou recolhido pela rolagem: monta e desliza abrindo
+    // empurrando a lista — sem compensar a rolagem (era isso que
+    // fazia o card nascer por cima dos lançamentos).
+    const pRecolhido = antes.open && antes.recolhido ? resumoProgress.value : undefined;
+    applyResumoState(resumoMesPress(antes, resumoScrollY.value, Date.now()));
+    abrirResumoDeslizando(pRecolhido);
   };
-  // Aplica a compensação no commit em que a reserva mudou,
-  // antes de pintar: reserva nova e rolagem nova juntas.
+  // Absorção do empurrão no commit, antes de pintar: rolagem
+  // nova e deslocamento reduzido juntos, sem quadro saltado.
+  // Resto que a rolagem não absorveu (perto do topo) desliza
+  // para zero em vez de saltar.
   React.useLayoutEffect(() => {
     const alvo = resumoPendingScrollRef.current;
-    if (alvo == null) return;
-    resumoPendingScrollRef.current = null;
-    try { listRef.current?.scrollToOffset({ offset: alvo, animated: false }); } catch {}
-  }, [resumoOpen]);
+    if (alvo != null) {
+      resumoPendingScrollRef.current = null;
+      try { listRef.current?.scrollToOffset({ offset: alvo, animated: false }); } catch {}
+    }
+    const pend = resumoPendingPushRef.current;
+    if (!pend) return;
+    resumoPendingPushRef.current = null;
+    if (pend.alvo != null) {
+      try { listRef.current?.scrollToOffset({ offset: pend.alvo, animated: false }); } catch {}
+    }
+    resumoPushSV.value = pend.resto;
+    if (pend.resto > 0) {
+      resumoPushSV.value = withTiming(0, {
+        duration: 220, easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+      });
+    }
+  }, [resumoOpen, resumoScrollTick, resumoPushSV]);
   const resumoModulosStyle = useAnimatedStyle(() => ({
     // Expandido: menor entre natural e teto; sem medição, a
     // estimativa — abrir nunca depende de medição nem esconde a
-    // lista. Recolhendo ao rolar, encolhe gradual até zero.
+    // lista. Recolhendo ao rolar, encolhe gradual até zero;
+    // abrindo/fechando pelo toque, a animação recorta o conteúdo
+    // deslizando (nunca caixa vazia em altura cheia).
     // +12 = respiro embaixo das páginas, dentro do card.
     height: resumoMesHeight(
       resumoProgress.value,
       resumoPagerHAnim.value + 12,
       resumoCapH + 12
-    ),
-  }), [resumoPagerHAnim, resumoCapH]);
+    ) * resumoAnimSV.value,
+  }), [resumoPagerHAnim, resumoCapH, resumoAnimSV]);
   // Rolagem interna de cada página na MESMA altura animada: o card
   // que sai não é cortado de uma vez enquanto desliza.
   const resumoInnerHStyle = useAnimatedStyle(() => ({
     height: resumoPagerHAnim.value,
   }), [resumoPagerHAnim]);
-  // Lista descendo junto (opção A): deslocamento = quanto a
-  // altura animada já andou além da reserva ainda vigente,
-  // escalado pelo quanto o Resumo está expandido. Transform
-  // puro na thread de UI — nenhum layout, nenhuma consulta.
-  // Quando a reserva assume a altura nova, o deslocamento zera
-  // no mesmo commit em que o padding cresce: continuidade exata.
+  // Lista junto com o Resumo, no mesmo quadro da altura:
+  // abrindo, desce o quanto o card já cresceu; fechando, sobe o
+  // quanto já encolheu; trocando de módulo, acompanha a morfose
+  // além da reserva vigente (opção A). Transform puro na thread
+  // de UI — nenhum layout, nenhuma consulta. Quando a reserva
+  // assume/cai no fim da animação, o deslocamento zera no mesmo
+  // commit em que o padding muda: continuidade exata.
   const resumoListStyle = useAnimatedStyle(() => {
-    const shift = resumoOverlayVisivel && resumoOpenSV.value
-      ? (resumoPagerHAnim.value - resumoReservaH) * (1 - resumoProgress.value)
-        // Fechando deslizando: a lista sobe junto com o encolher
-        // na parte que a rolagem não compensa (perto do topo).
-        - resumoCloseShiftSV.value * resumoCloseProgressSV.value
-      : 0;
+    if (!resumoOverlayVisivel) return { transform: [{ translateY: 0 }] };
+    const d = Math.min(resumoPagerHAnim.value + 12, resumoCapH + 12);
+    const flag = resumoReservaOpen ? 1 : 0;
+    const shift =
+      (resumoAnimSV.value - flag) * d
+      + flag * (resumoPagerHAnim.value - resumoReservaH) * (1 - resumoProgress.value)
+      + resumoPushSV.value;
     return { transform: [{ translateY: shift }] };
-  }, [resumoOverlayVisivel, resumoReservaH, resumoPagerHAnim, resumoOpenSV, resumoProgress, resumoCloseShiftSV, resumoCloseProgressSV]);
+  }, [resumoOverlayVisivel, resumoReservaOpen, resumoReservaH, resumoPagerHAnim, resumoCapH, resumoAnimSV, resumoProgress, resumoPushSV]);
   // Toque no pictograma: seleção grava uma vez (alvo + página) e
   // o onScroll não desfaz durante o deslize programático.
   const setResumoPageTarget = (i: number | null) => {
@@ -4181,9 +4245,8 @@ const configureBudget = React.useCallback(() => {
     setResumoPageTarget(i);
     setResumoPage(i);
     if (!resumoStateRef.current.open) {
-      // Abrindo pelo pictograma: altura/reserva já nascem na do
-      // módulo tocado (sem morfose nem deslocamento da lista) e
-      // a compensação de abertura usa essa altura.
+      // Abrindo pelo pictograma: a altura-alvo já nasce na do
+      // módulo tocado e o deslize empurra a lista até ela.
       const m = modulosMes[i];
       const aberto = m?.key === 'orcamento' ? true
         : m?.key === 'programacao' ? wishOpen
@@ -4193,7 +4256,7 @@ const configureBudget = React.useCallback(() => {
       );
       resumoPagerHAnim.value = h;
       setResumoReservaH(h);
-      onPressResumo(h);
+      onPressResumo();
     } else {
       // Decide pelo ref (síncrono), não pelo render anterior:
       // cancelar o fechamento e cair aqui fechava de novo.
@@ -4478,7 +4541,7 @@ const configureBudget = React.useCallback(() => {
   // mês (parte do pulo de 2026-12-25). Só a busca muda a
   // geometria, como sempre.
   const resumoReserva = !searchOpen && modulosMes.length >= 2
-    ? 12 + 75 + 8 + 44 + (resumoOpen ? resumoReservaH + 12 : 0) + 16
+    ? 12 + 75 + 8 + 44 + (resumoReservaOpen ? resumoReservaH + 12 : 0) + 16
     : !searchOpen && modulosMes.length < 2
       ? 12 + 75 + 8 + singleResumoH + 16
       : 12 + 75 + 16;
