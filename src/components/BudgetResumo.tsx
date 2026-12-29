@@ -352,9 +352,6 @@ export const BudgetDeckCard = React.memo(function BudgetDeckCard({
               }}
             />
           ))}
-          <Text style={{ fontSize: 12, color: '#64748b', marginLeft: 2 }}>
-            {frontIndex + 1} de {items.length}
-          </Text>
         </View>
       ) : null}
     </View>

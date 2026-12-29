@@ -144,7 +144,7 @@ const SubCard = React.memo(function SubCard({
             <View
               className="absolute items-center justify-center rounded-full"
               style={{
-                top: -9, right: 6, minWidth: 21, height: 21, paddingHorizontal: 5,
+                top: -12, right: -8, minWidth: 21, height: 21, paddingHorizontal: 5,
                 backgroundColor: over ? '#E11D48' : '#047857',
                 borderWidth: 2, borderColor: '#FFFFFF',
               }}
