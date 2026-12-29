@@ -15,9 +15,10 @@
  *    saldo, bolinha com a quantidade de itens em cima, perto do
  *    "ta". A contagem bate com a lista que abre (mesma junção).
  * Cadastro continua o mesmo: um orçamento por categoria, com
- * vigência do mês visto para frente. "Alterar" do grupo revela o
- * Alterar de cada suborçamento (o grupo em si é soma dos subs,
- * sem teto próprio para editar quando não há orçamento no pai).
+ * vigência do mês visto para frente. "Alterar" fica direto em
+ * cada suborçamento, sempre visível, verde-escuro do padrão —
+ * o grupo é soma dos subs, sem botão próprio. Estourou troca
+ * "Falta" negativa por "Estourou" com o valor que passou.
  */
 
 import React from 'react';
@@ -30,7 +31,7 @@ import { formatBRL } from '../src/lib/money';
 import { todaySP, monthOf } from '../src/lib/dates';
 import {
   budgetCategoryGroups, budgetMonthClosed, budgetOver, budgetPctLabel,
-  type BudgetCategoryGroup, type BudgetSubRow,
+  type BudgetSubRow,
 } from '../src/lib/budgetSummaryView';
 import type { BudgetRow, BudgetMonthSummary } from '../src/services/BudgetService';
 
@@ -61,11 +62,10 @@ function saldoLabel(cents: number): string {
  *  completa dele: pílula pela cor do saldo e bolinha da
  *  quantidade em cima, perto do "ta". */
 const SubCard = React.memo(function SubCard({
-  sub, count, showEdit, onList, onEdit,
+  sub, count, onList, onEdit,
 }: {
   sub: BudgetSubRow;
   count: number | undefined;
-  showEdit: boolean;
   onList: (sub: BudgetSubRow) => void;
   onEdit: (sub: BudgetSubRow) => void;
 }) {
@@ -148,16 +148,14 @@ const SubCard = React.memo(function SubCard({
             </View>
           ) : null}
         </Pressable>
-        {showEdit ? (
-          <Pressable
-            onPress={() => onEdit(sub)}
-            accessibilityRole="button"
-            accessibilityLabel={`Alterar orçamento de ${sub.name}`}
-            className="bg-sky-600 rounded-lg px-3 min-h-[36px] items-center justify-center"
-          >
-            <Text className="text-xs font-bold text-white">Alterar</Text>
-          </Pressable>
-        ) : null}
+        <Pressable
+          onPress={() => onEdit(sub)}
+          accessibilityRole="button"
+          accessibilityLabel={`Alterar orçamento de ${sub.name}`}
+          className="bg-[#064E3B] rounded-lg px-3 min-h-[36px] items-center justify-center"
+        >
+          <Text className="text-xs font-bold text-white">Alterar</Text>
+        </Pressable>
       </View>
     </View>
   );
@@ -169,9 +167,6 @@ export default function OrcamentoScreen() {
   const [list, setList] = React.useState<BudgetRow[]>([]);
   const [summary, setSummary] = React.useState<BudgetMonthSummary | null>(null);
   const [counts, setCounts] = React.useState<Record<string, number>>({});
-  /** Grupo com o Alterar revelado nos suborçamentos. */
-  const [editGroup, setEditGroup] = React.useState<string | null>(null);
-
   // Mês visto no Fluxo é a fonte única desta tela: selo, total,
   // composição, lista e qualquer alteração usam o MESMO mês do
   // card que abriu a tela. Sem parâmetro, cai no mês de hoje.
@@ -220,17 +215,6 @@ export default function OrcamentoScreen() {
       ?? list.find((b) => b.category_id === sub.categoryId);
     if (row) startEdit(row);
   }, [list, startEdit]);
-
-  /** Alterar do grupo: sem suborçamento, edita o teto direto; com
-   *  subs, revela o Alterar de cada um (grupo é soma, não teto). */
-  const alterGroup = (g: BudgetCategoryGroup) => {
-    if (g.subs.length === 0) {
-      const row = list.find((b) => b.category_id === g.categoryId && b.is_active === 1);
-      if (row) startEdit(row);
-      return;
-    }
-    setEditGroup((cur) => (cur === g.name ? null : g.name));
-  };
 
   const hero = (
     <View className="flex-row items-center gap-3">
@@ -311,9 +295,11 @@ export default function OrcamentoScreen() {
                   />
                 </View>
                 <View className="flex-row items-end justify-between" style={{ marginTop: 8 }}>
-                  <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.85)' }}>Falta</Text>
+                  <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.85)' }}>
+                    {summary.remainingCents < 0 ? 'Estourou' : 'Falta'}
+                  </Text>
                   <Text className="font-extrabold text-white tabular-nums" style={{ fontSize: 18 }}>
-                    {formatBRL(summary.remainingCents)}
+                    {formatBRL(Math.abs(summary.remainingCents))}
                   </Text>
                 </View>
               </View>
@@ -340,14 +326,6 @@ export default function OrcamentoScreen() {
                     {g.icon ? `${g.icon} ` : ''}{g.name}
                   </Text>
                   <Seal over={over} />
-                  <Pressable
-                    onPress={() => alterGroup(g)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Alterar orçamento de ${g.name}`}
-                    className="bg-sky-600 rounded-lg px-3 min-h-[36px] items-center justify-center"
-                  >
-                    <Text className="text-xs font-bold text-white">Alterar</Text>
-                  </Pressable>
                 </View>
                 <Text className="text-xs text-slate-500" style={{ marginTop: 3 }}>
                   Orçado {formatBRL(g.amountCents)} · Gasto {formatBRL(g.spentCents)}
@@ -363,7 +341,6 @@ export default function OrcamentoScreen() {
                       key={sub.key}
                       sub={sub}
                       count={counts[sub.categoryId]}
-                      showEdit={editGroup === g.name}
                       onList={openList}
                       onEdit={editSub}
                     />
@@ -384,7 +361,7 @@ export default function OrcamentoScreen() {
                 </View>
                 <Pressable
                   onPress={() => startEdit(b)}
-                  className="bg-sky-600 rounded-lg px-3 min-h-[44px] items-center justify-center"
+                  className="bg-[#064E3B] rounded-lg px-3 min-h-[44px] items-center justify-center"
                 >
                   <Text className="text-xs font-bold text-white">Alterar</Text>
                 </Pressable>

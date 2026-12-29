@@ -11,7 +11,8 @@
  * Selos: Aberto/Fechado uma vez só, no card do total (é do mês);
  * Dentro/Fora em cada card. Cor pela faixa de uso: 0–60% verde,
  * 61–95% amarelo, acima de 95% vermelho. Estourou mostra só o
- * quanto passou (+15%), nunca 115%.
+ * quanto passou (+15%), nunca 115%, e troca "Falta" negativa
+ * por "Estourou" com o valor que passou.
  */
 
 import React from 'react';
@@ -130,9 +131,11 @@ const DeckCardFace = React.memo(function DeckCardFace({
           />
         </View>
         <View className="flex-row items-end justify-between" style={{ marginTop: 7 }}>
-          <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.85)' }}>Falta</Text>
+          <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.85)' }}>
+            {item.remainingCents < 0 ? 'Estourou' : 'Falta'}
+          </Text>
           <Text className="font-extrabold text-white tabular-nums" style={{ fontSize: 17 }}>
-            {formatBRL(item.remainingCents)}
+            {formatBRL(Math.abs(item.remainingCents))}
           </Text>
         </View>
       </View>
