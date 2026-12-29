@@ -357,26 +357,6 @@ export const BudgetDeckCard = React.memo(function BudgetDeckCard({
           </Text>
         </View>
       ) : null}
-      <View className="flex-row justify-center" style={{ gap: 6, marginTop: 6 }}>
-        <Text
-          className="rounded-full overflow-hidden font-semibold"
-          style={{ fontSize: 11, color: '#065F46', backgroundColor: '#D1FAE5', paddingHorizontal: 9, paddingVertical: 3 }}
-        >
-          0–60% verde
-        </Text>
-        <Text
-          className="rounded-full overflow-hidden font-semibold"
-          style={{ fontSize: 11, color: '#92400E', backgroundColor: '#FEF3C7', paddingHorizontal: 9, paddingVertical: 3 }}
-        >
-          61–95% amarelo
-        </Text>
-        <Text
-          className="rounded-full overflow-hidden font-semibold"
-          style={{ fontSize: 11, color: '#9F1239', backgroundColor: '#FFE4E6', paddingHorizontal: 9, paddingVertical: 3 }}
-        >
-          acima de 95% vermelho
-        </Text>
-      </View>
     </View>
   );
 });
