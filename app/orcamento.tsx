@@ -27,12 +27,22 @@
  * se não existir (ou aproveita a de mesmo nome) e já orça.
  * Expandido recolhe sozinho em 2,5s parado (tocar dentro renova)
  * e abrir um grupo fecha o outro (Tiago, 2026-12-28).
+ * Recolhimento tipo cartão de crédito (aprovado em vídeo,
+ * 2026-12-29): cada subcard desliza e entra atrás do de cima,
+ * a pilha junta e entra atrás do cabeçalho do grupo — nada
+ * esmaece, nada surge na frente. Com um grupo aberto, o card
+ * verde do mês recolhe para uma faixa breve (título, selo,
+ * percentual, Estourou/Falta e barrinha) e sobra tela para os
+ * cards; recolheu o grupo, o verde volta a expandir.
  */
 
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, EmptyState, ProgressBar, CountBadge, SlidingCollapse } from '../src/components/ui';
+import Animated, {
+  Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming,
+} from 'react-native-reanimated';
+import { Screen, Card, EmptyState, ProgressBar, CountBadge } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
@@ -158,6 +168,277 @@ const SubCard = React.memo(function SubCard({
   );
 });
 
+/** Recolhimento tipo cartão (vídeo aprovado 2026-12-29): as
+ *  peças são cartas numa pilha. Recolhendo, a de baixo sai
+ *  primeiro e desliza para trás da de cima, a pilha vai
+ *  juntando e por fim entra atrás do cabeçalho do grupo;
+ *  expandindo, sai carta por carta pelo mesmo caminho.
+ *  `a` é o quanto está aberto (0 recolhido, 1 expandido) e
+ *  anda linear: quem dá a maciez é a curva de cada carta,
+ *  com a de baixo partindo antes da de cima. A altura do
+ *  contêiner acompanha a base da pilha, então quem está
+ *  embaixo sobe/desce junto, sem salto nem fantasma. */
+const STACK_TOP = 12;
+const STACK_GAP = 10;
+
+function stackPieceY(a: number, index: number, count: number, top: number, height: number): number {
+  'worklet';
+  const p = 1 - a; // progresso do recolhimento
+  const rank = count - 1 - index; // 0 = carta de baixo, sai primeiro
+  const step = count > 1 ? Math.min(0.13, 0.45 / (count - 1)) : 0;
+  const start = step * rank;
+  const dur = 1 - step * (count - 1);
+  const t = Math.max(0, Math.min(1, (p - start) / dur));
+  const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  // Recolhida, a carta fica atrás do cabeçalho: a da frente
+  // encosta na borda e as de trás escondem 7px a mais cada.
+  const tucked = -height - 7 * index;
+  return top + (tucked - top) * e;
+}
+
+function StackPiece({ a, index, count, top, height, onMeasure, children }: {
+  a: { value: number };
+  index: number;
+  count: number;
+  top: number;
+  height: number;
+  onMeasure: (index: number, height: number) => void;
+  children: React.ReactNode;
+}) {
+  const style = useAnimatedStyle(() => ({
+    transform: [{ translateY: stackPieceY(a.value, index, count, top, height) - top }],
+  }), [a, index, count, top, height]);
+  return (
+    <Animated.View
+      style={[{
+        position: 'absolute', left: 0, right: 0, top,
+        zIndex: count - index, elevation: count - index,
+      }, style]}
+      onLayout={(e) => onMeasure(index, e.nativeEvent.layout.height)}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+function CardStackCollapse({ open, items, fallbackHeights, onTouchStart, onTouchEnd }: {
+  open: boolean;
+  items: React.ReactNode[];
+  fallbackHeights: number[];
+  onTouchStart?: () => void;
+  onTouchEnd?: () => void;
+}) {
+  const [mounted, setMounted] = React.useState(false);
+  const [heights, setHeights] = React.useState<number[]>([]);
+  const a = useSharedValue(0);
+  const count = items.length;
+  const measured = heights.length >= count && heights.slice(0, count).every((h) => h > 0);
+  const hs = items.map((_, i) => heights[i] ?? fallbackHeights[i] ?? 140);
+  const tops: number[] = [];
+  hs.forEach((h, i) => {
+    tops.push(i === 0 ? STACK_TOP : tops[i - 1] + hs[i - 1] + (i === count - 1 && count > 1 ? 12 : STACK_GAP));
+  });
+  const onMeasure = React.useCallback((index: number, height: number) => {
+    setHeights((prev) => {
+      if (Math.abs((prev[index] ?? 0) - height) <= 1) return prev;
+      const next = [...prev];
+      next[index] = height;
+      return next;
+    });
+  }, []);
+  const unmount = React.useCallback(() => setMounted(false), []);
+  // Alvo já disparado: medida nova no meio do caminho não
+  // reinicia a animação nem estica a duração.
+  const targetRef = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    if (open) {
+      setMounted(true);
+      // Primeira abertura mede as cartas recolhidas atrás do
+      // cabeçalho (contêiner em 0, recortado) e só então abre:
+      // nada nasce sobreposto nem pula quando a medida chega.
+      if (measured && targetRef.current !== 1) {
+        targetRef.current = 1;
+        a.value = withTiming(1, { duration: 550, easing: Easing.linear });
+      }
+    } else if (mounted && targetRef.current !== 0) {
+      targetRef.current = 0;
+      a.value = withTiming(0, { duration: 450, easing: Easing.linear }, (finished) => {
+        if (finished) runOnJS(unmount)();
+      });
+    }
+  }, [open, mounted, measured, a, unmount]);
+  const containerStyle = useAnimatedStyle(() => {
+    let bottom = 0;
+    for (let i = 0; i < count; i++) {
+      bottom = Math.max(bottom, stackPieceY(a.value, i, count, tops[i], hs[i]) + hs[i]);
+    }
+    return { height: Math.max(0, bottom), overflow: 'hidden' as const };
+    // tops/hs mudam quando a medida chega: o estilo relê os dois.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a, count, tops.join(','), hs.join(',')]);
+  if (!mounted) return null;
+  return (
+    <Animated.View
+      style={containerStyle}
+      pointerEvents={open ? 'auto' : 'none'}
+      importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+    >
+      {items.map((item, i) => (
+        <StackPiece
+          key={i}
+          a={a}
+          index={i}
+          count={count}
+          top={tops[i]}
+          height={hs[i]}
+          onMeasure={onMeasure}
+        >
+          {item}
+        </StackPiece>
+      ))}
+    </Animated.View>
+  );
+}
+
+/** Card verde do mês: com um grupo aberto recolhe para a
+ *  faixa breve aprovada (título, selo, percentual,
+ *  Estourou/Falta e barrinha na borda de baixo) para sobrar
+ *  tela aos cards; recolheu o grupo, volta a expandir.
+ *  Metamorfose de verdade: o valor viaja para a linha do
+ *  percentual, orçado/gasto recolhe atrás do título e a
+ *  barrinha desce afinando — nada esmaece por cima. A barra
+ *  aqui é a mesma geometria da ProgressBar sobre cor, só que
+ *  em peças separadas, porque barra e rótulos viajam para
+ *  lugares diferentes na faixa breve. */
+function TotalCard({ summary, pct, over, brief }: {
+  summary: BudgetMonthSummary;
+  pct: number;
+  over: boolean;
+  brief: boolean;
+}) {
+  const q = useSharedValue(0);
+  const [width, setWidth] = React.useState(0);
+  const [valueWidth, setValueWidth] = React.useState(105);
+  const [labelWidth, setLabelWidth] = React.useState(52);
+  React.useEffect(() => {
+    q.value = withTiming(brief ? 1 : 0, {
+      duration: brief ? 550 : 450,
+      easing: Easing.inOut(Easing.cubic),
+    });
+  }, [brief, q]);
+  const shown = Math.round(pct);
+  const leftFlex = Math.max(0, Math.min(100, pct));
+  const rightFlex = 100 - leftFlex;
+  const leftText = shown > 100 ? `+${shown - 100}% acima` : `${Math.max(0, shown)}% consumido`;
+  const rightText = shown > 100 ? 'estourou' : `${Math.max(0, 100 - shown)}% sobrando`;
+  const label = summary.remainingCents < 0 ? 'Estourou' : 'Falta';
+  // Na faixa breve o rótulo encosta no valor, que mora na direita.
+  const labelTravelX = width > 0 ? Math.max(0, width - 32 - valueWidth - 6 - labelWidth) : 150;
+  const containerStyle = useAnimatedStyle(() => ({
+    height: 133 + (68 - 133) * q.value,
+  }), [q]);
+  const subStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -24 * q.value }],
+  }), [q]);
+  const barStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -5 * q.value }, { scaleY: 1 - 0.45 * q.value }],
+  }), [q]);
+  const labelsStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -37 * q.value }],
+  }), [q]);
+  const rightLabelStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: 130 * q.value }],
+  }), [q]);
+  const footLabelStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: labelTravelX * q.value }, { translateY: -59 * q.value }],
+  }), [q, labelTravelX]);
+  const valueStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -59 * q.value }],
+  }), [q]);
+  return (
+    <Animated.View
+      className="rounded-3xl"
+      style={[{ backgroundColor: '#064E3B', overflow: 'hidden' }, containerStyle]}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+    >
+      <View
+        className="flex-row items-center"
+        style={{
+          position: 'absolute', left: 16, right: 16, top: 14, zIndex: 6,
+          gap: 7, backgroundColor: '#064E3B', paddingBottom: 4,
+        }}
+      >
+        <Text className="font-extrabold text-white flex-1" style={{ fontSize: 16 }} numberOfLines={1}>
+          {ICONS.orcamento} Orçamento do mês
+        </Text>
+        <Seal over={over} />
+      </View>
+      <Animated.Text
+        style={[{
+          position: 'absolute', left: 16, right: 16, top: 36, zIndex: 2,
+          fontSize: 12.5, color: 'rgba(255,255,255,0.88)',
+        }, subStyle]}
+        importantForAccessibility={brief ? 'no-hide-descendants' : 'auto'}
+      >
+        Orçado {formatBRL(summary.budgetedCents)} · Gasto {formatBRL(summary.spentCents)}
+      </Animated.Text>
+      <Animated.View
+        style={[{
+          position: 'absolute', left: 16, right: 16, top: 59, zIndex: 4,
+          flexDirection: 'row', alignItems: 'center', height: 13, gap: 2,
+        }, barStyle]}
+      >
+        {leftFlex > 0 ? (
+          <View style={{ flex: leftFlex, height: 8, borderRadius: 99, backgroundColor: '#FFFFFF' }} />
+        ) : null}
+        {leftFlex > 0 && rightFlex > 0 ? (
+          <View style={{ width: 2, height: 13, borderRadius: 99, backgroundColor: '#FFFFFF' }} />
+        ) : null}
+        {rightFlex > 0 ? (
+          <View style={{ flex: rightFlex, height: 8, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.35)' }} />
+        ) : null}
+      </Animated.View>
+      <Animated.View
+        style={[{
+          position: 'absolute', left: 16, right: 16, top: 75, zIndex: 3,
+          flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 3,
+        }, labelsStyle]}
+      >
+        <Text className="font-extrabold" style={{ fontSize: 11.5, lineHeight: 14, color: '#FFFFFF' }}>
+          ● {leftText}
+        </Text>
+        <Animated.Text
+          className="font-extrabold"
+          style={[{ fontSize: 11.5, lineHeight: 14, color: '#FFFFFF' }, rightLabelStyle]}
+          importantForAccessibility={brief ? 'no-hide-descendants' : 'auto'}
+        >
+          {rightText} ●
+        </Animated.Text>
+      </Animated.View>
+      <Animated.Text
+        style={[{
+          position: 'absolute', left: 16, top: 97, zIndex: 5,
+          fontSize: 12.5, color: 'rgba(255,255,255,0.85)',
+        }, footLabelStyle]}
+        onLayout={(e) => setLabelWidth(e.nativeEvent.layout.width)}
+      >
+        {label}
+      </Animated.Text>
+      <Animated.Text
+        className="font-extrabold text-white tabular-nums"
+        style={[{
+          position: 'absolute', right: 16, top: 94, zIndex: 5, fontSize: 18,
+        }, valueStyle]}
+        onLayout={(e) => setValueWidth(e.nativeEvent.layout.width)}
+      >
+        {formatBRL(Math.abs(summary.remainingCents))}
+      </Animated.Text>
+    </Animated.View>
+  );
+}
+
 export default function OrcamentoScreen() {
   const services = useServices();
 
@@ -281,32 +562,12 @@ export default function OrcamentoScreen() {
       ) : (
         <>
           {summary && summary.items.length > 0 ? (
-            <>
-              <View
-                className="rounded-3xl"
-                style={{ backgroundColor: '#064E3B', paddingHorizontal: 16, paddingVertical: 14 }}
-              >
-                <View className="flex-row items-center" style={{ gap: 7 }}>
-                  <Text className="font-extrabold text-white flex-1" style={{ fontSize: 16 }} numberOfLines={1}>
-                    {ICONS.orcamento} Orçamento do mês
-                  </Text>
-                  <Seal over={totalOver} />
-                </View>
-                <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.88)', marginTop: 3 }}>
-                  Orçado {formatBRL(summary.budgetedCents)} · Gasto {formatBRL(summary.spentCents)}
-                </Text>
-                <ProgressBar pct={totalPct} onColor className="mt-2" />
-                <View className="flex-row items-end justify-between" style={{ marginTop: 8 }}>
-                  <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.85)' }}>
-                    {summary.remainingCents < 0 ? 'Estourou' : 'Falta'}
-                  </Text>
-                  <Text className="font-extrabold text-white tabular-nums" style={{ fontSize: 18 }}>
-                    {formatBRL(Math.abs(summary.remainingCents))}
-                  </Text>
-                </View>
-              </View>
-
-            </>
+            <TotalCard
+              summary={summary}
+              pct={totalPct}
+              over={totalOver}
+              brief={expandedGroup != null}
+            />
           ) : null}
 
           {groups.map((g) => {
@@ -371,26 +632,26 @@ export default function OrcamentoScreen() {
                       tocável, então o card inteiro toca. */}
                   <ProgressBar pct={g.pct} className="mt-2" overRightLabel={`estourou ${formatBRL(Math.abs(g.remainingCents))}`} />
                 </Pressable>
-                {/* Recolhe deslizando (SlidingCollapse): o timer de
-                    2,5s e o toque no grupo só mudam o open; a altura
-                    encolhe em 280ms e os cards de baixo sobem junto. */}
-                <SlidingCollapse
+                {/* Recolhe tipo cartão: subcards entram atrás um
+                    do outro e a pilha atrás do cabeçalho; o timer
+                    de 2,5s e o toque no grupo só mudam o open. */}
+                <CardStackCollapse
                   open={expanded}
+                  fallbackHeights={[...subs.map(() => 160), 46]}
                   onTouchStart={holdExpandedTimer}
                   onTouchEnd={() => armExpandedTimer(g.name)}
-                >
-                    <View style={{ gap: 10, marginTop: 12 }}>
-                      {subs.map((sub) => (
-                        <SubCard
-                          key={sub.key}
-                          sub={sub}
-                          count={counts[sub.categoryId]}
-                          onList={openList}
-                          onEdit={editSub}
-                        />
-                      ))}
-                    </View>
+                  items={[
+                    ...subs.map((sub) => (
+                      <SubCard
+                        key={sub.key}
+                        sub={sub}
+                        count={counts[sub.categoryId]}
+                        onList={openList}
+                        onEdit={editSub}
+                      />
+                    )),
                     <Pressable
+                      key="nova-subcategoria"
                       onPress={() => router.push({
                         pathname: '/orcamento-editar',
                         params: { month, parentId },
@@ -399,7 +660,7 @@ export default function OrcamentoScreen() {
                       accessibilityLabel={`Nova subcategoria em ${g.name}`}
                       className="items-center justify-center rounded-2xl"
                       style={{
-                        marginTop: 12, paddingVertical: 13,
+                        paddingVertical: 13,
                         borderWidth: 1.8, borderStyle: 'dashed', borderColor: '#34D399',
                         backgroundColor: '#ECFDF5',
                       }}
@@ -407,8 +668,9 @@ export default function OrcamentoScreen() {
                       <Text className="font-extrabold" style={{ fontSize: 14, color: '#065F46' }}>
                         ＋ Nova subcategoria
                       </Text>
-                    </Pressable>
-                </SlidingCollapse>
+                    </Pressable>,
+                  ]}
+                />
               </Card>
             );
           })}
