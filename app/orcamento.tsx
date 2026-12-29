@@ -482,31 +482,6 @@ export default function OrcamentoScreen() {
                 </View>
               </View>
 
-              <View
-                className="rounded-2xl"
-                style={{
-                  borderWidth: 1, borderColor: '#FDE68A', backgroundColor: '#FFFBEB',
-                  paddingHorizontal: 14, paddingVertical: 10,
-                }}
-              >
-                <Text style={{ fontSize: 12.5, lineHeight: 18, color: '#92400E' }}>
-                  {closed ? (
-                    <>
-                      <Text className="font-extrabold">Mês fechado:</Text>
-                      {' régua passada, saldo liberado. Lançamento retroativo recalcula e o selo Dentro/Fora acompanha.'}
-                    </>
-                  ) : (
-                    <>
-                      <Text className="font-extrabold">Mês aberto:</Text>
-                      {' a falta de quem está '}
-                      <Text className="font-extrabold">dentro</Text>
-                      {' fica segurada no Previsto. Virando o mês, passa a régua, libera o saldo e vira '}
-                      <Text className="font-extrabold">Fechado</Text>
-                      {'.'}
-                    </>
-                  )}
-                </Text>
-              </View>
             </>
           ) : null}
 
