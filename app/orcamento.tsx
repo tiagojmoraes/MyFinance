@@ -380,7 +380,7 @@ function TotalCard({ summary, pct, over, brief }: {
   // Na faixa breve o rótulo encosta no valor, que mora na direita.
   const labelTravelX = width > 0 ? Math.max(0, width - 32 - valueWidth - 6 - labelWidth) : 150;
   const containerStyle = useAnimatedStyle(() => ({
-    height: 133 + (82 - 133) * q.value,
+    height: 133 + (70 - 133) * q.value,
   }), [q]);
   // Cada peça na sua vez: orçado/gasto e o rótulo da direita
   // saem primeiro, o percentual sobe, o Estourou/Falta anda
@@ -391,12 +391,12 @@ function TotalCard({ summary, pct, over, brief }: {
   }), [q]);
   const barStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateY: 8 * segQ(q.value, 0.5, 1) },
+      { translateY: -17 * segQ(q.value, 0.5, 1) },
       { scaleY: 1 - 0.45 * segQ(q.value, 0.5, 1) },
     ],
   }), [q]);
   const labelsStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -37 * segQ(q.value, 0.15, 0.8) }],
+    transform: [{ translateY: -25 * segQ(q.value, 0.15, 0.8) }],
   }), [q]);
   const rightLabelStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: 130 * segQ(q.value, 0, 0.45) }],
@@ -404,11 +404,14 @@ function TotalCard({ summary, pct, over, brief }: {
   const footLabelStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: labelTravelX * segQ(q.value, 0, 0.55) },
-      { translateY: -59 * segQ(q.value, 0.45, 1) },
+      { translateY: -47 * segQ(q.value, 0.45, 1) },
     ],
   }), [q, labelTravelX]);
+  const sealStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -(valueWidth + 8) * segQ(q.value, 0.35, 1) }],
+  }), [q, valueWidth]);
   const valueStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -59 * segQ(q.value, 0.35, 1) }],
+    transform: [{ translateY: -81 * segQ(q.value, 0.35, 1) }],
   }), [q]);
   return (
     <Animated.View
@@ -426,10 +429,25 @@ function TotalCard({ summary, pct, over, brief }: {
           paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4,
         }}
       >
-        <Text className="font-extrabold text-white flex-1" style={{ fontSize: 16 }} numberOfLines={1}>
-          {ICONS.orcamento} Orçamento do mês
+        {/* Símbolo desenhado (Tiago, 2026-12-29): barrinhas
+            brancas no círculo âmbar, mesma família dos
+            pictogramas do Resumo — o emoji saiu. */}
+        <View
+          className="items-center justify-center rounded-full"
+          style={{ width: 26, height: 26, backgroundColor: '#D97706' }}
+        >
+          <View className="flex-row items-end" style={{ gap: 2.5, paddingBottom: 1 }}>
+            <View style={{ width: 3.5, height: 7, borderRadius: 2, backgroundColor: '#FFFFFF' }} />
+            <View style={{ width: 3.5, height: 11, borderRadius: 2, backgroundColor: '#FFFFFF' }} />
+            <View style={{ width: 3.5, height: 15, borderRadius: 2, backgroundColor: '#FFFFFF' }} />
+          </View>
+        </View>
+        <Text className="font-extrabold text-white flex-1" style={{ fontSize: 15 }} numberOfLines={1}>
+          Orçamento do mês
         </Text>
-        <Seal over={over} />
+        <Animated.View style={sealStyle}>
+          <Seal over={over} />
+        </Animated.View>
       </View>
       <Animated.Text
         style={[{
@@ -512,6 +530,10 @@ export default function OrcamentoScreen() {
   // Grupo aberto (nome da categoria): começa tudo recolhido e
   // só um expande por vez; tocar de novo recolhe.
   const [expandedGroup, setExpandedGroup] = React.useState<string | null>(null);
+  // Rolou, o card do mês encolhe para a faixa resumida e fica
+  // fixo no topo (Tiago, vídeo 2026-12-29); voltou ao topo,
+  // abre inteiro. Histerese para não piscar no limiar.
+  const [scrolled, setScrolled] = React.useState(false);
   const expandedTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const armExpandedTimer = React.useCallback((name?: string) => {
     if (expandedTimer.current) clearTimeout(expandedTimer.current);
@@ -602,7 +624,21 @@ export default function OrcamentoScreen() {
   const totalOver = budgetOver(totalPct);
 
   return (
-    <Screen hero={hero}>
+    <Screen
+      hero={hero}
+      onScroll={(e) => {
+        const y = e.nativeEvent.contentOffset.y;
+        setScrolled((cur) => (cur ? y > 8 : y > 40));
+      }}
+      headerArea={summary && summary.items.length > 0 && list.length > 0 ? (
+        <TotalCard
+          summary={summary}
+          pct={totalPct}
+          over={totalOver}
+          brief={expandedGroup != null || scrolled}
+        />
+      ) : undefined}
+    >
       {/* Mês + selo Aberto/Fechado, uma vez só. */}
       <View className="flex-row items-center" style={{ gap: 8, marginTop: 2 }}>
         <Text className="font-extrabold" style={{ fontSize: 13, letterSpacing: 0.6, color: '#475569' }}>
@@ -625,15 +661,6 @@ export default function OrcamentoScreen() {
         <EmptyState icon="📊" title="Nenhum orçamento" />
       ) : (
         <>
-          {summary && summary.items.length > 0 ? (
-            <TotalCard
-              summary={summary}
-              pct={totalPct}
-              over={totalOver}
-              brief={expandedGroup != null}
-            />
-          ) : null}
-
           {groups.map((g) => {
             const over = budgetOver(g.pct);
             const subs: BudgetSubRow[] = g.subs.length > 0 ? g.subs : [{
