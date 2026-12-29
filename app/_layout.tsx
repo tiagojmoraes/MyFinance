@@ -200,6 +200,9 @@ export default function RootLayout() {
           <Stack.Screen name="categorias" />
           {/* v70 (MELHORIA 2.3): cadastro/edição de categoria em TELA PRÓPRIA */}
           <Stack.Screen name="categoria-nova" />
+          {/* Alterar/novo orçamento em TELA À PARTE: formulário não
+              abre mais no topo da lista perdendo o lugar. */}
+          <Stack.Screen name="orcamento-editar" />
           <Stack.Screen name="despensa" />
           {/* v104: lista de compra — tela própria para MONTAR nova lista (＋ da aba Lista de Compra). */}
           <Stack.Screen name="lista-compra-nova" />

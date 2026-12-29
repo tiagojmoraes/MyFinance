@@ -21,16 +21,11 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, type ScrollViewInstance } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, Button, SectionTitle, EmptyState, ProgressBar } from '../src/components/ui';
+import { Screen, Card, EmptyState, ProgressBar } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
-import { CategorySelect, SubcategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
-import { MoneyInput } from '../src/components/MoneyInput';
-import { ConfirmDialog } from '../src/components/ConfirmDialog';
-import { showToast } from '../lib/toast';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
-import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';
 import { todaySP, monthOf } from '../src/lib/dates';
 import {
@@ -170,23 +165,12 @@ const SubCard = React.memo(function SubCard({
 
 export default function OrcamentoScreen() {
   const services = useServices();
-  const bump = useAppStore((s) => s.bump);
 
-  const [catRows, setCatRows] = React.useState<CategoryOption[]>([]);
-  const [catId, setCatId] = React.useState<string | null>(null);
-  const [amount, setAmount] = React.useState(0);
-  const [editingId, setEditingId] = React.useState<string | null>(null);
   const [list, setList] = React.useState<BudgetRow[]>([]);
   const [summary, setSummary] = React.useState<BudgetMonthSummary | null>(null);
   const [counts, setCounts] = React.useState<Record<string, number>>({});
-  const [deleting, setDeleting] = React.useState<BudgetRow | null>(null);
-  const [busy, setBusy] = React.useState(false);
-  const [showForm, setShowForm] = React.useState(false);
   /** Grupo com o Alterar revelado nos suborçamentos. */
   const [editGroup, setEditGroup] = React.useState<string | null>(null);
-  const scrollRef = React.useRef<ScrollViewInstance | null>(null);
-  const [fieldError, setFieldError] = React.useState<'category' | 'amount' | null>(null);
-  const editingBudget = editingId ? list.find((b) => b.id === editingId) ?? null : null;
 
   // Mês visto no Fluxo é a fonte única desta tela: selo, total,
   // composição, lista e qualquer alteração usam o MESMO mês do
@@ -198,25 +182,11 @@ export default function OrcamentoScreen() {
       : monthOf(todaySP());
   const closed = budgetMonthClosed(month, monthOf(todaySP()));
 
-  const catPaiId = catId ? (catRows.find((c) => c.id === catId)?.parent_id ?? catId) : null;
-  const subcats = catPaiId
-    ? catRows.filter((c) => c.parent_id === catPaiId && categoryMatchesFilter(c, 'DEBIT'))
-    : [];
-  const parents = catRows.filter((c) => !c.parent_id && categoryMatchesFilter(c, 'DEBIT'));
-
   const load = React.useCallback(async (_svc?: unknown, _isCurrent?: unknown, dataVersion?: number) => {
-    const [rows, list, summary] = await Promise.all([
-      services.categories.listActive(),
+    const [list, summary] = await Promise.all([
       services.budgets.list(month),
       services.budgets.getMonthSummary(month, dataVersion),
     ]);
-    setCatRows(rows.map((c: { id: string; name: string; parent_id?: string | null; icon?: string | null; direction?: string | null }) => ({
-      id: c.id,
-      name: c.name,
-      parent_id: c.parent_id ?? null,
-      icon: c.icon ?? null,
-      direction: c.direction ?? null,
-    })));
     setList(list);
     setSummary(summary);
     // Bolinha da Lista completa de cada suborçamento, em lote.
@@ -232,87 +202,11 @@ export default function OrcamentoScreen() {
   const groups = React.useMemo(() => budgetCategoryGroups(summary), [summary]);
   const inactive = list.filter((b) => b.is_active !== 1);
 
+  /** Alterar/novo abre tela à parte (orcamento-editar): a lista
+   *  fica onde estava e voltar cai no mesmo lugar. */
   const startEdit = React.useCallback((b: BudgetRow) => {
-    setEditingId(b.id);
-    setCatId(b.category_id);
-    setAmount(b.amount_cents);
-    setFieldError(null);
-    setShowForm(true);
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
-  }, []);
-
-  const resetForm = () => {
-    setShowForm(false);
-    setEditingId(null);
-    setCatId(null);
-    setAmount(0);
-    setFieldError(null);
-  };
-
-  const save = async () => {
-    if (!catId) {
-      setFieldError('category');
-      return;
-    }
-    if (amount <= 0) {
-      setFieldError('amount');
-      return;
-    }
-    setBusy(true);
-    try {
-      await services.budgets.save(catId, amount, month);
-      resetForm();
-      bump();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const toggleActive = async (b: BudgetRow) => {
-    try {
-      await services.budgets.setActive(b.id, b.is_active !== 1, month);
-      bump();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
-  const remove = async () => {
-    if (!deleting) return;
-    try {
-      await services.budgets.removeWithStrategy(deleting.id, 'ONLY_THIS', month);
-      if (deleting.id === editingId) resetForm();
-      setDeleting(null);
-      bump();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
-  const removeWithSubitems = async () => {
-    if (!deleting) return;
-    try {
-      await services.budgets.removeWithStrategy(deleting.id, 'WITH_SUBITEMS', month);
-      if (deleting.id === editingId) resetForm();
-      setDeleting(null);
-      bump();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
-  const budgetHasSubBudgets = (b: BudgetRow): boolean => {
-    const subCatIds = new Set(catRows.filter((c) => c.parent_id === b.category_id).map((c) => c.id));
-    if (subCatIds.size === 0) return false;
-    return list.some((o) => o.is_active === 1 && subCatIds.has(o.category_id));
-  };
-
-  const subBudgetCount = (b: BudgetRow): number => {
-    const subCatIds = new Set(catRows.filter((c) => c.parent_id === b.category_id).map((c) => c.id));
-    return list.filter((o) => o.is_active === 1 && subCatIds.has(o.category_id)).length;
-  };
+    router.push({ pathname: '/orcamento-editar', params: { month, edit: b.id } });
+  }, [month]);
 
   const openList = React.useCallback((sub: BudgetSubRow) => {
     router.push({
@@ -350,7 +244,7 @@ export default function OrcamentoScreen() {
         <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
       </Pressable>
       <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Orçamento</Text>
-      <Pressable onPress={() => { resetForm(); setShowForm(true); }} className="bg-white/20 rounded-full w-11 h-11 items-center justify-center">
+      <Pressable onPress={() => router.push({ pathname: '/orcamento-editar', params: { month } })} className="bg-white/20 rounded-full w-11 h-11 items-center justify-center">
         <Text className="text-2xl font-bold text-white leading-7">＋</Text>
       </Pressable>
     </View>
@@ -362,65 +256,7 @@ export default function OrcamentoScreen() {
   const totalOver = budgetOver(totalPct);
 
   return (
-    <Screen hero={hero} scrollRef={scrollRef}>
-      {showForm || editingId ? (<>
-      <SectionTitle>{editingId ? 'Alterar orçamento' : 'Novo orçamento'}</SectionTitle>
-      <Card className="gap-3">
-        <CategorySelect
-          label="Categoria"
-          categories={catRows}
-          value={catPaiId}
-          onChange={(id) => { setCatId(id); if (fieldError === 'category') setFieldError(null); }}
-          filter="DEBIT"
-          onlyParents
-          error={fieldError === 'category' ? 'Escolha a categoria' : null}
-        />
-        {subcats.length > 0 ? (
-          <SubcategorySelect
-            label="Subcategoria (opcional)"
-            parent={catRows.find((c) => c.id === catPaiId) ?? null}
-            items={subcats}
-            value={catId && catId !== catPaiId ? catId : null}
-            onChange={(id) => setCatId(id ?? catPaiId)}
-            emptyLabel="A categoria toda"
-          />
-        ) : null}
-        {parents.length === 0 ? (
-          <Text className="text-xs text-slate-400">Nenhuma categoria de despesa ativa — crie em Cadastro › Categorias.</Text>
-        ) : null}
-        <MoneyInput
-          label="Valor por mês"
-          cents={amount}
-          onChangeCents={(v) => { setAmount(v); if (fieldError === 'amount') setFieldError(null); }}
-          error={fieldError === 'amount' ? 'Informe o valor mensal do orçamento' : null}
-        />
-        <View className="flex-row gap-2">
-          <View className="flex-1">
-            <Button label={editingId ? 'Salvar alterações' : 'Salvar orçamento'} onPress={save} loading={busy} bg="bg-[#064E3B]" />
-          </View>
-          {editingId ? (
-            <View className="flex-1">
-              <Button label="Cancelar" variant="outline" onPress={resetForm} />
-            </View>
-          ) : null}
-        </View>
-        {editingId && editingBudget ? (
-          <View className="flex-row gap-2">
-            <View className="flex-1">
-              <Button
-                label={editingBudget.is_active === 1 ? 'Desativar' : 'Ativar'}
-                variant="outline"
-                onPress={async () => { await toggleActive(editingBudget); resetForm(); }}
-              />
-            </View>
-            <View className="flex-1">
-              <Button label="Excluir" variant="danger" onPress={() => setDeleting(editingBudget)} />
-            </View>
-          </View>
-        ) : null}
-      </Card>
-      </>) : null}
-
+    <Screen hero={hero}>
       {/* Mês + selo Aberto/Fechado, uma vez só. */}
       <View className="flex-row items-center" style={{ gap: 8, marginTop: 2 }}>
         <Text className="font-extrabold" style={{ fontSize: 13, letterSpacing: 0.6, color: '#475569' }}>
@@ -558,30 +394,6 @@ export default function OrcamentoScreen() {
         </>
       )}
 
-      <ConfirmDialog
-        visible={deleting != null}
-        title="Excluir orçamento?"
-        message={
-          deleting
-            ? budgetHasSubBudgets(deleting)
-              ? `"${deleting.parent_name ? `${deleting.parent_name} ▸ ${deleting.category_name}` : deleting.category_name}" tem ${subBudgetCount(deleting)} subitem(ns) orçado(s). "Excluir" remove só o item e os subitens ficam independentes; para remover tudo junto, use "Excluir item + subitens". Lançamentos nunca são afetados.`
-              : `"${deleting.parent_name ? `${deleting.parent_name} ▸ ${deleting.category_name}` : deleting.category_name}" (${formatBRL(deleting.amount_cents)}/mês) sai da lista e do card no Fluxo. Lançamentos não são afetados.`
-            : undefined
-        }
-        buttons={
-          deleting && budgetHasSubBudgets(deleting)
-            ? [
-                { label: 'Excluir', color: 'red', onPress: remove },
-                { label: 'Excluir item + subitens', color: 'gray', onPress: removeWithSubitems },
-                { label: 'Cancelar', color: 'gray', onPress: () => setDeleting(null) },
-              ]
-            : [
-                { label: 'Excluir', color: 'red', onPress: remove },
-                { label: 'Cancelar', color: 'gray', onPress: () => setDeleting(null) },
-              ]
-        }
-        onClose={() => setDeleting(null)}
-      />
     </Screen>
   );
 }
