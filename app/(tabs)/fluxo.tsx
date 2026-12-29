@@ -1207,11 +1207,12 @@ export default function FluxoScreen() {
   const [wishClassOpen, setWishClassOpen] = React.useState<Record<string, boolean>>({});
   // v68: ajustes DIÁRIOS do saldo do dia vindos de Orçamento/Poupança (null = módulo desligado)
   const [resumoOpen, setResumoOpen] = React.useState(false);
-  // Reserva da lista só assume a altura dos módulos no FIM da
-  // abertura deslizando (e só cai no fim do fechamento): durante
-  // a animação quem empurra/puxa a lista é o deslocamento na
-  // thread de UI, no mesmo quadro da altura — sem sobrepor.
-  const [resumoReservaOpen, setResumoReservaOpen] = React.useState(false);
+  // Reserva da lista é CONSTANTE na altura aberta (vídeo
+  // 2026-12-29, piscada): trocar o paddingTop da FlashList no fim
+  // de abrir/fechar fazia ela reciclar as células e o branco de
+  // baixo preenchia depois. Fechado, quem sobe a lista é o
+  // deslocamento permanente (resumoListStyle); o padding nunca
+  // troca, nenhuma célula recicla.
   const [resumoRecolhido, setResumoRecolhido] = React.useState(false);
   const [savingsOpen, setSavingsOpen] = React.useState(false);
   // Opção C (aprovada 2026-12-18): Orçamento/Programação/Poupança em
@@ -2717,7 +2718,12 @@ export default function FluxoScreen() {
         if (expandScrollTokenRef.current !== token) return;
         const index = flowRowsRef.current.findIndex((r) => r.key === key);
         if (index < 0) return; // sem filhos/itens: nada expandiu
-        const topo = topoAlvo(index);
+        const topoVisual = topoAlvo(index);
+        // Fechado, a lista vive deslocada -d (reserva constante):
+        // alvo em coordenadas de conteúdo = visual - deslocamento.
+        const o = resumoOverlayRef.current;
+        const shift = o.visible && !o.open ? -(o.reservaH + 12) : 0;
+        const topo = topoVisual - shift;
         // Onde o cartão realmente pousou (layout + reserva inicial
         // - rolagem atual): conferir a posição medida, não chutar
         // pelo alvo — a correção anterior lia o Resumo no meio do
@@ -4020,9 +4026,9 @@ const configureBudget = React.useCallback(() => {
   // 2026-12-29): resumoAnimSV 0→1 abrindo, 1→0 fechando, manda na
   // altura dos módulos e no deslocamento da lista no mesmo quadro
   // (resumoListStyle) — a lista desce/sobe junto, nunca fica
-  // escondida atrás do card. A reserva só assume/cai no fim, no
-  // mesmo commit em que o deslocamento zera: sem salto, sem
-  // compensação de rolagem, sem "tá lá, não está mais".
+  // escondida atrás do card. A reserva é constante na altura
+  // aberta e o deslocamento é permanente quando fechado: nenhum
+  // padding troca no fim, nenhuma célula recicla (piscada).
   const absorverResumoPush = React.useCallback(() => {
     const push = resumoPushSV.value;
     if (push <= 0) return;
@@ -4038,7 +4044,6 @@ const configureBudget = React.useCallback(() => {
     // Fechamento assumiu no meio: quem finaliza é ele.
     if (resumoClosingRef.current) return;
     resumoAnimandoSV.value = 0;
-    setResumoReservaOpen(true);
     // Âncora refeita onde a lista parou: arrastar durante a
     // abertura não pode recolher de repente no primeiro evento.
     resumoStateRef.current = {
@@ -4084,7 +4089,6 @@ const configureBudget = React.useCallback(() => {
     setWishOpen(false);
     setWishClassOpen({});
     setSavingsOpen(false);
-    setResumoReservaOpen(false);
     applyResumoState({
       open: false, recolhido: false, progress: 0,
       anchorY: null, ignoreScrollUntil: Date.now() + 400,
@@ -4211,19 +4215,23 @@ const configureBudget = React.useCallback(() => {
   // abrindo, desce o quanto o card já cresceu; fechando, sobe o
   // quanto já encolheu; trocando de módulo, acompanha a morfose
   // além da reserva vigente (opção A). Transform puro na thread
-  // de UI — nenhum layout, nenhuma consulta. Quando a reserva
-  // assume/cai no fim da animação, o deslocamento zera no mesmo
-  // commit em que o padding muda: continuidade exata.
+  // de UI — nenhum layout, nenhuma consulta, nenhum padding
+  // trocando no fim da animação.
+  const resumoShiftAtivo = !searchOpen && modulosMes.length >= 2;
   const resumoListStyle = useAnimatedStyle(() => {
-    if (!resumoOverlayVisivel) return { transform: [{ translateY: 0 }] };
+    if (!resumoShiftAtivo) return { transform: [{ translateY: 0 }] };
     const d = Math.min(resumoPagerHAnim.value + 12, resumoCapH + 12);
-    const flag = resumoReservaOpen ? 1 : 0;
+    // Reserva constante na altura aberta: fechado, o deslocamento
+    // é -d permanente; abrindo/fechando anda junto com a altura no
+    // mesmo quadro; trocando de módulo, acompanha a morfose além
+    // da reserva vigente (opção A). Nenhum padding troca no fim —
+    // era a troca que reciclava as células e piscava.
     const shift =
-      (resumoAnimSV.value - flag) * d
-      + flag * (resumoPagerHAnim.value - resumoReservaH) * (1 - resumoProgress.value)
+      (resumoAnimSV.value - 1) * d
+      + (resumoPagerHAnim.value - resumoReservaH) * (1 - resumoProgress.value)
       + resumoPushSV.value;
     return { transform: [{ translateY: shift }] };
-  }, [resumoOverlayVisivel, resumoReservaOpen, resumoReservaH, resumoPagerHAnim, resumoCapH, resumoAnimSV, resumoProgress, resumoPushSV]);
+  }, [resumoShiftAtivo, resumoReservaH, resumoPagerHAnim, resumoCapH, resumoAnimSV, resumoProgress, resumoPushSV]);
   // Toque no pictograma: seleção grava uma vez (alvo + página) e
   // o onScroll não desfaz durante o deslize programático.
   const setResumoPageTarget = (i: number | null) => {
@@ -4547,7 +4555,7 @@ const configureBudget = React.useCallback(() => {
   // mês (parte do pulo de 2026-12-25). Só a busca muda a
   // geometria, como sempre.
   const resumoReserva = !searchOpen && modulosMes.length >= 2
-    ? 12 + 75 + 8 + 44 + (resumoReservaOpen ? resumoReservaH + 12 : 0) + 16
+    ? 12 + 75 + 8 + 44 + resumoReservaH + 12 + 16
     : !searchOpen && modulosMes.length < 2
       ? 12 + 75 + 8 + singleResumoH + 16
       : 12 + 75 + 16;
