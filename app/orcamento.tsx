@@ -366,6 +366,10 @@ function TotalCard({ summary, pct, over, brief }: {
       easing: Easing.inOut(Easing.cubic),
     });
   }, [brief, q]);
+  // Cor comunica o estado (Tiago, 2026-12-29): estourou, o
+  // card inteiro fica vermelho-escuro — verde diria que está
+  // tudo certo. Dentro da meta, verde do padrão.
+  const bg = over ? '#7F1D1D' : '#064E3B';
   const shown = Math.round(pct);
   const leftFlex = Math.max(0, Math.min(100, pct));
   const rightFlex = 100 - leftFlex;
@@ -375,7 +379,7 @@ function TotalCard({ summary, pct, over, brief }: {
   // Na faixa breve o rótulo encosta no valor, que mora na direita.
   const labelTravelX = width > 0 ? Math.max(0, width - 32 - valueWidth - 6 - labelWidth) : 150;
   const containerStyle = useAnimatedStyle(() => ({
-    height: 133 + (68 - 133) * q.value,
+    height: 133 + (82 - 133) * q.value,
   }), [q]);
   // Cada peça na sua vez: orçado/gasto e o rótulo da direita
   // saem primeiro, o percentual sobe, o Estourou/Falta anda
@@ -386,7 +390,7 @@ function TotalCard({ summary, pct, over, brief }: {
   }), [q]);
   const barStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateY: -5 * segQ(q.value, 0.5, 1) },
+      { translateY: 8 * segQ(q.value, 0.5, 1) },
       { scaleY: 1 - 0.45 * segQ(q.value, 0.5, 1) },
     ],
   }), [q]);
@@ -408,7 +412,7 @@ function TotalCard({ summary, pct, over, brief }: {
   return (
     <Animated.View
       className="rounded-3xl"
-      style={[{ backgroundColor: '#064E3B', overflow: 'hidden' }, containerStyle]}
+      style={[{ backgroundColor: bg, overflow: 'hidden' }, containerStyle]}
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
     >
       <View
@@ -417,7 +421,7 @@ function TotalCard({ summary, pct, over, brief }: {
           // Máscara sólida desde o topo: orçado/gasto recolhe
           // atrás do título sem vazar por baixo dele.
           position: 'absolute', left: 0, right: 0, top: 0, zIndex: 6,
-          gap: 7, backgroundColor: '#064E3B',
+          gap: 7, backgroundColor: bg,
           paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4,
         }}
       >
@@ -457,7 +461,7 @@ function TotalCard({ summary, pct, over, brief }: {
           // rótulos passam na frente dela sem texto vazado.
           position: 'absolute', left: 16, right: 16, top: 75, zIndex: 3,
           flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 3,
-          backgroundColor: '#064E3B', paddingVertical: 2,
+          backgroundColor: bg, paddingVertical: 2,
         }, labelsStyle]}
       >
         <Text className="font-extrabold" style={{ fontSize: 11.5, lineHeight: 14, color: '#FFFFFF' }}>
@@ -475,7 +479,7 @@ function TotalCard({ summary, pct, over, brief }: {
         style={[{
           position: 'absolute', left: 14, top: 97, zIndex: 5,
           fontSize: 12.5, color: 'rgba(255,255,255,0.85)',
-          backgroundColor: '#064E3B', paddingHorizontal: 2,
+          backgroundColor: bg, paddingHorizontal: 2,
         }, footLabelStyle]}
         onLayout={(e) => setLabelWidth(e.nativeEvent.layout.width)}
       >
@@ -485,7 +489,7 @@ function TotalCard({ summary, pct, over, brief }: {
         className="font-extrabold text-white tabular-nums"
         style={[{
           position: 'absolute', right: 14, top: 94, zIndex: 5, fontSize: 18,
-          backgroundColor: '#064E3B', paddingHorizontal: 2,
+          backgroundColor: bg, paddingHorizontal: 2,
         }, valueStyle]}
         onLayout={(e) => setValueWidth(e.nativeEvent.layout.width)}
       >
