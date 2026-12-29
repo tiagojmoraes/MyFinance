@@ -242,7 +242,7 @@ export default function ListaDesejosScreen() {
           <Text className="text-xs text-slate-500 mt-1">
             Valor {formatBRL(it.target_cents)} · reservado {formatBRL(it.reserved_cents)} · falta {formatBRL(it.faltaCents)}
           </Text>
-          <ProgressBar pct={it.pct} className="mt-1" barClass={it.pronto ? 'bg-emerald-500' : 'bg-violet-500'} />
+          <ProgressBar pct={it.pct} kind="meta" leftWord="reservado" className="mt-1" />
         </View>
         <Text className={`font-bold ${it.pronto ? 'text-emerald-700' : 'text-slate-900'}`}>{formatBRL(it.target_cents)}</Text>
       </View>

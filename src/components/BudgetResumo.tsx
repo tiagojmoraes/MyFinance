@@ -22,16 +22,16 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { Button } from './ui';
+import { Button, ProgressBar } from './ui';
 import { formatBRL } from '../lib/money';
 import { ICONS } from '../theme/icons';
 import {
-  budgetMonthClosed, budgetOver, budgetPctLabel, budgetTone,
+  budgetMonthClosed, budgetOver, budgetTone,
   type BudgetCategoryGroup, type BudgetTone,
 } from '../lib/budgetSummaryView';
 import type { BudgetMonthSummary } from '../services/BudgetService';
 
-const CARD_HEIGHT = 104;
+const CARD_HEIGHT = 116;
 const EDGE = 7;
 
 const TONE_BG: Record<BudgetTone, string> = {
@@ -91,7 +91,7 @@ const DeckCardFace = React.memo(function DeckCardFace({
           borderRadius: 13,
           backgroundColor: TONE_BG[budgetTone(item.pct)],
           paddingHorizontal: 14,
-          paddingVertical: 10,
+          paddingVertical: 8,
         }}
       >
         <View className="flex-row items-center" style={{ gap: 7 }}>
@@ -111,26 +111,13 @@ const DeckCardFace = React.memo(function DeckCardFace({
             color={over ? '#9F1239' : '#065F46'}
           />
         </View>
-        <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.88)', marginTop: 3 }} numberOfLines={1}>
+        <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.88)', marginTop: 2 }} numberOfLines={1}>
           Orçado {formatBRL(item.amountCents)} · Gasto {formatBRL(item.spentCents)}
-          {' · '}
-          <Text className="font-extrabold" style={{ color: over ? '#FECDD3' : '#FFFFFF' }}>
-            {budgetPctLabel(item.pct)}
-          </Text>
         </Text>
-        <View
-          className="rounded-full overflow-hidden"
-          style={{ height: 6, marginTop: 8, backgroundColor: 'rgba(255,255,255,0.35)' }}
-        >
-          <View
-            className="h-full rounded-full"
-            style={{
-              width: `${Math.max(0, Math.min(100, item.pct))}%`,
-              backgroundColor: '#FFFFFF',
-            }}
-          />
-        </View>
-        <View className="flex-row items-end justify-between" style={{ marginTop: 7 }}>
+        {/* Barra única em branco sobre a cor da faixa; o % mora
+            só nela (consumido × sobrando). */}
+        <ProgressBar pct={item.pct} onColor className="mt-1" />
+        <View className="flex-row items-end justify-between" style={{ marginTop: 3 }}>
           <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.85)' }}>
             {item.remainingCents < 0 ? 'Estourou' : 'Falta'}
           </Text>

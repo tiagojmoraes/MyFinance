@@ -572,16 +572,149 @@ export const InstallmentPill = React.memo(function InstallmentPill({ current, to
 });
 
 /**
- * v42 — BARRA DE PROGRESSO (conclusão do orçamento, progresso da poupança).
- * pct 0-100+ (o excesso não passa da barra); tom por situação:
- *  ok (verde, até 75%) · warn (âmbar, 75-100%) · over (vermelho, estourou).
+ * BARRA DE PROGRESSÃO ÚNICA (harmonização aprovada 2026-12-28):
+ * esquerda é o que já foi, direita é o que sobra ou falta —
+ * consumiu 80, sobrando 20, em todo lugar. Dois segmentos
+ * arredondados separados pelo fiozinho, percentual dos dois
+ * lados (o % mora só aqui, não repete no texto ao redor).
+ *  · consumo (orçamento/limite): esquerda na cor da faixa de
+ *    uso — 0–60% verde, 61–95% amarelo, acima de 95% vermelho;
+ *    direita verde clarinho do que sobra. Estourou: barra cheia
+ *    vermelha e só o quanto passou (+8%), nunca 108%.
+ *  · meta (poupança/programação): esquerda verde do guardado/
+ *    reservado, direita cinza do que falta. Passar da meta
+ *    continua verde — guardar a mais não é estouro.
+ * `onColor`: mesma barra em branco sobre card colorido/escuro.
+ * `grey`: retrato histórico (fatura quitada), tudo em cinza.
  */
-export const ProgressBar = React.memo(function ProgressBar({ pct, className = '', barClass }: { pct: number; className?: string; barClass?: string }) {
-  const w = Math.max(0, Math.min(100, pct));
-  const tone = barClass ?? (pct > 100 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500');
+export const ProgressBar = React.memo(function ProgressBar({
+  pct, kind = 'consumo', leftWord, leftLabel, rightLabel, overRightLabel,
+  onColor = false, dark = false, grey = false, compact = false, className = '',
+}: {
+  pct: number;
+  kind?: 'consumo' | 'meta';
+  /** Palavra do lado esquerdo (consumido/guardado/reservado). */
+  leftWord?: string;
+  leftLabel?: string;
+  rightLabel?: string;
+  overRightLabel?: string;
+  onColor?: boolean;
+  /** Sobre fundo escuro (card preto): segmentos coloridos, rótulos claros. */
+  dark?: boolean;
+  grey?: boolean;
+  compact?: boolean;
+  className?: string;
+}) {
+  const shown = Math.round(pct);
+  const over = shown > 100;
+  const leftFlex = Math.max(0, Math.min(100, pct));
+  const rightFlex = 100 - leftFlex;
+  const tone = shown > 95 ? 'vermelho' : shown > 60 ? 'amarelo' : 'verde';
+  const leftColors: readonly [string, string] = grey
+    ? ['#475569', '#334155']
+    : onColor
+      ? ['#FFFFFF', '#FFFFFF']
+      : kind === 'meta' || tone === 'verde'
+        ? ['#059669', '#34D399']
+        : tone === 'amarelo'
+          ? ['#D97706', '#F59E0B']
+          : ['#E11D48', '#F43F5E'];
+  const rightColor = grey
+    ? '#94A3B8'
+    : onColor
+      ? 'rgba(255,255,255,0.35)'
+      : kind === 'meta'
+        ? '#E2E8F0'
+        : '#BBF7D0';
+  const leftTextColor = grey
+    ? '#64748B'
+    : onColor
+      ? '#FFFFFF'
+      : dark
+        ? tone === 'verde' ? '#34D399' : tone === 'amarelo' ? '#FBBF24' : '#FCA5A5'
+      : kind === 'meta' || tone === 'verde'
+        ? '#047857'
+        : tone === 'amarelo'
+          ? '#B45309'
+          : '#E11D48';
+  const rightTextColor = grey
+    ? '#94A3B8'
+    : onColor
+      ? '#FFFFFF'
+      : dark
+        ? '#6EE7B7'
+      : over && kind === 'consumo'
+        ? '#E11D48'
+        : kind === 'meta' && shown >= 100
+          ? '#047857'
+          : kind === 'meta'
+            ? '#94A3B8'
+            : '#059669';
+  const leftText = leftLabel ?? (over
+    ? kind === 'meta' ? `+${shown - 100}% acima da meta` : `+${shown - 100}% acima`
+    : `${Math.max(0, shown)}% ${leftWord ?? (kind === 'meta' ? 'guardado' : 'consumido')}`);
+  const rightText = rightLabel ?? (over
+    ? overRightLabel ?? (kind === 'meta' ? 'meta batida' : 'estourou')
+    : kind === 'meta' && shown >= 100
+      ? 'meta batida'
+      : `${Math.max(0, 100 - shown)}% ${kind === 'meta' ? 'falta' : 'sobrando'}`);
+  const labelStyle = {
+    fontSize: compact ? 9.8 : 11.5,
+    lineHeight: compact ? 12 : 14,
+    letterSpacing: compact ? -0.2 : 0,
+  } as const;
   return (
-    <View className={`h-2 bg-slate-100 rounded-full overflow-hidden ${className}`}>
-      <View className={`h-full rounded-full ${tone}`} style={{ width: `${w}%` }} />
+    <View className={className}>
+      <View className="flex-row items-center" style={{ height: 13, gap: 2 }}>
+        {leftFlex > 0 ? (
+          <LinearGradient
+            colors={leftColors}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={{ flex: leftFlex, height: 8, borderRadius: 99 }}
+          />
+        ) : null}
+        {leftFlex > 0 && rightFlex > 0 ? (
+          <View
+            style={{
+              width: 2, height: 13, borderRadius: 99,
+              backgroundColor: onColor || grey ? (grey ? '#CBD5E1' : '#FFFFFF') : '#CBD5E1',
+            }}
+          />
+        ) : null}
+        {rightFlex > 0 ? (
+          <View style={{ flex: rightFlex, height: 8, borderRadius: 99, backgroundColor: rightColor }} />
+        ) : null}
+      </View>
+      <View
+        className="flex-row items-center justify-between"
+        style={{ marginTop: compact ? 1 : 3, gap: 3 }}
+      >
+        <Text
+          className="font-extrabold"
+          style={[labelStyle, { color: leftTextColor, flexShrink: 1 }]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
+        >
+          ● {leftText}
+        </Text>
+        <View
+          style={{
+            width: 1, height: 11,
+            backgroundColor: onColor || dark ? 'rgba(255,255,255,0.38)' : '#CBD5E1',
+          }}
+        />
+        <Text
+          className="font-extrabold"
+          style={[labelStyle, { color: rightTextColor, flexShrink: 1 }]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
+        >
+          {rightText} ●
+        </Text>
+      </View>
     </View>
   );
 });
@@ -610,10 +743,9 @@ export const DottedVerticalDivider = React.memo(function DottedVerticalDivider({
 
 /** Limite disponível do cartão na coluna direita do card preto
  *  compacto da fatura (prints/vídeo aprovados por Tiago em
- *  2026-12-25): rótulo, valor, barra Disponível (verde) × Utilizado
- *  (vermelho) em segmentos arredondados separados por fiozinho
- *  branco pequeno e, debaixo da barra,
- *  "● 88% disp." separado de "12% util. ●" por um fiozinho vertical
+ *  2026-12-25): rótulo, valor e a barra única de progressão: utilizado à
+ *  esquerda na cor da faixa × disponível verde clarinho à
+ *  direita, "● 12% util." separado de "88% disp. ●" por fiozinho vertical
  *  fininho e discreto (a barrinha branca destacada ele rejeitou —
  *  separador só separa, não chama o olho). Sem limite cadastrado,
  *  não aparece. Na fatura quitada (`grey`, limite histórico
@@ -653,58 +785,18 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
       >
         {formatBRL(availableCents)}
       </Text>
-      {/* Barrinha recuperada (print aprovado por Tiago em
-          2026-12-25, desenho de 2026-12-23 proporcionado à coluna
-          estreita): segmentos verde e vermelho inteiros e
-          arredondados, separados por respiro, com fiozinho branco
-          pequeno arredondado entre eles sobrando um fio em cima e
-          embaixo — separa sem chamar o olho. Na quitada, mesma
-          geometria em cinza. */}
-      <View
-        className="flex-row items-center"
-        style={{ height: 13, marginTop: 2, gap: 2 }}
-      >
-        {availableCents > 0 ? (
-          <LinearGradient
-            colors={grey ? ['#64748B', '#94A3B8'] : ['#34D399', '#6EE7B7']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={{ flex: availableCents, height: 8, borderRadius: 99 }}
-          />
-        ) : null}
-        {availableCents > 0 && usedBarCents > 0 ? (
-          <View style={{ width: 2, height: 13, borderRadius: 99, backgroundColor: grey ? '#CBD5E1' : '#FFFFFF' }} />
-        ) : null}
-        {usedBarCents > 0 ? (
-          <LinearGradient
-            colors={grey ? ['#475569', '#334155'] : ['#F87171', '#EF4444']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={{ flex: usedBarCents, height: 8, borderRadius: 99 }}
-          />
-        ) : null}
-      </View>
-      <View className="flex-row items-center justify-between" style={{ marginTop: 1, gap: 3 }}>
-        <Text
-          className="text-[9.8px] font-bold"
-          style={{ color: grey ? '#94A3B8' : '#34D399', lineHeight: 12, letterSpacing: -0.2, flexShrink: 1 }}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
-        >
-          ● {availablePct}% disp.
-        </Text>
-        <View style={{ width: 1, height: 11, backgroundColor: 'rgba(255,255,255,0.38)' }} />
-        <Text
-          className="text-[9.8px] font-bold"
-          style={{ color: grey ? '#64748B' : '#FCA5A5', lineHeight: 12, letterSpacing: -0.2, flexShrink: 1 }}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
-        >
-          {usedPct}% util. ●
-        </Text>
-      </View>
+      {/* Barra única harmonizada (2026-12-28): utilizado à
+          esquerda na cor da faixa, disponível verde clarinho à
+          direita — mesma leitura do orçamento. Na quitada,
+          mesma geometria em cinza. */}
+      <ProgressBar
+        pct={usedPct}
+        compact
+        dark
+        grey={grey}
+        leftLabel={`${usedPct}% util.`}
+        rightLabel={`${availablePct}% disp.`}
+      />
     </View>
   );
 });

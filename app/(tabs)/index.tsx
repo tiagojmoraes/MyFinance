@@ -1025,7 +1025,7 @@ const SavingsAccountRow = React.memo(function SavingsAccountRow({
       {targetCents != null ? (
         <>
           {showBalance ? (
-            <ProgressBar pct={pct} className="mt-2" barClass={pct > 100 ? 'bg-rose-500' : 'bg-emerald-800'} />
+            <ProgressBar pct={pct} kind="meta" className="mt-2" />
           ) : null}
           <View className="flex-row justify-between items-center gap-2 mt-1.5">
             <Text className="text-xs text-slate-500 font-semibold">
@@ -1033,8 +1033,7 @@ const SavingsAccountRow = React.memo(function SavingsAccountRow({
             </Text>
             {showBalance ? (
               <Text className="text-xs text-slate-500 font-semibold shrink-0">
-                <Text className="font-extrabold text-slate-900">{pct}%</Text>
-                {faltaCents > 0 ? ` · faltam ${formatBRL(faltaCents)}` : ' · meta batida'}
+                {faltaCents > 0 ? `faltam ${formatBRL(faltaCents)}` : faltaCents < 0 ? `passou ${formatBRL(-faltaCents)}` : 'meta batida'}
               </Text>
             ) : null}
           </View>
@@ -1602,7 +1601,7 @@ const ReservaChevron = React.memo(function ReservaChevron({ accName, accBalance,
         className="flex-row items-center gap-2 self-start"
       >
         <CountBadge count={info.items.length} open={open} />
-        <Text className="text-xs font-semibold text-violet-700">
+        <Text className="text-xs font-semibold text-emerald-700">
           {ICONS.reserva} Reserva Programação de Compra: {hidden ? 'R$ ••••••' : formatBRL(info.totalCents)}
         </Text>
       </Pressable>
@@ -1616,7 +1615,7 @@ const ReservaChevron = React.memo(function ReservaChevron({ accName, accBalance,
           ) : null}
           <View className="flex-row justify-between">
             <Text className="text-xs text-slate-600">Reserva Programação de Compra</Text>
-            <Text className="text-xs font-semibold text-violet-700">{hidden ? 'R$ ••••••' : formatBRL(info.totalCents)}</Text>
+            <Text className="text-xs font-semibold text-emerald-700">{hidden ? 'R$ ••••••' : formatBRL(info.totalCents)}</Text>
           </View>
           {info.items.map((it) => {
             const falta = Math.max(0, it.targetCents - it.reservedCents);
@@ -1628,7 +1627,7 @@ const ReservaChevron = React.memo(function ReservaChevron({ accName, accBalance,
                     ? `${it.description} — total R$ •••••• · reservado R$ •••••• · falta R$ ••••••`
                     : `${it.description} — total ${formatBRL(it.targetCents)} · reservado ${formatBRL(it.reservedCents)} · falta ${formatBRL(falta)}`}
                 </Text>
-                {hidden ? null : <ProgressBar pct={pct} />}
+                {hidden ? null : <ProgressBar pct={pct} kind="meta" leftWord="reservado" />}
               </View>
             );
           })}

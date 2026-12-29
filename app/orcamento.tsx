@@ -36,7 +36,7 @@ import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
 import { todaySP, monthOf } from '../src/lib/dates';
 import {
-  budgetCategoryGroups, budgetMonthClosed, budgetOver, budgetPctLabel,
+  budgetCategoryGroups, budgetMonthClosed, budgetOver,
   type BudgetSubRow,
 } from '../src/lib/budgetSummaryView';
 import type { BudgetRow, BudgetMonthSummary } from '../src/services/BudgetService';
@@ -110,17 +110,6 @@ const SubCard = React.memo(function SubCard({
           <Text className="font-bold" style={{ fontSize: 9.5, letterSpacing: 0.8, color: '#94A3B8' }}>GASTO</Text>
           <Text className="font-semibold text-slate-700 tabular-nums" style={{ fontSize: 13.5 }}>
             {formatBRL(sub.spentCents)}
-          </Text>
-        </View>
-        <View className="items-end">
-          <Text className="font-bold" style={{ fontSize: 9.5, letterSpacing: 0.8, color: '#94A3B8' }}>
-            {over ? 'EXTRAPOLOU' : 'USADO'}
-          </Text>
-          <Text
-            className="font-extrabold tabular-nums"
-            style={{ fontSize: 13.5, color: over ? '#E11D48' : '#047857' }}
-          >
-            {budgetPctLabel(sub.pct)}
           </Text>
         </View>
       </View>
@@ -286,23 +275,8 @@ export default function OrcamentoScreen() {
                 </View>
                 <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.88)', marginTop: 3 }}>
                   Orçado {formatBRL(summary.budgetedCents)} · Gasto {formatBRL(summary.spentCents)}
-                  {' · '}
-                  <Text className="font-extrabold" style={{ color: totalOver ? '#FDA4AF' : '#FFFFFF' }}>
-                    {totalOver ? `${budgetPctLabel(totalPct)} acima` : `${totalPct}% usado`}
-                  </Text>
                 </Text>
-                <View
-                  className="rounded-full overflow-hidden"
-                  style={{ height: 6, marginTop: 9, backgroundColor: 'rgba(255,255,255,0.25)' }}
-                >
-                  <View
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${Math.max(0, Math.min(100, totalPct))}%`,
-                      backgroundColor: totalOver ? '#FB7185' : '#34D399',
-                    }}
-                  />
-                </View>
+                <ProgressBar pct={totalPct} onColor className="mt-2" />
                 <View className="flex-row items-end justify-between" style={{ marginTop: 8 }}>
                   <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.85)' }}>
                     {summary.remainingCents < 0 ? 'Estourou' : 'Falta'}
@@ -362,18 +336,11 @@ export default function OrcamentoScreen() {
                     </Text>
                     <Text className="text-xs text-slate-500" style={{ marginTop: 3 }}>
                       Orçado {formatBRL(g.amountCents)} · Gasto {formatBRL(g.spentCents)}
-                      {' · '}
-                      <Text
-                        className="font-extrabold"
-                        style={{ color: over ? '#E11D48' : g.pct > 60 ? '#B45309' : '#047857' }}
-                      >
-                        {over ? `${budgetPctLabel(g.pct)} acima` : `${g.pct}% usado`}
-                      </Text>
                     </Text>
                   </View>
                   <Seal over={over} />
                 </Pressable>
-                <ProgressBar pct={g.pct} className="mt-2" />
+                <ProgressBar pct={g.pct} className="mt-2" overRightLabel={`estourou ${formatBRL(Math.abs(g.remainingCents))}`} />
                 {expanded ? (
                   <>
                     <View style={{ gap: 10, marginTop: 12 }}>

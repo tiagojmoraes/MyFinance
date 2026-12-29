@@ -894,7 +894,7 @@ const WishlistResumoCard = React.memo(function WishlistResumoCard({
         title={`${ICONS.listaDesejos} Programação de Compra`}
         subtitle={subtitle}
         amount={formatBRL(wishMonthPlan.planoCents)}
-        amountClass={wishMonthPlan.planoCents > 0 ? 'text-violet-700' : 'text-emerald-700'}
+        amountClass="text-emerald-700"
       />
       {open ? (
         <View className="gap-1.5">
@@ -957,7 +957,7 @@ const WishlistClassRow = React.memo(function WishlistClassRow({
             <Text className="text-xs text-slate-400">
               reservado {formatBRL(it.reserved_cents)} · falta {formatBRL(it.faltaCents)}
             </Text>
-            <ProgressBar pct={it.pct} />
+            <ProgressBar pct={it.pct} kind="meta" leftWord="reservado" />
           </View>
         ))}
       </View>
@@ -973,7 +973,7 @@ const WishlistClassRow = React.memo(function WishlistClassRow({
         title={label}
         subtitle={`Falta ${formatBRL(faltaGrupoCents)} — ${items.length} item(ns)`}
         amount={`cabe ${formatBRL(cabeCents)}`}
-        amountClass={cabeCents > 0 ? 'text-violet-700' : 'text-slate-400'}
+        amountClass={cabeCents > 0 ? 'text-emerald-700' : 'text-slate-400'}
         footerOpen={open}
         footer={footer}
       />
