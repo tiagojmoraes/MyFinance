@@ -2712,6 +2712,17 @@ export default function FluxoScreen() {
   const holdInvTimer = React.useCallback((id: string) => {
     if (invTimers.current[id]) clearTimeout(invTimers.current[id]);
   }, []);
+  // Um expandido por vez no Fluxo (Tiago, 2026-12-28): abrir um
+  // consolidado/fatura recolhe qualquer outro aberto, com a mesma
+  // animação de 280ms; o novo recolhe sozinho em 2,5s parado.
+  const closeOtherExpanded = (keepGroupId?: string, keepInvId?: string) => {
+    Object.entries(expandedRef.current).forEach(([id, open]) => {
+      if (open && id !== keepGroupId) startCloseGroup(id);
+    });
+    Object.entries(expandedInvRef.current).forEach(([id, open]) => {
+      if (open && id !== keepInvId) startCloseInv(id);
+    });
+  };
   const toggleGroup = (grp: GroupMonth) => {
     const tx = grp.header;
     if (groupTimers.current[tx.id]) clearTimeout(groupTimers.current[tx.id]);
@@ -2719,11 +2730,13 @@ export default function FluxoScreen() {
     if (closing[tx.id]) {
       if (closingTimers.current[`g:${tx.id}`]) clearTimeout(closingTimers.current[`g:${tx.id}`]);
       setClosing((cur) => ({ ...cur, [tx.id]: false }));
+      closeOtherExpanded(tx.id);
       armGroupTimer(tx.id);
       return;
     }
     const willOpen = !expanded[tx.id];
     if (willOpen) {
+      closeOtherExpanded(tx.id);
       // Grupo aberto recolhe sozinho em 2,5s parado; tocar dentro
       // segura e renova (Tiago, 2026-12-24).
       armGroupTimer(tx.id);
@@ -3000,6 +3013,7 @@ export default function FluxoScreen() {
     if (closingInvRef.current[id]) {
       if (closingTimers.current[`i:${id}`]) clearTimeout(closingTimers.current[`i:${id}`]);
       setClosingInv((cur) => ({ ...cur, [id]: false }));
+      closeOtherExpanded(undefined, id);
       armInvTimer(id);
       return;
     }
@@ -3012,6 +3026,7 @@ export default function FluxoScreen() {
       startCloseInv(id);
       return;
     }
+    closeOtherExpanded(undefined, id);
     armInvTimer(id);
     setExpandedInv((cur) => ({ ...cur, [id]: true }));
     alinharExpandido(`invexpanded:${id}`);
@@ -3664,11 +3679,26 @@ const buildModule = (key: string) =>
 // Pilha aprovada (2026-12-28): categorias derivadas UMA vez do
 // resumo já calculado; cartear não consulta nada.
 const budgetGroups = React.useMemo(() => budgetCategoryGroups(budgetSum), [budgetSum]);
-const toggleWish = React.useCallback(() => setWishOpen((v) => !v), []);
-const toggleSavings = React.useCallback(() => setSavingsOpen((v) => !v), []);
+// Cards do Resumo seguem o mesmo padrão (Tiago, 2026-12-28):
+// um expandido por vez e recolhe sozinho em 2,5s parado.
+// Interagir dentro (abrir classificação) renova a espera.
+const toggleWish = React.useCallback(() => {
+  if (!wishOpen) setSavingsOpen(false);
+  else setWishClassOpen({});
+  setWishOpen(!wishOpen);
+}, [wishOpen]);
+const toggleSavings = React.useCallback(() => {
+  if (!savingsOpen) { setWishOpen(false); setWishClassOpen({}); }
+  setSavingsOpen(!savingsOpen);
+}, [savingsOpen]);
 const toggleWishClass = React.useCallback(
-  (cls: string) => setWishClassOpen((cur) => ({ ...cur, [cls]: !cur[cls] })), []
+  (cls: string) => setWishClassOpen((cur) => (cur[cls] ? {} : { [cls]: true })), []
 );
+React.useEffect(() => {
+  if (!wishOpen) return;
+  const t = setTimeout(() => { setWishOpen(false); setWishClassOpen({}); }, CARTA_IDLE_MS);
+  return () => clearTimeout(t);
+}, [wishOpen, wishClassOpen]);
 const configureWish = React.useCallback(() => {
   router.push({ pathname: '/lista-desejos', params: { month } });
 }, [month]);
@@ -3750,6 +3780,11 @@ const configureBudget = React.useCallback(() => {
       setEfetivandoFechamento(false);
     }
   }, [services, month, savingsSum, efetivandoFechamento, bump]);
+  React.useEffect(() => {
+    if (!savingsOpen || efetivandoFechamento) return;
+    const t = setTimeout(() => setSavingsOpen(false), CARTA_IDLE_MS);
+    return () => clearTimeout(t);
+  }, [savingsOpen, efetivandoFechamento]);
   // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
   // um card separado embaixo do cabeçalho (antes era rodapé dentro do card).
   const savingsCard = buildModule('poupanca') && showSavingsCard ? (

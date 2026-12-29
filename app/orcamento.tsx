@@ -25,6 +25,8 @@
  * do expandido entra "＋ Nova subcategoria" — telinha travada
  * na categoria do grupo, só nome e valor; cria a subcategoria
  * se não existir (ou aproveita a de mesmo nome) e já orça.
+ * Expandido recolhe sozinho em 2,5s parado (tocar dentro renova)
+ * e abrir um grupo fecha o outro (Tiago, 2026-12-28).
  */
 
 import React from 'react';
@@ -165,6 +167,14 @@ export default function OrcamentoScreen() {
   // Grupo aberto (nome da categoria): começa tudo recolhido e
   // só um expande por vez; tocar de novo recolhe.
   const [expandedGroup, setExpandedGroup] = React.useState<string | null>(null);
+  const expandedTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const armExpandedTimer = React.useCallback(() => {
+    if (expandedTimer.current) clearTimeout(expandedTimer.current);
+    expandedTimer.current = setTimeout(() => setExpandedGroup(null), 2500);
+  }, []);
+  React.useEffect(() => () => {
+    if (expandedTimer.current) clearTimeout(expandedTimer.current);
+  }, []);
   // Mês visto no Fluxo é a fonte única desta tela: selo, total,
   // composição, lista e qualquer alteração usam o MESMO mês do
   // card que abriu a tela. Sem parâmetro, cai no mês de hoje.
@@ -313,7 +323,15 @@ export default function OrcamentoScreen() {
             return (
               <Card key={g.name} className="!py-3.5">
                 <Pressable
-                  onPress={() => setExpandedGroup(expanded ? null : g.name)}
+                  onPress={() => {
+                    if (expanded) {
+                      if (expandedTimer.current) clearTimeout(expandedTimer.current);
+                      setExpandedGroup(null);
+                    } else {
+                      setExpandedGroup(g.name);
+                      armExpandedTimer();
+                    }
+                  }}
                   accessibilityRole="button"
                   accessibilityState={{ expanded }}
                   accessibilityLabel={`${g.name}, ${subs.length} subcategoria${subs.length === 1 ? '' : 's'} orçada${subs.length === 1 ? '' : 's'}. ${expanded ? 'Recolher' : 'Expandir'}`}
@@ -342,7 +360,7 @@ export default function OrcamentoScreen() {
                 </Pressable>
                 <ProgressBar pct={g.pct} className="mt-2" overRightLabel={`estourou ${formatBRL(Math.abs(g.remainingCents))}`} />
                 {expanded ? (
-                  <>
+                  <View onTouchStart={armExpandedTimer}>
                     <View style={{ gap: 10, marginTop: 12 }}>
                       {subs.map((sub) => (
                         <SubCard
@@ -372,7 +390,7 @@ export default function OrcamentoScreen() {
                         ＋ Nova subcategoria
                       </Text>
                     </Pressable>
-                  </>
+                  </View>
                 ) : null}
               </Card>
             );
