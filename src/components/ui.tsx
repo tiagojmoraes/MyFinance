@@ -577,7 +577,7 @@ export const InstallmentPill = React.memo(function InstallmentPill({ current, to
  * consumiu 80, sobrando 20, em todo lugar. Dois segmentos
  * arredondados separados pelo fiozinho, percentual dos dois
  * lados (o % mora só aqui, não repete no texto ao redor).
- *  · consumo (orçamento/limite): esquerda na cor da faixa de
+ *  · consumo (orçamento): esquerda na cor da faixa de
  *    uso — 0–60% verde, 61–95% amarelo, acima de 95% vermelho;
  *    direita verde clarinho do que sobra. Estourou: barra cheia
  *    vermelha e só o quanto passou (+8%), nunca 108%.
@@ -743,9 +743,10 @@ export const DottedVerticalDivider = React.memo(function DottedVerticalDivider({
 
 /** Limite disponível do cartão na coluna direita do card preto
  *  compacto da fatura (prints/vídeo aprovados por Tiago em
- *  2026-12-25): rótulo, valor e a barra única de progressão: utilizado à
- *  esquerda na cor da faixa × disponível verde clarinho à
- *  direita, "● 12% util." separado de "88% disp. ●" por fiozinho vertical
+ *  2026-12-25): rótulo, valor, barra Disponível (verde) × Utilizado
+ *  (vermelho) em segmentos arredondados separados por fiozinho
+ *  branco pequeno e, debaixo da barra,
+ *  "● 88% disp." separado de "12% util. ●" por um fiozinho vertical
  *  fininho e discreto (a barrinha branca destacada ele rejeitou —
  *  separador só separa, não chama o olho). Sem limite cadastrado,
  *  não aparece. Na fatura quitada (`grey`, limite histórico
@@ -785,18 +786,58 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
       >
         {formatBRL(availableCents)}
       </Text>
-      {/* Barra única harmonizada (2026-12-28): utilizado à
-          esquerda na cor da faixa, disponível verde clarinho à
-          direita — mesma leitura do orçamento. Na quitada,
-          mesma geometria em cinza. */}
-      <ProgressBar
-        pct={usedPct}
-        compact
-        dark
-        grey={grey}
-        leftLabel={`${usedPct}% util.`}
-        rightLabel={`${availablePct}% disp.`}
-      />
+      {/* Barrinha do cartão do jeito aprovado (2026-12-25,
+          restaurada 2026-12-28 a pedido de Tiago — fora da
+          harmonização): segmentos verde (disponível) e vermelho
+          (utilizado) inteiros e arredondados, separados por
+          respiro, com fiozinho branco pequeno arredondado entre
+          eles sobrando um fio em cima e embaixo — separa sem
+          chamar o olho. Na quitada, mesma geometria em cinza. */}
+      <View
+        className="flex-row items-center"
+        style={{ height: 13, marginTop: 2, gap: 2 }}
+      >
+        {availableCents > 0 ? (
+          <LinearGradient
+            colors={grey ? ['#64748B', '#94A3B8'] : ['#34D399', '#6EE7B7']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={{ flex: availableCents, height: 8, borderRadius: 99 }}
+          />
+        ) : null}
+        {availableCents > 0 && usedBarCents > 0 ? (
+          <View style={{ width: 2, height: 13, borderRadius: 99, backgroundColor: grey ? '#CBD5E1' : '#FFFFFF' }} />
+        ) : null}
+        {usedBarCents > 0 ? (
+          <LinearGradient
+            colors={grey ? ['#475569', '#334155'] : ['#F87171', '#EF4444']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={{ flex: usedBarCents, height: 8, borderRadius: 99 }}
+          />
+        ) : null}
+      </View>
+      <View className="flex-row items-center justify-between" style={{ marginTop: 1, gap: 3 }}>
+        <Text
+          className="text-[9.8px] font-bold"
+          style={{ color: grey ? '#94A3B8' : '#34D399', lineHeight: 12, letterSpacing: -0.2, flexShrink: 1 }}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
+        >
+          ● {availablePct}% disp.
+        </Text>
+        <View style={{ width: 1, height: 11, backgroundColor: 'rgba(255,255,255,0.38)' }} />
+        <Text
+          className="text-[9.8px] font-bold"
+          style={{ color: grey ? '#64748B' : '#FCA5A5', lineHeight: 12, letterSpacing: -0.2, flexShrink: 1 }}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
+        >
+          {usedPct}% util. ●
+        </Text>
+      </View>
     </View>
   );
 });
