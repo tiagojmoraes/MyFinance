@@ -108,7 +108,7 @@ export interface BudgetSummaryItem {
    *  em meses passados). */
   createdMonth: string;
   /** Gasto por subcategoria dentro da categoria orçada (informação). */
-  subBreakdown?: Array<{ categoryId: string; name: string; spentCents: number; budgetCents?: number }>;
+  subBreakdown?: Array<{ categoryId: string; name: string; icon?: string | null; spentCents: number; budgetCents?: number }>;
   /** Teto que sobra para o resto da categoria após subcategorias com teto próprio. */
   restBudgetCents?: number;
 }
@@ -427,6 +427,74 @@ export class BudgetService {
     return Array.from(merged.values()).sort((a, b) => a.date.localeCompare(b.date));
   }
 
+  /**
+   * Quantos itens compõem a lista de cada suborçamento no mês — a
+   * bolinha em cima do botão "Lista completa" (aprovado
+   * 2026-12-28). Mesma composição e mesma junção de
+   * listBudgetItems (mesmo item/dia/unidade consolida), então a
+   * bolinha bate com o tamanho da lista que abre. Uma leitura do
+   * mês para todos os alvos, nunca uma consulta por suborçamento.
+   */
+  async countBudgetItems(categoryIds: string[], month: string): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const id of categoryIds) out[id] = 0;
+    if (categoryIds.length === 0) return out;
+    const [cats, budgets] = await Promise.all([
+      this.db.getAllAsync<{ id: string; parent_id: string | null; name: string }>(
+        `SELECT id, parent_id, name FROM categories`, [] as never),
+      this.list(month),
+    ]);
+    const coverage = budgetCoverage(budgets.filter((b) => b.is_active === 1), cats);
+    const targets = categoryIds.map((id) => ({ id, cats: new Set(coverage.itemCategoryIds(id)) }));
+    const union = [...new Set(targets.flatMap((t) => [...t.cats]))];
+    const ph = union.map(() => '?').join(',');
+    const range = monthRange(month);
+    type Row = {
+      name: string; date: string; categoryName: string;
+      unit: string | null; baseUnit: string | null;
+      catId: string | null; txCatId: string | null;
+    };
+    const [tx, items] = await Promise.all([
+      this.db.getAllAsync<Row>(
+        `SELECT t.description AS name, t.occurred_on AS date, c.name AS categoryName,
+                'UN' AS unit, NULL AS baseUnit, t.category_id AS catId, t.category_id AS txCatId
+           FROM transactions t JOIN categories c ON c.id=t.category_id
+          WHERE t.type='EXPENSE' AND t.kind='SIMPLE' AND t.status!='VOIDED'
+            AND t.source_system!='INSTALLMENT' AND t.category_id IN (${ph})
+            AND t.occurred_on>=? AND t.occurred_on<?
+            AND t.id NOT IN (SELECT transaction_id FROM nfce_documents WHERE transaction_id IS NOT NULL)`,
+        [...union, range.start, range.end] as never),
+      this.db.getAllAsync<Row>(
+        `SELECT COALESCE(p.name, i.description) AS name, t.occurred_on AS date,
+                COALESCE(c.name, tc.name) AS categoryName,
+                i.unit_original AS unit, p.base_unit AS baseUnit,
+                p.category_id AS catId, t.category_id AS txCatId
+           FROM nfce_items i
+           JOIN nfce_documents d ON d.access_key=i.access_key
+           JOIN transactions t ON t.id=d.transaction_id
+           LEFT JOIN products_catalog p ON p.id=i.product_id
+           LEFT JOIN categories c ON c.id=p.category_id
+           LEFT JOIN categories tc ON tc.id=t.category_id
+          WHERE t.status!='VOIDED' AND t.occurred_on>=? AND t.occurred_on<?
+            AND (p.category_id IN (${ph})
+                 OR (p.category_id IS NULL AND t.category_id IN (${ph})))`,
+        [range.start, range.end, ...union, ...union] as never),
+    ]);
+    // Chave da junção idêntica à da lista: contar chaves distintas
+    // por alvo é contar as linhas que a lista completa mostra.
+    const keysByTarget = targets.map(() => new Set<string>());
+    const addRow = (r: Row, inTarget: (t: (typeof targets)[number]) => boolean) => {
+      const key = `${r.date}|${r.categoryName}|${r.name}|${unitLabel(r.unit, r.baseUnit)}`;
+      targets.forEach((t, i) => { if (inTarget(t)) keysByTarget[i].add(key); });
+    };
+    for (const r of tx) addRow(r, (t) => !!r.catId && t.cats.has(r.catId));
+    for (const r of items) {
+      addRow(r, (t) => (r.catId ? t.cats.has(r.catId) : !!r.txCatId && t.cats.has(r.txCatId)));
+    }
+    targets.forEach((t, i) => { out[t.id] = keysByTarget[i].size; });
+    return out;
+  }
+
   async getMonthSummary(month: string, dataVersion?: number): Promise<BudgetMonthSummary> {
     return this.summaryCache.get(`summary|${month}`, dataVersion, async () => {
       const sum = await this.computeMonthSummary(month, undefined, dataVersion);
@@ -678,6 +746,7 @@ export class BudgetService {
         .map((cid) => ({
           categoryId: cid,
           name: coverage.nameOf.get(cid) ?? '',
+          icon: iconOf.get(cid) ?? null,
           spentCents: spentByCat.get(cid) ?? 0,
           budgetCents: budgetByCat.get(cid)?.amount_cents,
         }))
@@ -725,7 +794,7 @@ export class BudgetService {
         composedFromSubs: true,
         createdMonth: '',
         subBreakdown: subtree
-          .map((cid) => ({ categoryId: cid, name: coverage.nameOf.get(cid) ?? '', spentCents: spentByCat.get(cid) ?? 0, budgetCents: budgetByCat.get(cid)?.amount_cents }))
+          .map((cid) => ({ categoryId: cid, name: coverage.nameOf.get(cid) ?? '', icon: iconOf.get(cid) ?? null, spentCents: spentByCat.get(cid) ?? 0, budgetCents: budgetByCat.get(cid)?.amount_cents }))
           .filter((x) => x.spentCents > 0 || x.budgetCents)
           .sort((a, b) => b.spentCents - a.spentCents),
         restBudgetCents: 0,

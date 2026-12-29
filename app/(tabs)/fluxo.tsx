@@ -125,7 +125,7 @@ import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBa
 import { Ionicons } from '../../src/components/icons';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { LancamentoRow } from '../../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
-import { BudgetCategoryRows, BudgetSheet } from '../../src/components/BudgetResumo';
+import { BudgetDeckCard } from '../../src/components/BudgetResumo';
 import { budgetCategoryGroups } from '../../src/lib/budgetSummaryView';
 import { FlowSwipeRow, type SwipeAction } from '../../src/components/FlowSwipeRow'; // v68: swipe das linhas
 import { showToast } from '../../lib/toast';
@@ -848,56 +848,6 @@ const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items,
   })
 );
 
-/** Módulos do Resumo memoizados: redesenho alheio do Fluxo (tecla da
- *  busca, balão, expandir lançamento) não reconstrói os três cards —
- *  cada um só repinta quando o dado dele ou o aberto/fechado muda.
- *  Antes o JSX dos três (maps, formatBRL, footer/arrow novos) nascia
- *  a cada render da tela e furava o memo do LancamentoRow. */
-const BudgetResumoCard = React.memo(function BudgetResumoCard({
-  budgetSum, budgetGroups, open, onToggle, onOpenCategory, onConfigure,
-}: {
-  budgetSum: BudgetMonthSummary | null;
-  budgetGroups: ReturnType<typeof budgetCategoryGroups>;
-  open: boolean;
-  onToggle: () => void;
-  onOpenCategory: (name: string) => void;
-  onConfigure: () => void;
-}) {
-  const footer = React.useMemo(
-    () => (budgetSum && budgetSum.items.length > 0 ? (
-      <ProgressBar pct={budgetSum.budgetedCents > 0
-        ? Math.round((budgetSum.spentCents / budgetSum.budgetedCents) * 100)
-        : 0} />
-    ) : null),
-    [budgetSum]
-  );
-  return (
-    <View className="gap-1.5">
-      <LancamentoRow
-        onBodyPress={onToggle}
-        accentClass="bg-emerald-700"
-        title={`${ICONS.orcamento} Orçamento`}
-        subtitle={budgetSum && budgetSum.items.length > 0
-          ? orcadoGastoLinha(budgetSum.budgetedCents, budgetSum.spentCents)
-          : 'Nenhum orçamento ativo'}
-        amount={`falta ${formatBRL(budgetSum?.remainingCents ?? 0)}`}
-        amountClass={(budgetSum?.remainingCents ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'}
-        footer={footer}
-      />
-      {open ? (
-        budgetGroups.length > 0 ? (
-          <BudgetCategoryRows groups={budgetGroups} onPress={onOpenCategory} />
-        ) : (
-          <View className="gap-2">
-            <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.</Text>
-            <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
-          </View>
-        )
-      ) : null}
-    </View>
-  );
-});
-
 const WishlistResumoCard = React.memo(function WishlistResumoCard({
   wishClasses, wishMonthPlan, month, open, classOpen,
   onToggle, onToggleClass, onConfigure,
@@ -1227,8 +1177,6 @@ export default function FluxoScreen() {
   const [wishOpen, setWishOpen] = React.useState(false);
   const [wishClassOpen, setWishClassOpen] = React.useState<Record<string, boolean>>({});
   // v68: ajustes DIÁRIOS do saldo do dia vindos de Orçamento/Poupança (null = módulo desligado)
-  const [budgetOpen, setBudgetOpen] = React.useState(false);
-  const [budgetSheetGroup, setBudgetSheetGroup] = React.useState<string | null>(null);
   const [resumoOpen, setResumoOpen] = React.useState(false);
   const [resumoRecolhido, setResumoRecolhido] = React.useState(false);
   const [savingsOpen, setSavingsOpen] = React.useState(false);
@@ -3713,10 +3661,9 @@ if (buildResumoCards) {
 }
 const buildModule = (key: string) =>
   buildResumoCards && (resumoModuleCount <= 1 || resumoMountedRef.current.has(key));
-// Resumo menor aprovado (2026-12-21): categorias derivadas UMA vez
-// do resumo já calculado; folha só monta aberta. Sem consulta nova.
+// Pilha aprovada (2026-12-28): categorias derivadas UMA vez do
+// resumo já calculado; cartear não consulta nada.
 const budgetGroups = React.useMemo(() => budgetCategoryGroups(budgetSum), [budgetSum]);
-const toggleBudget = React.useCallback(() => setBudgetOpen((v) => !v), []);
 const toggleWish = React.useCallback(() => setWishOpen((v) => !v), []);
 const toggleSavings = React.useCallback(() => setSavingsOpen((v) => !v), []);
 const toggleWishClass = React.useCallback(
@@ -3726,22 +3673,9 @@ const configureWish = React.useCallback(() => {
   router.push({ pathname: '/lista-desejos', params: { month } });
 }, [month]);
 const configureSavings = React.useCallback(() => router.push('/poupanca'), []);
-// Tocar numa categoria abre a folha só dela (pedido 2026-12-21):
-// o estado guarda só o nome; o grupo sai dos já derivados.
-const openBudgetCategory = React.useCallback(
-  (name: string) => setBudgetSheetGroup(name), []
-);
-const closeBudgetSheet = React.useCallback(() => setBudgetSheetGroup(null), []);
 const configureBudget = React.useCallback(() => {
-  setBudgetSheetGroup(null);
   router.push({ pathname: '/orcamento', params: { month } });
 }, [month]);
-const budgetSheetSelected = React.useMemo(
-  () => (budgetSheetGroup
-    ? budgetGroups.find((g) => g.name === budgetSheetGroup) ?? null
-    : null),
-  [budgetGroups, budgetSheetGroup]
-);
 
   /** v42 → v68 (BUGS 1 e 2): cards aglutinados de ORÇAMENTO e POUPANÇA no
    *  MESMO esqueleto LancamentoRow das demais linhas. Expandidos:
@@ -3753,18 +3687,15 @@ const budgetSheetSelected = React.useMemo(
    *  do orçamento agora é DENTRO do saldo do dia (v68 BUG 1). */
   // v127 — igual ao consolidado: o conteúdo aberto sai do card e vira
   // cards separados embaixo do cabeçalho (antes era rodapé dentro do card).
-  // Resumo menor (2026-12-21, ajuste no vídeo): sem flechinha —
-  // tocar no Orçamento abre/recolhe as categorias principais;
-  // tocar numa categoria abre a folha só dela. Subitem não
-  // expande mais dentro do Fluxo.
+  // Pilha horizontal (2026-12-28): total + categorias um atrás do
+  // outro, carteando em ciclo; tocar na frente abre a tela cheia.
   const budgetCard = buildModule('orcamento') && showBudgetCard ? (
-    <BudgetResumoCard
+    <BudgetDeckCard
       key="card-orcamento"
       budgetSum={budgetSum}
       budgetGroups={budgetGroups}
-      open={budgetOpen}
-      onToggle={toggleBudget}
-      onOpenCategory={openBudgetCategory}
+      month={month}
+      currentMonth={monthOf(todaySP())}
       onConfigure={configureBudget}
     />
   ) : null;
@@ -3878,7 +3809,7 @@ const budgetSheetSelected = React.useMemo(
   const resumoPaginaAtual = modulosMes[resumoPageIdx];
   const resumoMeasuredH = resumoPaginaAtual
     ? (resumoPageH[resumoPaginaAtual.key] ?? 0) : 0;
-  const resumoAtualAberto = resumoPaginaAtual?.key === 'orcamento' ? budgetOpen
+  const resumoAtualAberto = resumoPaginaAtual?.key === 'orcamento' ? true
     : resumoPaginaAtual?.key === 'programacao' ? wishOpen
     : resumoPaginaAtual?.key === 'poupanca' ? savingsOpen : false;
   const resumoFallbackH = resumoAtualAberto ? resumoCapH : 76;
@@ -3994,7 +3925,7 @@ const budgetSheetSelected = React.useMemo(
       // módulo tocado (sem morfose nem deslocamento da lista) e
       // a compensação de abertura usa essa altura.
       const m = modulosMes[i];
-      const aberto = m?.key === 'orcamento' ? budgetOpen
+      const aberto = m?.key === 'orcamento' ? true
         : m?.key === 'programacao' ? wishOpen
         : m?.key === 'poupanca' ? savingsOpen : false;
       const h = Math.min(
@@ -4409,14 +4340,6 @@ const budgetSheetSelected = React.useMemo(
         </View>
       }
     >
-      {budgetSheetSelected ? (
-        <BudgetSheet
-          group={budgetSheetSelected}
-          month={month}
-          onClose={closeBudgetSheet}
-          onConfigure={configureBudget}
-        />
-      ) : null}
       <ConfirmDialog
         visible={!!rowMenu}
         title="Ações do lançamento"
