@@ -835,7 +835,7 @@ export const DottedVerticalDivider = React.memo(function DottedVerticalDivider({
  *  2026-12-25): rótulo, valor, barra Disponível (verde) × Utilizado
  *  (vermelho) em segmentos arredondados separados por fiozinho
  *  branco pequeno e, debaixo da barra,
- *  "● 88% disp." separado de "12% util. ●" por um fiozinho vertical
+ *  "● 88%" separado de "12% ●" (sem disp./util.: a cor já diz, Tiago 2026-12-29) por um fiozinho vertical
  *  fininho e discreto (a barrinha branca destacada ele rejeitou —
  *  separador só separa, não chama o olho). Sem limite cadastrado,
  *  não aparece. Na fatura quitada (`grey`, limite histórico
@@ -914,7 +914,7 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
           adjustsFontSizeToFit
           minimumFontScale={0.8}
         >
-          ● {availablePct}% disp.
+          ● {availablePct}%
         </Text>
         <View style={{ width: 1, height: 11, backgroundColor: 'rgba(255,255,255,0.38)' }} />
         <Text
@@ -924,7 +924,7 @@ export const CardLimitAvailable = React.memo(function CardLimitAvailable({ limit
           adjustsFontSizeToFit
           minimumFontScale={0.8}
         >
-          {usedPct}% util. ●
+          {usedPct}% ●
         </Text>
       </View>
     </View>
