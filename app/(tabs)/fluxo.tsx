@@ -4642,7 +4642,13 @@ const configureBudget = React.useCallback(() => {
       // lançamentos + faturas + grupos) era montado dentro de uma ScrollView.
       body={
         <View ref={listWrapRef} collapsable={false} style={flowListStyle}>
-        <Animated.View style={[{ flex: 1 }, resumoListStyle]}>
+        {/* Fechado, o deslocamento permanente sobe a lista -d e
+            deixava vão branco embaixo (print 2026-12-29): a
+            lista nasce estendida d para baixo (marginBottom
+            negativo constante, recortada pelo pai) para o fundo
+            continuar cheio. Constante ao abrir/fechar — nenhum
+            layout troca no gesto, sem piscada. */}
+        <Animated.View style={[{ flex: 1, marginBottom: resumoShiftAtivo ? -(resumoReservaH + 12) : 0 }, resumoListStyle]}>
         <FlowList
           // Remonta só ao entrar/sair do mês atual: voltar a ele
           // nasce já no Hoje pelo initialScrollIndex, autoridade
