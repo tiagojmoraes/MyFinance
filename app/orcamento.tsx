@@ -181,33 +181,56 @@ const SubCard = React.memo(function SubCard({
 const STACK_TOP = 12;
 const STACK_GAP = 10;
 
-function stackPieceY(a: number, index: number, count: number, top: number, height: number): number {
+function stackEase(t: number): number {
   'worklet';
-  const p = 1 - a; // progresso do recolhimento
-  const rank = count - 1 - index; // 0 = carta de baixo, sai primeiro
-  const step = count > 1 ? Math.min(0.13, 0.45 / (count - 1)) : 0;
-  const start = step * rank;
-  const dur = 1 - step * (count - 1);
-  const t = Math.max(0, Math.min(1, (p - start) / dur));
-  const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-  // Recolhida, a carta fica atrás do cabeçalho: a da frente
-  // encosta na borda e as de trás escondem 7px a mais cada.
-  const tucked = -height - 7 * index;
-  return top + (tucked - top) * e;
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function StackPiece({ a, index, count, top, height, onMeasure, children }: {
+/** Posição de cada carta na pilha. Recolhendo, cada carta
+ *  primeiro junta atrás da carta de cima — viagem curta, só
+ *  até atrás da vizinha — e depois a pilha juntada sobe junta
+ *  para trás do cabeçalho. Expandindo é o inverso: a pilha
+ *  desce junta e cada carta sai de trás da vizinha para o
+ *  lugar dela. Nenhuma carta atravessa a pilha inteira por
+ *  trás das outras: era o botão Nova subcategoria viajando
+ *  do cabeçalho até a ponta, com as letras vazando nos vãos
+ *  entre os cards (Tiago apontou em 2026-12-29). */
+function stackYs(a: number, count: number, tops: number[], hs: number[]): number[] {
+  'worklet';
+  const p = 1 - a; // progresso do recolhimento
+  const ys: number[] = [];
+  // Carta da frente: só entra atrás do cabeçalho na segunda
+  // metade, já com a pilha juntada atrás dela.
+  const t0 = Math.max(0, Math.min(1, (p - 0.5) / 0.5));
+  // A frente entra 7px a mais por carta atrás dela, para a
+  // pilha inteira sumir atrás do cabeçalho, sem bordinha fora.
+  ys[0] = tops[0] + (-hs[0] - 7 * (count - 1) - tops[0]) * stackEase(t0);
+  const step = count > 2 ? Math.min(0.12, 0.35 / (count - 2)) : 0;
+  for (let i = 1; i < count; i++) {
+    const rank = count - 1 - i; // 0 = carta de baixo, junta primeiro
+    const start = step * rank;
+    const t = Math.max(0, Math.min(1, (p - start) / 0.33));
+    // Alvo vivo: atrás da vizinha de cima, onde ela estiver.
+    ys[i] = tops[i] + (ys[i - 1] + 7 - tops[i]) * stackEase(t);
+  }
+  return ys;
+}
+
+function StackPiece({ a, index, count, tops, hs, onMeasure, children }: {
   a: { value: number };
   index: number;
   count: number;
-  top: number;
-  height: number;
+  tops: number[];
+  hs: number[];
   onMeasure: (index: number, height: number) => void;
   children: React.ReactNode;
 }) {
+  const top = tops[index];
   const style = useAnimatedStyle(() => ({
-    transform: [{ translateY: stackPieceY(a.value, index, count, top, height) - top }],
-  }), [a, index, count, top, height]);
+    transform: [{ translateY: stackYs(a.value, count, tops, hs)[index] - top }],
+    // tops/hs mudam quando a medida chega: o estilo relê os dois.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [a, index, count, tops.join(','), hs.join(',')]);
   return (
     <Animated.View
       style={[{
@@ -272,8 +295,9 @@ function CardStackCollapse({ open, items, fallbackHeights, onTouchStart, onTouch
   }, [open, mounted, measured, a, unmount]);
   const containerStyle = useAnimatedStyle(() => {
     let bottom = 0;
+    const ys = stackYs(a.value, count, tops, hs);
     for (let i = 0; i < count; i++) {
-      bottom = Math.max(bottom, stackPieceY(a.value, i, count, tops[i], hs[i]) + hs[i]);
+      bottom = Math.max(bottom, ys[i] + hs[i]);
     }
     return { height: Math.max(0, bottom), overflow: 'hidden' as const };
     // tops/hs mudam quando a medida chega: o estilo relê os dois.
@@ -300,8 +324,8 @@ function CardStackCollapse({ open, items, fallbackHeights, onTouchStart, onTouch
           a={a}
           index={i}
           count={count}
-          top={tops[i]}
-          height={hs[i]}
+          tops={tops}
+          hs={hs}
           onMeasure={onMeasure}
         >
           {items[i]}
