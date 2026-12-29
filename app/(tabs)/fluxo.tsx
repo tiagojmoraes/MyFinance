@@ -121,7 +121,8 @@ import Animated, {
   useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar, SearchField, NameBalloon, useNameBalloon, useTruncatedName } from '../../src/components/ui';
+import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar, CountBadge, SlidingCollapse, SearchField, NameBalloon, useNameBalloon, useTruncatedName } from '../../src/components/ui';
+import { CalendarioIcon } from '../../src/components/CardMesMovimento';
 import { Ionicons } from '../../src/components/icons';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { LancamentoRow } from '../../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
@@ -872,6 +873,18 @@ function useMountedWhileClosing(open: boolean): boolean {
   return mounted || open;
 }
 
+/** Programação de Compra no Resumo (repaginada aprovada em
+ *  print 2026-12-29): card marrom-âmbar com total, reservado,
+ *  barra e o que cabe neste mês; tocar expande deslizando as
+ *  classificações e recolhe em 2,5s pelo mecanismo do Resumo
+ *  (um aberto por vez com Orçamento/Poupança). Vazio, tocar
+ *  cadastra. Dados dos mesmos wishClasses/wishMonthPlan. */
+const WISH_CLASS_ICONS: Record<string, string> = {
+  PRIORIDADE: '⭐',
+  NECESSARIO: '🧺',
+  DESEJO: '🎁',
+};
+
 const WishlistResumoCard = React.memo(function WishlistResumoCard({
   wishClasses, wishMonthPlan, month, open, classOpen,
   onToggle, onToggleClass, onConfigure,
@@ -897,46 +910,91 @@ const WishlistResumoCard = React.memo(function WishlistResumoCard({
     }
     return m;
   }, [wishClasses, month]);
-  const totalItens = wishClasses.reduce(
-    (a, c) => a + c.items.filter((it) => !(it.pronto && it.lastReserveMonth && it.lastReserveMonth < month)).length,
-    0
-  );
-  const subtitle = totalItens === 0
-    ? 'Nenhum item cadastrado'
-    : wishMonthPlan.planoCents > 0
-      ? `${totalItens} item(ns) · cabe neste mês`
-      : `${totalItens} item(ns) na lista`;
+  const visItems = wishClasses.flatMap((c) => visByClass.get(c.cls) ?? []);
+  const totalItens = visItems.length;
+  const totalCents = visItems.reduce((a, it) => a + it.target_cents, 0);
+  const reservedCents = visItems.reduce((a, it) => a + it.reserved_cents, 0);
+  const pct = totalCents > 0 ? Math.round((reservedCents / totalCents) * 100) : 0;
   const mounted = useMountedWhileClosing(open);
-  const arrow = React.useMemo(
-    () => ({ open, onPress: onToggle, label: open ? 'Recolher programação de compra' : 'Expandir programação de compra' }),
-    [open, onToggle]
-  );
   return (
     <View className="gap-1.5">
-      <LancamentoRow
-        arrow={arrow}
-        accentClass="bg-amber-500"
-        title={`${ICONS.listaDesejos} Programação de Compra`}
-        subtitle={subtitle}
-        amount={formatBRL(wishMonthPlan.planoCents)}
-        amountClass="text-emerald-700"
-      />
+      <Pressable
+        onPress={totalItens === 0 ? onConfigure : onToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={totalItens === 0
+          ? 'Programação de Compra, nenhum item cadastrado. Cadastrar'
+          : `Programação de Compra, ${totalItens} ${totalItens === 1 ? 'item' : 'itens'}. ${open ? 'Recolher' : 'Expandir'}`}
+        style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+      >
+        <View
+          className="rounded-3xl"
+          style={{ backgroundColor: '#92400E', paddingHorizontal: 16, paddingVertical: 14 }}
+        >
+          <View className="flex-row items-center" style={{ gap: 7 }}>
+            <CalendarioIcon />
+            <Text
+              className="font-extrabold text-white flex-1"
+              style={{ fontSize: 14 }}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
+              Programação de Compra
+            </Text>
+            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#FEF3C7' }}>
+              <Text className="font-extrabold" style={{ fontSize: 11, color: '#92400E' }}>
+                {totalItens} {totalItens === 1 ? 'item' : 'itens'}
+              </Text>
+            </View>
+          </View>
+          {totalItens === 0 ? (
+            <Text className="font-extrabold text-white" style={{ fontSize: 12.5, marginTop: 8 }}>
+              Nenhum item cadastrado
+            </Text>
+          ) : (
+            <Text
+              style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.88)', marginTop: 8 }}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
+              <Text className="font-extrabold">Total</Text>{' '}
+              <Text className="font-extrabold text-white tabular-nums">{formatBRL(totalCents)}</Text>
+              {' · '}
+              <Text className="font-extrabold">Reservado</Text>{' '}
+              <Text className="font-extrabold text-white tabular-nums">{formatBRL(reservedCents)}</Text>
+            </Text>
+          )}
+          <ProgressBar
+            pct={pct}
+            kind="meta"
+            onColor
+            leftLabel={`${pct}% reservado`}
+            rightLabel={`${Math.max(0, 100 - pct)}% faltando`}
+            className="mt-2"
+          />
+          <View className="flex-row items-end justify-between" style={{ marginTop: 6 }}>
+            <Text className="font-extrabold text-white" style={{ fontSize: 12.5 }}>Cabe neste mês</Text>
+            <Text className="font-extrabold text-white tabular-nums" style={{ fontSize: 18 }}>
+              {formatBRL(wishMonthPlan.planoCents)}
+            </Text>
+          </View>
+        </View>
+      </Pressable>
       {mounted ? (
         <View className="gap-1.5">
           {wishClasses.map((cOrig) => {
-            const visItems = visByClass.get(cOrig.cls) ?? [];
-            if (visItems.length === 0) return null;
-            const faltaGrupoCents = visItems.reduce((a, it) => a + it.faltaCents, 0);
-            const clsPlan = wishMonthPlan.classes.find((x) => x.cls === cOrig.cls);
-            const cabeCents = clsPlan?.abatidoCents ?? 0;
-            // v36: grupo sem nada a abater neste mês (cabe 0,00) não aparece.
-            if (cabeCents <= 0) return null;
+            const items = visByClass.get(cOrig.cls) ?? [];
+            if (items.length === 0) return null;
+            const faltaGrupoCents = items.reduce((a, it) => a + it.faltaCents, 0);
+            const cabeCents = wishMonthPlan.classes.find((x) => x.cls === cOrig.cls)?.abatidoCents ?? 0;
             return (
               <WishlistClassRow
                 key={cOrig.cls}
                 cls={cOrig.cls}
                 label={cOrig.label}
-                items={visItems}
+                items={items}
                 faltaGrupoCents={faltaGrupoCents}
                 cabeCents={cabeCents}
                 open={!!classOpen[cOrig.cls]}
@@ -964,47 +1022,72 @@ const WishlistClassRow = React.memo(function WishlistClassRow({
   onToggleClass: (cls: string) => void;
 }) {
   const handleToggle = React.useCallback(() => onToggleClass(cls), [onToggleClass, cls]);
-  const arrow = React.useMemo(
-    () => ({ open, onPress: handleToggle, label: open ? `Recolher ${label}` : `Expandir ${label}` }),
-    [open, handleToggle, label]
-  );
-  // Footer sempre montado: quem abre/recolhe deslizando é o
-  // SlidingCollapse da linha (footerOpen) — conteúdo null ao
-  // fechar fazia sumir de uma vez, sem deslizar.
-  const footer = React.useMemo(
-    () => (
-      <View className="gap-1">
-        {items.map((it) => (
-          <View key={it.id} className="gap-0.5">
-            <View className="flex-row justify-between items-center gap-2">
-              <Text className="text-xs text-slate-700 flex-1" numberOfLines={1}>
-                {it.description}{it.pronto ? ' · ✓ Pronto para comprar' : ''}
-              </Text>
-              <Text className="text-xs font-semibold text-slate-800">{formatBRL(it.target_cents)}</Text>
-            </View>
-            <Text className="text-xs text-slate-400">
-              reservado {formatBRL(it.reserved_cents)} · falta {formatBRL(it.faltaCents)}
-            </Text>
-            <ProgressBar pct={it.pct} kind="meta" leftWord="reservado" />
-          </View>
-        ))}
-      </View>
-    ),
-    [items]
-  );
+  const totalCents = items.reduce((a, it) => a + it.target_cents, 0);
+  const reservedCents = items.reduce((a, it) => a + it.reserved_cents, 0);
+  const pct = totalCents > 0 ? Math.round((reservedCents / totalCents) * 100) : 0;
   return (
-    <View className="gap-1">
-      <LancamentoRow
-        muted
-        arrow={arrow}
-        dashed
-        title={label}
-        subtitle={`Falta ${formatBRL(faltaGrupoCents)} — ${items.length} item(ns)`}
-        amount={`cabe ${formatBRL(cabeCents)}`}
-        amountClass={cabeCents > 0 ? 'text-emerald-700' : 'text-slate-400'}
-        footerOpen={open}
-        footer={footer}
-      />
+    <View
+      className="rounded-2xl"
+      style={{
+        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF',
+        paddingHorizontal: 14, paddingVertical: 11,
+      }}
+    >
+      <Pressable
+        onPress={handleToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={`${label}, ${items.length} ${items.length === 1 ? 'item' : 'itens'}. ${open ? 'Recolher' : 'Expandir'}`}
+        style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+      >
+        <View className="flex-row items-center" style={{ gap: 11 }}>
+          <View
+            className="items-center justify-center rounded-2xl"
+            style={{ width: 42, height: 42, backgroundColor: '#FEF3C7' }}
+          >
+            <Text style={{ fontSize: 20 }}>{WISH_CLASS_ICONS[cls] ?? '⭐'}</Text>
+            <CountBadge count={items.length} variant="tile" />
+          </View>
+          <View className="flex-1">
+            <Text className="font-extrabold text-slate-900" style={{ fontSize: 15 }} numberOfLines={1}>
+              {label}
+            </Text>
+            <Text className="text-xs text-slate-500" style={{ marginTop: 2 }} numberOfLines={1}>
+              Falta{' '}
+              <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(faltaGrupoCents)}</Text>
+              {cabeCents > 0 ? (
+                <>
+                  {' · cabe '}
+                  <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(cabeCents)}</Text>
+                  {' neste mês'}
+                </>
+              ) : ' · não cabe neste mês'}
+            </Text>
+          </View>
+        </View>
+        <ProgressBar pct={pct} kind="meta" leftWord="reservado" className="mt-2" />
+      </Pressable>
+      <SlidingCollapse open={open} contentStyle={{ paddingTop: 10 }}>
+        <View className="gap-2">
+          {items.map((it) => (
+            <View key={it.id} className="gap-0.5">
+              <View className="flex-row justify-between items-center gap-2">
+                <Text className="text-xs font-bold text-slate-700 flex-1" numberOfLines={1}>
+                  {it.description}{it.pronto ? ' · ✓ Pronto para comprar' : ''}
+                </Text>
+                <Text className="text-xs font-extrabold text-slate-800 tabular-nums">{formatBRL(it.target_cents)}</Text>
+              </View>
+              <Text className="text-xs text-slate-500">
+                reservado{' '}
+                <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(it.reserved_cents)}</Text>
+                {' · falta '}
+                <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(it.faltaCents)}</Text>
+              </Text>
+              <ProgressBar pct={it.pct} kind="meta" leftWord="reservado" />
+            </View>
+          ))}
+        </View>
+      </SlidingCollapse>
     </View>
   );
 });
