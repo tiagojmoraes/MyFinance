@@ -456,9 +456,10 @@ function TotalCard({ summary, pct, over, brief }: {
         }, subStyle]}
         importantForAccessibility={brief ? 'no-hide-descendants' : 'auto'}
       >
-        Orçado{' '}
+        <Text className="font-extrabold">Orçado</Text>{' '}
         <Text className="font-extrabold text-white tabular-nums">{formatBRL(summary.budgetedCents)}</Text>
-        {' · Gasto '}
+        {' · '}
+        <Text className="font-extrabold">Gasto</Text>{' '}
         <Text className="font-extrabold text-white tabular-nums">{formatBRL(summary.spentCents)}</Text>
       </Animated.Text>
       <Animated.View
@@ -500,7 +501,7 @@ function TotalCard({ summary, pct, over, brief }: {
       <Animated.Text
         style={[{
           position: 'absolute', left: 14, top: 105, zIndex: 5,
-          fontSize: 12.5, color: 'rgba(255,255,255,0.85)',
+          fontSize: 12.5, fontWeight: '800', color: '#FFFFFF',
           backgroundColor: bg, paddingHorizontal: 2,
         }, footLabelStyle]}
         onLayout={(e) => setLabelWidth(e.nativeEvent.layout.width)}

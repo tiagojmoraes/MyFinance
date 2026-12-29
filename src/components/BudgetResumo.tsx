@@ -112,16 +112,17 @@ const DeckCardFace = React.memo(function DeckCardFace({
           />
         </View>
         <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.88)', marginTop: 2 }} numberOfLines={1}>
-          Orçado{' '}
+          <Text className="font-extrabold">Orçado</Text>{' '}
           <Text className="font-extrabold text-white tabular-nums">{formatBRL(item.amountCents)}</Text>
-          {' · Gasto '}
+          {' · '}
+          <Text className="font-extrabold">Gasto</Text>{' '}
           <Text className="font-extrabold text-white tabular-nums">{formatBRL(item.spentCents)}</Text>
         </Text>
         {/* Barra única em branco sobre a cor da faixa; o % mora
             só nela (consumido × sobrando). */}
         <ProgressBar pct={item.pct} onColor className="mt-1" />
         <View className="flex-row items-end justify-between" style={{ marginTop: 3 }}>
-          <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.85)' }}>
+          <Text className="font-extrabold text-white" style={{ fontSize: 12.5 }}>
             {item.remainingCents < 0 ? 'Estourou' : 'Falta'}
           </Text>
           <Text className="font-extrabold text-white tabular-nums" style={{ fontSize: 17 }}>
