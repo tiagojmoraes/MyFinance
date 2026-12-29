@@ -5,13 +5,17 @@
  * Alterar. Agora abre ESTA tela, só para selecionar e salvar;
  * salvar, cancelar, desativar ou excluir volta para a lista no
  * mesmo lugar. Params: ?month=YYYY-MM (mês visto, vigência) ·
- * ?edit=ID (alterar; sem ele, novo orçamento).
+ * ?edit=ID (alterar; sem ele, novo orçamento) · ?parentId=ID
+ * (nova subcategoria dentro do grupo expandido, aprovado
+ * 2026-12-28: categoria travada, só nome e valor; cria a
+ * subcategoria se não existir, aproveita a de mesmo nome —
+ * desarquivando se preciso — e já cria o orçamento dela).
  */
 
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, Button } from '../src/components/ui';
+import { Screen, Card, Button, TextField } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { CategorySelect, SubcategorySelect, categoryMatchesFilter, type CategoryOption } from '../src/components/CategorySelect';
 import { MoneyInput } from '../src/components/MoneyInput';
@@ -28,12 +32,15 @@ const MONTHS_LONG = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
 export default function OrcamentoEditarScreen() {
   const services = useServices();
   const bump = useAppStore((s) => s.bump);
-  const params = useLocalSearchParams<{ month?: string; edit?: string }>();
+  const params = useLocalSearchParams<{ month?: string; edit?: string; parentId?: string }>();
   const month =
     typeof params.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(params.month)
       ? params.month
       : monthOf(todaySP());
   const editId = params.edit ? String(params.edit) : null;
+  // Nova subcategoria: grupo expandido manda o pai e a tela
+  // trava nele — só nome e valor.
+  const parentId = !editId && params.parentId ? String(params.parentId) : null;
 
   const [catRows, setCatRows] = React.useState<CategoryOption[]>([]);
   const [list, setList] = React.useState<BudgetRow[]>([]);
@@ -41,7 +48,9 @@ export default function OrcamentoEditarScreen() {
   const [amount, setAmount] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
-  const [fieldError, setFieldError] = React.useState<'category' | 'amount' | null>(null);
+  const [fieldError, setFieldError] = React.useState<'category' | 'amount' | 'name' | null>(null);
+  const [subName, setSubName] = React.useState('');
+  const [parentRow, setParentRow] = React.useState<{ id: string; name: string; icon: string | null; direction: string } | null>(null);
   const loadedRef = React.useRef(false);
 
   const editingBudget = editId ? list.find((b) => b.id === editId) ?? null : null;
@@ -59,6 +68,15 @@ export default function OrcamentoEditarScreen() {
       direction: c.direction ?? null,
     })));
     setList(budgets);
+    if (parentId) {
+      const parent = await services.categories.getById(parentId);
+      if (parent && !parent.parent_id) {
+        setParentRow({ id: parent.id, name: parent.name, icon: parent.icon, direction: parent.direction });
+      } else if (!loadedRef.current) {
+        showToast('Categoria do grupo não encontrada', 'err');
+        router.back();
+      }
+    }
     // Preenche uma vez só: recarga por bump não apaga o que a
     // pessoa já digitou nesta tela.
     if (!loadedRef.current) {
@@ -74,7 +92,7 @@ export default function OrcamentoEditarScreen() {
         }
       }
     }
-  }, [services, month, editId]);
+  }, [services, month, editId, parentId]);
 
   useDataEffect(load);
 
@@ -90,6 +108,48 @@ export default function OrcamentoEditarScreen() {
   };
 
   const save = async () => {
+    if (parentId) {
+      // Nova subcategoria dentro do grupo: nome + valor, categoria
+      // travada. Mesmo nome (sem acento/caixa) aproveita a que já
+      // existe — desarquivando se preciso — em vez de duplicar.
+      const name = subName.trim();
+      if (!name) {
+        setFieldError('name');
+        return;
+      }
+      if (amount <= 0) {
+        setFieldError('amount');
+        return;
+      }
+      setBusy(true);
+      try {
+        const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+        const all = await services.categories.list();
+        const existing = all.find(
+          (c) => c.parent_id === parentId && norm(c.name) === norm(name)
+        );
+        let subId: string;
+        if (existing) {
+          if (existing.archived_at) await services.categories.setArchived(existing.id, false);
+          subId = existing.id;
+        } else {
+          const created = await services.categories.create({
+            name,
+            direction: parentRow?.direction === 'CREDIT' ? 'CREDIT' : 'DEBIT',
+            parentId,
+          });
+          subId = created.id;
+        }
+        await services.budgets.save(subId, amount, month);
+        bump();
+        goBack();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), 'err');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (!catId) {
       setFieldError('category');
       return;
@@ -162,7 +222,7 @@ export default function OrcamentoEditarScreen() {
       </Pressable>
       <View className="flex-1">
         <Text className="text-2xl font-bold text-white" numberOfLines={1}>
-          {editId ? 'Alterar orçamento' : 'Novo orçamento'}
+          {editId ? 'Alterar orçamento' : parentId ? 'Nova subcategoria' : 'Novo orçamento'}
         </Text>
         <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.85)' }}>
           {MONTHS_LONG[parseInt(month.slice(5, 7), 10) - 1]} de {month.slice(0, 4)}
@@ -173,6 +233,49 @@ export default function OrcamentoEditarScreen() {
 
   return (
     <Screen hero={hero}>
+      {parentId ? (
+        <Card className="gap-3">
+          <View className="gap-1">
+            <Text className="text-sm font-medium text-slate-500">Categoria</Text>
+            <View
+              className="flex-row items-center rounded-xl"
+              style={{
+                gap: 8, paddingHorizontal: 14, paddingVertical: 13,
+                borderWidth: 1.5, borderColor: '#CBD5E1', backgroundColor: '#F1F5F9',
+              }}
+            >
+              <Text className="font-extrabold text-slate-700" style={{ fontSize: 15 }}>
+                {parentRow ? `${parentRow.icon ? `${parentRow.icon} ` : ''}${parentRow.name}` : '…'}
+              </Text>
+            </View>
+          </View>
+          <TextField
+            label="Nome da subcategoria"
+            value={subName}
+            onChangeText={(v) => { setSubName(v); if (fieldError === 'name') setFieldError(null); }}
+            placeholder="Ex.: Bebidas"
+            autoCapitalize="words"
+            autoFocus
+          />
+          {fieldError === 'name' ? (
+            <Text className="text-xs font-semibold text-rose-600">Informe o nome da subcategoria</Text>
+          ) : null}
+          <MoneyInput
+            label="Valor por mês"
+            cents={amount}
+            onChangeCents={(v) => { setAmount(v); if (fieldError === 'amount') setFieldError(null); }}
+            error={fieldError === 'amount' ? 'Informe o valor mensal do orçamento' : null}
+          />
+          <View className="flex-row gap-2">
+            <View className="flex-1">
+              <Button label="Salvar subcategoria" onPress={save} loading={busy} bg="bg-[#064E3B]" />
+            </View>
+            <View className="flex-1">
+              <Button label="Cancelar" variant="outline" onPress={goBack} />
+            </View>
+          </View>
+        </Card>
+      ) : (
       <Card className="gap-3">
         <CategorySelect
           label="Categoria"
@@ -225,6 +328,7 @@ export default function OrcamentoEditarScreen() {
           </View>
         ) : null}
       </Card>
+      )}
 
       <ConfirmDialog
         visible={deleting && editingBudget != null}

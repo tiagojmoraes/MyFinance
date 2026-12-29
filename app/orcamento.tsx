@@ -19,12 +19,18 @@
  * cada suborçamento, sempre visível, verde-escuro do padrão —
  * o grupo é soma dos subs, sem botão próprio. Estourou troca
  * "Falta" negativa por "Estourou" com o valor que passou.
+ * Grupo recolhido/expandido (aprovado 2026-12-28): começa
+ * recolhido, bolinha no tile com quantas subcategorias orçadas
+ * tem dentro, tocar expande (um grupo aberto por vez) e dentro
+ * do expandido entra "＋ Nova subcategoria" — telinha travada
+ * na categoria do grupo, só nome e valor; cria a subcategoria
+ * se não existir (ou aproveita a de mesmo nome) e já orça.
  */
 
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, EmptyState, ProgressBar } from '../src/components/ui';
+import { Screen, Card, EmptyState, ProgressBar, CountBadge } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
@@ -167,6 +173,9 @@ export default function OrcamentoScreen() {
   const [list, setList] = React.useState<BudgetRow[]>([]);
   const [summary, setSummary] = React.useState<BudgetMonthSummary | null>(null);
   const [counts, setCounts] = React.useState<Record<string, number>>({});
+  // Grupo aberto (nome da categoria): começa tudo recolhido e
+  // só um expande por vez; tocar de novo recolhe.
+  const [expandedGroup, setExpandedGroup] = React.useState<string | null>(null);
   // Mês visto no Fluxo é a fonte única desta tela: selo, total,
   // composição, lista e qualquer alteração usam o MESMO mês do
   // card que abriu a tela. Sem parâmetro, cai no mês de hoje.
@@ -319,33 +328,85 @@ export default function OrcamentoScreen() {
               remainingCents: g.remainingCents,
               pct: g.pct,
             }];
+            const expanded = expandedGroup === g.name;
+            // Pai do grupo para a Nova subcategoria: orçamento de
+            // sub traz parent_id; orçamento na categoria toda é
+            // ele mesmo o pai.
+            const parentRow = list.find(
+              (b) => b.is_active === 1 && (b.parent_name ?? b.category_name) === g.name
+            );
+            const parentId = parentRow ? (parentRow.parent_id ?? parentRow.category_id) : g.categoryId;
             return (
               <Card key={g.name} className="!py-3.5">
-                <View className="flex-row items-center" style={{ gap: 7 }}>
-                  <Text className="font-extrabold text-slate-900 flex-1" style={{ fontSize: 16 }} numberOfLines={1}>
-                    {g.icon ? `${g.icon} ` : ''}{g.name}
-                  </Text>
+                <Pressable
+                  onPress={() => setExpandedGroup(expanded ? null : g.name)}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded }}
+                  accessibilityLabel={`${g.name}, ${subs.length} subcategoria${subs.length === 1 ? '' : 's'} orçada${subs.length === 1 ? '' : 's'}. ${expanded ? 'Recolher' : 'Expandir'}`}
+                  className="flex-row items-center"
+                  style={{ gap: 11 }}
+                >
+                  <View
+                    className="items-center justify-center rounded-2xl"
+                    style={{
+                      width: 48, height: 48,
+                      backgroundColor: over ? '#FFF1F2' : g.pct > 60 ? '#FEF3C7' : '#ECFDF5',
+                    }}
+                  >
+                    <Text style={{ fontSize: 24 }}>{g.icon ?? ICONS.orcamento}</Text>
+                    <CountBadge count={subs.length} variant="tile" />
+                  </View>
+                  <View className="flex-1">
+                    <Text className="font-extrabold text-slate-900" style={{ fontSize: 17 }} numberOfLines={1}>
+                      {g.name}
+                    </Text>
+                    <Text className="text-xs text-slate-500" style={{ marginTop: 3 }}>
+                      Orçado {formatBRL(g.amountCents)} · Gasto {formatBRL(g.spentCents)}
+                      {' · '}
+                      <Text
+                        className="font-extrabold"
+                        style={{ color: over ? '#E11D48' : g.pct > 60 ? '#B45309' : '#047857' }}
+                      >
+                        {over ? `${budgetPctLabel(g.pct)} acima` : `${g.pct}% usado`}
+                      </Text>
+                    </Text>
+                  </View>
                   <Seal over={over} />
-                </View>
-                <Text className="text-xs text-slate-500" style={{ marginTop: 3 }}>
-                  Orçado {formatBRL(g.amountCents)} · Gasto {formatBRL(g.spentCents)}
-                  {' · '}
-                  <Text className="font-extrabold" style={{ color: over ? '#E11D48' : '#047857' }}>
-                    {over ? `${budgetPctLabel(g.pct)} acima` : `(${g.pct}%)`}
-                  </Text>
-                </Text>
+                </Pressable>
                 <ProgressBar pct={g.pct} className="mt-2" />
-                <View style={{ gap: 10, marginTop: 12 }}>
-                  {subs.map((sub) => (
-                    <SubCard
-                      key={sub.key}
-                      sub={sub}
-                      count={counts[sub.categoryId]}
-                      onList={openList}
-                      onEdit={editSub}
-                    />
-                  ))}
-                </View>
+                {expanded ? (
+                  <>
+                    <View style={{ gap: 10, marginTop: 12 }}>
+                      {subs.map((sub) => (
+                        <SubCard
+                          key={sub.key}
+                          sub={sub}
+                          count={counts[sub.categoryId]}
+                          onList={openList}
+                          onEdit={editSub}
+                        />
+                      ))}
+                    </View>
+                    <Pressable
+                      onPress={() => router.push({
+                        pathname: '/orcamento-editar',
+                        params: { month, parentId },
+                      })}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Nova subcategoria em ${g.name}`}
+                      className="items-center justify-center rounded-2xl"
+                      style={{
+                        marginTop: 12, paddingVertical: 13,
+                        borderWidth: 1.8, borderStyle: 'dashed', borderColor: '#34D399',
+                        backgroundColor: '#ECFDF5',
+                      }}
+                    >
+                      <Text className="font-extrabold" style={{ fontSize: 14, color: '#065F46' }}>
+                        ＋ Nova subcategoria
+                      </Text>
+                    </Pressable>
+                  </>
+                ) : null}
               </Card>
             );
           })}

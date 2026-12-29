@@ -73,6 +73,8 @@ export interface BudgetRow {
   created_at: string;
   category_name: string;
   parent_name: string | null;
+  /** Pai da categoria orçada (null = orçamento na categoria toda). */
+  parent_id: string | null;
 }
 
 export interface BudgetSummaryItem {
@@ -197,7 +199,7 @@ export class BudgetService {
     return this.db.getAllAsync<BudgetRow>(
       `SELECT b.id, b.category_id, v.amount_cents, v.is_active,
               v.effective_month, v.is_deleted, b.created_at,
-              c.name AS category_name, p.name AS parent_name
+              c.name AS category_name, p.name AS parent_name, p.id AS parent_id
          FROM budgets b
          JOIN budget_versions v ON v.budget_id = b.id
          JOIN categories c ON c.id = b.category_id
