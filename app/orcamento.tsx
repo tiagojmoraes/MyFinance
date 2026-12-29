@@ -158,9 +158,9 @@ const SubCard = React.memo(function SubCard({
             onPress={() => onEdit(sub)}
             accessibilityRole="button"
             accessibilityLabel={`Alterar orçamento de ${sub.name}`}
-            className="bg-sky-50 rounded-lg px-3 min-h-[36px] items-center justify-center"
+            className="bg-sky-600 rounded-lg px-3 min-h-[36px] items-center justify-center"
           >
-            <Text className="text-xs font-semibold text-sky-700">Alterar</Text>
+            <Text className="text-xs font-bold text-white">Alterar</Text>
           </Pressable>
         ) : null}
       </View>
@@ -508,9 +508,9 @@ export default function OrcamentoScreen() {
                     onPress={() => alterGroup(g)}
                     accessibilityRole="button"
                     accessibilityLabel={`Alterar orçamento de ${g.name}`}
-                    className="bg-sky-50 rounded-lg px-3 min-h-[36px] items-center justify-center"
+                    className="bg-sky-600 rounded-lg px-3 min-h-[36px] items-center justify-center"
                   >
-                    <Text className="text-xs font-semibold text-sky-700">Alterar</Text>
+                    <Text className="text-xs font-bold text-white">Alterar</Text>
                   </Pressable>
                 </View>
                 <Text className="text-xs text-slate-500" style={{ marginTop: 3 }}>
@@ -548,9 +548,9 @@ export default function OrcamentoScreen() {
                 </View>
                 <Pressable
                   onPress={() => startEdit(b)}
-                  className="bg-sky-50 rounded-lg px-3 min-h-[44px] items-center justify-center"
+                  className="bg-sky-600 rounded-lg px-3 min-h-[44px] items-center justify-center"
                 >
-                  <Text className="text-xs font-semibold text-sky-700">Alterar</Text>
+                  <Text className="text-xs font-bold text-white">Alterar</Text>
                 </Pressable>
               </View>
             </Card>
