@@ -66,6 +66,27 @@ export function CalendarioIcon() {
   );
 }
 
+/** Símbolo desenhado da Poupança: nota de dinheiro branca no
+ *  círculo translúcido sobre a cor do card (sem emoji). */
+export function DinheiroIcon() {
+  return (
+    <View
+      className="items-center justify-center rounded-full"
+      style={{ width: 26, height: 26, backgroundColor: 'rgba(255,255,255,0.18)' }}
+    >
+      <View
+        className="items-center justify-center"
+        style={{
+          width: 16, height: 11, borderRadius: 2.5,
+          borderWidth: 1.8, borderColor: '#FFFFFF',
+        }}
+      >
+        <View style={{ width: 5, height: 5, borderRadius: 99, borderWidth: 1.6, borderColor: '#FFFFFF' }} />
+      </View>
+    </View>
+  );
+}
+
 function segQ(q: number, a: number, b: number): number {
   'worklet';
   return Math.max(0, Math.min(1, (q - a) / (b - a)));
