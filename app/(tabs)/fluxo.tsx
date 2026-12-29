@@ -848,6 +848,27 @@ const PagedChildrenCard = React.memo(function PagedChildrenCard({ cardId, items,
   })
 );
 
+/** Conteúdo expandido do Resumo segura montado durante o
+ *  recolhimento: o contêiner do Resumo encolhe deslizando em
+ *  ~220ms e recorta o conteúdo — desmontar no toque fazia o
+ *  conteúdo sumir de uma vez e o contêiner encolher vazio
+ *  depois (abrupto, Tiago 2026-12-28). */
+function useMountedWhileClosing(open: boolean): boolean {
+  const [mounted, setMounted] = React.useState(open);
+  React.useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    const t = setTimeout(() => setMounted(false), 320);
+    return () => clearTimeout(t);
+    // mounted fora das deps: só o open manda montar/desmontar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  return mounted || open;
+}
+
 const WishlistResumoCard = React.memo(function WishlistResumoCard({
   wishClasses, wishMonthPlan, month, open, classOpen,
   onToggle, onToggleClass, onConfigure,
@@ -882,6 +903,7 @@ const WishlistResumoCard = React.memo(function WishlistResumoCard({
     : wishMonthPlan.planoCents > 0
       ? `${totalItens} item(ns) · cabe neste mês`
       : `${totalItens} item(ns) na lista`;
+  const mounted = useMountedWhileClosing(open);
   const arrow = React.useMemo(
     () => ({ open, onPress: onToggle, label: open ? 'Recolher programação de compra' : 'Expandir programação de compra' }),
     [open, onToggle]
@@ -896,7 +918,7 @@ const WishlistResumoCard = React.memo(function WishlistResumoCard({
         amount={formatBRL(wishMonthPlan.planoCents)}
         amountClass="text-emerald-700"
       />
-      {open ? (
+      {mounted ? (
         <View className="gap-1.5">
           {wishClasses.map((cOrig) => {
             const visItems = visByClass.get(cOrig.cls) ?? [];
@@ -943,8 +965,11 @@ const WishlistClassRow = React.memo(function WishlistClassRow({
     () => ({ open, onPress: handleToggle, label: open ? `Recolher ${label}` : `Expandir ${label}` }),
     [open, handleToggle, label]
   );
+  // Footer sempre montado: quem abre/recolhe deslizando é o
+  // SlidingCollapse da linha (footerOpen) — conteúdo null ao
+  // fechar fazia sumir de uma vez, sem deslizar.
   const footer = React.useMemo(
-    () => (open ? (
+    () => (
       <View className="gap-1">
         {items.map((it) => (
           <View key={it.id} className="gap-0.5">
@@ -961,8 +986,8 @@ const WishlistClassRow = React.memo(function WishlistClassRow({
           </View>
         ))}
       </View>
-    ) : null),
-    [open, items]
+    ),
+    [items]
   );
   return (
     <View className="gap-1">
@@ -991,6 +1016,7 @@ const SavingsResumoCard = React.memo(function SavingsResumoCard({
   onEfetivar: () => void;
   onConfigure: () => void;
 }) {
+  const mounted = useMountedWhileClosing(open);
   const arrow = React.useMemo(
     () => ({ open, onPress: onToggle, label: open ? 'Recolher poupança' : 'Expandir poupança' }),
     [open, onToggle]
@@ -1009,7 +1035,7 @@ const SavingsResumoCard = React.memo(function SavingsResumoCard({
         amount={formatBRL(savingsSum?.programadoCents ?? 0)}
         amountClass={(savingsSum?.programadoCents ?? 0) < 0 ? 'text-rose-600' : 'text-slate-900'}
       />
-      {open ? (
+      {mounted ? (
         savingsSum && savingsSum.plans.length > 0 ? (
           <Card muted className="!py-3">
             <View className="gap-1.5">
@@ -1237,6 +1263,29 @@ export default function FluxoScreen() {
   const resumoOpenSV = useSharedValue(0);
   const resumoIgnoreSV = useSharedValue(1);
   const resumoRecolhidoSV = useSharedValue(0);
+  // Autorrecolhimento do Resumo (Tiago, 2026-12-28): expandido e
+  // parado 2,5s, recolhe DESLIZANDO — o Orçamento mora aqui dentro
+  // e era o expandido que não recolhia sozinho no Fluxo. Fechar na
+  // mão usa o mesmo deslize (antes desmontava de uma vez).
+  const resumoClosingRef = React.useRef(false);
+  const resumoClosingSV = useSharedValue(0);
+  // Quanto a lista sobe junto enquanto o Resumo encolhe: só a parte
+  // que a compensação de rolagem do fim não cobre (perto do topo).
+  const resumoCloseShiftSV = useSharedValue(0);
+  const resumoCloseProgressSV = useSharedValue(0);
+  const resumoCloseDeltaRef = React.useRef(0);
+  const resumoIdleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resumoIdleArmAtRef = React.useRef(0);
+  const armResumoIdleRef = React.useRef<(() => void) | null>(null);
+  // Medição das páginas do Resumo: altura fechada conhecida de cada
+  // módulo e janela em que a medição é ignorada (conteúdo ainda
+  // montado enquanto o contêiner encolhe — medir ali desfaria o
+  // encolhimento). Ver measureResumoPage.
+  const resumoClosedHRef = React.useRef<Record<string, number>>({});
+  const resumoMeasureIgnoreUntilRef = React.useRef<Record<string, number>>({});
+  const resumoMeasureLastAtRef = React.useRef<Record<string, number>>({});
+  const resumoMeasureTimerRef = React.useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const resumoMeasurePendingRef = React.useRef<Record<string, number>>({});
   // Scroller fininho ao rolar (vídeo v48 aprovado 2026-12-24):
   // mesma máquina do Resumo — progresso função contínua da
   // posição a partir da âncora onde o dedo pegou a lista, na
@@ -1274,8 +1323,14 @@ export default function FluxoScreen() {
     if (next.open !== prev.open) setResumoOpen(next.open);
     if (next.recolhido !== prev.recolhido) setResumoRecolhido(next.recolhido);
   }, [resumoProgress, resumoOpenSV, resumoAnchorY, resumoIgnoreSV, resumoRecolhidoSV]);
+  const renewResumoIdle = React.useCallback(() => {
+    armResumoIdleRef.current?.();
+  }, []);
   const resumoScrollHandler = useAnimatedScrollHandler({
     onBeginDrag: (e) => {
+      // Dedo na lista renova os 2,5s do Resumo: autorrecolher no
+      // meio do gesto brigava com o dedo.
+      runOnJS(renewResumoIdle)();
       resumoIgnoreSV.value = 0;
       scrollerIgnoreSV.value = 0;
       if (scrollerProgress.value === 0) {
@@ -1304,6 +1359,9 @@ export default function FluxoScreen() {
         resumoProgress.value = 0;
         return;
       }
+      // Fechando deslizando (timer ou toque): a animação manda no
+      // progresso; evento de rolagem não desfaz nem acelera.
+      if (resumoClosingSV.value) return;
       if (resumoIgnoreSV.value) {
         resumoAnchorY.value = y;
         resumoProgress.value = 0;
@@ -1325,6 +1383,13 @@ export default function FluxoScreen() {
         resumoRecolhidoSV.value = recolhido;
         runOnJS(syncResumoRecolhido)(recolhido === 1);
       }
+    },
+    // Soltou a lista: os 2,5s parados contam daqui.
+    onEndDrag: () => {
+      runOnJS(renewResumoIdle)();
+    },
+    onMomentumEnd: () => {
+      runOnJS(renewResumoIdle)();
     },
   });
   // Troca de mês: a lista se reposiciona sozinha (vai para "hoje");
@@ -3682,6 +3747,27 @@ const budgetGroups = React.useMemo(() => budgetCategoryGroups(budgetSum), [budge
 // Cards do Resumo seguem o mesmo padrão (Tiago, 2026-12-28):
 // um expandido por vez e recolhe sozinho em 2,5s parado.
 // Interagir dentro (abrir classificação) renova a espera.
+// Ao recolher, a altura da página cai para a fechada NA HORA e o
+// contêiner encolhe deslizando recortando o conteúdo ainda
+// montado (useMountedWhileClosing) — sem isso o conteúdo sumia
+// de uma vez e o contêiner encolhia vazio depois.
+const fecharPaginaResumo = React.useCallback((key: string) => {
+  resumoMeasureIgnoreUntilRef.current[key] = Date.now() + 340;
+  setResumoPageH((cur) => {
+    const fechada = resumoClosedHRef.current[key] ?? 76;
+    return cur[key] === fechada ? cur : { ...cur, [key]: fechada };
+  });
+}, []);
+const wishWasOpenRef = React.useRef(false);
+React.useEffect(() => {
+  if (wishWasOpenRef.current && !wishOpen) fecharPaginaResumo('programacao');
+  wishWasOpenRef.current = wishOpen;
+}, [wishOpen, fecharPaginaResumo]);
+const savingsWasOpenRef = React.useRef(false);
+React.useEffect(() => {
+  if (savingsWasOpenRef.current && !savingsOpen) fecharPaginaResumo('poupanca');
+  savingsWasOpenRef.current = savingsOpen;
+}, [savingsOpen, fecharPaginaResumo]);
 const toggleWish = React.useCallback(() => {
   if (!wishOpen) setSavingsOpen(false);
   else setWishClassOpen({});
@@ -3887,8 +3973,116 @@ const configureBudget = React.useCallback(() => {
       }, 0);
     }
   }, [resumoReservaH, resumoCollapsePx, resumoProgress, resumoScrollY]);
+  // Fechar o Resumo DESLIZANDO (timer de 2,5s ou toque no título):
+  // o progresso anima até 1 em 280ms encolhendo a área dos módulos
+  // e a lista sobe junto na parte que a compensação de rolagem não
+  // cobre (perto do topo); só no fim o estado fecha, a reserva cai
+  // e a rolagem compensa — sem salto e sem "tá lá, não está mais".
+  const finalizarFecharResumo = React.useCallback(() => {
+    if (!resumoClosingRef.current) return;
+    resumoClosingRef.current = false;
+    resumoClosingSV.value = 0;
+    const delta = resumoCloseDeltaRef.current;
+    const y = resumoScrollY.value;
+    const alvo = Math.max(0, y - delta);
+    resumoCloseShiftSV.value = 0;
+    resumoCloseProgressSV.value = 0;
+    setWishOpen(false);
+    setWishClassOpen({});
+    setSavingsOpen(false);
+    applyResumoState({
+      open: false, recolhido: false, progress: 0,
+      anchorY: null, ignoreScrollUntil: Date.now() + 400,
+    });
+    if (alvo !== y) {
+      setTimeout(() => {
+        try { listRef.current?.scrollToOffset({ offset: alvo, animated: false }); } catch {}
+      }, 0);
+    }
+  }, [applyResumoState, resumoClosingSV, resumoCloseShiftSV, resumoCloseProgressSV, resumoScrollY]);
+  const fecharResumoDeslizando = () => {
+    const antes = resumoStateRef.current;
+    if (!antes.open || antes.recolhido || resumoClosingRef.current) return;
+    if (resumoIdleTimerRef.current) clearTimeout(resumoIdleTimerRef.current);
+    resumoClosingRef.current = true;
+    resumoClosingSV.value = 1;
+    const delta = resumoPagerH + 12;
+    resumoCloseDeltaRef.current = delta;
+    resumoCloseShiftSV.value = Math.max(0, delta - resumoScrollY.value);
+    resumoIgnoreSV.value = 1;
+    syncResumoRecolhido(true);
+    resumoCloseProgressSV.value = 0;
+    resumoCloseProgressSV.value = withTiming(1, {
+      duration: 280, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
+    });
+    resumoProgress.value = withTiming(1, {
+      duration: 280, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
+    }, (finished) => {
+      if (finished) runOnJS(finalizarFecharResumo)();
+    });
+  };
+  // Tocou de novo no meio do fechamento: cancela e reabre deslizando
+  // de volta, sem completar o fechamento.
+  const cancelarFecharResumo = () => {
+    if (!resumoClosingRef.current) return;
+    resumoClosingRef.current = false;
+    resumoClosingSV.value = 0;
+    cancelAnimation(resumoProgress);
+    cancelAnimation(resumoCloseProgressSV);
+    resumoIgnoreSV.value = 1;
+    syncResumoRecolhido(false);
+    resumoCloseProgressSV.value = withTiming(0, {
+      duration: 220, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
+    });
+    resumoProgress.value = withTiming(0, {
+      duration: 220, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
+    });
+  };
+  // Arma/renova os 2,5s parados do Resumo expandido. Pausa com
+  // Programação/Poupança expandidos dentro (eles recolhem primeiro,
+  // depois o Resumo arma de novo), busca aberta ou fechamento em
+  // andamento. Tocar dentro, trocar de módulo e mexer na lista
+  // renovam — parado é que recolhe.
+  const armResumoIdle = () => {
+    if (resumoIdleTimerRef.current) clearTimeout(resumoIdleTimerRef.current);
+    resumoIdleArmAtRef.current = Date.now();
+    const s = resumoStateRef.current;
+    if (!s.open || s.recolhido || resumoClosingRef.current) return;
+    if (wishOpen || savingsOpen || searchOpen || efetivandoFechamento) return;
+    resumoIdleTimerRef.current = setTimeout(() => {
+      const atual = resumoStateRef.current;
+      if (atual.open && !atual.recolhido) fecharResumoDeslizando();
+    }, CARTA_IDLE_MS);
+  };
+  armResumoIdleRef.current = armResumoIdle;
+  const touchResumoIdle = () => {
+    // Toque/arrasto dentro do Resumo renova; freio para o
+    // onTouchMove não armar timer a cada pixel.
+    if (Date.now() - resumoIdleArmAtRef.current < 400) return;
+    armResumoIdle();
+  };
+  React.useEffect(() => {
+    armResumoIdle();
+    return () => {
+      if (resumoIdleTimerRef.current) clearTimeout(resumoIdleTimerRef.current);
+    };
+    // armResumoIdle lê o estado atual a cada render; as deps são os
+    // eventos que devem rearmar/pausar a espera.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumoOpen, resumoRecolhido, resumoPage, wishOpen, savingsOpen, searchOpen, efetivandoFechamento, month]);
   const onPressResumo = (deltaOverride?: number) => {
     const antes = resumoStateRef.current;
+    // Expandido: fechar deslizando (não desmontar de uma vez).
+    // No meio do fechamento, o toque cancela e reabre.
+    if (resumoClosingRef.current) {
+      cancelarFecharResumo();
+      armResumoIdle();
+      return;
+    }
+    if (antes.open && !antes.recolhido) {
+      fecharResumoDeslizando();
+      return;
+    }
     const y = resumoScrollY.value;
     applyResumoState(resumoMesPress(antes, y, Date.now()));
     // A reserva da lista muda só no toque (abrir do fechado /
@@ -3933,9 +4127,12 @@ const configureBudget = React.useCallback(() => {
   const resumoListStyle = useAnimatedStyle(() => {
     const shift = resumoOverlayVisivel && resumoOpenSV.value
       ? (resumoPagerHAnim.value - resumoReservaH) * (1 - resumoProgress.value)
+        // Fechando deslizando: a lista sobe junto com o encolher
+        // na parte que a rolagem não compensa (perto do topo).
+        - resumoCloseShiftSV.value * resumoCloseProgressSV.value
       : 0;
     return { transform: [{ translateY: shift }] };
-  }, [resumoOverlayVisivel, resumoReservaH, resumoPagerHAnim, resumoOpenSV, resumoProgress]);
+  }, [resumoOverlayVisivel, resumoReservaH, resumoPagerHAnim, resumoOpenSV, resumoProgress, resumoCloseShiftSV, resumoCloseProgressSV]);
   // Toque no pictograma: seleção grava uma vez (alvo + página) e
   // o onScroll não desfaz durante o deslize programático.
   const setResumoPageTarget = (i: number | null) => {
@@ -3953,6 +4150,12 @@ const configureBudget = React.useCallback(() => {
     }
   };
   const irParaModulo = (i: number) => {
+    if (resumoClosingRef.current) {
+      cancelarFecharResumo();
+      armResumoIdle();
+    } else {
+      touchResumoIdle();
+    }
     setResumoPageTarget(i);
     setResumoPage(i);
     if (!resumoOpen) {
@@ -4000,6 +4203,43 @@ const configureBudget = React.useCallback(() => {
     resumoWasOpenRef.current = resumoOpen;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumoOpen, resumoPageIdx, resumoPageStep]);
+  // Medição da altura natural de cada página do Resumo. Durante
+  // um recolhimento deslizando a altura muda a cada quadro:
+  // atualizar o estado a cada quadro repintava a tela inteira —
+  // freio de 80ms com entrega final garantida. Na janela de
+  // fechamento de Programação/Poupança a medição é ignorada (a
+  // altura fechada já foi forçada; o conteúdo ainda montado
+  // mediria a altura aberta e desfaria o encolhimento).
+  const measureResumoPage = (key: string, h: number) => {
+    if (h <= 0) return;
+    if (Date.now() < (resumoMeasureIgnoreUntilRef.current[key] ?? 0)) return;
+    if ((key === 'programacao' && !wishOpen) || (key === 'poupanca' && !savingsOpen)) {
+      resumoClosedHRef.current[key] = h;
+    }
+    if (Math.abs(h - (resumoPageH[key] ?? 0)) <= 1) return;
+    const now = Date.now();
+    const last = resumoMeasureLastAtRef.current[key] ?? 0;
+    if (now - last >= 80) {
+      resumoMeasureLastAtRef.current[key] = now;
+      setResumoPageH((cur) => ({ ...cur, [key]: h }));
+      return;
+    }
+    resumoMeasurePendingRef.current[key] = h;
+    if (!resumoMeasureTimerRef.current[key]) {
+      resumoMeasureTimerRef.current[key] = setTimeout(() => {
+        delete resumoMeasureTimerRef.current[key];
+        const pending = resumoMeasurePendingRef.current[key];
+        if (pending == null) return;
+        if (Date.now() < (resumoMeasureIgnoreUntilRef.current[key] ?? 0)) return;
+        resumoMeasureLastAtRef.current[key] = Date.now();
+        setResumoPageH((cur) => ({ ...cur, [key]: pending }));
+      }, 80 - (now - last));
+    }
+  };
+  React.useEffect(() => () => {
+    Object.values(resumoMeasureTimerRef.current).forEach(clearTimeout);
+    if (resumoIdleTimerRef.current) clearTimeout(resumoIdleTimerRef.current);
+  }, []);
   const resumoMes =
     modulosMes.length >= 2 ? (
       <View className="rounded-2xl overflow-hidden" style={{ backgroundColor: '#F3EFE6', borderWidth: 1, borderColor: '#DDD3BF' }}>
@@ -4051,6 +4291,9 @@ const configureBudget = React.useCallback(() => {
           <Animated.View
             style={[{ overflow: 'hidden' }, resumoModulosStyle]}
             pointerEvents={resumoRecolhido ? 'none' : 'auto'}
+            onTouchStart={touchResumoIdle}
+            onTouchMove={touchResumoIdle}
+            onTouchEnd={touchResumoIdle}
           >
               <ScrollView
                 ref={resumoPagerRef}
@@ -4121,13 +4364,10 @@ const configureBudget = React.useCallback(() => {
                         onLayout={(e) => {
                           // Altura natural da página: dentro da
                           // rolagem interna ela não encolhe com o
-                          // recolhimento do Resumo, então medir
-                          // sempre é seguro — inclusive abrindo um
-                          // módulo com o Resumo meio recolhido.
-                          const h = e.nativeEvent.layout.height;
-                          if (h > 0 && Math.abs(h - (resumoPageH[m.key] ?? 0)) > 1) {
-                            setResumoPageH((cur) => ({ ...cur, [m.key]: h }));
-                          }
+                          // recolhimento do Resumo, então medir é
+                          // seguro — com freio e janela de
+                          // fechamento (measureResumoPage).
+                          measureResumoPage(m.key, e.nativeEvent.layout.height);
                         }}
                       >
                         {m.node}

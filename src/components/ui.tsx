@@ -9,7 +9,10 @@ import { router, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import Animated from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation, Easing as ReanimatedEasing, runOnJS,
+  useAnimatedStyle, useSharedValue, withTiming,
+} from 'react-native-reanimated';
 import { theme, colors, STATUS_LABELS, statusStyles } from '../theme';
 import { formatBRL } from '../lib/money';
 import {
@@ -165,6 +168,87 @@ export function Card({ children, className = '', muted = false, style, bare = fa
     <View className={`${muted ? 'bg-slate-50' : theme.surface} ${theme.border} border rounded-2xl p-4 ${className}`} style={style}>
       {children}
     </View>
+  );
+}
+
+/** Expandido que abre e recolhe DESLIZANDO (Tiago, 2026-12-28:
+ *  "tem que ser um negócio deslizando, fechando; não pode ser um
+ *  negócio tá lá, não está mais"). Peça única do recolhimento:
+ *  a altura anima em 280ms na thread nativa (mesma duração da
+ *  carta do consolidado) e o conteúdo só desmonta no fim do
+ *  fechamento — quem está embaixo sobe junto, sem salto.
+ *  O pai passa os filhos sempre; fechado e assentado, nada monta.
+ *  Espaçamento de cima vai DENTRO (contentStyle), para encolher
+ *  junto em vez de sobrar um vão que some de uma vez no fim. */
+export function SlidingCollapse({ open, children, contentStyle, onTouchStart }: {
+  open: boolean;
+  children: React.ReactNode;
+  contentStyle?: ViewStyle;
+  onTouchStart?: () => void;
+}) {
+  const [mounted, setMounted] = React.useState(open);
+  const naturalRef = React.useRef(0);
+  // Nasceu aberto (rodapé fixo): primeira medição assenta na hora,
+  // sem animar entrada de linha reciclada/montada.
+  const snapFirstRef = React.useRef(open);
+  const height = useSharedValue(0);
+  const unmount = React.useCallback(() => setMounted(false), []);
+  React.useEffect(() => {
+    if (open) {
+      setMounted(true);
+      if (naturalRef.current > 0) {
+        height.value = withTiming(naturalRef.current, {
+          duration: 280, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
+        });
+      }
+    } else if (mounted) {
+      height.value = withTiming(0, {
+        duration: 280, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
+      }, (finished) => {
+        if (finished) runOnJS(unmount)();
+      });
+    }
+    return () => cancelAnimation(height);
+    // mounted fora das deps: quem manda é o open; incluir mounted
+    // reiniciaria a animação ao montar para abrir.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, height, unmount]);
+  const style = useAnimatedStyle(() => ({
+    height: height.value,
+    overflow: 'hidden' as const,
+  }));
+  if (!mounted && !open) return null;
+  return (
+    <Animated.View style={style} pointerEvents={open ? 'auto' : 'none'}>
+      <View
+        style={[{ flexShrink: 0 }, contentStyle]}
+        onTouchStart={onTouchStart}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          if (h <= 0 || Math.abs(h - naturalRef.current) <= 1) return;
+          const prev = naturalRef.current;
+          naturalRef.current = h;
+          if (snapFirstRef.current) {
+            snapFirstRef.current = false;
+            height.value = h;
+            return;
+          }
+          if (!open) return;
+          // Já estava aberto e o conteúdo mudou de altura (ex.:
+          // classificação abrindo dentro): acompanha na hora, sem
+          // uma segunda animação brigando com a de dentro.
+          if (prev > 0 && Math.abs(height.value - prev) <= 2) {
+            height.value = h;
+          } else {
+            height.value = withTiming(h, {
+              duration: 280, easing: ReanimatedEasing.inOut(ReanimatedEasing.cubic),
+            });
+          }
+        }}
+      >
+        {children}
+      </View>
+    </Animated.View>
   );
 }
 

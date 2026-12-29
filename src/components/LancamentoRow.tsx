@@ -28,7 +28,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { Card, useTruncatedName } from './ui';
+import { Card, SlidingCollapse, useTruncatedName } from './ui';
 import { ICONS } from '../theme/icons';
 
 export interface LancamentoRowProps {
@@ -472,8 +472,13 @@ export function LancamentoRowBase(a: LancamentoRowProps) {
                 ) : null}
               </View>
             ) : null}
-            {a.footer && footerOpen ? (
-              <View className={a.compact ? 'mt-1.5 border-t border-slate-200 pt-1' : 'mt-2 gap-1 border-t border-dashed border-slate-200 pt-2'}>{a.footer}</View>
+            {a.footer ? (
+              // Rodapé expandível recolhe deslizando, não some de
+              // uma vez (Tiago, 2026-12-28). Sem footerOpen definido
+              // é rodapé fixo: nasce aberto e fica.
+              <SlidingCollapse open={footerOpen}>
+                <View className={a.compact ? 'mt-1.5 border-t border-slate-200 pt-1' : 'mt-2 gap-1 border-t border-dashed border-slate-200 pt-2'}>{a.footer}</View>
+              </SlidingCollapse>
             ) : null}
           </View>
         </View>

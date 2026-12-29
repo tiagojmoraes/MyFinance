@@ -32,7 +32,7 @@
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Screen, Card, EmptyState, ProgressBar, CountBadge } from '../src/components/ui';
+import { Screen, Card, EmptyState, ProgressBar, CountBadge, SlidingCollapse } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { formatBRL } from '../src/lib/money';
@@ -359,8 +359,10 @@ export default function OrcamentoScreen() {
                   <Seal over={over} />
                 </Pressable>
                 <ProgressBar pct={g.pct} className="mt-2" overRightLabel={`estourou ${formatBRL(Math.abs(g.remainingCents))}`} />
-                {expanded ? (
-                  <View onTouchStart={armExpandedTimer}>
+                {/* Recolhe deslizando (SlidingCollapse): o timer de
+                    2,5s e o toque no grupo só mudam o open; a altura
+                    encolhe em 280ms e os cards de baixo sobem junto. */}
+                <SlidingCollapse open={expanded} onTouchStart={armExpandedTimer}>
                     <View style={{ gap: 10, marginTop: 12 }}>
                       {subs.map((sub) => (
                         <SubCard
@@ -390,8 +392,7 @@ export default function OrcamentoScreen() {
                         ＋ Nova subcategoria
                       </Text>
                     </Pressable>
-                  </View>
-                ) : null}
+                </SlidingCollapse>
               </Card>
             );
           })}
