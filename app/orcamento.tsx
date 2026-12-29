@@ -288,7 +288,13 @@ function CardStackCollapse({ open, items, fallbackHeights, onTouchStart, onTouch
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
     >
-      {items.map((item, i) => (
+      {/* Desenha de trás para frente: no Android, sem elevation
+          (que escapava do recorte), quem manda na pilha é a ordem
+          de desenho — a última carta desenhada fica na frente.
+          Na ordem natural, Restante/Nova desenhavam por cima de
+          Proteína/FVL e as letras passavam por trás (Tiago,
+          2026-12-29; no Automóvel, com uma sub só, não aparecia). */}
+      {items.map((item, i) => count - 1 - i).map((i) => (
         <StackPiece
           key={i}
           a={a}
@@ -298,7 +304,7 @@ function CardStackCollapse({ open, items, fallbackHeights, onTouchStart, onTouch
           height={hs[i]}
           onMeasure={onMeasure}
         >
-          {item}
+          {items[i]}
         </StackPiece>
       ))}
     </Animated.View>
