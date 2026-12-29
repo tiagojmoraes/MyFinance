@@ -378,9 +378,9 @@ function TotalCard({ summary, pct, over, brief }: {
   const rightText = shown > 100 ? 'estourou' : `${Math.max(0, 100 - shown)}% sobrando`;
   const label = summary.remainingCents < 0 ? 'Estourou' : 'Falta';
   // Na faixa breve o rótulo encosta no valor, que mora na direita.
-  const labelTravelX = width > 0 ? Math.max(0, width - 32 - valueWidth - 6 - labelWidth) : 150;
+  const labelTravelX = width > 0 ? Math.max(0, width - 28 - labelWidth) : 240;
   const containerStyle = useAnimatedStyle(() => ({
-    height: 133 + (70 - 133) * q.value,
+    height: 141 + (70 - 141) * q.value,
   }), [q]);
   // Cada peça na sua vez: orçado/gasto e o rótulo da direita
   // saem primeiro, o percentual sobe, o Estourou/Falta anda
@@ -391,12 +391,12 @@ function TotalCard({ summary, pct, over, brief }: {
   }), [q]);
   const barStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateY: -17 * segQ(q.value, 0.5, 1) },
+      { translateY: -25 * segQ(q.value, 0.5, 1) },
       { scaleY: 1 - 0.45 * segQ(q.value, 0.5, 1) },
     ],
   }), [q]);
   const labelsStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -25 * segQ(q.value, 0.15, 0.8) }],
+    transform: [{ translateY: -33 * segQ(q.value, 0.15, 0.8) }],
   }), [q]);
   const rightLabelStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: 130 * segQ(q.value, 0, 0.45) }],
@@ -404,14 +404,14 @@ function TotalCard({ summary, pct, over, brief }: {
   const footLabelStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: labelTravelX * segQ(q.value, 0, 0.55) },
-      { translateY: -47 * segQ(q.value, 0.45, 1) },
+      { translateY: -55 * segQ(q.value, 0.45, 1) },
     ],
   }), [q, labelTravelX]);
   const sealStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: -(valueWidth + 8) * segQ(q.value, 0.35, 1) }],
+    transform: [{ translateX: -(valueWidth * 0.85 + 8) * segQ(q.value, 0.35, 1) }],
   }), [q, valueWidth]);
   const valueStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -81 * segQ(q.value, 0.35, 1) }],
+    transform: [{ translateY: -89 * segQ(q.value, 0.35, 1) }, { scale: 1 - 0.15 * segQ(q.value, 0.35, 1) }],
   }), [q]);
   return (
     <Animated.View
@@ -434,7 +434,7 @@ function TotalCard({ summary, pct, over, brief }: {
             pictogramas do Resumo — o emoji saiu. */}
         <View
           className="items-center justify-center rounded-full"
-          style={{ width: 26, height: 26, backgroundColor: '#D97706' }}
+          style={{ width: 26, height: 26, backgroundColor: 'rgba(255,255,255,0.18)' }}
         >
           <View className="flex-row items-end" style={{ gap: 2.5, paddingBottom: 1 }}>
             <View style={{ width: 3.5, height: 7, borderRadius: 2, backgroundColor: '#FFFFFF' }} />
@@ -442,7 +442,7 @@ function TotalCard({ summary, pct, over, brief }: {
             <View style={{ width: 3.5, height: 15, borderRadius: 2, backgroundColor: '#FFFFFF' }} />
           </View>
         </View>
-        <Text className="font-extrabold text-white flex-1" style={{ fontSize: 15 }} numberOfLines={1}>
+        <Text className="font-extrabold text-white flex-1" style={{ fontSize: 14 }} numberOfLines={1}>
           Orçamento do mês
         </Text>
         <Animated.View style={sealStyle}>
@@ -451,7 +451,7 @@ function TotalCard({ summary, pct, over, brief }: {
       </View>
       <Animated.Text
         style={[{
-          position: 'absolute', left: 16, right: 16, top: 36, zIndex: 2,
+          position: 'absolute', left: 16, right: 16, top: 44, zIndex: 2,
           fontSize: 12.5, color: 'rgba(255,255,255,0.88)',
         }, subStyle]}
         importantForAccessibility={brief ? 'no-hide-descendants' : 'auto'}
@@ -463,7 +463,7 @@ function TotalCard({ summary, pct, over, brief }: {
       </Animated.Text>
       <Animated.View
         style={[{
-          position: 'absolute', left: 16, right: 16, top: 59, zIndex: 2,
+          position: 'absolute', left: 16, right: 16, top: 67, zIndex: 2,
           flexDirection: 'row', alignItems: 'center', height: 13, gap: 2,
         }, barStyle]}
       >
@@ -481,7 +481,7 @@ function TotalCard({ summary, pct, over, brief }: {
         style={[{
           // Fundo verde: ao cruzar a barrinha subindo, os
           // rótulos passam na frente dela sem texto vazado.
-          position: 'absolute', left: 16, right: 16, top: 75, zIndex: 3,
+          position: 'absolute', left: 16, right: 16, top: 83, zIndex: 3,
           flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 3,
           backgroundColor: bg, paddingVertical: 2,
         }, labelsStyle]}
@@ -499,7 +499,7 @@ function TotalCard({ summary, pct, over, brief }: {
       </Animated.View>
       <Animated.Text
         style={[{
-          position: 'absolute', left: 14, top: 97, zIndex: 5,
+          position: 'absolute', left: 14, top: 105, zIndex: 5,
           fontSize: 12.5, color: 'rgba(255,255,255,0.85)',
           backgroundColor: bg, paddingHorizontal: 2,
         }, footLabelStyle]}
@@ -510,7 +510,7 @@ function TotalCard({ summary, pct, over, brief }: {
       <Animated.Text
         className="font-extrabold text-white tabular-nums"
         style={[{
-          position: 'absolute', right: 14, top: 94, zIndex: 5, fontSize: 18,
+          position: 'absolute', right: 14, top: 102, zIndex: 7, fontSize: 18,
           backgroundColor: bg, paddingHorizontal: 2,
         }, valueStyle]}
         onLayout={(e) => setValueWidth(e.nativeEvent.layout.width)}
