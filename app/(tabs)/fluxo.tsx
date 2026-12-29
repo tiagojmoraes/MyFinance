@@ -122,7 +122,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar, CountBadge, SlidingCollapse, SearchField, NameBalloon, useNameBalloon, useTruncatedName } from '../../src/components/ui';
-import { CalendarioIcon } from '../../src/components/CardMesMovimento';
+import { CalendarioIcon, DinheiroIcon } from '../../src/components/CardMesMovimento';
 import { Ionicons } from '../../src/components/icons';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { LancamentoRow } from '../../src/components/LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
@@ -1092,6 +1092,89 @@ const WishlistClassRow = React.memo(function WishlistClassRow({
   );
 });
 
+/** Poupança no Resumo (repaginada aprovada em print
+ *  2026-12-29): card verde-azulado com programado, guardado,
+ *  barra e falta guardar; tocar expande deslizando Mensal e
+ *  Fechamento em mini-cards e recolhe em 2,5s pelo mecanismo
+ *  do Resumo (um aberto por vez). Vazio, tocar cadastra.
+ *  Dados do mesmo savingsSum; efetivar fechamento intacto. */
+const SAVINGS_GROUP_ICONS: Record<string, string> = {
+  MONTHLY: '🗓️',
+  CLOSING: '🌙',
+};
+
+const SavingsGroupRow = React.memo(function SavingsGroupRow({
+  mode, label, plans, subtitle, pct, open, onToggle,
+}: {
+  mode: string;
+  label: string;
+  plans: SavingsMonthOverview['plans'];
+  subtitle: React.ReactNode;
+  pct: number;
+  open: boolean;
+  onToggle: (mode: string) => void;
+}) {
+  const handleToggle = React.useCallback(() => onToggle(mode), [onToggle, mode]);
+  return (
+    <View
+      className="rounded-2xl"
+      style={{
+        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF',
+        paddingHorizontal: 14, paddingVertical: 11,
+      }}
+    >
+      <Pressable
+        onPress={handleToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={`${label}, ${plans.length} ${plans.length === 1 ? 'plano' : 'planos'}. ${open ? 'Recolher' : 'Expandir'}`}
+        style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+      >
+        <View className="flex-row items-center" style={{ gap: 11 }}>
+          <View
+            className="items-center justify-center rounded-2xl"
+            style={{ width: 42, height: 42, backgroundColor: '#CCFBF1' }}
+          >
+            <Text style={{ fontSize: 20 }}>{SAVINGS_GROUP_ICONS[mode] ?? '🐷'}</Text>
+            <CountBadge count={plans.length} variant="tile" />
+          </View>
+          <View className="flex-1">
+            <Text className="font-extrabold text-slate-900" style={{ fontSize: 15 }} numberOfLines={1}>
+              {label}
+            </Text>
+            <Text className="text-xs text-slate-500" style={{ marginTop: 2 }} numberOfLines={1}>
+              {subtitle}
+            </Text>
+          </View>
+        </View>
+        <ProgressBar pct={pct} kind="meta" leftWord="guardado" className="mt-2" />
+      </Pressable>
+      <SlidingCollapse open={open} contentStyle={{ paddingTop: 10 }}>
+        <View className="gap-2">
+          {plans.map((p) => (
+            <View key={p.planId} className="gap-0.5">
+              <View className="flex-row justify-between items-center gap-2">
+                <Text className="text-xs font-bold text-slate-700 flex-1" numberOfLines={1}>
+                  {p.modalityLabel} · {p.name}
+                </Text>
+                <Text className="text-xs font-extrabold text-slate-800 tabular-nums">
+                  {formatBRL(p.amountCents ?? p.guardadoCents + p.faltaCents)}
+                </Text>
+              </View>
+              <Text className="text-xs text-slate-500">
+                guardado{' '}
+                <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(p.guardadoCents)}</Text>
+                {' · falta '}
+                <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(p.faltaCents)}</Text>
+              </Text>
+            </View>
+          ))}
+        </View>
+      </SlidingCollapse>
+    </View>
+  );
+});
+
 const SavingsResumoCard = React.memo(function SavingsResumoCard({
   savingsSum, open, efetivando, onToggle, onEfetivar, onConfigure,
 }: {
@@ -1103,40 +1186,135 @@ const SavingsResumoCard = React.memo(function SavingsResumoCard({
   onConfigure: () => void;
 }) {
   const mounted = useMountedWhileClosing(open);
-  const arrow = React.useMemo(
-    () => ({ open, onPress: onToggle, label: open ? 'Recolher poupança' : 'Expandir poupança' }),
-    [open, onToggle]
+  // Grupo aberto dentro do card (Mensal/Fechamento): estado
+  // local, o abrir/recolher do Resumo não muda.
+  const [groupOpen, setGroupOpen] = React.useState<string | null>(null);
+  const toggleGroup = React.useCallback(
+    (mode: string) => setGroupOpen((cur) => (cur === mode ? null : mode)),
+    []
   );
+  const plans = savingsSum?.plans ?? [];
+  const totalPlanos = plans.length;
+  const programado = savingsSum?.programadoCents ?? 0;
+  const guardado = savingsSum?.effectedCents ?? 0;
+  const pct = programado > 0 ? Math.round((guardado / programado) * 100) : 0;
+  const monthlyPlans = plans.filter((p) => p.mode === 'MONTHLY');
+  const closingPlans = plans.filter((p) => p.mode === 'CLOSING');
+  const groupPct = (list: SavingsMonthOverview['plans']) => {
+    const g = list.reduce((a, p) => a + p.guardadoCents, 0);
+    const f = list.reduce((a, p) => a + p.faltaCents, 0);
+    return g + f > 0 ? Math.round((g / (g + f)) * 100) : 0;
+  };
   return (
     <View className="gap-1.5">
-      <LancamentoRow
-        arrow={arrow}
-        accentClass="bg-teal-600"
-        title={`${ICONS.poupanca} Poupança`}
-        subtitle={
-          savingsSum && savingsSum.plans.length > 0
-            ? `Guardado no mês ${formatBRL(savingsSum.effectedCents)} de ${formatBRL(savingsSum.programadoCents || 1)}`
-            : 'Nenhum plano de poupança'
-        }
-        amount={formatBRL(savingsSum?.programadoCents ?? 0)}
-        amountClass={(savingsSum?.programadoCents ?? 0) < 0 ? 'text-rose-600' : 'text-slate-900'}
-      />
-      {mounted ? (
-        savingsSum && savingsSum.plans.length > 0 ? (
-          <Card muted className="!py-3">
-            <View className="gap-1.5">
-            <View className="flex-row justify-between items-center gap-2">
-              <Text className="text-sm text-slate-700">Poupança · Mensal</Text>
-              <Text className="text-sm font-bold text-slate-900">{formatBRL(savingsSum.plannedCents)}</Text>
-            </View>
-            <View className="flex-row justify-between items-center gap-2">
-              <Text className="text-sm text-slate-700">Poupança · Fechamento</Text>
-              <Text className={`text-sm font-bold ${(savingsSum.closingSuggestion?.amountCents ?? 0) > 0 ? 'text-violet-700' : 'text-emerald-700'}`}>
-                {formatBRL(savingsSum.closingSuggestion?.amountCents ?? 0)}
+      <Pressable
+        onPress={totalPlanos === 0 ? onConfigure : onToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={totalPlanos === 0
+          ? 'Poupança, nenhum plano de poupança. Cadastrar'
+          : `Poupança, ${totalPlanos} ${totalPlanos === 1 ? 'plano' : 'planos'}. ${open ? 'Recolher' : 'Expandir'}`}
+        style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+      >
+        <View
+          className="rounded-3xl"
+          style={{ backgroundColor: '#0F766E', paddingHorizontal: 16, paddingVertical: 14 }}
+        >
+          <View className="flex-row items-center" style={{ gap: 7 }}>
+            <DinheiroIcon />
+            <Text
+              className="font-extrabold text-white flex-1"
+              style={{ fontSize: 14 }}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
+              Poupança
+            </Text>
+            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#CCFBF1' }}>
+              <Text className="font-extrabold" style={{ fontSize: 11, color: '#0F766E' }}>
+                {totalPlanos} {totalPlanos === 1 ? 'plano' : 'planos'}
               </Text>
             </View>
-            {(savingsSum.closingSuggestion && savingsSum.closingSuggestion.amountCents > 0) ||
-            savingsSum.entries.some((e) => e.kind === 'CLOSING' && !e.effected) ? (
+          </View>
+          {totalPlanos === 0 ? (
+            <Text className="font-extrabold text-white" style={{ fontSize: 12.5, marginTop: 8 }}>
+              Nenhum plano de poupança
+            </Text>
+          ) : (
+            <Text
+              style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.88)', marginTop: 8 }}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
+              <Text className="font-extrabold">Programado</Text>{' '}
+              <Text className="font-extrabold text-white tabular-nums">{formatBRL(programado)}</Text>
+              {' · '}
+              <Text className="font-extrabold">Guardado</Text>{' '}
+              <Text className="font-extrabold text-white tabular-nums">{formatBRL(guardado)}</Text>
+            </Text>
+          )}
+          <ProgressBar
+            pct={pct}
+            kind="meta"
+            onColor
+            leftLabel={`${pct}% guardado`}
+            rightLabel={`${Math.max(0, 100 - pct)}% faltando`}
+            className="mt-2"
+          />
+          <View className="flex-row items-end justify-between" style={{ marginTop: 6 }}>
+            <Text className="font-extrabold text-white" style={{ fontSize: 12.5 }}>Falta guardar</Text>
+            <Text className="font-extrabold text-white tabular-nums" style={{ fontSize: 18 }}>
+              {formatBRL(savingsSum?.remainingCents ?? 0)}
+            </Text>
+          </View>
+        </View>
+      </Pressable>
+      {mounted ? (
+        totalPlanos > 0 ? (
+          <View className="gap-1.5">
+            {monthlyPlans.length > 0 ? (
+              <SavingsGroupRow
+                mode="MONTHLY"
+                label="Mensal"
+                plans={monthlyPlans}
+                pct={groupPct(monthlyPlans)}
+                open={groupOpen === 'MONTHLY'}
+                onToggle={toggleGroup}
+                subtitle={(
+                  <>
+                    <Text className="font-extrabold text-slate-700 tabular-nums">
+                      {formatBRL(monthlyPlans.reduce((a, p) => a + (p.amountCents ?? 0), 0))}
+                    </Text>
+                    {monthlyPlans.every((p) => p.faltaCents === 0 && p.guardadoCents > 0)
+                      ? ' · guardado neste mês ✓'
+                      : ` · falta ${formatBRL(monthlyPlans.reduce((a, p) => a + p.faltaCents, 0))}`}
+                  </>
+                )}
+              />
+            ) : null}
+            {closingPlans.length > 0 ? (
+              <SavingsGroupRow
+                mode="CLOSING"
+                label="Fechamento de mês"
+                plans={closingPlans}
+                pct={groupPct(closingPlans)}
+                open={groupOpen === 'CLOSING'}
+                onToggle={toggleGroup}
+                subtitle={(
+                  <>
+                    {'Estimativa '}
+                    <Text className="font-extrabold text-slate-700 tabular-nums">
+                      {formatBRL(savingsSum?.closingSuggestion?.amountCents ?? 0)}
+                    </Text>
+                    {' · você efetiva quando quiser'}
+                  </>
+                )}
+              />
+            ) : null}
+            {(savingsSum?.closingSuggestion && savingsSum.closingSuggestion.amountCents > 0) ||
+            savingsSum?.entries.some((e) => e.kind === 'CLOSING' && !e.effected) ? (
               <Button
                 label={efetivando ? 'Efetivando…' : 'Efetivar fechamento'}
                 variant="primary"
@@ -1145,15 +1323,12 @@ const SavingsResumoCard = React.memo(function SavingsResumoCard({
               />
             ) : null}
             <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
-            </View>
-          </Card>
+          </View>
         ) : (
-          <Card muted className="!py-3">
-            <View className="gap-2">
-              <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
-              <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
-            </View>
-          </Card>
+          <View className="gap-1.5">
+            <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
+            <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+          </View>
         )
       ) : null}
     </View>
