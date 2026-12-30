@@ -4205,10 +4205,12 @@ const configureBudget = React.useCallback(() => {
    *  sobrar só a linha do título dentro do card; voltar ao topo
    *  expande; toque no título abre/fecha deslizando empurrando a
    *  lista (2026-12-29). */
-  const modulosMes: Array<{ key: string; label: string; node: React.ReactNode }> = [];
-  if (showBudgetCard) modulosMes.push({ key: 'orcamento', label: 'Orçamento', node: budgetCard });
-  if (wishlistOn) modulosMes.push({ key: 'programacao', label: 'Programação', node: wishlistCard });
-  if (showSavingsCard) modulosMes.push({ key: 'poupanca', label: 'Poupança', node: savingsCard });
+  // Bolinha de quantidade nos pictogramas (Tiago, 2026-12-29):
+  // quantos ativos em cada módulo no mês visto, zero incluído.
+  const modulosMes: Array<{ key: string; label: string; node: React.ReactNode; count: number }> = [];
+  if (showBudgetCard) modulosMes.push({ key: 'orcamento', label: 'Orçamento', node: budgetCard, count: budgetSum?.items.length ?? 0 });
+  if (wishlistOn) modulosMes.push({ key: 'programacao', label: 'Programação', node: wishlistCard, count: wishClasses.reduce((a, c) => a + c.items.length, 0) });
+  if (showSavingsCard) modulosMes.push({ key: 'poupanca', label: 'Poupança', node: savingsCard, count: savingsSum?.plans.length ?? 0 });
   // Toque no título: fechado ou recolhido abre deslizando
   // empurrando a lista (sem depender de medição); expandido
   // fecha deslizando puxando a lista de volta.
@@ -4631,7 +4633,7 @@ const configureBudget = React.useCallback(() => {
                   hitSlop={4}
                   onPress={() => irParaModulo(i)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Ver ${m.label}`}
+                  accessibilityLabel={`Ver ${m.label}, ${m.count} ativo${m.count === 1 ? '' : 's'}`}
                   accessibilityState={{ selected }}
                   className="items-center justify-center rounded-full"
                   style={{ width: 34, height: 34, backgroundColor: selected ? '#B45309' : '#fff', borderWidth: 1, borderColor: selected ? '#B45309' : '#E7DDC8' }}
@@ -4641,6 +4643,22 @@ const configureBudget = React.useCallback(() => {
                     size={19}
                     color={selected ? '#fff' : '#B45309'}
                   />
+                  {/* Bolinha na cor do módulo; zero em cinza —
+                      zerado também é informação. */}
+                  <View
+                    className="absolute items-center justify-center rounded-full"
+                    style={{
+                      top: -7, right: -7, minWidth: 20, height: 20, paddingHorizontal: 4,
+                      borderWidth: 2, borderColor: '#F3EFE6',
+                      backgroundColor: m.count === 0 ? '#94A3B8'
+                        : m.key === 'orcamento' ? '#059669'
+                        : m.key === 'programacao' ? '#92400E' : '#0F766E',
+                    }}
+                  >
+                    <Text className="font-extrabold text-white" style={{ fontSize: 11, lineHeight: 13 }}>
+                      {m.count}
+                    </Text>
+                  </View>
                 </Pressable>
               );
             })}
