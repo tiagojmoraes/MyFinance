@@ -21,7 +21,15 @@ import type { DbDriver } from '../db/types';
 import { todaySP, lastDayOfMonth, monthRange } from '../lib/dates';
 
 /** Subfiltro SQL reutilizável: movimento só conta DA ÂNCORA da própria conta em diante. */
-const ANCHOR_FILTER_FM = `AND fm.effective_date >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')`; // v50: JOIN em vez de subquery correlacionada por linha (200 linhas = 200 subqueries antes)
+/** Livro do Fluxo (Prev./Efet. por dia) anda pela DATA DO LANÇAMENTO
+ *  (occurred_on / vencimento da parcela), nunca pela data real da
+ *  efetivação: salário de 01/jan recebido em 30/dez não volta no
+ *  movimento diário de dezembro (Tiago, 2026-12-30). A data real
+ *  (effective_date) manda só no saldo da conta/Visão Geral e no
+ *  Caixa dos Relatórios. Pagamento de fatura não tem lançamento:
+ *  fica na data da quitação, como o card da fatura. */
+const LIVRO_DATE = `COALESCE(tx.occurred_on, inst_all.due_date, fm.effective_date)`;
+const ANCHOR_FILTER_LIVRO = `AND ${LIVRO_DATE} >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')`;
 
 /** v22: filtro compartilhado das agregações de saldo — parcela EM ABERTO
  *  (status PENDING) é previsão: o dinheiro ainda não saiu/entrou na conta, o
@@ -352,17 +360,19 @@ export class BalanceService {
     ] = await Promise.all([
       // 1) REALIZADO — movimentos CONFIRMED por dia (exceto parcela PENDING)
       this.db.getAllAsync<{ d: string; net: number }>(
-        `SELECT fm.effective_date AS d,
+        `SELECT ${LIVRO_DATE} AS d,
                 SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END) AS net
            FROM financial_moves fm
            LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
+           LEFT JOIN transactions tx ON tx.id = fm.transaction_id
+           LEFT JOIN installments inst_all ON inst_all.id = fm.installment_id
            LEFT JOIN installments inst_excl
                   ON inst_excl.id = fm.installment_id AND inst_excl.status = 'PENDING'
           WHERE fm.account_id IN (${marks})
-            AND fm.status = 'CONFIRMED' AND fm.effective_date <= ?
-            ${ANCHOR_FILTER_FM}
+            AND fm.status = 'CONFIRMED' AND ${LIVRO_DATE} <= ?
+            ${ANCHOR_FILTER_LIVRO}
             AND inst_excl.id IS NULL
-          GROUP BY fm.effective_date`,
+          GROUP BY ${LIVRO_DATE}`,
         [...contas.map((c) => c.id), endDate] as never
       ),
       // 2a) Lançamentos PENDING em conta do escopo (cartão entra pela fatura).
@@ -384,16 +394,16 @@ export class BalanceService {
       //      é pela CONTA DO MOVIMENTO (perna): a perna na conta do escopo
       //      conta; a perna na conta de fora não.
       this.db.getAllAsync<{ d: string; net: number }>(
-        `SELECT fm.effective_date AS d,
+        `SELECT t.occurred_on AS d,
                 SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END) AS net
            FROM transactions t
            JOIN financial_moves fm ON fm.transaction_id = t.id
            LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
           WHERE t.status = 'PENDING' AND t.type = 'TRANSFER'
             AND fm.account_id IN (${marks})
-            AND fm.effective_date <= ?
-            AND fm.effective_date >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')
-          GROUP BY fm.effective_date`,
+            AND t.occurred_on <= ?
+            AND t.occurred_on >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')
+          GROUP BY t.occurred_on`,
         [...contas.map((c) => c.id), endDate] as never
       ),
 
@@ -401,16 +411,16 @@ export class BalanceService {
       //     O sinal vem da DIREÇÃO do movimento (receita parcelada soma no previsto).
       //     v20: parcela anterior à âncora da conta já está dentro do saldo inicial.
       this.db.getAllAsync<{ d: string; net: number }>(
-        `SELECT fm.effective_date AS d,
+        `SELECT i.due_date AS d,
                 SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END) AS net
            FROM installments i
            JOIN installment_plans p ON p.id = i.plan_id
            JOIN financial_moves fm ON fm.installment_id = i.id
            LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
           WHERE p.account_id IN (${marks}) AND p.card_id IS NULL
-            AND i.status = 'PENDING' AND fm.status = 'CONFIRMED' AND fm.effective_date <= ?
-            ${ANCHOR_FILTER_FM}
-          GROUP BY fm.effective_date`,
+            AND i.status = 'PENDING' AND fm.status = 'CONFIRMED' AND i.due_date <= ?
+            AND i.due_date >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')
+          GROUP BY i.due_date`,
         [...contas.map((c) => c.id), endDate] as never
       ),
       // 2c) Faturas de cartão não quitadas (devido na data de vencimento)

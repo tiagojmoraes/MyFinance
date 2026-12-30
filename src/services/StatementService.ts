@@ -35,7 +35,13 @@ import { buildExtrato, type ExtratoDual } from '../lib/extrato';
 import type { MonthLedgerService } from './MonthLedgerService';
 
 /** Mesmo filtro do BalanceService: só conta da âncora da própria conta em diante. */
-const ANCHOR_FM = `AND fm.effective_date >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')`;
+/** Livro do Fluxo pela DATA DO LANÇAMENTO (occurred_on/vencimento da
+ *  parcela), nunca pela data real da efetivação — salário de 01/jan
+ *  recebido em 30/dez não mexe no Prev./Efet. de dezembro (Tiago,
+ *  2026-12-30). effective_date manda no saldo da conta/Visão Geral e
+ *  no Caixa dos Relatórios. Pagamento de fatura: data da quitação. */
+const LIVRO_DATE = `COALESCE(tx.occurred_on, inst_all.due_date, fm.effective_date)`;
+const ANCHOR_LIVRO = `AND ${LIVRO_DATE} >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')`;
 /** v22: parcela EM ABERTO é previsão — o movimento dela não entra no efetivado. */
 const PARCELA_ABERTA_FORA =
   " AND NOT EXISTS (SELECT 1 FROM installments i WHERE i.id = fm.installment_id AND i.status = 'PENDING')";
@@ -196,18 +202,20 @@ export class StatementService {
     const marks = ids.map(() => '?').join(',');
     const p = [...ids, monthStart, endDate];
     return this.db.getAllAsync<DeltaRow>(
-      `SELECT 'efet' AS kind, fm.effective_date AS d,
+      `SELECT 'efet' AS kind, ${LIVRO_DATE} AS d,
               SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END) AS net
          FROM financial_moves fm
          LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
+         LEFT JOIN transactions tx ON tx.id = fm.transaction_id
+         LEFT JOIN installments inst_all ON inst_all.id = fm.installment_id
          LEFT JOIN installments inst_excl
                 ON inst_excl.id = fm.installment_id AND inst_excl.status = 'PENDING'
         WHERE fm.account_id IN (${marks})
           AND fm.status = 'CONFIRMED'
-          AND fm.effective_date >= ? AND fm.effective_date <= ?
-          ${ANCHOR_FM}
+          AND ${LIVRO_DATE} >= ? AND ${LIVRO_DATE} <= ?
+          ${ANCHOR_LIVRO}
           AND inst_excl.id IS NULL
-        GROUP BY fm.effective_date
+        GROUP BY ${LIVRO_DATE}
        UNION ALL
        SELECT 'prev', t.occurred_on,
               SUM(CASE WHEN t.type = 'INCOME' THEN t.amount_cents ELSE -t.amount_cents END)
@@ -219,18 +227,18 @@ export class StatementService {
           AND t.occurred_on >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')
         GROUP BY t.occurred_on
        UNION ALL
-       SELECT 'prev', fm.effective_date,
+       SELECT 'prev', t.occurred_on,
               SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END)
          FROM transactions t
          JOIN financial_moves fm ON fm.transaction_id = t.id
          LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
         WHERE t.status = 'PENDING' AND t.type = 'TRANSFER'
           AND fm.account_id IN (${marks})
-          AND fm.effective_date >= ? AND fm.effective_date <= ?
-          ${ANCHOR_FM}
-        GROUP BY fm.effective_date
+          AND t.occurred_on >= ? AND t.occurred_on <= ?
+          AND t.occurred_on >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')
+        GROUP BY t.occurred_on
        UNION ALL
-       SELECT 'prev', fm.effective_date,
+       SELECT 'prev', i.due_date,
               SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END)
          FROM installments i
          JOIN installment_plans p ON p.id = i.plan_id
@@ -238,9 +246,9 @@ export class StatementService {
          LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
         WHERE p.account_id IN (${marks}) AND p.card_id IS NULL
           AND i.status = 'PENDING' AND fm.status = 'CONFIRMED'
-          AND fm.effective_date >= ? AND fm.effective_date <= ?
-          ${ANCHOR_FM}
-        GROUP BY fm.effective_date
+          AND i.due_date >= ? AND i.due_date <= ?
+          AND i.due_date >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')
+        GROUP BY i.due_date
        UNION ALL
        SELECT 'prev', due_date,
               -SUM(MAX(0, total_cents - credit_from_prev_cents - paid_cents))
@@ -269,9 +277,11 @@ export class StatementService {
               COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END), 0) AS v
          FROM financial_moves fm
          LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
+         LEFT JOIN transactions tx ON tx.id = fm.transaction_id
+         LEFT JOIN installments inst_all ON inst_all.id = fm.installment_id
         WHERE fm.account_id IN (${marks})
-          AND fm.status = 'CONFIRMED' AND fm.effective_date < ?
-          ${ANCHOR_FM}${PARCELA_ABERTA_FORA}
+          AND fm.status = 'CONFIRMED' AND ${LIVRO_DATE} < ?
+          ${ANCHOR_LIVRO}${PARCELA_ABERTA_FORA}
        UNION ALL
        SELECT 'prev',
               COALESCE(SUM(CASE WHEN t.type = 'INCOME' THEN t.amount_cents ELSE -t.amount_cents END), 0)
@@ -289,8 +299,8 @@ export class StatementService {
          LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
         WHERE t.status = 'PENDING' AND t.type = 'TRANSFER'
           AND fm.account_id IN (${marks})
-          AND fm.effective_date < ?
-          ${ANCHOR_FM}
+          AND t.occurred_on < ?
+          AND t.occurred_on >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')
        UNION ALL
        SELECT 'prev',
               COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN fm.amount_cents ELSE -fm.amount_cents END), 0)
@@ -300,8 +310,8 @@ export class StatementService {
          LEFT JOIN accounts a_anchor ON a_anchor.id = fm.account_id
         WHERE p.account_id IN (${marks}) AND p.card_id IS NULL
           AND i.status = 'PENDING' AND fm.status = 'CONFIRMED'
-          AND fm.effective_date < ?
-          ${ANCHOR_FM}
+          AND i.due_date < ?
+          AND i.due_date >= COALESCE(a_anchor.initial_balance_date, '0000-01-01')
        UNION ALL
        SELECT 'prev',
               -COALESCE(SUM(MAX(0, total_cents - credit_from_prev_cents - paid_cents)), 0)

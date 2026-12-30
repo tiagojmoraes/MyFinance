@@ -47,7 +47,7 @@ import { monthAdd } from './dates';
  *  linha no mês anterior voltava com `target − reserved` inteiro) — os
  *  meses futuros já persistidos com a fila recomeçada ficam stale. Bump
  *  ZERA o livro: os meses futuros recalculam com a fila contínua. */
-export const LEDGER_RULES_VERSION = 12; // orçamento com vigência por mês (alterar jan/2027 não reescreve dez/2026); livro gravado recalcula; Efetivado intocável
+export const LEDGER_RULES_VERSION = 13; // livro Prev./Efet. pela data do lançamento (occurred_on), saldo da conta pela data real (effective_date) — salário de 01/jan recebido em 30/dez não mexe em dezembro; livro gravado recalcula
 
 /** Marca d'água que significa "tudo sujo, recalcular do zero". */
 export const DIRTY_ALL = '0000-00';

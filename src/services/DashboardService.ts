@@ -75,7 +75,7 @@ export class PanelQueries {
   async reportAux(fromMonth: string, toMonth: string) {
     const fromDate = `${fromMonth}-01`;
     const toDate = `${toMonth}-01`;
-    const [catRowsDb, planCats, invCats, invDue, invDueRows, invPayments, invPaidItems] = await Promise.all([
+    const [catRowsDb, planCats, invCats, invDue, invDueRows, invPayments, invPaidItems, cashDates] = await Promise.all([
       this.db.getAllAsync<{ id: string; name: string; parentId: string | null; parent: string | null }>(
         `SELECT c.id AS id, c.name AS name, c.parent_id AS parentId, cp.name AS parent
            FROM categories c LEFT JOIN categories cp ON cp.id = c.parent_id`),
@@ -143,8 +143,29 @@ export class PanelQueries {
              WHERE status = 'CONFIRMED' AND paid_on >= ? AND paid_on < ?)
           GROUP BY inv.id, c.id, c.name, inv.total_cents, inv.credit_from_prev_cents`,
         [fromDate, toDate]),
+      // Caixa dos Relatórios é pela DATA REAL do pagamento/recebimento
+      // (effective_date), Competência pela data do lançamento: salário
+      // de 01/jan recebido em 30/dez entra no Caixa de dezembro e na
+      // Competência de janeiro (Tiago, 2026-12-30). Mapa id -> data
+      // real de todo movimento confirmado que toca o período por uma
+      // das duas datas, para a tela decidir em qual base cada linha
+      // entra e quais meses de competência varrer.
+      this.db.getAllAsync<{ txId: string | null; instId: string | null; effectiveDate: string; occurredMonth: string | null }>(
+        `SELECT fm.transaction_id AS txId, fm.installment_id AS instId,
+                fm.effective_date AS effectiveDate,
+                substr(COALESCE(t.occurred_on, i.due_date), 1, 7) AS occurredMonth
+           FROM financial_moves fm
+           LEFT JOIN transactions t ON t.id = fm.transaction_id
+           LEFT JOIN installments i ON i.id = fm.installment_id
+          WHERE fm.status = 'CONFIRMED'
+            AND (fm.effective_date >= ? AND fm.effective_date < ?
+                 OR COALESCE(t.occurred_on, i.due_date) >= ?
+                    AND COALESCE(t.occurred_on, i.due_date) < ?)
+            AND NOT EXISTS (SELECT 1 FROM installments ip
+                             WHERE ip.id = fm.installment_id AND ip.status = 'PENDING')`,
+        [fromDate, toDate, fromDate, toDate]),
     ]);
-    return { catRowsDb, planCats, invCats, invDue: invDue[0], invDueRows, invPayments, invPaidItems };
+    return { catRowsDb, planCats, invCats, invDue: invDue[0], invDueRows, invPayments, invPaidItems, cashDates };
   }
   async compraMensalDrill(from: string, to: string) {
     // issued_at é ISO-UTC: o mês do drill é o de São Paulo (UTC-3),

@@ -260,6 +260,19 @@ export default function RelatoriosScreen() {
     const catById = new Map(aux.catRowsDb.map((c) => [c.id, c]));
     const months: string[] = [];
     for (let m = from.slice(0, 7); m < to.slice(0, 7); m = monthAdd(m, 1)) months.push(m);
+    // Caixa é pela data REAL (effective_date): linha de janeiro
+    // recebida em dezembro entra no Caixa de dezembro, então a
+    // varredura inclui os meses de competência de quem pagou/recebeu
+    // dentro do período. Competência só conta mês do período.
+    const cashByTx = new Map<string, string>();
+    const cashByInst = new Map<string, string>();
+    const scanMonths = new Set(months);
+    for (const cd of aux.cashDates) {
+      if (cd.txId) cashByTx.set(cd.txId, cd.effectiveDate);
+      if (cd.instId) cashByInst.set(cd.instId, cd.effectiveDate);
+      if (cd.occurredMonth && cd.effectiveDate >= from && cd.effectiveDate < to) scanMonths.add(cd.occurredMonth);
+    }
+    const inPeriod = (d?: string) => !!d && d >= from && d < to;
     // Orçamento do período pra fatia do comprometido: meta de CADA mês
     // pela vigência daquele mês (alterar jan/2027 não muda dez/2026),
     // somada no período; subitem de pai também orçado não soma de
@@ -324,9 +337,9 @@ export default function RelatoriosScreen() {
     };
     // Lançamento simples/grupo entra nas duas bases conforme o estado:
     // competência sempre; caixa só efetivado/pago.
-    const addEntry = (categoryId: string | null, categoryName: string | null, signed: number, done: boolean, partName?: string) => {
-      addSigned('COMPETENCIA', categoryId, categoryName, signed, partName);
-      if (done) addSigned('CAIXA', categoryId, categoryName, signed, partName);
+    const addEntry = (categoryId: string | null, categoryName: string | null, signed: number, cashDate: string | undefined, partName?: string, competencia = true) => {
+      if (competencia) addSigned('COMPETENCIA', categoryId, categoryName, signed, partName);
+      if (inPeriod(cashDate)) addSigned('CAIXA', categoryId, categoryName, signed, partName);
     };
 
     // Distribui um líquido (grupo consolidado ou fatura) pelas
@@ -354,7 +367,8 @@ export default function RelatoriosScreen() {
       same.forEach((c, i) => addSigned(b, c.catId, c.catName, totalSigned > 0 ? alloc[i] : -alloc[i], c.part));
     };
 
-    for (const month of months) {
+    for (const month of Array.from(scanMonths).sort()) {
+      const competencia = months.includes(month);
       const [rows, instRows] = await Promise.all([
         svc.transactions.listFlow(month),
         svc.installments.listAccountInstallmentsDueInMonth(month),
@@ -366,17 +380,17 @@ export default function RelatoriosScreen() {
         // Componentes assinados por categoria; o líquido do grupo é a
         // verdade (consolidado com consolidado) e o resíduo fecha na
         // categoria do cabeçalho — soma das categorias = líquido.
-        const comps: Array<{ catId: string | null; catName: string | null; signed: number; done: boolean; part: string }> = [];
+        const comps: Array<{ catId: string | null; catName: string | null; signed: number; cashDate?: string; part: string }> = [];
         for (const o of grp.occurrences) {
-          comps.push({ catId: o.category_id, catName: o.category_name, signed: o.type === 'INCOME' ? o.amount_cents : -o.amount_cents, done: o.status === 'CONFIRMED', part: o.description });
+          comps.push({ catId: o.category_id, catName: o.category_name, signed: o.type === 'INCOME' ? o.amount_cents : -o.amount_cents, cashDate: o.status === 'CONFIRMED' ? cashByTx.get(o.id) : undefined, part: o.description });
         }
         for (const i of grp.installments) {
           const pc = planCat.get(i.planId);
-          comps.push({ catId: pc?.categoryId ?? null, catName: pc?.name ?? null, signed: i.type === 'INCOME' ? i.amountCents : -i.amountCents, done: i.status === 'PAID', part: i.description });
+          comps.push({ catId: pc?.categoryId ?? null, catName: pc?.name ?? null, signed: i.type === 'INCOME' ? i.amountCents : -i.amountCents, cashDate: i.status === 'PAID' ? cashByInst.get(i.installmentId) : undefined, part: i.description });
         }
         if (grp.isHeaderMonth) {
           for (const child of built.childrenByGroup[gid] ?? []) {
-            comps.push({ catId: child.category_id, catName: child.category_name, signed: child.type === 'INCOME' ? child.amount_cents : -child.amount_cents, done: child.status === 'CONFIRMED', part: child.description });
+            comps.push({ catId: child.category_id, catName: child.category_name, signed: child.type === 'INCOME' ? child.amount_cents : -child.amount_cents, cashDate: child.status === 'CONFIRMED' ? cashByTx.get(child.id) : undefined, part: child.description });
           }
         }
         const t = groupMonthTotals(grp);
@@ -404,23 +418,23 @@ export default function RelatoriosScreen() {
         let compsSum = 0;
         for (const c of comps) {
           compsSum += c.signed;
-          addSigned('COMPETENCIA', c.catId, c.catName, c.signed, c.part, override);
-          if (c.done) addSigned('CAIXA', c.catId, c.catName, c.signed, c.part, override);
+          if (competencia) addSigned('COMPETENCIA', c.catId, c.catName, c.signed, c.part, override);
+          if (inPeriod(c.cashDate)) addSigned('CAIXA', c.catId, c.catName, c.signed, c.part, override);
         }
         const residual = net - compsSum;
-        if (residual !== 0) {
+        if (residual !== 0 && competencia) {
           addSigned('COMPETENCIA', grp.header.category_id, grp.header.category_name, residual, grp.header.description, override);
         }
       }
       for (const r of allRows) {
         if (r.kind === 'CONSOLIDATED' || grouped.has(r.id) || r.card_id) continue;
         if (r.type !== 'INCOME' && r.type !== 'EXPENSE') continue;
-        addEntry(r.category_id, r.category_name, r.type === 'INCOME' ? r.amount_cents : -r.amount_cents, r.status === 'CONFIRMED', r.description);
+        addEntry(r.category_id, r.category_name, r.type === 'INCOME' ? r.amount_cents : -r.amount_cents, r.status === 'CONFIRMED' ? cashByTx.get(r.id) : undefined, r.description, competencia);
       }
       for (const inst of instRows) {
         if (grouped.has(inst.installmentId)) continue;
         const pc = planCat.get(inst.planId);
-        addEntry(pc?.categoryId ?? null, pc?.name ?? null, inst.type === 'INCOME' ? inst.amountCents : -inst.amountCents, inst.status === 'PAID', inst.description);
+        addEntry(pc?.categoryId ?? null, pc?.name ?? null, inst.type === 'INCOME' ? inst.amountCents : -inst.amountCents, inst.status === 'PAID' ? cashByInst.get(inst.installmentId) : undefined, inst.description, competencia);
       }
     }
 
@@ -461,11 +475,20 @@ export default function RelatoriosScreen() {
     // pura Efetivada do extrato.
     const firstMonth = from.slice(0, 7);
     const lastMonth = monthAdd(to.slice(0, 7), -1);
-    const [ledgerFirst, ledgerLast, stmtFirst, stmtLast] = await Promise.all([
+    const dayBefore = (ymd: string) => {
+      const d = new Date(`${ymd}T12:00:00Z`);
+      d.setUTCDate(d.getUTCDate() - 1);
+      return d.toISOString().slice(0, 10);
+    };
+    const [ledgerFirst, ledgerLast, stmtFirst, stmtLast, caixaAbertura, caixaFechamento] = await Promise.all([
       svc.monthLedger.getMonthLedgerSummary(firstMonth).catch(() => null),
       svc.monthLedger.getMonthLedgerSummary(lastMonth).catch(() => null),
       svc.statement.getDailyBalancesDual(firstMonth).catch(() => null),
       svc.statement.getDailyBalancesDual(lastMonth).catch(() => null),
+      // Caixa abre/fecha pelo saldo REAL (effective_date): o extrato
+      // do Fluxo anda pela data do lançamento e não serve aqui.
+      svc.balance.getGeneralBalance(dayBefore(from)).catch(() => null),
+      svc.balance.getGeneralBalance(dayBefore(to)).catch(() => null),
     ]);
     const lastOf = (rec?: Record<string, number>) => {
       if (!rec) return 0;
@@ -479,8 +502,8 @@ export default function RelatoriosScreen() {
       for (const agg of cats.values()) {
         if (agg.signed > 0) entrou += agg.signed; else saiu += -agg.signed;
       }
-      const abertura = b === 'COMPETENCIA' ? (ledgerFirst?.openingPrevCents ?? stmtFirst?.openingPrevisto ?? 0) : (stmtFirst?.openingEfetivado ?? 0);
-      const fechamento = b === 'COMPETENCIA' ? (ledgerLast?.closingPrevCents ?? lastOf(stmtLast?.previsto)) : lastOf(stmtLast?.efetivado);
+      const abertura = b === 'COMPETENCIA' ? (ledgerFirst?.openingPrevCents ?? stmtFirst?.openingPrevisto ?? 0) : (caixaAbertura ?? stmtFirst?.openingEfetivado ?? 0);
+      const fechamento = b === 'COMPETENCIA' ? (ledgerLast?.closingPrevCents ?? lastOf(stmtLast?.previsto)) : (caixaFechamento ?? lastOf(stmtLast?.efetivado));
       const ajuste = fechamento - abertura - (entrou - saiu);
       const faturaFalta = Math.max(0, faturaTotalComp - aux.invDue.paidCents);
       // Pizza do comprometido (modelo aprovado 2026-12-26): tudo que
