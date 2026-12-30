@@ -3632,6 +3632,72 @@ CREATE INDEX IF NOT EXISTS idx_nfce_items_product_ean
   WHERE product_id IS NOT NULL;
 `,
     },
+    // Consolidado é continuação (Tiago, 2026-12-29): o grupo de
+    // dezembro pra frente passa a valer pra trás, desde o primeiro
+    // lançamento (2016). Histórico importado solto com o nome do
+    // grupo na frente vira filho do card daquele mês, linha com
+    // nome limpo; valor, data, conta e categoria da linha não
+    // mudam — só a apresentação. Grupo sem passado importado
+    // (Salário, 13º, aluguéis recebidos) fica zero pra trás.
+    {
+      version: 115,
+      name: 'v115_consolidado_continuacao_passado',
+      sql: '',
+      fn: async (driver) => {
+        const grupos: Array<{ slug: string; nome: string }> = [
+          { slug: 'condominio', nome: 'Condomínio • Geraldo Felipe Faria, PR - BR' },
+          { slug: 'fin-dr', nome: 'Financiamento • Dr. F. M, SP-BR' },
+          { slug: 'fin-geraldo', nome: 'Financiamento • Geraldo Felipe Faria, PR - BR' },
+          { slug: 'aluguel-nicolino', nome: 'Aluguel • Nicolino Raia, SP - BR' },
+        ];
+        for (const grupo of grupos) {
+          const ancora = await driver.getFirstAsync<{ category_id: string | null }>(
+            `SELECT category_id FROM transactions
+              WHERE kind = 'CONSOLIDATED' AND description = ?
+              ORDER BY occurred_on DESC LIMIT 1`,
+            [grupo.nome] as never);
+          const linhas = await driver.getAllAsync<{
+            id: string; description: string; occurred_on: string;
+            amount_cents: number; type: string;
+          }>(
+            `SELECT id, description, occurred_on, amount_cents, type
+               FROM transactions
+              WHERE kind = 'SIMPLE' AND parent_transaction_id IS NULL
+                AND occurred_on < '2026-12-01'
+                AND (description = ? OR description LIKE ? OR description LIKE ?)
+              ORDER BY occurred_on`,
+            [grupo.nome, `${grupo.nome} • %`, `${grupo.nome} %`] as never);
+          const porMes = new Map<string, typeof linhas>();
+          for (const linha of linhas) {
+            const mes = linha.occurred_on.slice(0, 7);
+            const lista = porMes.get(mes);
+            if (lista) lista.push(linha); else porMes.set(mes, [linha]);
+          }
+          for (const [mes, filhos] of porMes) {
+            const paiId = `hist-cons-${grupo.slug}-${mes}`;
+            const liquido = filhos.reduce(
+              (soma, f) => soma + (f.type === 'INCOME' ? -f.amount_cents : f.amount_cents), 0);
+            const data = filhos[filhos.length - 1].occurred_on;
+            await driver.runAsync(
+              `INSERT OR IGNORE INTO transactions
+                 (id, kind, type, amount_cents, occurred_on, occurred_at,
+                  description, category_id, source_system, status)
+               VALUES (?, 'CONSOLIDATED', 'EXPENSE', ?, ?, ?, ?, ?, 'MANUAL', 'CONFIRMED')`,
+              [paiId, Math.abs(liquido), data, `${data}T12:00:00.000Z`,
+               grupo.nome, ancora?.category_id ?? null] as never);
+            for (const filho of filhos) {
+              let nome = filho.description.slice(grupo.nome.length).trim();
+              nome = nome.replace(/^•\s*/, '').replace(/^\((.+)\)/, '$1');
+              if (!nome) nome = grupo.nome;
+              else if (/^\d+\/\d+$/.test(nome)) nome = `Parcela ${nome}`;
+              await driver.runAsync(
+                'UPDATE transactions SET parent_transaction_id = ?, description = ? WHERE id = ?',
+                [paiId, nome, filho.id] as never);
+            }
+          }
+        }
+      },
+    },
 ];
 
 /**
