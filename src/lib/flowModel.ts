@@ -30,6 +30,7 @@ export interface FlowTx {
   source_system: string;
   recurrence_rule_id: string | null;
   parent_transaction_id: string | null;
+  external_ref_id?: string | null;
   child_count: number;
   group_debits_cents: number;
   group_credits_cents: number;
@@ -284,6 +285,43 @@ export async function buildGroupMonths(
       const list = instByGroup.get(gid);
       if (list) list.push(row);
       else instByGroup.set(gid, [row]);
+    }
+  }
+
+  // ---------- 3b) PARCELAS VINCULADAS ao card daquele mês (v120:
+  // conversão unitário→consolidado só naquele mês). O plano NÃO aponta
+  // para o grupo; só aquela parcela aponta para o cabeçalho do mês.
+  for (const part of chunk(groupIds)) {
+    const marks = part.map(() => '?').join(',');
+    const rows = (await db.getAllAsync(
+      `SELECT ins.id AS installmentId,
+              ins.plan_id AS planId,
+              COALESCE(t.description, 'Parcelamento') AS description,
+              ins.sequence_number AS sequenceNumber,
+              p.total_installments AS totalInstallments,
+              ins.amount_cents AS amountCents,
+              ins.due_date AS dueDate,
+              ins.status AS status,
+              COALESCE(t.type, 'EXPENSE') AS type,
+              a.name AS accountName,
+              p.account_id AS accountId,
+              p.first_due_date AS firstDueDate,
+              p.step_months AS stepMonths,
+              p.step_days AS stepDays,
+              ins.group_header_id AS groupHeaderId,
+              (SELECT MIN(sequence_number) FROM installments WHERE plan_id = p.id) AS startSequence
+         FROM installments ins
+         JOIN installment_plans p ON p.id = ins.plan_id
+         LEFT JOIN transactions t ON t.id = p.original_transaction_id
+         LEFT JOIN accounts a ON a.id = p.account_id
+        WHERE ins.group_header_id IN (${marks}) AND ins.status != 'CANCELED'`,
+      part as never
+    )) as unknown as Array<InstAgg & { groupHeaderId: string }>;
+    for (const row of rows) {
+      const list = instByGroup.get(row.groupHeaderId);
+      if (list) {
+        if (!list.some((i) => i.installmentId === row.installmentId)) list.push(row);
+      } else instByGroup.set(row.groupHeaderId, [row]);
     }
   }
 
@@ -654,6 +692,31 @@ async function loadGroupMonthContent(
       [...part, range.start, range.end] as never
     )) as unknown as InstAgg[];
     installments.push(...rows);
+  }
+
+  // v120: parcelas vinculadas ao card daquele mês entram no conteúdo.
+  const linked = (await db.getAllAsync(
+    `SELECT ins.id AS installmentId, ins.plan_id AS planId,
+            COALESCE(t.description, 'Parcelamento') AS description,
+            ins.sequence_number AS sequenceNumber,
+            p.total_installments AS totalInstallments,
+            ins.amount_cents AS amountCents, ins.due_date AS dueDate,
+            ins.status AS status, COALESCE(t.type, 'EXPENSE') AS type,
+            a.name AS accountName, p.account_id AS accountId,
+            p.first_due_date AS firstDueDate, p.step_months AS stepMonths,
+            p.step_days AS stepDays,
+            (SELECT MIN(sequence_number) FROM installments WHERE plan_id = p.id) AS startSequence
+       FROM installments ins
+       JOIN installment_plans p ON p.id = ins.plan_id
+       LEFT JOIN transactions t ON t.id = p.original_transaction_id
+       LEFT JOIN accounts a ON a.id = p.account_id
+      WHERE ins.group_header_id = ? AND ins.status != 'CANCELED'`,
+    [groupId] as never
+  )) as unknown as InstAgg[];
+  for (const row of linked) {
+    if (!installments.some((i) => i.installmentId === row.installmentId)) {
+      installments.push(row);
+    }
   }
 
   return {

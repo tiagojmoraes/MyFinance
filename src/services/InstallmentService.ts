@@ -373,7 +373,9 @@ export class InstallmentService {
               p.anchor_due_date, p.anchor_amount_cents, p.last_amount_cents
          FROM installments i
          JOIN installment_plans p ON p.id = i.plan_id
-        WHERE i.status = 'PENDING' AND substr(i.due_date, 1, 7) > ?`,
+        WHERE i.status = 'PENDING' AND substr(i.due_date, 1, 7) > ?
+          AND i.group_header_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM month_group_agreements a WHERE a.plan_id = i.plan_id)`,
       [horizon]);
     const deleteIn = async (sql: string, ids: string[]) => {
       for (let i = 0; i < ids.length; i += 400) {

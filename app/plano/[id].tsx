@@ -80,6 +80,8 @@ export default function PlanoEditScreen() {
 
   // v21 (bug 4): confirmação antes de salvar
   const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const [transformando, setTransformando] = React.useState(false);
+  const [jaGrupo, setJaGrupo] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
 
   useDataEffect(async (svc) => {
@@ -90,6 +92,7 @@ export default function PlanoEditScreen() {
       return;
     }
     setType(data.anchor?.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
+    setJaGrupo(!!data.plan.group_transaction_id);
     setDescription(data.anchor?.description ?? '');
     setCategoryId(data.anchor?.categoryId ?? null);
     setMode(data.plan.mode);
@@ -366,6 +369,31 @@ export default function PlanoEditScreen() {
               <Select label="Cartão de crédito" items={cards} selectedId={cardId} onSelect={setCardId} />
             )}
           </Card>
+
+          {destino === 'ACCOUNT' && !jaGrupo && parcelSeq != null ? (
+            <View className="mt-4">
+              <Button
+                label="Transformar em consolidado"
+                loading={transformando}
+                bg="bg-[#064E3B]"
+                onPress={async () => {
+                  setTransformando(true);
+                  try {
+                    const headerId = await services.monthGroup.transformInstallment(id, parcelSeq);
+                    bump();
+                    router.replace({ pathname: '/grupo-mes/[id]', params: { id: headerId } });
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : String(err), 'err');
+                  } finally {
+                    setTransformando(false);
+                  }
+                }}
+              />
+              <Text className="text-xs text-slate-500 mt-1.5">
+                Vale só para a parcela {parcelSeq}/{totalInstOriginal || '?'}: ela vira o card consolidado deste mês e você adiciona juros, multa ou um acordo dentro. Os outros meses continuam unitários.
+              </Text>
+            </View>
+          ) : null}
 
           <View className="mt-4 gap-2">
             <Button label="Salvar alterações" onPress={() => setConfirmOpen(true)} loading={saving} bg={isIncome ? 'bg-emerald-600' : 'bg-rose-600'} />

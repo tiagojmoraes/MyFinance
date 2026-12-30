@@ -1940,6 +1940,10 @@ export default function FluxoScreen() {
             .ensureYearlyCycles(month)
             .then(async (ciclos) => ciclos + (await svc.installments.ensureThrough(month)))
             .catch(() => { ciclosOk = false; return 0; });
+          // v120: meses de acordo dentro de card do mês nascem consolidados.
+          if (ciclosOk) {
+            maintenanceCreated += await svc.monthGroup.ensureThrough(month).catch(() => 0);
+          }
           if (!isCurrent()) return false;
           // Cobertura compartilhada só com sucesso: falha aqui não pode
           // fazer o arranque pular a materialização até o horizonte.
@@ -2877,7 +2881,9 @@ export default function FluxoScreen() {
     try {
       // v12 (UX): CONSOLIDADO → exclusão do GRUPO INTEIRO (linhas à vista +
       // contas fixas criadas dentro + parcelamentos criados dentro).
-      if (tx.kind === 'CONSOLIDATED' && tx.source_system !== 'INSTALLMENT') {
+      if (tx.external_ref_id?.startsWith('MONTH_GROUP:')) {
+        await services.monthGroup.undo(tx.id);
+      } else if (tx.kind === 'CONSOLIDATED' && tx.source_system !== 'INSTALLMENT') {
         await services.transactions.deleteGroupDeep(tx.id);
       } else {
         // v10: exclusão física — o registro sai de vez do banco de dados.
@@ -3367,6 +3373,11 @@ export default function FluxoScreen() {
     rowHandlersRef.current.toggleGroup(grp);
   }, [suppressNameBalloon, hideNameBalloon]);
   const groupAlterarPress = React.useCallback((id: string) => {
+    const grp = groupByIdRef.current[id];
+    if (grp?.header.external_ref_id?.startsWith('MONTH_GROUP:')) {
+      router.push({ pathname: '/grupo-mes/[id]', params: { id } });
+      return;
+    }
     router.push({ pathname: '/lancamento', params: { edit: id, month: paintedMonthRefForActions.current ?? undefined } });
   }, []);
   const groupAjustePress = React.useCallback((id: string) => {
@@ -3749,8 +3760,12 @@ export default function FluxoScreen() {
       : null;
     // Cabeçalho histórico do parcelamento puro também leva a pílula,
     // igual dezembro (116/360 em novembro).
-    const histHead = !headInst && tx.id.startsWith('hist-cons-')
-      ? headerChildren
+    const histHead = !headInst && (tx.id.startsWith('hist-cons-') || tx.external_ref_id?.startsWith('MONTH_GROUP:'))
+      ? grp.installments
+          .filter((i) => i.type !== 'INCOME')
+          .map((i) => ({ current: i.sequenceNumber, total: i.totalInstallments }))
+          .sort((a, b) => b.total - a.total)[0] ??
+        headerChildren
           .filter((c) => c.type !== 'INCOME')
           .map((c) => c.description.match(/(\d+)\/(\d+)$/))
           .filter(Boolean)

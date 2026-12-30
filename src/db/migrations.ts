@@ -3882,6 +3882,45 @@ CREATE INDEX IF NOT EXISTS idx_nfce_items_product_ean
         }
       },
     },
+    // Conversão unitário→consolidado SÓ naquele mês (Tiago, 2026-12-29):
+    // cabeçalho do mês + vínculo daquela parcela (group_header_id), sem
+    // apontar o plano/regra inteiro — mês vizinho continua unitário.
+    // Acordo parcelado dentro do card: month_group_agreements liga o
+    // plano do acordo à origem; cada mês dele nasce consolidado.
+    {
+      version: 120,
+      name: 'v120_conversao_unitario_consolidado_mes',
+      sql: '',
+      fn: async (driver) => {
+        const cols = await driver.getAllAsync<{ name: string }>(
+          'PRAGMA table_info(installments)');
+        if (!cols.some((c) => c.name === 'group_header_id')) {
+          await driver.execAsync(
+            'ALTER TABLE installments ADD COLUMN group_header_id TEXT');
+        }
+        await driver.execAsync(`
+          CREATE INDEX IF NOT EXISTS idx_inst_group_header
+            ON installments(group_header_id);
+          CREATE TABLE IF NOT EXISTS month_group_headers (
+            header_id TEXT PRIMARY KEY,
+            month TEXT NOT NULL,
+            origin_plan_id TEXT,
+            origin_rule_id TEXT,
+            origin_tx_id TEXT
+          );
+          CREATE TABLE IF NOT EXISTS month_group_agreements (
+            plan_id TEXT PRIMARY KEY,
+            origin_plan_id TEXT,
+            origin_rule_id TEXT,
+            origin_tx_id TEXT
+          );
+          CREATE TABLE IF NOT EXISTS month_group_optouts (
+            origin_key TEXT NOT NULL,
+            month TEXT NOT NULL,
+            PRIMARY KEY (origin_key, month)
+          );`);
+      },
+    },
 ];
 
 /**

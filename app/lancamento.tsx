@@ -208,6 +208,8 @@ export default function LancamentoScreen() {
   /** v21 (bug 3): regra da conta fixa da ocorrência em edição — v125: a
    *  confirmação pergunta o escopo (só este / este e os próximos). */
   const [editRuleId, setEditRuleId] = React.useState<string | null>(null);
+  const [editParentId, setEditParentId] = React.useState<string | null>(null);
+  const [transformando, setTransformando] = React.useState(false);
   // v125 — conta fixa simples: escopo escolhido na confirmação (padrão: só este).
   const recurrenceScopeRef = React.useRef<'ONE' | 'FROM_HERE'>('ONE');
   // v62 — consolidado: o escopo (só este mês / este e os próximos) vale para as linhas Fixas e Parceladas
@@ -560,6 +562,7 @@ export default function LancamentoScreen() {
         setEditLabel(row.description);
         setEditIsRecurrence(row.source_system === 'RECURRENCE');
         setEditRuleId(row.recurrence_rule_id ?? null);
+        setEditParentId(row.parent_transaction_id ?? null);
         // v65 — antecipação de parcelas: o chip conta a história do lançamento
         setEditAntecipacao(
           row.anticipated_installments != null
@@ -1754,6 +1757,30 @@ export default function LancamentoScreen() {
           </Card>
         ) : null}
 
+        {editId && editIsRecurrence && !editParentId && target === 'ACCOUNT' ? (
+          <View className="mt-4">
+            <Button
+              label="Transformar em consolidado"
+              loading={transformando}
+              bg="bg-[#064E3B]"
+              onPress={async () => {
+                setTransformando(true);
+                try {
+                  const headerId = await services.monthGroup.transformOccurrence(editId);
+                  bump();
+                  router.replace({ pathname: '/grupo-mes/[id]', params: { id: headerId } });
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : String(err), 'err');
+                } finally {
+                  setTransformando(false);
+                }
+              }}
+            />
+            <Text className="text-xs text-slate-500 mt-1.5">
+              Vale só para este lançamento: ele vira o card consolidado deste mês e você adiciona juros, multa ou um acordo dentro. Os outros meses continuam unitários.
+            </Text>
+          </View>
+        ) : null}
       </ScrollView>
 
       <NfceScannerModal

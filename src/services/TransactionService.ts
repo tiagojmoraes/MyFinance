@@ -681,6 +681,9 @@ export class TransactionService {
   private async deleteTransactionInner(transactionId: string): Promise<void> {
     const tx = await this.transactions.getById(transactionId);
       if (!tx) throw new Error('Transação não encontrada');
+      if (tx.external_ref_id?.startsWith('MONTH_GROUP:')) {
+        throw new Error('Este card é só daquele mês: use Desfazer consolidado');
+      }
 
       // Fatura paga trava os lançamentos (2026-12-15): excluir item dela só
       // reabrindo — estornar o pagamento. Parcial continua editável.
@@ -847,7 +850,11 @@ export class TransactionService {
           'SELECT COUNT(*) AS n FROM transactions WHERE parent_transaction_id = ?',
           [parentId]
         );
-        if ((remaining?.n ?? 0) === 0) {
+        const linkedInst = await this.db.getFirstAsync<{ n: number }>(
+          'SELECT COUNT(*) AS n FROM installments WHERE group_header_id = ?',
+          [parentId]
+        ).catch(() => null);
+        if ((remaining?.n ?? 0) === 0 && (linkedInst?.n ?? 0) === 0) {
           await this.db.runAsync(
             'UPDATE recurrence_rules SET group_transaction_id = NULL WHERE group_transaction_id = ?',
             [parentId]
@@ -880,6 +887,11 @@ export class TransactionService {
       if (!tx) throw new Error('Transação não encontrada');
       if (tx.kind !== 'CONSOLIDATED') {
         throw new Error('Somente uma operação consolidada tem exclusão do grupo completo');
+      }
+      // v120: card consolidado só daquele mês não se exclui em cascata —
+      // a parcela/ocorrência de origem não pode sumir junto. Desfazer.
+      if (tx.external_ref_id?.startsWith('MONTH_GROUP:')) {
+        throw new Error('Este card é só daquele mês: use Desfazer consolidado');
       }
 
       // 1. CONTAS FIXAS do grupo: regra + ocorrências (histórico completo)

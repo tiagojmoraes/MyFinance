@@ -39,6 +39,7 @@ import {
   materializadoAlemDoHorizonte,
 } from '../lib/maintenanceGuard';
 import { StatementService } from './StatementService';
+import { MonthGroupService } from './MonthGroupService';
 /** v105: Open Finance gratuito (Meu Pluggy) — sem acesso ao banco local. */
 import { PluggyService } from './PluggyService';
 
@@ -141,6 +142,8 @@ export interface Services {
   /** v105: Open Finance gratuito para 1 usuário (Meu Pluggy) — config no
    *  SecureStore, segredo da Pluggy só no Worker. */
   pluggy: PluggyService;
+  /** v120: conversão unitário→consolidado só naquele mês. */
+  monthGroup: MonthGroupService;
   ready: Promise<void>;
 }
 
@@ -190,6 +193,7 @@ export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsSto
   // v106: recebe o driver e o TransactionService (revisão + importação).
   // v176: recebe também o InstallmentService (efetivar a parcela em aberto).
   const pluggy = new PluggyService(db, transactions, installments);
+  const monthGroup = new MonthGroupService(db, installments);
   // v17: late-binding — o WishlistService consulta o MonthLedgerService para
   // a cascata persistida (getMonthWishlistEntries). Sem o setter, o ciclo
   // de construção quebraria.
@@ -198,6 +202,7 @@ export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsSto
     await recurrences.ensureForecastThrough(month);
     await installments.ensureYearlyCycles(month);
     await installments.ensureThrough(month);
+    await monthGroup.ensureThrough(month);
   };
   budgets.setLedgerDirtyHook((month) => monthLedger.markDirty(month as Parameters<typeof monthLedger.markDirty>[0]));
   // v17: o Savings agora LÊ o livro-razão (computeMonthEndRemainderBefore-
@@ -234,7 +239,7 @@ export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsSto
       }
     }),
   });
-  return { db, repos, form, flow, panel, data, makeBackup, balance, invoices, transactions, installments, recurrences, products, pantry, nfce, ofx, backup, categories, settings, budgets, savings, dashboard, search, bankMessages, wishlist, shoppingList, monthLedger, statement, pluggy };
+  return { db, repos, form, flow, panel, data, makeBackup, balance, invoices, transactions, installments, recurrences, products, pantry, nfce, ofx, backup, categories, settings, budgets, savings, dashboard, search, bankMessages, wishlist, shoppingList, monthLedger, statement, pluggy, monthGroup };
 }
 
 let singleton: Services | null = null;
