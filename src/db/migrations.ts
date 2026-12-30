@@ -3755,6 +3755,72 @@ CREATE INDEX IF NOT EXISTS idx_nfce_items_product_ean
           `DELETE FROM transactions WHERE id LIKE 'hist-cons-fin-geraldo-%'`);
       },
     },
+    // Mês com DOIS pagamentos do Financiamento Dr. F. M são dois
+    // cards, um por parcela — não um card unificado (Tiago,
+    // 2026-12-29, agosto/2025: parcelas 100 e 101). Vale para os
+    // 7 meses assim desde 2017.
+    {
+      version: 118,
+      name: 'v118_fin_dr_um_card_por_parcela',
+      sql: '',
+      fn: async (driver) => {
+        const pais = await driver.getAllAsync<{ id: string }>(
+          `SELECT id FROM transactions WHERE id LIKE 'hist-cons-fin-dr-%'`);
+        for (const pai of pais) {
+          const filhos = await driver.getAllAsync<{
+            id: string; description: string; occurred_on: string;
+            amount_cents: number; type: string;
+          }>(
+            `SELECT id, description, occurred_on, amount_cents, type
+               FROM transactions WHERE parent_transaction_id = ?
+              ORDER BY occurred_on`,
+            [pai.id] as never);
+          const seqs = new Set<string>();
+          for (const f of filhos) {
+            const m = f.description.match(/(\d+)\/360$/);
+            if (m) seqs.add(m[1]);
+          }
+          if (seqs.size < 2) continue;
+          const porSeq = new Map<string, typeof filhos>();
+          for (const f of filhos) {
+            const m = f.description.match(/(\d+)\/360$/);
+            const seq = m ? m[1]
+              : filhos.find((o) => o.occurred_on === f.occurred_on &&
+                  /(\d+)\/360$/.test(o.description))?.description.match(/(\d+)\/360$/)?.[1]
+                ?? [...seqs][0];
+            const lista = porSeq.get(seq);
+            if (lista) lista.push(f); else porSeq.set(seq, [f]);
+          }
+          let primeiro = true;
+          for (const [seq, linhas] of porSeq) {
+            const liquido = linhas.reduce(
+              (soma, f) => soma + (f.type === 'INCOME' ? -f.amount_cents : f.amount_cents), 0);
+            const data = linhas[linhas.length - 1].occurred_on;
+            if (primeiro) {
+              await driver.runAsync(
+                'UPDATE transactions SET amount_cents = ?, occurred_on = ? WHERE id = ?',
+                [Math.abs(liquido), data, pai.id] as never);
+              primeiro = false;
+            } else {
+              const novoId = `${pai.id}-${seq}`;
+              await driver.runAsync(
+                `INSERT OR IGNORE INTO transactions
+                   (id, kind, type, amount_cents, occurred_on, occurred_at,
+                    description, category_id, source_system, status)
+                 SELECT ?, kind, type, ?, ?, ?, description, category_id,
+                        source_system, status
+                   FROM transactions WHERE id = ?`,
+                [novoId, Math.abs(liquido), data, `${data}T12:00:00.000Z`, pai.id] as never);
+              for (const linha of linhas) {
+                await driver.runAsync(
+                  'UPDATE transactions SET parent_transaction_id = ? WHERE id = ?',
+                  [novoId, linha.id] as never);
+              }
+            }
+          }
+        }
+      },
+    },
 ];
 
 /**
