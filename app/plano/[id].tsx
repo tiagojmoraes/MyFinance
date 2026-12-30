@@ -271,7 +271,7 @@ export default function PlanoEditScreen() {
       <View className="flex-1 min-w-0">
         <Text className="text-2xl font-bold text-white" numberOfLines={1}>Alterar parcelamento</Text>
         <Text className="text-sm text-white/85 mt-0.5" numberOfLines={1}>
-          {`${paidCount}/${totalInstOriginal || '?'} pagas · as alterações valem das parcelas em aberto em diante`}
+          {`Editando: ${description.trim() || 'Parcelamento'} · ${paidCount}/${totalInstOriginal || '?'} pagas`}
         </Text>
       </View>
     </View>
@@ -283,25 +283,28 @@ export default function PlanoEditScreen() {
         <Card><Text className="text-slate-500">Carregando...</Text></Card>
       ) : (
         <>
-          <Card className="gap-2 mb-3">
-            <Text className="text-sm font-semibold text-slate-900">Repetir</Text>
-            <RepeatButtons value={repeat} onChange={setRepeat} tone={isIncome ? 'emerald' : 'rose'} />
-            <Segmented<'NAO' | 'SIM'>
-              value={repeatYearly ? 'SIM' : 'NAO'}
-              onChange={(v) => setRepeatYearly(v === 'SIM')}
-              options={[
-                { value: 'NAO', label: 'Não repete' },
-                { value: 'SIM', label: 'Repetir o ciclo todo ano' },
-              ]}
-              activeBg={isIncome ? 'bg-emerald-600' : 'bg-rose-600'}
-            />
-            {repeat !== repeatOrig ? (
-              <Text className="text-xs text-slate-500">
-                A frequência nova recalibra os vencimentos das parcelas em aberto, a partir da primeira delas.
-              </Text>
-            ) : null}
-          </Card>
+          {/* Folha única no padrão do Alterar lançamento (aprovado
+              2026-12-30): valor protagonista, campos na mesma ordem,
+              seleção e salvar em verde-escuro, aviso em bege. Só visual:
+              mesmos campos e handlers de antes. */}
           <Card className="gap-3">
+            {mode === 'FIXED_PER_MONTH' ? (
+              <MoneyInput
+                label={temAlvo ? `Valor da parcela ${parcelSeq}/${totalInstOriginal || '?'}` : 'Valor da parcela'}
+                cents={fixedCents}
+                onChangeCents={setFixedCents}
+                accentTextClass={isIncome ? 'text-emerald-600' : 'text-rose-600'}
+                large
+              />
+            ) : (
+              <MoneyInput
+                label="Total restante — parcelas em aberto"
+                cents={divideTotalCents}
+                onChangeCents={setDivideCents}
+                accentTextClass={isIncome ? 'text-emerald-600' : 'text-rose-600'}
+                large
+              />
+            )}
             <Segmented<'DIVIDE_TOTAL' | 'FIXED_PER_MONTH'>
               value={mode}
               onChange={setMode}
@@ -309,64 +312,74 @@ export default function PlanoEditScreen() {
                 { value: 'DIVIDE_TOTAL', label: 'Dividir total' },
                 { value: 'FIXED_PER_MONTH', label: 'Parcela fixa' },
               ]}
-              activeBg={isIncome ? 'bg-emerald-600' : 'bg-rose-600'}
+              activeBg="bg-[#064E3B]"
             />
             <TextField label="Descrição" value={description} onChangeText={setDescription} placeholder="Ex.: Notebook" />
+            <DateField
+              label={temAlvo ? `Vencimento da parcela ${parcelSeq}` : 'Vencimento da 1ª parcela em aberto'}
+              value={firstPendingDue ?? ''}
+              onChange={(v) => setFirstPendingDue(v)}
+              extenso
+            />
+            {!temAlvo && !firstPendingSeq ? (
+              <Text className="text-xs text-slate-500">Todas as parcelas já foram pagas.</Text>
+            ) : null}
             <CategorySelect
-              label="Categoria (opcional)"
+              label={isIncome ? 'Categoria de receita' : 'Categoria de despesa'}
               categories={categories}
               value={categoryId}
               onChange={setCategoryId}
               filter={isIncome ? 'CREDIT' : 'DEBIT'}
               allowEmpty
             />
-          </Card>
-
-          <Card className="gap-3 mt-3">
-            <Text className="text-sm font-semibold text-slate-900">
-              {temAlvo ? `Valor da parcela ${parcelSeq}/${totalInstOriginal || '?'}` : 'Valores — valem das parcelas em aberto em diante'}
-            </Text>
-            {mode === 'FIXED_PER_MONTH' ? (
-              <MoneyInput label="Valor da parcela (R$)" cents={fixedCents} onChangeCents={setFixedCents} />
-            ) : (
-              <MoneyInput label="Total restante (R$)" cents={divideTotalCents} onChangeCents={setDivideCents} />
-            )}
-            {mode === 'FIXED_PER_MONTH' ? (
-              previewParcelas ? (
-                <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">{previewParcelas}</Text>
-              ) : null
-            ) : (
-              <InstallmentPreview totalCents={divideTotalCents} count={Math.max(pendCountPreview, 0)} shortLast suffix={` — as ${paidCount} paga(s) ficam intactas.`} />
-            )}
-          </Card>
-
-          <Card className="gap-3 mt-3">
             <TextField label="Número de parcelas" value={totalInst} onChangeText={setTotalInst} keyboardType="numeric" placeholder="Ex.: 12" />
-            <DateField
-              label={temAlvo ? `Vencimento da parcela ${parcelSeq}` : 'Vencimento da 1ª parcela em aberto'}
-              value={firstPendingDue ?? ''}
-              onChange={(v) => setFirstPendingDue(v)}
-            />
-            {!temAlvo && !firstPendingSeq ? (
-              <Text className="text-xs text-slate-500">Todas as parcelas já foram pagas.</Text>
-            ) : null}
-          </Card>
-
-          <Card className="gap-3 mt-3">
-            <Text className="text-sm font-semibold text-slate-900">Destino das parcelas em aberto</Text>
-            <Segmented<'ACCOUNT' | 'CARD'>
-              value={destino}
-              onChange={setDestino}
-              options={[
-                { value: 'ACCOUNT', label: 'Conta' },
-                { value: 'CARD', label: 'Cartão de crédito' },
-              ]}
-              activeBg={isIncome ? 'bg-emerald-600' : 'bg-rose-600'}
-            />
+            <View className="gap-1.5">
+              <Text className="text-sm font-medium text-slate-500">Repetir</Text>
+              <RepeatButtons value={repeat} onChange={setRepeat} tone="emerald" />
+              <Segmented<'NAO' | 'SIM'>
+                value={repeatYearly ? 'SIM' : 'NAO'}
+                onChange={(v) => setRepeatYearly(v === 'SIM')}
+                options={[
+                  { value: 'NAO', label: 'Não repete' },
+                  { value: 'SIM', label: 'Repetir o ciclo todo ano' },
+                ]}
+                activeBg="bg-[#064E3B]"
+              />
+              {repeat !== repeatOrig ? (
+                <Text className="text-xs text-slate-500">
+                  A frequência nova recalibra os vencimentos das parcelas em aberto, a partir da primeira delas.
+                </Text>
+              ) : null}
+            </View>
+            <View className="gap-1.5">
+              <Text className="text-sm font-medium text-slate-500">Destino</Text>
+              <Segmented<'ACCOUNT' | 'CARD'>
+                value={destino}
+                onChange={setDestino}
+                options={[
+                  { value: 'ACCOUNT', label: 'Conta' },
+                  { value: 'CARD', label: 'Cartão de crédito' },
+                ]}
+                activeBg="bg-[#064E3B]"
+              />
+            </View>
             {destino === 'ACCOUNT' ? (
               <Select label="Conta" items={accounts} selectedId={accountId} onSelect={setAccountId} />
             ) : (
               <Select label="Cartão de crédito" items={cards} selectedId={cardId} onSelect={setCardId} />
+            )}
+            {mode === 'FIXED_PER_MONTH' ? (
+              previewParcelas ? (
+                <Text className="text-[13px] leading-5 text-[#92400E] bg-[#F5EEDD] border border-[#E7DCC3] rounded-xl px-3 py-2.5">{previewParcelas}</Text>
+              ) : null
+            ) : (
+              <InstallmentPreview
+                totalCents={divideTotalCents}
+                count={Math.max(pendCountPreview, 0)}
+                shortLast
+                suffix={` — as ${paidCount} paga(s) ficam intactas.`}
+                className="text-[13px] leading-5 text-[#92400E] bg-[#F5EEDD] border border-[#E7DCC3] rounded-xl px-3 py-2.5"
+              />
             )}
           </Card>
 
@@ -396,18 +409,13 @@ export default function PlanoEditScreen() {
           ) : null}
 
           <View className="mt-4 gap-2">
-            <Button label="Salvar alterações" onPress={() => setConfirmOpen(true)} loading={saving} bg={isIncome ? 'bg-emerald-600' : 'bg-rose-600'} />
+            <Button label="Salvar alterações" onPress={() => setConfirmOpen(true)} loading={saving} bg="bg-[#064E3B]" />
             <Button label="Cancelar" variant="outline" onPress={() => router.back()} />
           </View>
 
-          <View className="mt-3">
-            <Card className="gap-1.5">
-              <Text className="text-xs font-semibold uppercase text-slate-500">Resumo</Text>
-              <Text className="text-xs text-slate-500">
-                {paidCount} paga(s) · {pendingCount} em aberto — a edição de valores/data/destino atinge apenas as em aberto; descrição e categoria valem para o parcelamento inteiro.
-              </Text>
-            </Card>
-          </View>
+          <Text className="text-xs text-slate-500 mt-3">
+            Resumo: {paidCount} paga(s) · {pendingCount} em aberto — a edição de valores/data/destino atinge apenas as em aberto; descrição e categoria valem para o parcelamento inteiro.
+          </Text>
         </>
       )}
 
