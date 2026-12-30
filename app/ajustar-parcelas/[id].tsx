@@ -5,11 +5,11 @@
  * consolidado) abre ESTA tela. Ela tem duas partes, e só as parcelas EM
  * ABERTO mudam — as pagas nunca são tocadas:
  *   · Decisão de direção no topo (só despesa): dois nortes empilhados —
- *     "Diminuir parcelas" (verde, bom) e "Aumentar parcelas" (vermelho,
- *     ruim). "Diminuir" mostra só a Parte 1; "Aumentar" mostra só a Parte 2
+ *     "Diminuir parcelas" (verde-escuro) e "Aumentar parcelas" (neutro,
+ *     texto vermelho-escuro; vermelho cheio só quando escolhido). "Diminuir" mostra só a Parte 1; "Aumentar" mostra só a Parte 2
  *     e trava: o novo total tem que ser maior que o atual. Em plano de
  *     receita a decisão não aparece (só existe a Parte 2);
- *   · Antecipar, vincendas ou quitação (só despesa): três botões roxos no topo
+ *   · Antecipar, vincendas ou quitação (só despesa): segmentado verde-escuro no topo
  *     com breve descrição embaixo — Antecipar (do final para cá, as últimas
  *     em aberto saem), Vincendas (da atual para frente, as próximas saem e
  *     as que sobram são renumeradas) e Quitação (todas as em aberto saem e
@@ -24,7 +24,7 @@
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
-import { Screen, Card, TextField, Select, Button, DateField, SectionTitle } from '../../src/components/ui';
+import { Screen, Card, TextField, Select, Button, DateField } from '../../src/components/ui';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { InstallmentPreview } from '../../src/components/InstallmentPreview';
 import { MoneyInput } from '../../src/components/MoneyInput';
@@ -436,8 +436,8 @@ export default function AjustarParcelasScreen() {
       </Pressable>
       <View className="flex-1 min-w-0">
         <Text className="text-2xl font-bold text-white" numberOfLines={1}>Ajuste de parcelas</Text>
-        <Text className="text-sm text-white/85 mt-0.5" numberOfLines={1}>
-          {`${paidCount}/${totalInstOriginal || '?'} pagas · só as em aberto mudam`}
+        <Text className="text-sm text-white/85 mt-0.5" numberOfLines={2}>
+          {`${description ? `${description} · ` : ''}${paidCount}/${totalInstOriginal || '?'} pagas · só as em aberto mudam`}
         </Text>
       </View>
     </View>
@@ -466,25 +466,24 @@ export default function AjustarParcelasScreen() {
           {/* Decisão de direção no topo (só despesa): diminuir ou aumentar. */}
           {!isIncome && pendingCount > 0 ? (
             <>
-              <SectionTitle large>O que você quer fazer?</SectionTitle>
               <View className="gap-2">
                 <Pressable
                   onPress={() => setDirecao('DIMINUIR')}
                   accessibilityRole="button"
                   accessibilityLabel="Diminuir parcelas: antecipar, pagar as próximas ou quitar"
-                  className={`items-center rounded-xl px-3 py-3 ${direcao === 'DIMINUIR' ? 'bg-emerald-600' : 'bg-emerald-50'}`}
+                  className={`items-center rounded-2xl px-3 py-3.5 border ${direcao === 'DIMINUIR' ? 'bg-[#064E3B] border-[#064E3B]' : 'bg-white border-slate-200'}`}
                 >
-                  <Text className={`text-base font-bold text-center ${direcao === 'DIMINUIR' ? 'text-white' : 'text-emerald-700'}`}>Diminuir parcelas</Text>
-                  <Text className={`text-xs text-center ${direcao === 'DIMINUIR' ? 'text-emerald-100' : 'text-emerald-600'}`}>antecipar, pagar as próximas ou quitar</Text>
+                  <Text className={`text-base font-bold text-center ${direcao === 'DIMINUIR' ? 'text-white' : 'text-[#064E3B]'}`}>Diminuir parcelas</Text>
+                  <Text className={`text-xs text-center ${direcao === 'DIMINUIR' ? 'text-emerald-100' : 'text-slate-500'}`}>antecipar, pagar as próximas ou quitar</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => setDirecao('AUMENTAR')}
                   accessibilityRole="button"
                   accessibilityLabel="Aumentar parcelas: renegociar para mais parcelas"
-                  className={`items-center rounded-xl px-3 py-3 ${direcao === 'AUMENTAR' ? 'bg-rose-600' : 'bg-rose-50'}`}
+                  className={`items-center rounded-2xl px-3 py-3.5 border ${direcao === 'AUMENTAR' ? 'bg-[#7F1D1D] border-[#7F1D1D]' : 'bg-white border-slate-200'}`}
                 >
-                  <Text className={`text-base font-bold text-center ${direcao === 'AUMENTAR' ? 'text-white' : 'text-rose-700'}`}>Aumentar parcelas</Text>
-                  <Text className={`text-xs text-center ${direcao === 'AUMENTAR' ? 'text-rose-100' : 'text-rose-600'}`}>renegociar para mais parcelas</Text>
+                  <Text className={`text-base font-bold text-center ${direcao === 'AUMENTAR' ? 'text-white' : 'text-[#7F1D1D]'}`}>Aumentar parcelas</Text>
+                  <Text className={`text-xs text-center ${direcao === 'AUMENTAR' ? 'text-rose-100' : 'text-[#991B1B]'}`}>renegociar para mais parcelas</Text>
                 </Pressable>
               </View>
             </>
@@ -493,37 +492,34 @@ export default function AjustarParcelasScreen() {
           {/* Parte 1 — Antecipar, vincendas ou quitação (só despesa, só quando diminuir). */}
           {!isIncome && pendingCount > 0 && direcao === 'DIMINUIR' ? (
             <>
-              <SectionTitle large>
-                {antType === 'VINCENDAS' ? 'Pagar as próximas parcelas' : antType === 'QUITACAO' ? 'Quitar o financiamento' : 'Antecipar as últimas parcelas'}
-              </SectionTitle>
               <Card className="gap-3">
-                <View className="flex-row gap-2">
+                <View className="flex-row gap-1.5 bg-slate-100 rounded-2xl p-1.5">
                   <Pressable
                     onPress={() => setAntType('ANTECIPAR')}
                     accessibilityRole="button"
                     accessibilityLabel="Antecipar: do final para cá"
-                    className={`flex-1 items-center rounded-xl px-1 py-2.5 ${antType === 'ANTECIPAR' ? 'bg-violet-600' : 'bg-slate-100'}`}
+                    className={`flex-1 items-center justify-center rounded-xl px-1 py-2.5 ${antType === 'ANTECIPAR' ? 'bg-[#064E3B]' : ''}`}
                   >
                     <Text className={`text-sm font-bold text-center ${antType === 'ANTECIPAR' ? 'text-white' : 'text-slate-700'}`}>Antecipar</Text>
-                    <Text className={`text-[11px] text-center ${antType === 'ANTECIPAR' ? 'text-violet-100' : 'text-slate-500'}`}>do final para cá</Text>
+                    <Text className={`text-[11px] text-center ${antType === 'ANTECIPAR' ? 'text-emerald-100' : 'text-slate-500'}`}>do final para cá</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => setAntType('VINCENDAS')}
                     accessibilityRole="button"
                     accessibilityLabel="Vincendas: da atual para frente"
-                    className={`flex-1 items-center rounded-xl px-1 py-2.5 ${antType === 'VINCENDAS' ? 'bg-violet-600' : 'bg-slate-100'}`}
+                    className={`flex-1 items-center justify-center rounded-xl px-1 py-2.5 ${antType === 'VINCENDAS' ? 'bg-[#064E3B]' : ''}`}
                   >
                     <Text className={`text-sm font-bold text-center ${antType === 'VINCENDAS' ? 'text-white' : 'text-slate-700'}`}>Vincendas</Text>
-                    <Text className={`text-[11px] text-center ${antType === 'VINCENDAS' ? 'text-violet-100' : 'text-slate-500'}`}>da atual para frente</Text>
+                    <Text className={`text-[11px] text-center ${antType === 'VINCENDAS' ? 'text-emerald-100' : 'text-slate-500'}`}>da atual para frente</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => setAntType('QUITACAO')}
                     accessibilityRole="button"
                     accessibilityLabel="Quitação: todas de uma vez"
-                    className={`flex-1 items-center rounded-xl px-1 py-2.5 ${antType === 'QUITACAO' ? 'bg-violet-600' : 'bg-slate-100'}`}
+                    className={`flex-1 items-center justify-center rounded-xl px-1 py-2.5 ${antType === 'QUITACAO' ? 'bg-[#064E3B]' : ''}`}
                   >
                     <Text className={`text-sm font-bold text-center ${antType === 'QUITACAO' ? 'text-white' : 'text-slate-700'}`}>Quitação</Text>
-                    <Text className={`text-[11px] text-center ${antType === 'QUITACAO' ? 'text-violet-100' : 'text-slate-500'}`}>todas de uma vez</Text>
+                    <Text className={`text-[11px] text-center ${antType === 'QUITACAO' ? 'text-emerald-100' : 'text-slate-500'}`}>todas de uma vez</Text>
                   </Pressable>
                 </View>
                 {antType === 'QUITACAO' ? (
@@ -538,11 +534,13 @@ export default function AjustarParcelasScreen() {
                   />
                 )}
                 <MoneyInput
-                  label="Valor que você está pagando (R$)"
+                  label="Valor que você está pagando"
                   cents={antCents}
                   onChangeCents={setAntCents}
+                  large
+                  accentTextClass="text-rose-600"
                 />
-                <DateField label="Data do pagamento" value={antDate} onChange={setAntDate} />
+                <DateField label="Data do pagamento" value={antDate} onChange={setAntDate} extenso />
                 <Select
                   label="Conta do pagamento"
                   items={antAccounts}
@@ -551,20 +549,14 @@ export default function AjustarParcelasScreen() {
                 />
                 {antTarget.count > 0 ? (
                   <>
-                    <Text className="text-xs text-slate-500">
-                      Sai do plano: {antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} ({antTarget.count} parcela(s)) — total {totalInstOriginal} → {totalInstOriginal - antTarget.count}{antType === 'VINCENDAS' ? ' (as que sobram são renumeradas; o prazo final não muda)' : antType === 'QUITACAO' ? ' (o plano será encerrado)' : ''}
-                    </Text>
-                    <Text
-                      className={`text-xs font-semibold rounded-lg px-2.5 py-1.5 ${
-                        antCents <= 0 || antTarget.nominal - antCents >= 0
-                          ? 'text-emerald-700 bg-emerald-50'
-                          : 'text-amber-700 bg-amber-50'
-                      }`}
-                    >
+                    <Text className="text-[13px] leading-5 text-[#92400E] bg-[#F5EEDD] border border-[#E7DCC3] rounded-xl px-3 py-2.5">
+                      Sai do plano: {antTarget.count === 1 ? `${antTarget.from}ª` : `${antTarget.from}ª e ${antTarget.to}ª`} — total {totalInstOriginal} → {totalInstOriginal - antTarget.count}{antType === 'VINCENDAS' ? ' (as que sobram são renumeradas; o prazo final não muda)' : antType === 'QUITACAO' ? ' (o plano será encerrado)' : ''}.{'\n'}
                       {antCents <= 0
                         ? `Nominal: ${formatBRL(antTarget.nominal)} · valor zero: só deduz as parcelas, sem lançar pagamento`
                         : antTarget.nominal - antCents >= 0
-                          ? `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · desconto ${formatBRL(antTarget.nominal - antCents)}${antTarget.nominal > 0 ? ` (${Math.round(((antTarget.nominal - antCents) / antTarget.nominal) * 100)}%)` : ''}`
+                          ? antTarget.nominal - antCents === 0
+                            ? `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · sem desconto.`
+                            : `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · desconto ${formatBRL(antTarget.nominal - antCents)}${antTarget.nominal > 0 ? ` (${Math.round(((antTarget.nominal - antCents) / antTarget.nominal) * 100)}%)` : ''}`
                           : `Nominal ${formatBRL(antTarget.nominal)} · você paga ${formatBRL(antCents)} · ACRÉSCIMO ${formatBRL(antCents - antTarget.nominal)} (juros/multa?)`}
                     </Text>
                     <Button
@@ -575,6 +567,7 @@ export default function AjustarParcelasScreen() {
                         else setAntConfirmOpen(true);
                       }}
                       loading={antBusy}
+                      bg="bg-[#064E3B]"
                     />
                   </>
                 ) : null}
@@ -585,7 +578,6 @@ export default function AjustarParcelasScreen() {
           {/* Parte 2 — Ajustar o parcelamento (só quando aumentar; em receita, sempre). */}
           {pendingCount > 0 && (isIncome || direcao === 'AUMENTAR') ? (
             <>
-              <SectionTitle large>Ajustar o parcelamento</SectionTitle>
               <Card className="gap-3">
                 <TextField label="Número de parcelas" value={totalInst} onChangeText={setTotalInst} keyboardType="numeric" placeholder="Ex.: 12" />
                 {isGroup ? (
@@ -606,20 +598,20 @@ export default function AjustarParcelasScreen() {
                     />
                   ))
                 ) : mode === 'FIXED_PER_MONTH' ? (
-                  <MoneyInput label="Valor da parcela (R$)" cents={fixedCents} onChangeCents={setFixedCents} />
+                  <MoneyInput label="Valor da parcela" cents={fixedCents} onChangeCents={setFixedCents} large accentTextClass={isIncome ? 'text-emerald-600' : 'text-rose-600'} />
                 ) : (
-                  <MoneyInput label="Total restante (R$)" cents={divideTotalCents} onChangeCents={setDivideCents} />
+                  <MoneyInput label="Total restante" cents={divideTotalCents} onChangeCents={setDivideCents} large accentTextClass={isIncome ? 'text-emerald-600' : 'text-rose-600'} />
                 )}
                 {isGroup ? (
-                  <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">
+                  <Text className="text-[13px] leading-5 text-[#92400E] bg-[#F5EEDD] border border-[#E7DCC3] rounded-xl px-3 py-2.5">
                     {`Serão ${Math.max(pendCountPreview, 0)} parcela(s) em aberto em cada componente — as pagas ficam intactas.`}
                   </Text>
                 ) : mode === 'FIXED_PER_MONTH' ? (
                   previewParcelas ? (
-                    <Text className="text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5">{previewParcelas}</Text>
+                    <Text className="text-[13px] leading-5 text-[#92400E] bg-[#F5EEDD] border border-[#E7DCC3] rounded-xl px-3 py-2.5">{previewParcelas}</Text>
                   ) : null
                 ) : (
-                  <InstallmentPreview totalCents={divideTotalCents} count={Math.max(pendCountPreview, 0)} shortLast suffix={` — as ${paidCount} paga(s) ficam intactas.`} />
+                  <InstallmentPreview totalCents={divideTotalCents} count={Math.max(pendCountPreview, 0)} shortLast suffix={` — as ${paidCount} paga(s) ficam intactas.`} className="text-[13px] leading-5 text-[#92400E] bg-[#F5EEDD] border border-[#E7DCC3] rounded-xl px-3 py-2.5" />
                 )}
                 <Button
                   label="Salvar ajuste"
@@ -629,7 +621,7 @@ export default function AjustarParcelasScreen() {
                     else setAdjConfirmOpen(true);
                   }}
                   loading={adjSaving}
-                  bg={isIncome ? 'bg-emerald-600' : 'bg-rose-600'}
+                  bg="bg-[#064E3B]"
                 />
               </Card>
             </>
