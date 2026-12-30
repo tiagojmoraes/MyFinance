@@ -3616,7 +3616,8 @@ export default function FluxoScreen() {
     // dentro do grupo desenha IGUAL dezembro — parcela vira pílula
     // X/N com nome limpo, fixa ganha o símbolo de fixa, subtítulo sem
     // o prefixo da conta histórica.
-    const hist = opts.child && tx.parent_transaction_id?.startsWith('hist-cons-')
+    const hist = (opts.child && tx.parent_transaction_id?.startsWith('hist-cons-')) ||
+        (tx.account_name?.startsWith('Histórico • ') && /\d+\/\d+$/.test(tx.description))
       ? tx.description.match(/^(.*?)\s+(\d+)\/(\d+)$/)
       : null;
     const hasPill = (tx.plan_total_installments != null && tx.plan_total_installments > 1) || !!hist;

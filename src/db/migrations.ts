@@ -3729,6 +3729,32 @@ CREATE INDEX IF NOT EXISTS idx_nfce_items_product_ean
         }
       },
     },
+    // Financiamento Geraldo NÃO é consolidado em dezembro — é
+    // parcelamento simples (Tiago, 2026-12-29). Desfaz a junção da
+    // v115 só dele: linhas voltam soltas com o nome original.
+    {
+      version: 117,
+      name: 'v117_desfaz_consolidado_fin_geraldo',
+      sql: '',
+      fn: async (driver) => {
+        const nome = 'Financiamento • Geraldo Felipe Faria, PR - BR';
+        const filhos = await driver.getAllAsync<{ id: string; description: string }>(
+          `SELECT id, description FROM transactions
+            WHERE parent_transaction_id LIKE 'hist-cons-fin-geraldo-%'`);
+        for (const filho of filhos) {
+          const original = filho.description.startsWith('Parcela ')
+            ? `${nome} ${filho.description.slice('Parcela '.length)}`
+            : filho.description === nome
+              ? nome
+              : `${nome} • ${filho.description}`;
+          await driver.runAsync(
+            'UPDATE transactions SET parent_transaction_id = NULL, description = ? WHERE id = ?',
+            [original, filho.id] as never);
+        }
+        await driver.runAsync(
+          `DELETE FROM transactions WHERE id LIKE 'hist-cons-fin-geraldo-%'`);
+      },
+    },
 ];
 
 /**
