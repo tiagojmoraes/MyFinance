@@ -159,6 +159,19 @@ export class SavingsService {
 
   // ------------------------------------------------------------- planos ----
 
+  /** Primeiro mês com plano (mês SP da criação). */
+  async firstMonth(): Promise<string | null> {
+    const rows = await this.db.getAllAsync<{ created_at: string }>(
+      'SELECT created_at FROM savings_plans'
+    );
+    let m: string | null = null;
+    for (const r of rows) {
+      const cm = monthOf(spDateOfIso(r.created_at));
+      if (!m || cm < m) m = cm;
+    }
+    return m;
+  }
+
   async listPlans(): Promise<SavingsPlanRow[]> {
     return this.db.getAllAsync<SavingsPlanRow>(
       `SELECT sp.id, sp.mode, sp.amount_cents, sp.day_of_month,

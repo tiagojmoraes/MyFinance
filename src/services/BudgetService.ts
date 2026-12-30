@@ -221,6 +221,15 @@ export class BudgetService {
       b.is_deleted !== 1 && (!activeOnly || b.is_active === 1));
   }
 
+  /** Primeiro mês de planejamento: menor vigência ativa. Antes
+   *  dele o Resumo do mês não existe no Fluxo (Tiago, 2026-12-29). */
+  async firstMonth(): Promise<string | null> {
+    const row = await this.db.getFirstAsync<{ m: string | null }>(
+      'SELECT MIN(effective_month) AS m FROM budget_versions WHERE is_active = 1 AND is_deleted = 0'
+    );
+    return row?.m ?? null;
+  }
+
   /** Lista vigente no mês visto (ativos primeiro, depois por nome). */
   async list(month: string = monthOf(todaySP())): Promise<BudgetRow[]> {
     const rows = BudgetService.atMonth(await this.listVersions(), BudgetService.validMonth(month));

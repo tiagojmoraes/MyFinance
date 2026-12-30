@@ -298,6 +298,14 @@ export class WishlistService {
 
   // -------------------------------------------------------------- listas ----
 
+  /** Primeiro mês da Programação (start_month do item mais antigo). */
+  async firstMonth(): Promise<string | null> {
+    const row = await this.db.getFirstAsync<{ m: string | null }>(
+      'SELECT MIN(start_month) AS m FROM wishlist_items'
+    );
+    return row?.m ?? null;
+  }
+
   /** Itens abertos (OPEN) agrupados nas 3 classificações, com barra de progressão. */
   async listOpen(dataVersion?: number): Promise<WishlistClassView[]> {
     return this.listOpenCache.get('listOpen|all', dataVersion, async () => {

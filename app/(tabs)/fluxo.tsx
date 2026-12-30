@@ -260,6 +260,8 @@ interface FluxoSnapshot {
   budgetsOn: boolean;
   savingsOn: boolean;
   wishlistOn: boolean;
+  /** Primeiro mês de planejamento (orçamento/poupança/programação). */
+  planningFirstMonth: string | null;
   lastActivityDate: string | null;
   swipeHintSeen: boolean;
   /** focusTick em que a foto foi validada; foco novo revalida. */
@@ -272,7 +274,7 @@ const EMPTY_FLUXO_SNAPSHOT: FluxoSnapshot = {
   dailyBal: { efetivado: {}, previsto: {} }, monthLedgerRow: null,
   budgetSum: null, savingsSum: null, budAdj: null, savAdj: null,
   wishProjection: null, wishClasses: [],
-  showDaily: false, budgetsOn: false, savingsOn: false, wishlistOn: false,
+  showDaily: false, budgetsOn: false, savingsOn: false, wishlistOn: false, planningFirstMonth: null,
   lastActivityDate: null, swipeHintSeen: true, focusTick: 0,
 };
 /** Linha memoizada de verdade: só redesenha quando a entrada muda ou o
@@ -1377,7 +1379,7 @@ export default function FluxoScreen() {
     txs, invoicesDue, accountInst, dailyBal, lastActivityDate, monthLedgerRow,
     showDaily, childrenMap, groupMonths, budgetsOn, savingsOn, wishlistOn,
     wishProjection, wishClasses, budgetSum, savingsSum, budAdj,
-    savAdj, swipeHintSeen,
+    savAdj, swipeHintSeen, planningFirstMonth,
   } = page.snap;
   const loading = paintedMonth !== month;
   const [loadPending, setLoadPending] = React.useState(true);
@@ -2190,12 +2192,18 @@ export default function FluxoScreen() {
         async (): Promise<void> => {
           if (!isCurrent()) return; // carga substituída não paga estágio pesado
           try {
-            const [bSum, sSum] = await Promise.all([
+            const [bSum, sSum, firsts] = await Promise.all([
               budgetsFlag ? svc.budgets.getMonthSummary(month, dataVersion) : Promise.resolve(null),
               savingsFlag ? svc.savings.getMonthOverview(month, dataVersion) : Promise.resolve(null),
+              Promise.all([
+                budgetsFlag ? svc.budgets.firstMonth() : Promise.resolve(null),
+                savingsFlag ? svc.savings.firstMonth() : Promise.resolve(null),
+                wishlistFlag ? svc.wishlist.firstMonth() : Promise.resolve(null),
+              ]),
             ]);
             snap.budgetSum = bSum;
             snap.savingsSum = sSum;
+            snap.planningFirstMonth = firsts.filter(Boolean).sort()[0] ?? null;
             return;
           } catch (err) {
             console.warn('[Fluxo] orçamentos/poupança falharam:', err);
@@ -2294,6 +2302,7 @@ export default function FluxoScreen() {
           budgetsOn: snap.budgetsOn ?? false,
           savingsOn: snap.savingsOn ?? false,
           wishlistOn: snap.wishlistOn ?? false,
+          planningFirstMonth: snap.planningFirstMonth ?? null,
           lastActivityDate: snap.lastActivityDate ?? null,
           swipeHintSeen: snap.swipeHintSeen ?? true,
           focusTick,
@@ -4024,19 +4033,27 @@ const savingsFirstMonth = React.useMemo(() => {
   }
   return m;
 }, [savingsSum]);
-const showBudgetCard = budgetsOn && (budgetFirstMonth == null || (paintedMonth ?? month) >= budgetFirstMonth);
-const showSavingsCard = savingsOn && (savingsFirstMonth == null || (paintedMonth ?? month) >= savingsFirstMonth);
+// Planejamento começa num mês (dez/2026 no caso dele): antes dele
+// o Resumo inteiro não aparece — nada de bolinha 0 em mês passado
+// onde o planejamento nem existia (Tiago, 2026-12-29). Sem nenhum
+// planejamento cadastrado, vale o mês corrente em diante.
+const planningStarted = planningFirstMonth
+  ? (paintedMonth ?? month) >= planningFirstMonth
+  : (paintedMonth ?? month) >= monthOf(todaySP());
+const showBudgetCard = budgetsOn && planningStarted && (budgetFirstMonth == null || (paintedMonth ?? month) >= budgetFirstMonth);
+const showSavingsCard = savingsOn && planningStarted && (savingsFirstMonth == null || (paintedMonth ?? month) >= savingsFirstMonth);
+const showWishlistCard = wishlistOn && planningStarted;
 // Módulos do Resumo SEMPRE montados, recortados em altura 0 quando
 // fechado (vídeo 2026-12-29, "não está fluido e nem soft"): montar
 // no toque fazia a caixa bege nascer vazia já em altura cheia, o
 // card surgir depois e a animação terminar antes da primeira
 // pintura. Pré-montado, abrir/fechar é só altura + deslocamento na
 // thread de UI, sem montagem nem medição no caminho do gesto.
-const resumoModuleCount = (showBudgetCard ? 1 : 0) + (wishlistOn ? 1 : 0) + (showSavingsCard ? 1 : 0);
+const resumoModuleCount = (showBudgetCard ? 1 : 0) + (showWishlistCard ? 1 : 0) + (showSavingsCard ? 1 : 0);
 const buildResumoCards = !searchOpen && !loading;
 const resumoKeys: string[] = [];
 if (showBudgetCard) resumoKeys.push('orcamento');
-if (wishlistOn) resumoKeys.push('programacao');
+if (showWishlistCard) resumoKeys.push('programacao');
 if (showSavingsCard) resumoKeys.push('poupanca');
 if (buildResumoCards) {
   const idx = Math.min(resumoPage, Math.max(0, resumoKeys.length - 1));
@@ -4136,7 +4153,7 @@ const configureBudget = React.useCallback(() => {
   //    do grupo) e "cabe R$ …" (o plano daquela classificação no mês visto,
   //    na ordem P → N → D);
   //  · o botão dentro do card virou "Cadastrar / alterar programação ›".
-  const wishlistCard = buildModule('programacao') && wishlistOn ? (
+  const wishlistCard = buildModule('programacao') && showWishlistCard ? (
     <WishlistResumoCard
       key="card-lista-desejos"
       wishClasses={wishClasses}
@@ -4212,7 +4229,7 @@ const configureBudget = React.useCallback(() => {
   // forecast próprio e sem sub orçada conta ela mesma.
   const modulosMes: Array<{ key: string; label: string; node: React.ReactNode; count: number }> = [];
   if (showBudgetCard) modulosMes.push({ key: 'orcamento', label: 'Orçamento', node: budgetCard, count: budgetSum?.items.filter((it) => it.partOfParent || !it.composedFromSubs).length ?? 0 });
-  if (wishlistOn) modulosMes.push({ key: 'programacao', label: 'Programação', node: wishlistCard, count: wishClasses.reduce((a, c) => a + c.items.length, 0) });
+  if (showWishlistCard) modulosMes.push({ key: 'programacao', label: 'Programação', node: wishlistCard, count: wishClasses.reduce((a, c) => a + c.items.length, 0) });
   if (showSavingsCard) modulosMes.push({ key: 'poupanca', label: 'Poupança', node: savingsCard, count: savingsSum?.plans.length ?? 0 });
   // Toque no título: fechado ou recolhido abre deslizando
   // empurrando a lista (sem depender de medição); expandido
