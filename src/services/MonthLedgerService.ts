@@ -318,6 +318,14 @@ export class MonthLedgerService {
       await this.recalcPromise.catch(() => undefined);
     }
     let dirtyFrom = (await this.syncDirty()).dirtyFrom;
+    // INTEGRAL (Tiago, 2026-12-29): cálculo velho não existe mais.
+    // Se qualquer mês gravado está sujo, a leitura recalcula a
+    // cadeia inteira até o maior mês já gravado — não só até o mês
+    // pedido. "Calculando" pode aparecer; número velho, não.
+    const maxRow = await this.db.getFirstAsync<{ m: string | null }>(
+      'SELECT MAX(month) AS m FROM month_ledger'
+    );
+    const horizon = (maxRow?.m && maxRow.m > target ? maxRow.m : target) as Ym;
     if (this.ensureMaterialized && !opts.skipEnsureMaterialized && dirtyFrom <= target) {
       await this.ensureMaterialized(target).catch((err) => {
         console.error('[livro] materialização antes do recálculo falhou:', err);
@@ -327,7 +335,7 @@ export class MonthLedgerService {
     // Livro limpo com linha válida: devolve SEM computeM0 (4 consultas
     // MIN(...) que não entravam no resultado — auditoria 2026-12-21).
     // m0 só é calculado quando vai recalcular ou decidir mês sem linha.
-    if (dirtyFrom > target) {
+    if (dirtyFrom > horizon) {
       if (!opts.bypassMemCache) {
         const cached = this.memCache.get(target);
         if (cached) return cached;
@@ -358,7 +366,7 @@ export class MonthLedgerService {
       // Sem reler a marca no topo: a 1ª volta usa o valor do syncDirty
       // (relido só depois da materialização, que pode baixar a marca);
       // a 2ª usa o dirty devolvido pelo recálculo anterior.
-      if (dirtyFrom > target) {
+      if (dirtyFrom > horizon) {
         const row = await this.readRow(target);
         if (row) {
           this.memCache.set(target, row);
@@ -381,11 +389,11 @@ export class MonthLedgerService {
         // recalcRange, depois da transação gravada), então a próxima leitura
         // recalcula de novo em vez de valer o livro velho.
         try {
-          recalc = await this.recalcRange(fromMonth, target, opts, dirtyFrom, fromMonth === m0);
+          recalc = await this.recalcRange(fromMonth, horizon, { ...opts, shouldContinue: undefined }, dirtyFrom, fromMonth === m0, target);
         } catch (err) {
           if (err instanceof LedgerRecalcAborted) throw err;
           console.error('[livro] recálculo falhou, tentando de novo:', err);
-          recalc = await this.recalcRange(fromMonth, target, opts, dirtyFrom, fromMonth === m0);
+          recalc = await this.recalcRange(fromMonth, horizon, { ...opts, shouldContinue: undefined }, dirtyFrom, fromMonth === m0, target);
         }
       } finally {
         // v19.1: a guarda NUNCA fica presa em true (recalcRange pode lançar —
@@ -397,7 +405,7 @@ export class MonthLedgerService {
       // O recálculo devolve linha + marca: sem reler os dois do banco.
       lastRow = recalc.row;
       dirtyFrom = recalc.dirtyFrom as Ym | '0000-00';
-      if (recalc.dirtyFrom > target) {
+      if (recalc.dirtyFrom > horizon) {
         this.memCache.set(target, recalc.row);
         return recalc.row;
       }
@@ -466,6 +474,14 @@ export class MonthLedgerService {
   async getMonthOpening(
     month: Ym
   ): Promise<{ prevCents: number; efetCents: number; dirtyFrom: string } | null> {
+    // Integral: abertura suja recalcula antes de responder (fora de
+    // um recálculo em andamento, onde a linha em memória manda).
+    if (!this.recalcPromise) {
+      const dirty = (await this.syncDirty()).dirtyFrom;
+      if (dirty <= month) {
+        await this.getMonthLedgerSummary(month).catch(() => null);
+      }
+    }
     const prevMonth = monthAdd(month, -1);
     const row = await this.db.getFirstAsync<{
       op: number | null; oe: number | null;
@@ -631,7 +647,8 @@ export class MonthLedgerService {
     target: Ym,
     opts: GetMonthOpts,
     dirtyAtStart: string,
-    useDualOpening: boolean
+    useDualOpening: boolean,
+    returnMonth: Ym = target
   ): Promise<{ row: MonthLedgerRow; dirtyFrom: string }> {
     const todayMonth = monthOf(todaySP());
     // Foto das tabelas-fonte ANTES de calcular: gravação no meio do
@@ -816,7 +833,7 @@ export class MonthLedgerService {
           dataVersion: opts.dataVersion,
         });
         pendingRows.push(rec.row);
-        if (m === target) targetRow = rec.row;
+        if (m === returnMonth) targetRow = rec.row;
         if (rec.wishlist.length > 0) pendingWish.push({ month: m, rows: rec.wishlist });
         if (pendingRows.length >= 60) await flushPending();
         prevWishlistAlloc.clear();
@@ -861,7 +878,13 @@ export class MonthLedgerService {
     // A linha do alvo é a calculada e gravada na transação acima —
     // devolvida sem reler. Sem ela (não deveria acontecer), lança e a
     // marca fica suja para a próxima leitura recalcular.
-    if (!targetRow) throw new Error(`[livro] recálculo não gravou ${target}`);
+    // Mês pedido anterior à faixa recalculada (leitura de dezembro
+    // com sujeira de março em diante): a linha dele já estava certa
+    // e não foi regravada — lê a persistida.
+    if (!targetRow && returnMonth < fromMonth) {
+      targetRow = await this.readRow(returnMonth);
+    }
+    if (!targetRow) throw new Error(`[livro] recálculo não gravou ${returnMonth}`);
     let dirtyFinal: string;
     {
       const nextDirty = monthAdd(target, 1);
