@@ -1476,8 +1476,8 @@ export default function LancamentoScreen() {
               >
                 <View className="flex-row justify-between items-center">
                   <Text className="text-[11px] font-extrabold uppercase tracking-wider text-[#92400e]">Saldo do grupo</Text>
-                  <View className="rounded-full bg-[#92400e] px-3 py-1">
-                    <Text className="text-xs font-extrabold text-white">{monthLabel(groupMonthSaldo.month)}</Text>
+                  <View className="rounded-full bg-[#92400e] px-3 py-1 shrink-0">
+                    <Text className="text-xs font-extrabold text-white" numberOfLines={1}>{monthLabel(groupMonthSaldo.month).replace('. de ', '/')}</Text>
                   </View>
                 </View>
                 <Text
