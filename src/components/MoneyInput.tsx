@@ -117,7 +117,8 @@ export function MoneyInput({ label, cents, onChangeCents, autoFocus, accentTextC
       <View className={large ? 'flex-row items-center' : `${theme.surface} border rounded-xl px-3 h-[52px] flex-row items-center ${error ? 'border-rose-500' : theme.border}`}>
         <Text className={`${large ? 'text-xl' : 'text-lg'} font-extrabold mr-2 ${accentTextClass ?? theme.primaryText}`}>R$</Text>
         <TextInput
-          className={`${theme.text} ${large ? 'text-[40px] font-extrabold tracking-tight' : 'text-xl'} flex-1`}
+          className={`${theme.text} ${large ? 'text-[40px] leading-[48px] font-extrabold tracking-tight' : 'text-xl'} flex-1`}
+          style={large ? { paddingVertical: 2 } : undefined}
           value={display}
           onChangeText={handleChange}
           selection={endSelection}

@@ -1481,7 +1481,7 @@ export default function LancamentoScreen() {
                   </View>
                 </View>
                 <Text
-                  className={`text-[38px] font-extrabold tracking-tight mt-1 ${
+                  className={`text-[38px] leading-[46px] font-extrabold tracking-tight mt-1 ${
                     (saldoComposicao.length ? saldoComposicaoTotal : creditTotal - debitTotal) > 0 ? 'text-[#064E3B]' : (saldoComposicao.length ? saldoComposicaoTotal : creditTotal - debitTotal) < 0 ? 'text-[#7F1D1D]' : 'text-slate-500'
                   }`}
                 >
