@@ -3821,6 +3821,67 @@ CREATE INDEX IF NOT EXISTS idx_nfce_items_product_ean
         }
       },
     },
+    // Financiamento Geraldo: SÓ os pagamentos com mais de uma linha
+    // viram consolidado (juros/multa, parcela dividida e a Escritura
+    // Terra Nova IV, que vinha no boleto da loteadora — Tiago,
+    // 2026-12-29). O resto fica unitário. Dezembro/2026 pra trás.
+    {
+      version: 119,
+      name: 'v119_fin_geraldo_meses_divididos_consolidados',
+      sql: '',
+      fn: async (driver) => {
+        const nome = 'Financiamento • Geraldo Felipe Faria, PR - BR';
+        const cards: Array<{ id: string; de: string; ate: string }> = [
+          { id: '2022-03', de: '2022-03-01', ate: '2022-03-31' },
+          { id: '2023-05', de: '2023-05-01', ate: '2023-05-31' },
+          { id: '2024-10', de: '2024-10-01', ate: '2024-10-31' },
+          { id: '2024-11a', de: '2024-11-01', ate: '2024-11-26' },
+          { id: '2024-11b', de: '2024-11-27', ate: '2024-11-30' },
+          { id: '2025-08', de: '2025-08-01', ate: '2025-08-31' },
+          { id: '2025-09', de: '2025-09-01', ate: '2025-09-30' },
+          { id: '2025-10', de: '2025-10-01', ate: '2025-10-31' },
+          { id: '2025-12', de: '2025-12-01', ate: '2025-12-31' },
+        ];
+        for (const card of cards) {
+          const filhos = await driver.getAllAsync<{
+            id: string; description: string; occurred_on: string;
+            amount_cents: number; type: string; category_id: string | null;
+          }>(
+            `SELECT id, description, occurred_on, amount_cents, type, category_id
+               FROM transactions
+              WHERE kind = 'SIMPLE' AND parent_transaction_id IS NULL
+                AND occurred_on BETWEEN ? AND ?
+                AND (description LIKE ? OR description LIKE 'Escritura • Terra Nova IV%')
+              ORDER BY occurred_on`,
+            [card.de, card.ate, `${nome}%`] as never);
+          if (filhos.length < 2) continue;
+          const paiId = `hist-cons-fin-geraldo-${card.id}`;
+          const liquido = filhos.reduce(
+            (soma, f) => soma + (f.type === 'INCOME' ? -f.amount_cents : f.amount_cents), 0);
+          const data = filhos[filhos.length - 1].occurred_on;
+          const ancora = filhos.find((f) => f.description.startsWith(nome));
+          await driver.runAsync(
+            `INSERT OR IGNORE INTO transactions
+               (id, kind, type, amount_cents, occurred_on, occurred_at,
+                description, category_id, source_system, status)
+             VALUES (?, 'CONSOLIDATED', 'EXPENSE', ?, ?, ?, ?, ?, 'MANUAL', 'CONFIRMED')`,
+            [paiId, Math.abs(liquido), data, `${data}T12:00:00.000Z`,
+             nome, ancora?.category_id ?? null] as never);
+          for (const filho of filhos) {
+            let linha = filho.description;
+            if (linha.startsWith(nome)) {
+              linha = linha.slice(nome.length).trim()
+                .replace(/^•\s*/, '').replace(/^\((.+)\)/, '$1');
+              if (/^\d+\/\d+/.test(linha)) linha = `Parcela ${linha}`;
+              if (!linha) linha = nome;
+            }
+            await driver.runAsync(
+              'UPDATE transactions SET parent_transaction_id = ?, description = ? WHERE id = ?',
+              [paiId, linha, filho.id] as never);
+          }
+        }
+      },
+    },
 ];
 
 /**
