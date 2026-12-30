@@ -427,14 +427,11 @@ export default function PoupancaScreen() {
       </View>
 
       {plans.length === 0 ? (
-        <>
-          <EmptyState
-            icon="🐷"
-            title="Nenhum plano de poupança"
-            hint="Crie um plano mensal ou ative o fechamento de mês pelo ＋ no topo."
-          />
-          <Button label="＋ Novo plano" onPress={() => setFormOpen(true)} bg="bg-[#064E3B]" />
-        </>
+        <EmptyState
+          icon="🐷"
+          title="Nenhum plano de poupança"
+          hint="Crie um plano mensal ou ative o fechamento de mês pelo ＋ no topo."
+        />
       ) : (
         GROUPS.map(renderGroup)
       )}

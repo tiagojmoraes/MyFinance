@@ -502,14 +502,11 @@ export default function ListaDesejosScreen() {
       </View>
 
       {totalItens === 0 ? (
-        <>
-          <EmptyState
-            icon={ICONS.listaDesejos}
-            title="Nenhum item na Programação de Compra"
-            hint="Cadastre o primeiro item: Prioridade, Descrição e Valor (link é opcional)."
-          />
-          <Button label="＋ Novo item" onPress={novoItem} bg="bg-[#064E3B]" />
-        </>
+        <EmptyState
+          icon={ICONS.listaDesejos}
+          title="Nenhum item na Programação de Compra"
+          hint="Cadastre o primeiro item pelo ＋ no topo: Prioridade, Descrição e Valor (link é opcional)."
+        />
       ) : (
         classes.map(renderClassGroup)
       )}
