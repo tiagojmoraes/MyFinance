@@ -318,14 +318,21 @@ export class MonthLedgerService {
       await this.recalcPromise.catch(() => undefined);
     }
     let dirtyFrom = (await this.syncDirty()).dirtyFrom;
-    // INTEGRAL (Tiago, 2026-12-29): cálculo velho não existe mais.
-    // Se qualquer mês gravado está sujo, a leitura recalcula a
-    // cadeia inteira até o maior mês já gravado — não só até o mês
-    // pedido. "Calculando" pode aparecer; número velho, não.
-    const maxRow = await this.db.getFirstAsync<{ m: string | null }>(
-      'SELECT MAX(month) AS m FROM month_ledger'
-    );
-    const horizon = (maxRow?.m && maxRow.m > target ? maxRow.m : target) as Ym;
+    // ON DEMAND (Tiago, 2026-12-29): calcula só até o mês que o
+    // usuário chamou — nada de pré-calcular até 2070. O que não
+    // pode é sobrar linha velha gravada além do mês chamado:
+    // mês sujo além do alvo é APAGADO, não recalculado. Quando o
+    // usuário demandar aquele mês, calcula na hora, certo.
+    if (dirtyFrom !== DIRTY_ALL) {
+      await this.db.runAsync(
+        'DELETE FROM month_ledger WHERE month > ? AND month >= ?',
+        [target, dirtyFrom]
+      );
+      for (const m of [...this.memCache.keys()]) {
+        if (m > target) this.memCache.delete(m);
+      }
+    }
+    const horizon = target;
     if (this.ensureMaterialized && !opts.skipEnsureMaterialized && dirtyFrom <= target) {
       await this.ensureMaterialized(target).catch((err) => {
         console.error('[livro] materialização antes do recálculo falhou:', err);
