@@ -3612,13 +3612,20 @@ export default function FluxoScreen() {
   /** v14: MESMO card para todo lançamento comum (à vista, fixa, transferência,
    *  OFX, NFC-e e as LINHAS do grupo — com recuo tracejado). */
   const renderTxCard = (tx: FlowTx, opts: { child?: boolean; childLast?: boolean; demo?: boolean; dayLast?: boolean } = {}) => {
-    const hasPill = tx.plan_total_installments != null && tx.plan_total_installments > 1;
+    // Continuação do consolidado (Tiago, 2026-12-29): linha histórica
+    // dentro do grupo desenha IGUAL dezembro — parcela vira pílula
+    // X/N com nome limpo, fixa ganha o símbolo de fixa, subtítulo sem
+    // o prefixo da conta histórica.
+    const hist = opts.child && tx.parent_transaction_id?.startsWith('hist-cons-')
+      ? tx.description.match(/^(.*?)\s+(\d+)\/(\d+)$/)
+      : null;
+    const hasPill = (tx.plan_total_installments != null && tx.plan_total_installments > 1) || !!hist;
     // Marcadores do item interno (bolinha ✓ de conta fixa / selo X/N de parcela)
     // à esquerda do subtítulo — nunca mais viram chips.
     const settled = isTxSettled(tx);
     const leading = hasPill ? (
-      <InstallmentPill current={(tx.plan_paid_count ?? 0) + 1} total={tx.plan_total_installments ?? 1} settled={settled} income={tx.type === 'INCOME'} compact />
-    ) : tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id ? (
+      <InstallmentPill current={hist ? Number(hist[2]) : (tx.plan_paid_count ?? 0) + 1} total={hist ? Number(hist[3]) : tx.plan_total_installments ?? 1} settled={settled} income={tx.type === 'INCOME'} compact />
+    ) : tx.source_system === 'RECURRENCE' || tx.recurrence_rule_id || (opts.child && tx.parent_transaction_id?.startsWith('hist-cons-')) ? (
       <FlowSymbol kind="fixed" settled={settled} overdue={!settled && tx.type === 'EXPENSE' && tx.occurred_on < today} />
     ) : (
       <FlowSymbol kind="cash" settled={settled} overdue={!settled && tx.type === 'EXPENSE' && tx.occurred_on < today} />
@@ -3634,9 +3641,11 @@ export default function FluxoScreen() {
       longPress: opts.child ? null : () => txMenuPress(tx.id),
       settled,
       overdue,
-      title: tx.description,
+      title: hist ? hist[1] : tx.description,
       voided: tx.status === 'VOIDED',
-      subtitle: txSubtitle(tx),
+      subtitle: hist
+        ? (tx.account_name ?? '').replace(/^Histórico • /, '')
+        : txSubtitle(tx).replace('Histórico • ', ''),
       statusText: status.text,
       statusClassName: status.cls,
       statusTone: tx.type === 'INCOME' ? 'income' : tx.type === 'EXPENSE' ? 'expense' : 'neutral',
@@ -3737,6 +3746,16 @@ export default function FluxoScreen() {
     const headInst = pureInstallmentGroup && expenseInsts.length > 0
       ? expenseInsts.reduce((a, b) => (b.totalInstallments > a.totalInstallments ? b : a))
       : null;
+    // Cabeçalho histórico do parcelamento puro também leva a pílula,
+    // igual dezembro (116/360 em novembro).
+    const histHead = !headInst && tx.id.startsWith('hist-cons-')
+      ? headerChildren
+          .filter((c) => c.type !== 'INCOME')
+          .map((c) => c.description.match(/(\d+)\/(\d+)$/))
+          .filter(Boolean)
+          .map((m) => ({ current: Number(m![1]), total: Number(m![2]) }))
+          .sort((a, b) => b.total - a.total)[0] ?? null
+      : null;
     // Filhos abertos são linhas próprias da lista (flowRows), não
     // conteúdo desta célula — ver FlowRow/groupChildren.
     return renderFlowRow({
@@ -3753,6 +3772,8 @@ export default function FluxoScreen() {
           subtitle: `Saldo do grupo · ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`,
           leading: headInst ? (
             <InstallmentPill current={headInst.sequenceNumber} total={headInst.totalInstallments} settled={settled} income={groupSaldo > 0} compact />
+          ) : histHead ? (
+            <InstallmentPill current={histHead.current} total={histHead.total} settled={settled} income={groupSaldo > 0} compact />
           ) : (
             <FlowSymbol kind="group" settled={settled} fused={isOpen && itemCount > 0} />
           ),
