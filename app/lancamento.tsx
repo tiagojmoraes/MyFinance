@@ -52,7 +52,8 @@ import { kindTheme, theme, type TxKind } from '../src/theme';
 import { ICONS } from '../src/theme/icons';
 import { todaySP, spDateOfIso, monthOf, monthAdd, monthLabel, lastDayOfMonth } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';
-import { consolidatedGroupTotals } from '../src/lib/consolidado';
+import { consolidatedGroupTotals, lineMonthlyCents } from '../src/lib/consolidado';
+import { LinearGradient } from 'expo-linear-gradient';
 import type { GroupMonthLineValues } from '../src/lib/flowModel';
 import type { TransactionRepo } from '../src/repos/finance';
 import { repeatFromStep, type Repeat } from '../src/lib/repeat';
@@ -803,6 +804,22 @@ export default function LancamentoScreen() {
   // sem saldo do mês, seguem os totais das linhas como antes.
   const debitTotal = groupMonthSaldo ? groupMonthSaldo.debits : grupoTotais.debitCents;
   const creditTotal = groupMonthSaldo ? groupMonthSaldo.credits : grupoTotais.creditCents;
+  const saldoComposicao = React.useMemo(
+    () =>
+      lines
+        .map((l) => ({
+          key: l.key,
+          nome: l.description.trim() || 'Linha sem descrição',
+          cents: l.persistedKind ? l.cents : lineMonthlyCents(l),
+          dir: l.dir,
+        }))
+        .filter((l) => l.cents > 0),
+    [lines]
+  );
+  const saldoComposicaoTotal = saldoComposicao.reduce(
+    (a, l) => a + (l.dir === 'CREDIT' ? l.cents : -l.cents),
+    0
+  );
   const fixoCount = grupoTotais.fixoCount;
   const parceladoCount = grupoTotais.parceladoCount;
 
@@ -1078,7 +1095,7 @@ export default function LancamentoScreen() {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Seletor de tipo por pictogramas (regra geral de design) */}
         <Card className="gap-3">
-          <Text className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Tipo de operação</Text>
+          <Text className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">{isEditGroup ? 'Edição do grupo' : 'Tipo de operação'}</Text>
           {/* 4 tipos sempre à vista, grade 2x2 — numa linha só,
               Transferência/Consolidado ficavam espremidos. */}
           {isEdit ? null : (
@@ -1158,9 +1175,7 @@ export default function LancamentoScreen() {
 
           <View className="flex-row items-center gap-3">
             <View className="flex-1">
-              {isConsolidated && !isEditGroup ? null : isEditGroup ? (
-                <Text className={`text-sm font-medium ${theme.textMuted} h-[22px]`}>Edição do grupo</Text>
-              ) : (
+              {isConsolidated ? null : (
                 <MoneyInput
                   label={modality === 'PARCELADO' && planMode === 'FIXED_PER_MONTH' ? 'Valor da parcela' : emAndamento && planMode === 'DIVIDE_TOTAL' ? 'Valor total restante' : 'Valor'}
                   cents={cents}
@@ -1188,7 +1203,7 @@ export default function LancamentoScreen() {
             ) : null}
           </View>
           <TextField
-            label={isTransfer ? 'Descrição (opcional)' : isConsolidated ? 'Descrição do Grupo Geral' : 'Descrição'}
+            label={isTransfer ? 'Descrição (opcional)' : isConsolidated ? 'Descrição do grupo' : 'Descrição'}
             value={isConsolidated ? groupDescription : description}
             onChangeText={isConsolidated ? setGroupDescription : setDescription}
             placeholder={
@@ -1446,29 +1461,47 @@ export default function LancamentoScreen() {
         {isConsolidated ? (
           <Card className="gap-3 mt-3">
             <View className="flex-row justify-between items-center">
-              <Text className="font-semibold text-slate-900">Linhas do grupo</Text>
+              <Text className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Linhas do grupo</Text>
             </View>
             {/* v167: o cabeçalho não mostra mais os totais −/+ (eram do esquema
                 das linhas e não batiam com o mês) — fica só o Saldo do grupo
                 (v161), o valor do Fluxo. Na criação, os totais seguem no
                 subtítulo da tela ("Grupo: −… / +…"). */}
             {isEditGroup && groupMonthSaldo ? (
-              <View className="flex-row justify-between items-center rounded-xl bg-slate-50 px-3 py-2">
-                <Text className="text-xs font-medium text-slate-600">
-                  Saldo do grupo · {monthLabel(groupMonthSaldo.month)}
-                </Text>
+              <LinearGradient
+                colors={['#F6E7BE', '#EFD9A0']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={{ borderRadius: 20, borderWidth: 1.5, borderColor: '#D9B96A', padding: 16 }}
+              >
+                <View className="flex-row justify-between items-center">
+                  <Text className="text-[11px] font-extrabold uppercase tracking-wider text-[#92400e]">Saldo do grupo</Text>
+                  <View className="rounded-full bg-[#92400e] px-3 py-1">
+                    <Text className="text-xs font-extrabold text-white">{monthLabel(groupMonthSaldo.month)}</Text>
+                  </View>
+                </View>
                 <Text
-                  className={`text-sm font-bold ${
-                    creditTotal - debitTotal > 0
-                      ? 'text-emerald-600'
-                      : creditTotal - debitTotal < 0
-                        ? 'text-rose-600'
-                        : 'text-slate-500'
+                  className={`text-[38px] font-extrabold tracking-tight mt-1 ${
+                    (saldoComposicao.length ? saldoComposicaoTotal : creditTotal - debitTotal) > 0 ? 'text-[#064E3B]' : (saldoComposicao.length ? saldoComposicaoTotal : creditTotal - debitTotal) < 0 ? 'text-[#7F1D1D]' : 'text-slate-500'
                   }`}
                 >
-                  {formatBRL(creditTotal - debitTotal)}
+                  {(saldoComposicao.length ? saldoComposicaoTotal : creditTotal - debitTotal) < 0 ? '−' : (saldoComposicao.length ? saldoComposicaoTotal : creditTotal - debitTotal) > 0 ? '+' : ''}
+                  <Text className="text-xl">R$ </Text>
+                  {formatBRL(Math.abs(saldoComposicao.length ? saldoComposicaoTotal : creditTotal - debitTotal)).replace('R$', '').trim()}
                 </Text>
-              </View>
+                {saldoComposicao.length > 0 ? (
+                  <View className="border-t border-dashed border-[#D9B96A] mt-2 pt-2 gap-1">
+                    {saldoComposicao.map((l) => (
+                      <View key={l.key} className="flex-row justify-between items-center gap-3">
+                        <Text className="text-sm text-[#57534e] flex-1" numberOfLines={1}>{l.nome}</Text>
+                        <Text className="text-sm font-bold text-slate-700">
+                          {l.dir === 'CREDIT' ? '+' : '−'}{formatBRL(l.cents)}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+              </LinearGradient>
             ) : null}
             {lines.map((l) => {
               const isOpen = l.key === openLineKey;
@@ -1476,9 +1509,9 @@ export default function LancamentoScreen() {
                 l.persistedKind === 'FIXO' ||
                 (l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0);
               return isOpen ? (
-                <View key={l.key} className="gap-2 rounded-[18px] border border-slate-200 bg-[#fbfcfd] p-3">
+                <View key={l.key} className="gap-2 rounded-[18px] border-[1.5px] border-[#D9B96A] bg-[#FFFBEB] p-3.5">
                   <View className="flex-row items-center justify-between">
-                    <Text className="text-[13px] font-bold text-slate-700">Linha {lines.indexOf(l) + 1}</Text>
+                    <Text className="text-base font-extrabold text-slate-700 flex-1" numberOfLines={1}>{l.description.trim() || (l.modality === 'PARCELADO' ? 'Parcelamento' : l.modality === 'FIXO' ? 'Conta fixa' : 'Linha à vista')}</Text>
                     {lines.length > 1 ? (
                       <Pressable
                         onPress={() => removeLine(l.key)}
@@ -1489,6 +1522,19 @@ export default function LancamentoScreen() {
                       </Pressable>
                     ) : null}
                   </View>
+                  {l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0 ? (
+                    <Text className="text-sm text-slate-600">
+                      Valor: {formatBRL(l.cents)} · sem parcelas em aberto.
+                    </Text>
+                  ) : (
+                    <MoneyInput
+                      label={l.modality === 'PARCELADO' && (l.planMode === 'FIXED_PER_MONTH' || l.persistedKind === 'PARCELADO') ? 'Valor da parcela' : l.modality === 'PARCELADO' ? (lineStartSeq(l) > 1 ? 'Valor restante' : 'Valor total') : l.modality === 'FIXO' ? 'Valor da conta fixa' : 'Valor'}
+                      cents={l.cents}
+                      onChangeCents={(c) => updateLine(l.key, { cents: c })}
+                      accentTextClass={l.dir === 'DEBIT' ? 'text-rose-600' : 'text-emerald-600'}
+                      large
+                    />
+                  )}
                   {/* v10: alternância EXPLÍCITA — Débito e Crédito sempre visíveis.
                       v67 (BUG 5): trocar o lado LIMPA a categoria da linha que
                       não pertence ao novo lado (cada direção com a sua lista). */}
@@ -1501,7 +1547,7 @@ export default function LancamentoScreen() {
                         updateLine(l.key, { dir: v, categoryId: keep ? l.categoryId : null });
                       }}
                       options={LINE_DIR_OPTIONS}
-                      activeBg={l.dir === 'DEBIT' ? 'bg-rose-600' : 'bg-emerald-600'}
+                      activeBg="bg-[#053f31]"
                     />
                   )}
                   {/* v10: modalidade da linha — mesmo comportamento das outras formas */}
@@ -1528,6 +1574,79 @@ export default function LancamentoScreen() {
                         activeBg="bg-[#053f31]"
                       />
                     )
+                  ) : null}
+                  <View className="flex-row items-center gap-1.5">
+                    <View className="flex-1">
+                      <TextField
+                        label="Descrição da linha"
+                        value={l.description}
+                        onChangeText={(v) => updateLine(l.key, { description: v })}
+                        placeholder="Ex.: Feira, Farmácia, Salário extra…"
+                      />
+                    </View>
+                  </View>
+                  {/* v10 (Req 4): CATEGORIA na linha — vale para DÉBITO e para CRÉDITO */}
+                  <CategorySelect
+                    label="Categoria"
+                    categories={categories}
+                    value={l.categoryId}
+                    onChange={(v) => updateLine(l.key, { categoryId: v })}
+                    filter={l.dir === 'DEBIT' ? 'DEBIT' : 'CREDIT'}
+                    allowEmpty
+                  />
+                  {l.modality === 'PARCELADO' ? (
+                    <>
+                      {l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0 ? (
+                        <Text className="text-sm text-slate-600">
+                          Parcelas: {l.parcelas} · sem parcelas em aberto.
+                        </Text>
+                      ) : (
+                        <View className="flex-row gap-3">
+                          <View className="flex-1">
+                            <TextField
+                              label="Número de parcelas"
+                              value={l.parcelas}
+                              onChangeText={(v) => updateLine(l.key, { parcelas: v })}
+                              keyboardType="numeric"
+                              placeholder="Ex.: 12"
+                            />
+                          </View>
+                          {!l.persistedId ? (
+                            <View className="flex-1">
+                              <TextField
+                                label="Parcela atual"
+                                value={l.parcelaAtual ?? ''}
+                                onChangeText={(t) => updateLine(l.key, { parcelaAtual: t.replace(/\D/g, '') })}
+                                keyboardType="numeric"
+                                placeholder="1"
+                              />
+                            </View>
+                          ) : null}
+                        </View>
+                      )}
+                      {/* v17 (melhoria 1): "Dividir total" mostra o VALOR EXATO de
+                          cada parcela enquanto o usuário digita (resto na última).
+                          v21 (melhoria 1): na linha do consolidado vale para os DOIS
+                          modos (Dividir total e Parcela fixa). */}
+                      {(() => {
+                        const nTotal = parseInt(l.parcelas, 10);
+                        if (!Number.isInteger(nTotal) || nTotal < 2 || l.cents <= 0) return null;
+                        // v52: com "Parcela atual" > 1 só as parcelas restantes entram na conta
+                        // v167: linha já salva — o campo é a PARCELA DO MÊS e o que se
+                        // redivide é o RESTANTE (valor do mês × em aberto); na
+                        // criação segue o total com a parcela atual.
+                        const n = l.persistedKind === 'PARCELADO' ? (l.pendingInstallments ?? 0) : nTotal - lineStartSeq(l) + 1;
+                        if (n < 1) return null;
+                        if (l.planMode === 'FIXED_PER_MONTH') {
+                          return (
+                            <Text className="text-[13px] text-[#92400e] bg-[#F5EEDD] border border-[#E7DCC3] rounded-xl px-3 py-2.5">
+                              Total do parcelamento: {formatBRL(l.cents * n)} em {n} parcela(s) · cada parcela: {formatBRL(l.cents)}
+                            </Text>
+                          );
+                        }
+                        return <InstallmentPreview totalCents={l.persistedKind === 'PARCELADO' ? l.cents * n : l.cents} count={n} className="text-[13px] text-[#92400e] bg-[#F5EEDD] border border-[#E7DCC3] rounded-xl px-3 py-2.5" />;
+                      })()}
+                    </>
                   ) : null}
                   {/* v69: "Repetir" da LINHA (Fixo/Parcelado) — BOTÕES com o
                       esquema de cores da direção (débito rose / crédito emerald).
@@ -1564,14 +1683,15 @@ export default function LancamentoScreen() {
                       o seletor continua só para linhas com destino destravado. */}
                   {l.modality !== 'AVISTA' ? (
                     <>
-                      {destinationLocked ? null : (
+                      {destinationLocked ? null : (<>
+                        <Text className={`text-sm font-medium ${theme.textMuted}`}>Destino</Text>
                         <Segmented<'ACCOUNT' | 'CARD'>
                           value={l.target}
                           onChange={(v) => updateLine(l.key, { target: v, invoiceMonth: null })}
                           options={LINE_TARGET_OPTIONS}
                           activeBg="bg-[#053f31]"
                         />
-                      )}
+                      </>)}
                       {l.target === 'CARD' && !destinationLocked ? (
                         <AccountSelect
                           label="Cartão de crédito (destino da linha)"
@@ -1610,91 +1730,6 @@ export default function LancamentoScreen() {
                       })() : null}
                     </>
                   ) : null}
-                  <View className="flex-row items-center gap-1.5">
-                    <View className="flex-1">
-                      <TextField
-                        label="Descrição da linha"
-                        value={l.description}
-                        onChangeText={(v) => updateLine(l.key, { description: v })}
-                        placeholder="Ex.: Feira, Farmácia, Salário extra…"
-                      />
-                    </View>
-                  </View>
-                  {l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0 ? (
-                    <Text className="text-sm text-slate-600">
-                      Valor: {formatBRL(l.cents)} · sem parcelas em aberto.
-                    </Text>
-                  ) : (
-                    <MoneyInput
-                      label={l.modality === 'PARCELADO' && (l.planMode === 'FIXED_PER_MONTH' || l.persistedKind === 'PARCELADO') ? 'Valor da parcela (R$)' : l.modality === 'PARCELADO' ? (lineStartSeq(l) > 1 ? 'Valor restante (R$)' : 'Valor total (R$)') : 'Valor'}
-                      cents={l.cents}
-                      onChangeCents={(c) => updateLine(l.key, { cents: c })}
-                      accentTextClass={l.dir === 'DEBIT' ? 'text-rose-700' : 'text-emerald-700'}
-                    />
-                  )}
-                  {/* v10 (Req 4): CATEGORIA na linha — vale para DÉBITO e para CRÉDITO */}
-                  <CategorySelect
-                    label="Categoria (opcional)"
-                    categories={categories}
-                    value={l.categoryId}
-                    onChange={(v) => updateLine(l.key, { categoryId: v })}
-                    filter={l.dir === 'DEBIT' ? 'DEBIT' : 'CREDIT'}
-                    allowEmpty
-                  />
-                  {l.modality === 'PARCELADO' ? (
-                    <>
-                      {l.persistedKind === 'PARCELADO' && (l.pendingInstallments ?? 0) === 0 ? (
-                        <Text className="text-sm text-slate-600">
-                          Parcelas: {l.parcelas} · sem parcelas em aberto.
-                        </Text>
-                      ) : (
-                        <View className="flex-row gap-3">
-                          <View className="flex-1">
-                            <TextField
-                              label="Nº de parcelas"
-                              value={l.parcelas}
-                              onChangeText={(v) => updateLine(l.key, { parcelas: v })}
-                              keyboardType="numeric"
-                              placeholder="Ex.: 12"
-                            />
-                          </View>
-                          {!l.persistedId ? (
-                            <View className="flex-1">
-                              <TextField
-                                label="Parcela atual"
-                                value={l.parcelaAtual ?? ''}
-                                onChangeText={(t) => updateLine(l.key, { parcelaAtual: t.replace(/\D/g, '') })}
-                                keyboardType="numeric"
-                                placeholder="1"
-                              />
-                            </View>
-                          ) : null}
-                        </View>
-                      )}
-                      {/* v17 (melhoria 1): "Dividir total" mostra o VALOR EXATO de
-                          cada parcela enquanto o usuário digita (resto na última).
-                          v21 (melhoria 1): na linha do consolidado vale para os DOIS
-                          modos (Dividir total e Parcela fixa). */}
-                      {(() => {
-                        const nTotal = parseInt(l.parcelas, 10);
-                        if (!Number.isInteger(nTotal) || nTotal < 2 || l.cents <= 0) return null;
-                        // v52: com "Parcela atual" > 1 só as parcelas restantes entram na conta
-                        // v167: linha já salva — o campo é a PARCELA DO MÊS e o que se
-                        // redivide é o RESTANTE (valor do mês × em aberto); na
-                        // criação segue o total com a parcela atual.
-                        const n = l.persistedKind === 'PARCELADO' ? (l.pendingInstallments ?? 0) : nTotal - lineStartSeq(l) + 1;
-                        if (n < 1) return null;
-                        if (l.planMode === 'FIXED_PER_MONTH') {
-                          return (
-                            <Text className="text-xs text-slate-600 bg-slate-100 rounded-lg px-2.5 py-1.5">
-                              Total do parcelamento: {formatBRL(l.cents * n)} em {n} parcela(s) · cada parcela: {formatBRL(l.cents)}
-                            </Text>
-                          );
-                        }
-                        return <InstallmentPreview totalCents={l.persistedKind === 'PARCELADO' ? l.cents * n : l.cents} count={n} />;
-                      })()}
-                    </>
-                  ) : null}
                 </View>
               ) : (
                 // v9: linha RETRAÍDA (sanfona) — toque para reabrir
@@ -1703,7 +1738,7 @@ export default function LancamentoScreen() {
                   onPress={() => setOpenLineKey(l.key)}
                   accessibilityRole="button"
                   accessibilityLabel={`Abrir linha ${l.description || 'sem descrição'}`}
-                  className="rounded-xl border border-dashed border-slate-200 px-2.5 py-2 flex-row items-center gap-2"
+                  className="rounded-2xl border border-slate-200 bg-white px-3 py-3 flex-row items-center gap-2"
                 >
                   <Text className={`text-sm font-bold ${l.dir === 'DEBIT' ? 'text-rose-600' : 'text-emerald-600'}`}>
                     {l.dir === 'DEBIT' ? ICONS.despesa : ICONS.receita}
@@ -1748,7 +1783,7 @@ export default function LancamentoScreen() {
               <Text className="text-sm font-extrabold text-[#92400e]">＋ Adicionar linha</Text>
             </Pressable>
             {fixoCount > 0 || parceladoCount > 0 ? (
-              <Text className="text-xs text-slate-600 bg-slate-100 rounded-lg px-2.5 py-2">
+              <Text className="text-[13px] text-slate-500">
                 Resumo: {avistaComValor} linha(s) à vista no grupo
                 {fixoCount ? ` · ${fixoCount} conta(s) fixa(s)` : ''}
                 {parceladoCount ? ` · ${parceladoCount} parcelamento(s)` : ''}.
