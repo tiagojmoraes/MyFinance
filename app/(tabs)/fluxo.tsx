@@ -4207,8 +4207,11 @@ const configureBudget = React.useCallback(() => {
    *  lista (2026-12-29). */
   // Bolinha de quantidade nos pictogramas (Tiago, 2026-12-29):
   // quantos ativos em cada módulo no mês visto, zero incluído.
+  // Orçamento conta só onde o forecast mora: subcategoria
+  // orçada conta, categoria-mãe composta não; categoria com
+  // forecast próprio e sem sub orçada conta ela mesma.
   const modulosMes: Array<{ key: string; label: string; node: React.ReactNode; count: number }> = [];
-  if (showBudgetCard) modulosMes.push({ key: 'orcamento', label: 'Orçamento', node: budgetCard, count: budgetSum?.items.length ?? 0 });
+  if (showBudgetCard) modulosMes.push({ key: 'orcamento', label: 'Orçamento', node: budgetCard, count: budgetSum?.items.filter((it) => it.partOfParent || !it.composedFromSubs).length ?? 0 });
   if (wishlistOn) modulosMes.push({ key: 'programacao', label: 'Programação', node: wishlistCard, count: wishClasses.reduce((a, c) => a + c.items.length, 0) });
   if (showSavingsCard) modulosMes.push({ key: 'poupanca', label: 'Poupança', node: savingsCard, count: savingsSum?.plans.length ?? 0 });
   // Toque no título: fechado ou recolhido abre deslizando
