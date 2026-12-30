@@ -1474,12 +1474,7 @@ export default function LancamentoScreen() {
                 end={{ x: 1, y: 1 }}
                 style={{ borderRadius: 20, borderWidth: 1.5, borderColor: '#D9B96A', padding: 16 }}
               >
-                <View className="flex-row justify-between items-center">
-                  <Text className="text-[11px] font-extrabold uppercase tracking-wider text-[#92400e]">Saldo do grupo</Text>
-                  <View className="rounded-full bg-[#92400e] px-3 py-1 shrink-0">
-                    <Text className="text-xs font-extrabold text-white" numberOfLines={1}>{monthLabel(groupMonthSaldo.month).replace('. de ', '/')}</Text>
-                  </View>
-                </View>
+                <Text className="text-[11px] font-extrabold uppercase tracking-wider text-[#92400e]">Saldo do grupo</Text>
                 <Text
                   className={`text-[38px] leading-[46px] font-extrabold tracking-tight mt-1 ${
                     (saldoComposicao.length ? saldoComposicaoTotal : creditTotal - debitTotal) > 0 ? 'text-[#064E3B]' : (saldoComposicao.length ? saldoComposicaoTotal : creditTotal - debitTotal) < 0 ? 'text-[#7F1D1D]' : 'text-slate-500'
