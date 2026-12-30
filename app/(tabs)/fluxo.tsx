@@ -1711,14 +1711,19 @@ export default function FluxoScreen() {
   // ficar aberto de um dia para o outro: promoção de vencidas e previsão das
   // fixas dependem de "hoje"). Voltar ao Fluxo sem mudanças não refaz a carga:
   // quem manda recarregar é o dataVersion (mudou dado) - ver useDataEffect.
-  // A manutenção também roda UMA vez por mês por sessão: antes rodava em toda
+  // A manutenção roda UMA vez por mês por versão do dado: antes rodava em toda
   // carga - inclusive depois de cada gravação - reescrevendo o banco antes de
   // pintar a lista.
   // Manutenção UMA vez por mês na sessão (conjunto, não só o último mês):
   // ir jan→fev→jan não refaz previsão/parcela de janeiro de novo — era
   // escrita no banco a cada volta do carrossel, sujando o livro e
   // segurando a pintura da lista (2026-12-17).
-  const maintenanceRef = React.useRef<Set<string>>(new Set());
+  // Mês -> dataVersion em que a manutenção rodou. Gravação (bump)
+  // rearma: mês já visitado rematerializa previsão/parcela/ciclo na
+  // próxima carga — sem isso, editar parcelamento/regra e voltar ao
+  // Fluxo mostrava o mês velho, sem a parcela/ciclo novo, até forçar
+  // atualizar (relato 2026-12-30, contribuição sindical).
+  const maintenanceRef = React.useRef<Map<string, number>>(new Map());
   /** Promoção de vencidas e previsão da poupança não dependem do mês
    *  visto: rodam 1× por sessão/dia, não a cada mês novo do carrossel. */
   const maintenanceGlobalRef = React.useRef(false);
@@ -1760,7 +1765,7 @@ export default function FluxoScreen() {
       const diaVirou = hoje !== todayRef.current;
       if (diaVirou) {
         todayRef.current = hoje;
-        maintenanceRef.current = new Set(); // dia virou: refaz a manutenção
+        maintenanceRef.current = new Map(); // dia virou: refaz a manutenção
         maintenanceGlobalRef.current = false;
         maintainedThroughRef.current = null;
         transitorySyncedRef.current = null;
@@ -1914,7 +1919,7 @@ export default function FluxoScreen() {
             .catch(() => 0)) ?? 0;
         return isCurrent();
       };
-      if (!maintenanceRef.current.has(month) && !jaCoberto) {
+      if (maintenanceRef.current.get(month) !== dataVersion && !jaCoberto) {
         // SEQUENCIAL, não Promise.all (2026-12-17): o driver do aparelho
         // é síncrono — "paralelo" aqui só intercala microtasks sem ceder
         // a thread ao toque e mistura transações concorrentes na mesma
@@ -1949,7 +1954,7 @@ export default function FluxoScreen() {
           // fazer o arranque pular a materialização até o horizonte.
           if (previsao != null && ciclosOk) markMaintenanceCovered(month);
         }
-        maintenanceRef.current.add(month);
+        maintenanceRef.current.set(month, dataVersion);
         maintenanceGlobalRef.current = true;
         const prevCovered = maintainedThroughRef.current;
         maintainedThroughRef.current = {
@@ -2169,7 +2174,7 @@ export default function FluxoScreen() {
               // A manutenção desta carga já materializou regra até o mês
               // (ou em visita anterior da sessão): o livro não repete.
               const row = await svc.monthLedger.getMonthLedgerSummary(month, {
-                skipEnsureMaterialized: maintenanceRef.current.has(month),
+                skipEnsureMaterialized: maintenanceRef.current.get(month) === dataVersion,
                 shouldContinue: isCurrent,
                 dataVersion,
                 skipTransitorySync: transitorySynced,
