@@ -3698,6 +3698,37 @@ CREATE INDEX IF NOT EXISTS idx_nfce_items_product_ean
         }
       },
     },
+    // Cota FGTS é crédito DENTRO do Financiamento Dr. F. M, igual
+    // dezembro (Tiago, 2026-12-29): as 10 cotas de 2026 ficaram
+    // fora da v115 porque o nome não traz o grupo na frente.
+    {
+      version: 116,
+      name: 'v116_cota_fgts_dentro_financiamento',
+      sql: '',
+      fn: async (driver) => {
+        const cotas = await driver.getAllAsync<{
+          id: string; occurred_on: string; amount_cents: number;
+        }>(
+          `SELECT id, occurred_on, amount_cents FROM transactions
+            WHERE kind = 'SIMPLE' AND parent_transaction_id IS NULL
+              AND occurred_on < '2026-12-01'
+              AND description LIKE 'Cota • FGTS %'`);
+        for (const cota of cotas) {
+          const paiId = `hist-cons-fin-dr-${cota.occurred_on.slice(0, 7)}`;
+          await driver.runAsync(
+            `UPDATE transactions
+                SET parent_transaction_id = ?,
+                    category_id = COALESCE(category_id, 'cat-financiamento-antecipacao-fgts')
+              WHERE id = ? AND EXISTS (SELECT 1 FROM transactions WHERE id = ?)`,
+            [paiId, cota.id, paiId] as never);
+          await driver.runAsync(
+            `UPDATE transactions
+                SET amount_cents = amount_cents - ?
+              WHERE id = ?`,
+            [cota.amount_cents, paiId] as never);
+        }
+      },
+    },
 ];
 
 /**
