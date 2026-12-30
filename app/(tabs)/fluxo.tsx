@@ -3207,7 +3207,11 @@ export default function FluxoScreen() {
       // falha no meio deixava o grupo PARCIALMENTE pago. Agora é tudo ou nada.
       await services.transactions.inTransaction(async () => {
         for (const t of txs) {
-          await services.transactions.setPaymentStatus(t.id, next);
+          // Contabiliza na data real da efetivação (hoje); o lançamento
+          // continua na data prevista no Fluxo (Tiago, 2026-12-30).
+          await services.transactions.setPaymentStatus(
+            t.id, next, next ? { effectiveDate: todaySP() } : {}
+          );
         }
         for (const i of insts) {
           // Parcela do grupo cai na data do grupo (15/12), igual às linhas —
@@ -3234,13 +3238,13 @@ export default function FluxoScreen() {
       new Map([[tx.id, nowPaid ? 'PENDING' : 'CONFIRMED']]), new Map()
     );
     try {
-      // Linha filha do grupo efetivada sozinha (ex.: reembolso da Água que
-      // entra antes do boleto): o dinheiro já mexeu hoje, então a baixa
-      // vale hoje e o saldo da conta acompanha. Fora do grupo, nada muda.
+      // Contabiliza na data real da efetivação (hoje) — simples ou linha
+      // filha: o dinheiro mexeu hoje e o saldo acompanha; o lançamento
+      // continua na data prevista no Fluxo (Tiago, 2026-12-30).
       await services.transactions.setPaymentStatus(
         tx.id,
         !nowPaid,
-        child && !nowPaid ? { effectiveDate: todaySP() } : {}
+        !nowPaid ? { effectiveDate: todaySP() } : {}
       );
       bump();
     } catch (err) {
@@ -3264,7 +3268,7 @@ export default function FluxoScreen() {
       new Map([[tx.id, nowTransferred ? 'PENDING' : 'CONFIRMED']]), new Map()
     );
     try {
-      await services.transactions.setTransferStatus(tx.id, nowTransferred);
+      await services.transactions.setTransferStatus(tx.id, nowTransferred, nowTransferred ? { effectiveDate: todaySP() } : {});
       bump();
     } catch (err) {
       rollback();

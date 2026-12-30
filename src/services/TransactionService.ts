@@ -342,7 +342,7 @@ export class TransactionService {
     // o sufixo do marcador para rodar de novo. Backup antigo restaurado
     // não tem o marcador: o reparo roda na primeira promoção.
     const schemaRow = await this.db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-    const reparoMarker = `${schemaRow?.user_version ?? 0}:1`;
+    const reparoMarker = `${schemaRow?.user_version ?? 0}:2`;
     const reparoFeito = await this.db.getFirstAsync<{ value: string | null }>(
       "SELECT value FROM app_settings WHERE key = 'reparo_movimentos_schema'"
     );
@@ -351,7 +351,7 @@ export class TransactionService {
         `UPDATE financial_moves
             SET effective_date = (SELECT tx.occurred_on FROM transactions tx WHERE tx.id = financial_moves.transaction_id)
           WHERE installment_id IS NULL AND invoice_payment_id IS NULL
-            AND status IN ('CONFIRMED','VOIDED')
+            AND status = 'VOIDED' -- CONFIRMED divergente é efetivação antecipada legítima (contabiliza hoje, lançamento na data prevista)
             AND effective_date != (SELECT tx2.occurred_on FROM transactions tx2 WHERE tx2.id = financial_moves.transaction_id)
             AND EXISTS (SELECT 1 FROM transactions tx3
                          WHERE tx3.id = financial_moves.transaction_id
@@ -1020,9 +1020,9 @@ export class TransactionService {
             account_id: tx.account_id,
             direction: tx.type === 'INCOME' ? 'CREDIT' : 'DEBIT',
             amount_cents: tx.amount_cents,
-            // Sem data informada, vale o vencimento (comportamento de
-            // sempre). A linha filha do grupo informa HOJE: o dinheiro
-            // já entrou/saiu, o saldo acompanha na hora.
+            // Sem data informada, vale o vencimento (conciliação já moveu
+            // occurred_on para a data do banco). Efetivação manual informa
+            // HOJE: contabiliza na data real, lançamento na data prevista.
             effective_date: opts.effectiveDate ?? tx.occurred_on,
             status: 'CONFIRMED',
           });
@@ -1053,7 +1053,7 @@ export class TransactionService {
    *    PENDING (previsão), com payment_hold — a promoção automática não
    *    desfaz a escolha.
    */
-  async setTransferStatus(transactionId: string, transferred: boolean): Promise<void> {
+  async setTransferStatus(transactionId: string, transferred: boolean, opts: { effectiveDate?: string } = {}): Promise<void> {
     await this.db.transactionAsync(async () => {
       const tx = await this.transactions.getById(transactionId);
       if (!tx) throw new Error('Transação não encontrada');
@@ -1065,7 +1065,7 @@ export class TransactionService {
       if (transferred) {
         await this.db.runAsync(
           "UPDATE financial_moves SET status = 'CONFIRMED', effective_date = ? WHERE transaction_id = ? AND status = 'VOIDED'",
-          [tx.occurred_on, transactionId]
+          [opts.effectiveDate ?? tx.occurred_on, transactionId]
         );
         await this.transactions.setStatus(transactionId, 'CONFIRMED');
         await this.transactions.setPaymentHold(transactionId, false);
