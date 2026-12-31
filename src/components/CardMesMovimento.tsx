@@ -93,12 +93,17 @@ function segQ(q: number, a: number, b: number): number {
 }
 
 export function CardMesMovimento({
-  bg, title, icon, seal, sub, pct, leftText, rightText,
+  bg, title, briefTitle, icon, seal, sub, pct, leftText, rightText,
   rightExitsBrief = false, footLabel, footLabelExitsBrief = false,
   footValueCents, brief,
 }: {
   bg: string;
   title: string;
+  /** Título curto da faixa breve (opção 2 aprovada por Tiago,
+   *  2026-12-31): sem redundância, para título, selo e valor
+   *  de 4+ dígitos caberem sem truncar nem grudar. O card
+   *  cheio continua com o título inteiro. */
+  briefTitle?: string;
   icon: React.ReactNode;
   seal: React.ReactNode;
   /** Linha de detalhe do card cheio (recolhe atrás do título). */
@@ -163,8 +168,14 @@ export function CardMesMovimento({
         ],
   }), [q, labelTravelX, footLabelExitsBrief]);
   const sealStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: -(valueWidth * 0.85 + 8) * segQ(q.value, 0.35, 1) }],
+    transform: [{ translateX: -(valueWidth * 0.85 + 16) * segQ(q.value, 0.35, 1) }],
   }), [q, valueWidth]);
+  const titleFullStyle = useAnimatedStyle(() => ({
+    opacity: 1 - segQ(q.value, 0.35, 0.7),
+  }), [q]);
+  const titleBriefStyle = useAnimatedStyle(() => ({
+    opacity: segQ(q.value, 0.35, 0.7),
+  }), [q]);
   const valueStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -89 * segQ(q.value, 0.35, 1) }, { scale: 1 - 0.15 * segQ(q.value, 0.35, 1) }],
   }), [q]);
@@ -180,20 +191,35 @@ export function CardMesMovimento({
           // Máscara sólida desde o topo: o detalhe recolhe
           // atrás do título sem vazar por baixo dele.
           position: 'absolute', left: 0, right: 0, top: 0, zIndex: 6,
-          gap: 7, backgroundColor: bg,
+          gap: 10, backgroundColor: bg,
           paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4,
         }}
       >
         {icon}
-        <Text
-          className="font-extrabold text-white flex-1"
-          style={{ fontSize: 14 }}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
-        >
-          {title}
-        </Text>
+        <View className="flex-1" style={{ height: 19, justifyContent: 'center' }}>
+          <Animated.Text
+            className="font-extrabold text-white"
+            style={[{ fontSize: 14, position: 'absolute', left: 0, right: 0 }, titleFullStyle]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            importantForAccessibility={brief && briefTitle ? 'no-hide-descendants' : 'auto'}
+          >
+            {title}
+          </Animated.Text>
+          {briefTitle ? (
+            <Animated.Text
+              className="font-extrabold text-white"
+              style={[{ fontSize: 14, position: 'absolute', left: 0, right: 0 }, titleBriefStyle]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+              importantForAccessibility={brief ? 'auto' : 'no-hide-descendants'}
+            >
+              {briefTitle}
+            </Animated.Text>
+          ) : null}
+        </View>
         <Animated.View style={sealStyle}>
           {seal}
         </Animated.View>
@@ -260,7 +286,7 @@ export function CardMesMovimento({
       <Animated.Text
         className="font-extrabold text-white tabular-nums"
         style={[{
-          position: 'absolute', right: 14, top: 102, zIndex: 7, fontSize: 18,
+          position: 'absolute', right: 14, top: 102, zIndex: 7, fontSize: 18, flexShrink: 0,
           backgroundColor: bg, paddingHorizontal: 2,
         }, valueStyle]}
         onLayout={(e) => setValueWidth(e.nativeEvent.layout.width)}

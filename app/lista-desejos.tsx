@@ -456,6 +456,7 @@ export default function ListaDesejosScreen() {
         <CardMesMovimento
           bg="#92400E"
           title="Como conseguir comprar"
+          briefTitle="Programação"
           icon={<CalendarioIcon />}
           seal={(
             <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#FEF3C7' }}>

@@ -381,6 +381,7 @@ export default function PoupancaScreen() {
         <CardMesMovimento
           bg="#0F766E"
           title="Guardado no mês"
+          briefTitle="Guardado"
           icon={<DinheiroIcon />}
           seal={(
             <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#CCFBF1' }}>

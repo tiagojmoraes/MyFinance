@@ -182,6 +182,7 @@ function TotalCard({ summary, pct, over, brief }: {
     <CardMesMovimento
       bg={over ? '#7F1D1D' : '#064E3B'}
       title="Orçamento do mês"
+      briefTitle="Orçamento"
       icon={<BarrinhasIcon />}
       seal={<Seal over={over} />}
       sub={(
