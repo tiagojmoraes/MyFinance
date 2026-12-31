@@ -502,25 +502,21 @@ export default function AjustesScreen() {
         </Text>
       </Group>
 
-      {/* BACKUP (2026-12-31, Tiago, print aprovado): estado, Gerar e
-          compartilhar verde e Restaurar âmbar lado a lado. Drive, opções
-          avançadas e JSON cru saíram da tela e do código. */}
+      {/* BACKUP (2026-12-31, Tiago, print aprovado): estado, Fazer backup
+          verde e Restaurar âmbar lado a lado, uma linha cada. Drive,
+          opções avançadas e JSON cru saíram da tela e do código. */}
       <Group
         icon={<Feather name="download" size={21} color="#92600A" />}
         title="Backup"
-        summary="Cópia dos seus dados, no seu aparelho"
       >
         <Text className="text-[15px] font-bold text-slate-900 mt-3">
           {lastBackup
             ? `No aparelho: ${formatBackupName(lastBackup)} ✓`
             : 'No aparelho: nenhuma cópia ainda'}
         </Text>
-        <Text className="text-[12.5px] text-slate-500 mt-1">
-          Um backup só — gerar um novo apaga o anterior.
-        </Text>
         <View className="flex-row gap-[9px] mt-3">
           <View className="flex-1">
-            <Button label="Gerar e compartilhar" onPress={backupNow} />
+            <Button label="Fazer backup" onPress={backupNow} />
           </View>
           <View className="flex-1">
             <Button
