@@ -55,6 +55,14 @@
  * Aba Contas ganha "Já vinculadas" recolhido, só leitura. Espaço em
  * tela é vital: pendente protagonista, histórico nunca empurra.
  *
+ * 2026-12-31 (vídeo do Tiago, correção do histórico): sem flechinha em
+ * nenhum nível — só nome + bolinha vermelha da quantidade, clicou
+ * abre, clicou recolhe; aberto parado recolhe sozinho em ~3,5s (dedo
+ * pousado segura). "Já vinculadas" agrupa por conta do app com nome
+ * completo (os CDBs da mesma poupança viram uma linha com a
+ * quantidade). Histórico de Lançamentos vem também do aparelho
+ * (importados gravados + última lista guardada), não só da busca.
+ *
  * 2026-12-21 (depois): abrir a Revisão ficava eternamente em "Buscando…"
  * — a busca era sequencial (banco a banco, conta a conta, teto de 30s
  * por pedido) e a tela só pintava no fim. Agora a última lista buscada
@@ -303,27 +311,38 @@ const HistoryRow = React.memo(function HistoryRow({
 });
 
 /** Linha recolhida do histórico (mês, conta, Já vinculadas): toque
- *  generoso na linha inteira, bolinha vermelha da quantidade, setinha. */
-const HistoryHead = React.memo(function HistoryHead({ label, count, open, headKey, indent, amber, onToggle }: {
+ *  generoso na linha inteira, só nome + bolinha vermelha da quantidade
+ *  — sem flechinha (Tiago, vídeo 2026-12-31): clicou abre, clicou
+ *  recolhe. Sem onToggle, a linha agrupada basta (nada a abrir).
+ *  Dedo pousado segura o recolhimento automático. */
+const HistoryHead = React.memo(function HistoryHead({ label, count, open, headKey, indent, amber, onToggle, onHold, onRelease }: {
   label: string; count: number; open: boolean; headKey: string; indent?: boolean; amber?: boolean;
-  onToggle: (key: string) => void;
+  onToggle?: (key: string) => void;
+  onHold: () => void;
+  onRelease: () => void;
 }) {
+  const inner = (
+    <View className="flex-row items-center gap-2.5">
+      <Text className={`${indent ? 'text-sm' : 'text-base'} font-bold ${amber ? 'text-[#92600A]' : 'text-slate-900'}`}>{label}</Text>
+      <View className="rounded-full min-w-[24px] h-6 px-[7px] items-center justify-center bg-[#B91C1C]">
+        <Text className="text-white text-xs font-extrabold">{count}</Text>
+      </View>
+    </View>
+  );
+  const className = `bg-white border border-[#E7E2D5] rounded-2xl ${indent ? 'ml-[18px] px-4 py-3' : 'px-[18px] py-[15px]'} mt-2`;
+  if (!onToggle) return <View className={className}>{inner}</View>;
   return (
     <Pressable
       onPress={() => onToggle(headKey)}
+      onPressIn={onHold}
+      onPressOut={onRelease}
       accessibilityRole="button"
       accessibilityLabel={`${label}, ${count} ${count === 1 ? 'item' : 'itens'}`}
       accessibilityState={{ expanded: open }}
       hitSlop={6}
-      className={`bg-white border border-[#E7E2D5] rounded-2xl ${indent ? 'ml-[18px] px-4 py-3' : 'px-[18px] py-[15px]'} mt-2 active:opacity-70`}
+      className={`${className} active:opacity-70`}
     >
-      <View className="flex-row items-center gap-2.5">
-        <Text className={`${indent ? 'text-sm' : 'text-base'} font-bold ${amber ? 'text-[#92600A]' : 'text-slate-900'}`}>{label}</Text>
-        <View className="rounded-full min-w-[24px] h-6 px-[7px] items-center justify-center bg-[#B91C1C]">
-          <Text className="text-white text-xs font-extrabold">{count}</Text>
-        </View>
-        <Text className="ml-auto text-slate-400 font-bold">{open ? '▾' : '›'}</Text>
-      </View>
+      {inner}
     </Pressable>
   );
 });
@@ -388,6 +407,27 @@ export default function PluggyRevisaoScreen() {
   const [openHistMonth, setOpenHistMonth] = React.useState<string | null>(null);
   const [openHistAccount, setOpenHistAccount] = React.useState<string | null>(null);
   const [vinculadasOpen, setVinculadasOpen] = React.useState(false);
+  const [openVinculadaGroup, setOpenVinculadaGroup] = React.useState<string | null>(null);
+  /** Histórico guardado no aparelho (importados gravados + feitos da
+   *  última lista): continua lá mesmo se a busca voltar vazia. */
+  const [localHistory, setLocalHistory] = React.useState<PluggyReviewItem[]>([]);
+  /** Dedo pousado no histórico segura o recolhimento automático. */
+  const [histHolding, setHistHolding] = React.useState(false);
+  const holdHistory = React.useCallback(() => setHistHolding(true), []);
+  const releaseHistory = React.useCallback(() => setHistHolding(false), []);
+  // Aberto parado recolhe sozinho em ~3,5s (pedido dele neste vídeo;
+  // resto do app usa 2,5s). Qualquer abertura/troca rearma o relógio.
+  React.useEffect(() => {
+    if (histHolding) return;
+    if (!openHistMonth && !openHistAccount && !vinculadasOpen && !openVinculadaGroup) return;
+    const timer = setTimeout(() => {
+      setOpenHistMonth(null);
+      setOpenHistAccount(null);
+      setVinculadasOpen(false);
+      setOpenVinculadaGroup(null);
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [histHolding, openHistMonth, openHistAccount, vinculadasOpen, openVinculadaGroup]);
   /** Espelho do estado para os handlers estáveis das linhas memoizadas:
    *  eles recebem só a chave e acham o item/categoria ATUAIS aqui, sem
    *  fechar sobre a lista do render em que a linha foi criada (categoria
@@ -519,16 +559,27 @@ export default function PluggyRevisaoScreen() {
   React.useEffect(() => {
     let alive = true;
     void (async () => {
-      const [cached, novas, undecidedCount, savedLinks, accs, cards] = await Promise.all([
+      const [cached, novas, undecidedCount, savedLinks, accs, cards, importedLocal] = await Promise.all([
         services.pluggy.getPersistedReview().catch(() => null),
         services.pluggy.getUndecidedAccounts().catch(() => []),
         services.pluggy.countUndecided().catch(() => 0),
         services.pluggy.getAccountLinks().catch(() => ({})),
         services.form.loadAllAndSavingsAccounts().catch(() => ({ all: [], savings: [] })),
         services.form.loadCards().catch(() => []),
+        services.pluggy.getLocalHistoryItems().catch(() => []),
       ]);
       if (!alive) return;
       if (cached && !hasLoadedRef.current) applyReview(cached.items);
+      // Histórico do aparelho: importados gravados + feitos (efetivado/
+      // ignorado) da última lista guardada, sem duplicar chave.
+      const localByKey = new Map<string, PluggyReviewItem>();
+      for (const item of importedLocal) localByKey.set(item.key, item);
+      for (const item of cached?.items ?? []) {
+        if (item.status !== 'NEW_TX' && item.status !== 'AMBIGUOUS' && item.status !== 'TO_CONFIRM') {
+          localByKey.set(item.key, item);
+        }
+      }
+      setLocalHistory([...localByKey.values()]);
       setContasNovas((prev) => prev ?? novas);
       setUndecided((prev) => (contasNovasRef.current ? prev : Math.max(undecidedCount, novas.length)));
       setLinks(savedLinks);
@@ -722,7 +773,13 @@ export default function PluggyRevisaoScreen() {
   const toggleHistAccount = React.useCallback((key: string) => {
     setOpenHistAccount((cur) => (cur === key ? null : key));
   }, []);
-  const toggleVinculadas = React.useCallback(() => setVinculadasOpen((v) => !v), []);
+  const toggleVinculadas = React.useCallback(() => {
+    setVinculadasOpen((v) => !v);
+    setOpenVinculadaGroup(null);
+  }, []);
+  const toggleVinculadaGroup = React.useCallback((key: string) => {
+    setOpenVinculadaGroup((cur) => (cur === key ? null : key));
+  }, []);
 
   // Seções e agrupamentos memoizados: repintar (busy, categoria aberta)
   // não refaz filter/group da lista inteira.
@@ -744,16 +801,42 @@ export default function PluggyRevisaoScreen() {
   const novosGrouped = React.useMemo(() => groupByLocalLabel(novos), [novos]);
   const aEfetivarGrouped = React.useMemo(() => groupByLocalLabel(aEfetivar), [aEfetivar]);
   const ambiguosGrouped = React.useMemo(() => groupByLocalLabel(ambiguos), [ambiguos]);
-  const historico = React.useMemo(
-    () => groupHistory([...existentes, ...ignorados].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))),
-    [existentes, ignorados]
-  );
-  const historicoCount = existentes.length + ignorados.length;
-  /** Já vinculadas (aba Contas, só leitura): vínculo salvo, sem as recusadas. */
+  // Histórico = feitos da busca atual + feitos guardados no aparelho,
+  // sem duplicar chave; a busca atual vence (status mais novo) e item
+  // que voltou a pendente (restaurado) sai do histórico.
+  const historicoItems = React.useMemo(() => {
+    const pendingKeys = new Set([...novos, ...ambiguos, ...aEfetivar].map((i) => i.key));
+    const byKey = new Map<string, PluggyReviewItem>();
+    for (const item of localHistory) if (!pendingKeys.has(item.key)) byKey.set(item.key, item);
+    for (const item of [...existentes, ...ignorados]) byKey.set(item.key, item);
+    return [...byKey.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  }, [localHistory, existentes, ignorados, novos, ambiguos, aEfetivar]);
+  const historico = React.useMemo(() => groupHistory(historicoItems), [historicoItems]);
+  const historicoCount = historicoItems.length;
+  /** Já vinculadas (aba Contas, só leitura): vínculo salvo, sem as
+   *  recusadas, AGRUPADO por conta do app com nome completo — os CDBs
+   *  vinculados à mesma poupança são uma linha só com a quantidade
+   *  (vídeo 2026-12-31: 23 linhas "Caução · poupança" repetidas). */
   const vinculadas = React.useMemo(
     () => Object.values(links).filter((l) => l.kind !== 'declined'),
     [links]
   );
+  const vinculadasGrouped = React.useMemo(() => {
+    const fullLabel = (l: PluggyAccountLink): string => {
+      const pool = l.kind === 'card' ? localCards : l.kind === 'investment' ? localSavings : localAccounts;
+      return pool.find((o) => o.id === l.localId)?.label
+        ?? localAccounts.find((o) => o.id === l.localId)?.label
+        ?? l.label;
+    };
+    const byGroup = new Map<string, { key: string; label: string; links: PluggyAccountLink[] }>();
+    for (const l of vinculadas) {
+      const key = `${l.kind}:${l.localId}`;
+      const group = byGroup.get(key) ?? { key, label: fullLabel(l), links: [] };
+      group.links.push(l);
+      byGroup.set(key, group);
+    }
+    return [...byGroup.values()].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+  }, [vinculadas, localAccounts, localSavings, localCards]);
 
   // Monta o elemento da linha memoizada desmontando o item em props
   // primitivas. busy/editing são booleanos por linha (só a afetada
@@ -1000,19 +1083,48 @@ export default function PluggyRevisaoScreen() {
               open={vinculadasOpen}
               headKey="vinculadas"
               onToggle={toggleVinculadas}
+              onHold={holdHistory}
+              onRelease={releaseHistory}
             />
-            {vinculadasOpen
-              ? vinculadas.map((l, idx) => (
-                  <Card key={`${l.kind}-${l.localId}-${idx}`} className="!py-3 mb-1 mt-2">
-                    <View className="flex-row items-center gap-2">
-                      <Text className="font-semibold text-slate-500 flex-1">{l.label}</Text>
-                      <Text className="text-xs text-slate-400">
-                        {l.kind === 'card' ? 'cartão' : l.kind === 'investment' ? 'poupança' : 'conta'}
-                      </Text>
+            {vinculadasOpen ? (
+              <View onTouchStart={holdHistory} onTouchEnd={releaseHistory} onTouchCancel={releaseHistory}>
+                {vinculadasGrouped.map((g) => {
+                  const groupOpen = openVinculadaGroup === g.key;
+                  // Detalhe só quando há o que mostrar (saldo guardado do
+                  // investimento); só repetição, a linha agrupada basta.
+                  const hasDetail = g.links.some((l) => l.balanceCents != null);
+                  return (
+                    <View key={g.key}>
+                      <HistoryHead
+                        label={g.label}
+                        count={g.links.length}
+                        open={groupOpen}
+                        headKey={g.key}
+                        indent
+                        amber
+                        onToggle={hasDetail ? toggleVinculadaGroup : undefined}
+                        onHold={holdHistory}
+                        onRelease={releaseHistory}
+                      />
+                      {groupOpen && hasDetail
+                        ? g.links.map((l, idx) => (
+                            <Card key={`${g.key}-${idx}`} className="!py-3 mb-1 mt-2 ml-[18px]">
+                              <View className="flex-row items-center gap-2">
+                                <Text className="font-semibold text-slate-500 flex-1">
+                                  {l.kind === 'card' ? 'Cartão' : l.kind === 'investment' ? 'Investimento' : 'Conta'}
+                                </Text>
+                                {l.balanceCents != null ? (
+                                  <Text className="font-bold text-slate-400">{formatBRL(l.balanceCents)}</Text>
+                                ) : null}
+                              </View>
+                            </Card>
+                          ))
+                        : null}
                     </View>
-                  </Card>
-                ))
-              : null}
+                  );
+                })}
+              </View>
+            ) : null}
           </View>
         ) : null}
         </>
@@ -1068,6 +1180,8 @@ export default function PluggyRevisaoScreen() {
                     open={openHistMonth === m.ym}
                     headKey={m.ym}
                     onToggle={toggleHistMonth}
+                    onHold={holdHistory}
+                    onRelease={releaseHistory}
                   />
                   {openHistMonth === m.ym
                     ? m.accounts.map((a) => {
@@ -1083,9 +1197,16 @@ export default function PluggyRevisaoScreen() {
                               indent
                               amber
                               onToggle={toggleHistAccount}
+                              onHold={holdHistory}
+                              onRelease={releaseHistory}
                             />
                             {accountOpen ? (
-                              <View className="ml-[18px] mt-2">
+                              <View
+                                className="ml-[18px] mt-2"
+                                onTouchStart={holdHistory}
+                                onTouchEnd={releaseHistory}
+                                onTouchCancel={releaseHistory}
+                              >
                                 {a.items.map((item) => renderHistoryRow(item))}
                               </View>
                             ) : null}

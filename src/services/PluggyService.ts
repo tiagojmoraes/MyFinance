@@ -697,6 +697,72 @@ export class PluggyService {
     return rows.map((r) => r.pluggy_tx_id);
   }
 
+  /** Histórico do Conciliar vindo do aparelho (2026-12-31, vídeo do
+   *  Tiago): o que já foi importado pela sincronização está gravado em
+   *  `transactions` com a referência do banco — o histórico não pode
+   *  depender só da última busca (busca vazia/falha apagava o histórico
+   *  da tela mesmo com tudo feito e guardado). Uma consulta só. */
+  async getLocalHistoryItems(): Promise<PluggyReviewItem[]> {
+    const [links, rows] = await Promise.all([
+      this.getAccountLinks().catch(() => ({}) as Record<string, PluggyAccountLink>),
+      this.db.getAllAsync<{
+        id: string; description: string; amountCents: number; occurredOn: string;
+        type: string; accountId: string | null; cardId: string | null;
+        externalRefId: string; accountName: string | null; cardName: string | null;
+      }>(
+        `SELECT t.id AS "id", t.description AS "description",
+                t.amount_cents AS "amountCents", t.occurred_on AS "occurredOn",
+                t.type AS "type", t.account_id AS "accountId", t.card_id AS "cardId",
+                t.external_ref_id AS "externalRefId",
+                a.name AS "accountName", c.name AS "cardName"
+           FROM transactions t
+           LEFT JOIN accounts a ON a.id = t.account_id
+           LEFT JOIN cards c ON c.id = t.card_id
+          WHERE t.status != 'VOIDED'
+            AND ((t.source_system IN ('OFX_BANK', 'OFX_CARD')
+                  AND t.external_ref_id >= 'PLUGGY:' AND t.external_ref_id < 'PLUGGY;')
+                 OR (t.source_system = 'PLUGGY' AND t.external_ref_id IS NOT NULL))
+          ORDER BY t.occurred_on DESC`
+      ),
+    ]);
+    const labelByLocalId = new Map<string, string>();
+    for (const link of Object.values(links)) {
+      if (link.kind !== 'declined' && link.localId) labelByLocalId.set(link.localId, link.label);
+    }
+    return rows.map((row) => {
+      const localId = row.cardId ?? row.accountId ?? '';
+      const key = row.externalRefId.startsWith('PLUGGY:')
+        ? row.externalRefId.slice('PLUGGY:'.length)
+        : row.externalRefId;
+      const isCredit = row.type === 'INCOME';
+      return {
+        key,
+        pluggyTx: {
+          id: key,
+          accountId: '',
+          date: row.occurredOn,
+          description: row.description,
+          amount: row.amountCents / 100,
+          type: isCredit ? 'CREDIT' : 'DEBIT',
+          status: null,
+          category: null,
+        },
+        localKind: row.cardId ? 'card' : 'account',
+        localId,
+        localLabel: labelByLocalId.get(localId) ?? row.cardName ?? row.accountName ?? 'Conta vinculada',
+        amountCents: row.amountCents,
+        date: row.occurredOn,
+        description: row.description,
+        status: 'ALREADY_IMPORTED',
+        matchedTxId: row.id,
+        installmentId: null,
+        installmentLabel: null,
+        suggestedCategoryId: null,
+        reason: 'Já importado antes',
+      } satisfies PluggyReviewItem;
+    });
+  }
+
   // --- rede (via proxy para o segredo; direto na Pluggy com a apiKey) ---
 
   private async proxyPost(path: string, body: unknown): Promise<Record<string, unknown>> {
@@ -1109,13 +1175,27 @@ export class PluggyService {
       return totals;
     };
 
-    // Rede em paralelo por conta vinculada; a classificação abaixo
-    // continua sequencial no banco local (sem corrida nos totais).
+    // A classificação abaixo continua sequencial no banco local
+    // (sem corrida nos totais).
     const activeIds = linkedIds.filter((id) => {
       const l = links[id];
       return l && l.kind !== 'declined' && l.kind !== 'investment';
     });
     const fetched = new Map<string, { txs: PluggyTransaction[]; bills: PluggyBill[] }>();
+    // Rede em paralelo por conta vinculada. (2026-12-31: a limpeza do
+    // backup sem Drive levou este laço junto com a captura crua e a
+    // revisão passou a classificar lista vazia — Lançamentos e o
+    // histórico sumiram da tela. Restaurado sem a captura.)
+    await Promise.all(
+      activeIds.map(async (id) => {
+        const link = links[id];
+        const [txs, cardBills] = await Promise.all([
+          this.fetchAllTransactions(id, { dateFrom, dateTo }),
+          link.kind === 'card' ? this.listBills(id) : Promise.resolve([] as PluggyBill[]),
+        ]);
+        fetched.set(id, { txs, bills: cardBills });
+      })
+    );
     // Classificação EM LOTE (2026-12-21): antes eram até 4 consultas
     // POR lançamento (já importado x2 + candidatos efetivado/previsto),
     // ~500 consultas para 120 itens — no aparelho, segundos de fila no
