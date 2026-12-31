@@ -5,15 +5,17 @@
  *  · o orçamento aponta para UMA categoria (item ou subitem) com VIGÊNCIA:
  *    alterar vale do mês editado para frente, o passado fica como estava
  *    (budget_versions; regra do Tiago em 2026-12-28);
- *  · "GASTOU" no mês = TUDO daquela categoria:
- *      - despesas SIMPLES do mês (à vista em conta, compras no cartão,
- *        ocorrências de contas fixas, linhas de grupos consolidados) pela
- *        DATA DO LANÇAMENTO (occurred_on) — CONFIRMED e PREVISÃO (PENDING);
- *      - PARCELAS (em conta e no cartão) pelo MÊS DA COMPRA (v72 — regra do
- *        usuário: "o orçamento é dentro do mês mesmo que o pagamento seja no
- *        próximo"): o plano INTEIRO soma no mês da transação-âncora, pela
- *        occurred_on dela — nunca espalhado pelos vencimentos até 2027. A
- *        âncora fica FORA da soma para não contar em dobro;
+ *  · "GASTOU" no mês = gasto PONTUAL daquela categoria (regra do Tiago em
+ *    2026-12-31: orçamento controla o gasto que ele honra naquele mês;
+ *    pagamento FIXO e PARCELADO não compõem orçamento, em nenhum mês):
+ *      - despesas SIMPLES à vista do mês (em conta, débito, cartão à vista,
+ *        NF-e pelo split, linhas de grupos consolidados) pela DATA DO
+ *        LANÇAMENTO (occurred_on) — CONFIRMED e PREVISÃO (PENDING). Compra
+ *        à vista no cartão conta pela data da COMPRA, não do pagamento
+ *        (anti-pedalada);
+ *      - FORA: ocorrência de conta fixa (recurrence_rule_id) e compra
+ *        parcelada (âncora/plano de parcelas) — são pagamento, não decisão
+ *        do mês; moram no Fluxo, não consomem meta de ninguém;
  *  · v72 — PAI COBRE A SUBÁRVORE INTEIRA: o gasto do item pai inclui TODAS as
  *    subcategorias dele (coletânea recursiva), tenham elas orçamento ou não
  *    — antes, subitens sem orçamento escapavam da composição do pai;
@@ -31,7 +33,7 @@
 
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
-import { nowIso, lastDayNumberOf, monthRange, monthOf, todaySP, addMonths, addDays, monthAdd, dayInMonth } from '../lib/dates';
+import { nowIso, lastDayNumberOf, monthRange, monthOf, todaySP, monthAdd } from '../lib/dates';
 import { VersionedCache } from '../lib/versionedCache';
 import { budgetCoverage, type BudgetCoverage } from '../lib/budgetCoverage';
 import { normalizeUnitToken } from '../parsers/nfceText';
@@ -138,7 +140,6 @@ interface BudgetSummaryPrefetch {
   budgets: BudgetRow[];
   catRows: Array<{ id: string; parent_id: string | null; name: string; icon?: string | null }>;
   simpleRows: Array<{ cid: string; pending: number; confirmed: number }>;
-  instRows: Array<{ cid: string; pending: number; confirmed: number }>;
   splitRows: Array<{ tx_id: string; cid: string | null; pending: number; confirmed: number; split_json: string | null }>;
 }
 
@@ -404,7 +405,10 @@ export class BudgetService {
         `SELECT t.description AS name, t.occurred_on AS date, t.amount_cents AS cents, c.name AS categoryName, 1 AS qty, 'UN' AS unit, NULL AS baseUnit
            FROM transactions t JOIN categories c ON c.id=t.category_id
           WHERE t.type='EXPENSE' AND t.kind='SIMPLE' AND t.status!='VOIDED'
-            AND t.source_system!='INSTALLMENT' AND t.category_id IN (${ph})
+            AND t.source_system!='INSTALLMENT' AND t.recurrence_rule_id IS NULL
+            AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
+                              WHERE original_transaction_id IS NOT NULL)
+            AND t.category_id IN (${ph})
             AND t.occurred_on>=? AND t.occurred_on<?
             AND t.id NOT IN (SELECT transaction_id FROM nfce_documents WHERE transaction_id IS NOT NULL)`,
         [...target, range.start, range.end] as never),
@@ -419,7 +423,10 @@ export class BudgetService {
            LEFT JOIN products_catalog p ON p.id=i.product_id
            LEFT JOIN categories c ON c.id=p.category_id
            LEFT JOIN categories tc ON tc.id=t.category_id
-          WHERE t.status!='VOIDED' AND t.occurred_on>=? AND t.occurred_on<?
+          WHERE t.status!='VOIDED' AND t.recurrence_rule_id IS NULL
+            AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
+                              WHERE original_transaction_id IS NOT NULL)
+            AND t.occurred_on>=? AND t.occurred_on<?
             AND (p.category_id IN (${ph})
                  OR (p.category_id IS NULL AND t.category_id IN (${ph})))`,
         [range.start, range.end, ...target, ...target] as never),
@@ -471,7 +478,10 @@ export class BudgetService {
                 'UN' AS unit, NULL AS baseUnit, t.category_id AS catId, t.category_id AS txCatId
            FROM transactions t JOIN categories c ON c.id=t.category_id
           WHERE t.type='EXPENSE' AND t.kind='SIMPLE' AND t.status!='VOIDED'
-            AND t.source_system!='INSTALLMENT' AND t.category_id IN (${ph})
+            AND t.source_system!='INSTALLMENT' AND t.recurrence_rule_id IS NULL
+            AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
+                              WHERE original_transaction_id IS NOT NULL)
+            AND t.category_id IN (${ph})
             AND t.occurred_on>=? AND t.occurred_on<?
             AND t.id NOT IN (SELECT transaction_id FROM nfce_documents WHERE transaction_id IS NOT NULL)`,
         [...union, range.start, range.end] as never),
@@ -486,7 +496,10 @@ export class BudgetService {
            LEFT JOIN products_catalog p ON p.id=i.product_id
            LEFT JOIN categories c ON c.id=p.category_id
            LEFT JOIN categories tc ON tc.id=t.category_id
-          WHERE t.status!='VOIDED' AND t.occurred_on>=? AND t.occurred_on<?
+          WHERE t.status!='VOIDED' AND t.recurrence_rule_id IS NULL
+            AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
+                              WHERE original_transaction_id IS NOT NULL)
+            AND t.occurred_on>=? AND t.occurred_on<?
             AND (p.category_id IN (${ph})
                  OR (p.category_id IS NULL AND t.category_id IN (${ph})))`,
         [range.start, range.end, ...union, ...union] as never),
@@ -539,7 +552,7 @@ export class BudgetService {
     const start = monthRange(fromMonth).start;
     const end = monthRange(toMonth).end;
     const catRows = context.catRows;
-    const [simpleRows, instRows, splitRows] = await Promise.all([
+    const [simpleRows, splitRows] = await Promise.all([
       this.db.getAllAsync<{ ym: string; cid: string; pending: number; confirmed: number }>(
         `SELECT substr(t.occurred_on,1,7) AS ym, t.category_id AS cid,
                 COALESCE(SUM(CASE WHEN t.status = 'PENDING' THEN t.amount_cents ELSE 0 END), 0) AS pending,
@@ -547,20 +560,11 @@ export class BudgetService {
            FROM transactions t
           WHERE t.type = 'EXPENSE' AND t.kind = 'SIMPLE'
             AND t.status != 'VOIDED' AND t.source_system != 'INSTALLMENT'
+            AND t.recurrence_rule_id IS NULL
             AND t.category_id IS NOT NULL
             AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
                               WHERE original_transaction_id IS NOT NULL)
             AND t.occurred_on >= ? AND t.occurred_on < ?
-          GROUP BY ym, t.category_id`, [start, end] as never),
-      this.db.getAllAsync<{ ym: string; cid: string; pending: number; confirmed: number }>(
-        `SELECT substr(t.occurred_on,1,7) AS ym, t.category_id AS cid,
-                COALESCE(SUM(t.amount_cents - COALESCE(paid.cents,0)), 0) AS pending,
-                COALESCE(SUM(COALESCE(paid.cents,0)), 0) AS confirmed
-           FROM installment_plans p
-           JOIN transactions t ON t.id = p.original_transaction_id
-           LEFT JOIN (SELECT plan_id, SUM(amount_cents) AS cents FROM installments
-                       WHERE status = 'PAID' GROUP BY plan_id) paid ON paid.plan_id = p.id
-          WHERE t.category_id IS NOT NULL AND t.occurred_on >= ? AND t.occurred_on < ?
           GROUP BY ym, t.category_id`, [start, end] as never),
       this.db.getAllAsync<{ ym: string; tx_id: string; cid: string | null; pending: number; confirmed: number; split_json: string | null }>(
         `SELECT substr(t.occurred_on,1,7) AS ym, t.id AS tx_id, t.category_id AS cid,
@@ -570,6 +574,9 @@ export class BudgetService {
            FROM transactions t
            JOIN nfce_documents d ON d.transaction_id = t.id
           WHERE t.type = 'EXPENSE' AND t.status != 'VOIDED'
+            AND t.recurrence_rule_id IS NULL
+            AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
+                              WHERE original_transaction_id IS NOT NULL)
             AND t.occurred_on >= ? AND t.occurred_on < ?`, [start, end] as never),
     ]);
     const out = new Map<string, BudgetMonthSummary>();
@@ -577,7 +584,6 @@ export class BudgetService {
       const summary = await this.computeMonthSummary(month, {
         budgets, catRows,
         simpleRows: simpleRows.filter((r) => r.ym === month),
-        instRows: instRows.filter((r) => r.ym === month),
         splitRows: splitRows.filter((r) => r.ym === month),
       });
       this.summaryCache.set(`summary|${month}`, dataVersion, summary);
@@ -593,11 +599,12 @@ export class BudgetService {
       return { items: [], budgetedCents: 0, spentCents: 0, previstoCents: 0, efetivadoCents: 0, remainingCents: 0 };
     }
 
-    // (1) Despesas SIMPLES do mês (à vista, cartão à vista, fixas, linhas de grupo):
-    //     pela data do lançamento. v68: PENDING e CONFIRMED somados SEPARADOS —
-    //     "Previsto" (ainda não efetivado) e "Gasto" (já efetivado).
-    //     Fora: cabeçalhos CONSOLIDATED (contam pelos filhos) e
-    //     âncoras de parcelamento (contam pelas parcelas).
+    // (1) Despesas SIMPLES à vista do mês (conta, cartão à vista, linhas de
+    //     grupo): pela data do lançamento. v68: PENDING e CONFIRMED somados
+    //     SEPARADOS — "Previsto" (ainda não efetivado) e "Gasto" (já efetivado).
+    //     Fora (2026-12-31): cabeçalhos CONSOLIDATED (contam pelos filhos),
+    //     ocorrência de conta FIXA (recurrence_rule_id) e âncora de compra
+    //     PARCELADA — fixo e parcelado não compõem orçamento.
     //     v72: SEM filtro de categoria — a composição do pai (subárvore
     //     inteira) precisa do gasto de TODAS as categorias.
     // v86 (DESEMPENHO): faixa indexável no lugar de substr(occurred_on,1,7).
@@ -610,32 +617,12 @@ export class BudgetService {
         WHERE t.type = 'EXPENSE' AND t.kind = 'SIMPLE'
           AND t.status != 'VOIDED'
           AND t.source_system != 'INSTALLMENT'
+          AND t.recurrence_rule_id IS NULL
           AND t.category_id IS NOT NULL
           AND t.id NOT IN (
             SELECT original_transaction_id FROM installment_plans
              WHERE original_transaction_id IS NOT NULL
           )
-          AND t.occurred_on >= ? AND t.occurred_on < ?
-        GROUP BY t.category_id`,
-      [spentRange.start, spentRange.end] as never
-    );
-
-    // (2) v72 — Parcelas pelo MÊS DA COMPRA (âncora): o plano inteiro soma no
-    //     mês da occurred_on da transação-âncora — "o orçamento é dentro do mês
-    //     mesmo que o pagamento seja no próximo". Pendente = parcelas em
-    //     aberto (Previsto); pago = parcelas quitadas (Gasto).
-    // Unificação: total do plano vem da âncora (regra), pago das físicas;
-    // pendente = total - pago. Não depende de quantas parcelas estão
-    // materializadas na janela.
-    const instRows = prefetch?.instRows ?? await this.db.getAllAsync<{ cid: string; pending: number; confirmed: number }>(
-      `SELECT t.category_id AS cid,
-              COALESCE(SUM(t.amount_cents - COALESCE(paid.cents,0)), 0) AS pending,
-              COALESCE(SUM(COALESCE(paid.cents,0)), 0) AS confirmed
-         FROM installment_plans p
-         JOIN transactions t ON t.id = p.original_transaction_id
-         LEFT JOIN (SELECT plan_id, SUM(amount_cents) AS cents FROM installments
-                     WHERE status = 'PAID' GROUP BY plan_id) paid ON paid.plan_id = p.id
-        WHERE t.category_id IS NOT NULL
           AND t.occurred_on >= ? AND t.occurred_on < ?
         GROUP BY t.category_id`,
       [spentRange.start, spentRange.end] as never
@@ -649,18 +636,12 @@ export class BudgetService {
       prevByCat.set(r.cid, (prevByCat.get(r.cid) ?? 0) + r.pending);
       efetByCat.set(r.cid, (efetByCat.get(r.cid) ?? 0) + r.confirmed);
     }
-    for (const r of instRows) {
-      spentByCat.set(r.cid, (spentByCat.get(r.cid) ?? 0) + r.pending + r.confirmed);
-      prevByCat.set(r.cid, (prevByCat.get(r.cid) ?? 0) + r.pending);
-      efetByCat.set(r.cid, (efetByCat.get(r.cid) ?? 0) + r.confirmed);
-    }
-
     // v100 — SPLIT DE ORÇAMENTO POR NF: quando a NF tem
     // `budget_split_json` (gravado pelo NfceService em cada classificação,
     // incluindo a tardia), os valores alocados às categorias dos produtos
     // SOMAM no orçamento delas — e como o pai cobre a subárvore inteira,
     // NÃO precisa de orçamento próprio lá. O que ficou na categoria do
-    // lançamento SUBTRAI do que simple/instRows somaram lá (para não contar
+    // lançamento SUBTRAI do que simpleRows somou lá (para não contar
     // em dobro). O snapshot é REESCRITO a cada reclassificação.
     const splitRows = prefetch?.splitRows ?? await this.db.getAllAsync<{
       tx_id: string; cid: string | null; pending: number; confirmed: number; split_json: string | null;
@@ -672,6 +653,9 @@ export class BudgetService {
          FROM transactions t
          JOIN nfce_documents d ON d.transaction_id = t.id
         WHERE t.type = 'EXPENSE' AND t.status != 'VOIDED'
+          AND t.recurrence_rule_id IS NULL
+          AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
+                            WHERE original_transaction_id IS NOT NULL)
           AND t.occurred_on >= ? AND t.occurred_on < ?`,
       [spentRange.start, spentRange.end] as never
     );
@@ -855,14 +839,14 @@ export class BudgetService {
 
   /**
    * v18 — COMPROMISSO JÁ PREVISTO do mês nas categorias COM orçamento ativo,
-   * pelo VENCIMENTO (não pela âncora): parcelas EM CONTA com débito agendado
-   * no mês + faturas de cartão vencendo no mês (só a parte das categorias
-   * orçadas, limitada ao valor em aberto da fatura).
+   * pelo VENCIMENTO: faturas de cartão vencendo no mês, só a parte de compra
+   * À VISTA em categoria orçada feita em mês anterior (limitada ao valor em
+   * aberto da fatura) — ela já consumiu a meta no mês da compra e o saldo
+   * futuro já desconta a fatura; sem abater aqui, contaria duas vezes.
    *
-   * A fixa SIMPLE pendente NÃO entra aqui — ela já abate o restante pelo
-   * `previstoCents` do summary (pela occurred_on). Parcelas de CARTÃO entram
-   * pelos invoice_items (via categoria da transação-âncora) — sem dupla
-   * contagem com a soma por vencimento de parcelas em conta.
+   * Fixo e parcelado NÃO entram (2026-12-31): não compõem orçamento, então
+   * não há falta de meta para proteger deles — o pagamento já está no saldo
+   * previsto pelo Fluxo.
    *
    * Uso: MESSES FUTUROS do livro-razão (MonthLedgerService.computeMonth).
    * No mês futuro isso é o que JÁ SAIRÁ do saldo previsto (pendências do
@@ -870,7 +854,7 @@ export class BudgetService {
    * do restante do orçamento — esmagando a capacidade da Programação de
    * Compras (cabe = 0 mesmo com a falta viajando) e deixando o closing
    * negativo (a dívida fantasma abre o mês seguinte sem zerar o Saldo do
-   * dia). O mês corrente mantém a regra v72 da âncora.
+   * dia).
    */
   async getFutureDueCommitmentCents(month: string): Promise<number> {
     return (await this.getFutureDueCommitmentsRange(month, month)).get(month) ?? 0;
@@ -878,66 +862,44 @@ export class BudgetService {
 
   /** Compromisso futuro de uma faixa: categoria só conta nos meses em
    *  que ela está COBERTA pelo orçamento vigente naquele mês (mesma
-   *  cobertura do resumo — rodada 4: antes casava só a categoria exata
-   *  do orçamento e parcela em subcategoria sem teto, ou direto na
-   *  pai, escapava e inflava a capacidade da Programação). */
+   *  cobertura do resumo). */
   async getFutureDueCommitmentsRange(fromMonth: string, toMonth: string, ctx?: BudgetRecalcContext): Promise<Map<string, number>> {
     const months: string[] = [];
     for (let m = fromMonth; m <= toMonth; m = monthAdd(m, 1)) months.push(m);
     const out = new Map(months.map((m) => [m, 0]));
     const context = ctx ?? await this.loadRecalcContext();
     const coveredByMonth = new Map(months.map((m) => [m, this.coverageForMonth(context, m).coveredIds]));
-    const ids = this.coveredUnionIds(context);
-    if (ids.length === 0) return out;
-    const marks = ids.map(() => '?').join(',');
+    if (this.coveredUnionIds(context).length === 0) return out;
     const start = monthRange(fromMonth).start;
     const end = monthRange(toMonth).end;
-    const parcelas = await this.db.getAllAsync<{ ym: string; cid: string; total: number | null }>(
-      `SELECT substr(fm.effective_date,1,7) AS ym, t.category_id AS cid,
-              COALESCE(SUM(CASE WHEN fm.direction = 'CREDIT' THEN -fm.amount_cents ELSE fm.amount_cents END), 0) AS total
-         FROM installments i
-         JOIN installment_plans p ON p.id = i.plan_id
-         JOIN transactions t ON t.id = p.original_transaction_id
-         JOIN financial_moves fm ON fm.installment_id = i.id
-        WHERE p.card_id IS NULL AND i.status = 'PENDING' AND fm.status = 'CONFIRMED'
-          AND fm.effective_date >= ? AND fm.effective_date < ?
-          AND t.occurred_on < substr(fm.effective_date,1,7) || '-01'
-          AND t.category_id IN (${marks})
-        GROUP BY ym, t.category_id`, [start, end, ...ids] as never);
-    for (const r of parcelas) {
-      if (!coveredByMonth.get(r.ym)?.has(r.cid)) continue;
-      out.set(r.ym, (out.get(r.ym) ?? 0) + Math.max(0, r.total ?? 0));
-    }
     // Item a item (não agrupado por categoria): com split de NFC-e só a
     // parte coberta conta — igual ao resumo/transitória — mesmo quando a
     // categoria do lançamento está fora e a do produto está dentro.
     const faturas = await this.db.getAllAsync<{
       ym: string; invoice_id: string; open_due: number; cid: string | null;
       amount: number; occurred_on: string | null; split_json: string | null;
-      is_installment: number;
     }>(
       `SELECT substr(i.due_date,1,7) AS ym, i.id AS invoice_id,
               MAX(0, i.total_cents - i.credit_from_prev_cents - i.paid_cents) AS open_due,
-              COALESCE(t.category_id, t2.category_id) AS cid,
+              t.category_id AS cid,
               ii.amount_cents AS amount,
-              CASE WHEN ii.transaction_id IS NOT NULL THEN t.occurred_on ELSE t2.occurred_on END AS occurred_on,
-              d.budget_split_json AS split_json,
-              CASE WHEN ii.installment_id IS NOT NULL THEN 1 ELSE 0 END AS is_installment
+              t.occurred_on AS occurred_on,
+              d.budget_split_json AS split_json
          FROM invoices i
          JOIN invoice_items ii ON ii.invoice_id = i.id
-         LEFT JOIN transactions t ON t.id = ii.transaction_id
-         LEFT JOIN installments ist ON ist.id = ii.installment_id
-         LEFT JOIN installment_plans pl ON pl.id = ist.plan_id
-         LEFT JOIN transactions t2 ON t2.id = pl.original_transaction_id
+         JOIN transactions t ON t.id = ii.transaction_id
          LEFT JOIN nfce_documents d ON d.transaction_id = t.id
-        WHERE i.due_date >= ? AND i.due_date < ? AND i.status != 'PAID'`,
+        WHERE i.due_date >= ? AND i.due_date < ? AND i.status != 'PAID'
+          AND t.recurrence_rule_id IS NULL
+          AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
+                            WHERE original_transaction_id IS NOT NULL)`,
       [start, end] as never);
     const byInvoice = new Map<string, { ym: string; open: number; catDue: number }>();
     for (const r of faturas) {
       if (!r.occurred_on || r.occurred_on >= `${r.ym}-01`) continue;
       const covered = coveredByMonth.get(r.ym);
       if (!covered) continue;
-      const parts = r.is_installment ? [] : parseSplitJson(r.split_json);
+      const parts = parseSplitJson(r.split_json);
       let catDue: number;
       if (parts.length) {
         const splitTotal = parts.reduce((a, p) => a + p.cents, 0);
@@ -995,9 +957,11 @@ export class BudgetService {
 
   /**
    * Tabela transitória (v88): sincroniza o controle de saldo gravado com os
-   * lançamentos. Linha por compra simples no cartão e por parcela de plano
-   * no cartão, em categoria orçada (cobertura igual ao resumo, split NFC-e
-   * incluído). Pagamento de fatura abate o saldo aberto (parcial abate
+   * lançamentos. Linha por compra simples À VISTA no cartão, em categoria
+   * orçada (cobertura igual ao resumo, split NFC-e incluído). Fixo e
+   * parcelado não geram linha (2026-12-31 — não compõem orçamento; linha
+   * antiga de plano é apagada na sincronização). Pagamento de fatura abate
+   * o saldo aberto (parcial abate
    * proporcional; fatura paga/parcela paga fecha zerada, histórico).
    * Lançamento excluído/alterado: a linha some/acompanha — exclusão real,
    * sem crédito/débito. Varredura inicial: fatura já vencida não entra;
@@ -1080,7 +1044,7 @@ export class BudgetService {
                        GROUP BY invoice_id) pp ON pp.invoice_id = i.id
            LEFT JOIN nfce_documents d ON d.transaction_id = t.id
           WHERE t.kind='SIMPLE' AND t.status!='VOIDED' AND t.card_id IS NOT NULL
-            AND t.source_system!='INSTALLMENT'
+            AND t.source_system!='INSTALLMENT' AND t.recurrence_rule_id IS NULL
             AND (t.category_id IN (${marks}) OR d.budget_split_json IS NOT NULL)
             AND t.id NOT IN (SELECT original_transaction_id FROM installment_plans
                               WHERE original_transaction_id IS NOT NULL)
@@ -1104,86 +1068,6 @@ export class BudgetService {
           amount: signed, open, purchased: r.d, due: r.invoice_due,
           invoice: r.invoice_id, closedOn: open === 0 ? r.paid_on : null, paidOn: r.paid_on,
         });
-      }
-      const plans = await this.db.getAllAsync<{
-        id: string; tx: string; purchased: string; category_id: string | null; type: string;
-        total_installments: number; anchor_sequence: number | null; anchor_due_date: string | null;
-        anchor_amount_cents: number | null; last_amount_cents: number | null;
-        anchor_invoice_month: string | null; step_months: number; step_days: number | null;
-        due_day: number;
-      }>(
-        `SELECT p.id, t.id AS tx, t.occurred_on AS purchased, t.category_id, t.type,
-                p.total_installments, p.anchor_sequence, p.anchor_due_date,
-                p.anchor_amount_cents, p.last_amount_cents, p.anchor_invoice_month,
-                p.step_months, p.step_days, c.due_day
-           FROM installment_plans p
-           JOIN transactions t ON t.id=p.original_transaction_id
-           JOIN cards c ON c.id=p.card_id
-          WHERE p.card_id IS NOT NULL AND t.status!='VOIDED' AND t.category_id IN (${marks})`,
-        ids as never);
-      // Parcelas físicas de todos os planos em lote (antes 1 consulta
-      // por plano orçado no cartão).
-      type Physical = {
-        id: string; plan_id: string; sequence_number: number; amount_cents: number; due_date: string;
-        status: string; invoice_id: string | null; inv_due: string | null;
-        inv_status: string | null; inv_total: number | null; inv_paid: number | null; paid_on: string | null;
-      };
-      const physicalByPlan = new Map<string, Physical[]>();
-      const anchoredPlanIds = plans
-        .filter((pl) => pl.anchor_sequence != null && pl.anchor_due_date)
-        .map((pl) => pl.id);
-      for (let i = 0; i < anchoredPlanIds.length; i += 500) {
-        const chunk = anchoredPlanIds.slice(i, i + 500);
-        const rows = await this.db.getAllAsync<Physical>(
-          `SELECT i.id, i.plan_id, i.sequence_number, i.amount_cents, i.due_date, i.status,
-                  inv.id AS invoice_id, inv.due_date AS inv_due, inv.status AS inv_status,
-                  inv.total_cents AS inv_total, pp.paid AS inv_paid, pp.first_paid AS paid_on
-             FROM installments i
-             LEFT JOIN invoice_items ii ON ii.installment_id=i.id
-             LEFT JOIN invoices inv ON inv.id=COALESCE(i.invoice_id, ii.invoice_id)
-             LEFT JOIN (SELECT invoice_id, MIN(paid_on) AS first_paid, SUM(amount_cents) AS paid
-                          FROM invoice_payments WHERE status='CONFIRMED' AND paid_on IS NOT NULL
-                         GROUP BY invoice_id) pp ON pp.invoice_id=inv.id
-            WHERE i.plan_id IN (${chunk.map(() => '?').join(',')})`, chunk as never);
-        for (const r of rows) {
-          const list = physicalByPlan.get(r.plan_id) ?? [];
-          list.push(r);
-          physicalByPlan.set(r.plan_id, list);
-        }
-      }
-      for (const p of plans) {
-        if (p.anchor_sequence == null || !p.anchor_due_date) continue;
-        const coveredBy = coveredByMonth(p.purchased.slice(0, 7));
-        if (!p.category_id || !coveredBy.has(p.category_id)) continue;
-        const physical = physicalByPlan.get(p.id) ?? [];
-        const bySeq = new Map(physical.map((i) => [i.sequence_number, i]));
-        for (let seq = p.anchor_sequence; seq <= p.total_installments; seq++) {
-          const phys = bySeq.get(seq);
-          if (phys?.status === 'CANCELED') continue;
-          const baseAmount = phys?.amount_cents
-            ?? (seq === p.total_installments && p.last_amount_cents != null
-              ? p.last_amount_cents : p.anchor_amount_cents ?? 0);
-          if (baseAmount <= 0) continue;
-          const signed = p.type === 'INCOME' ? -baseAmount : baseAmount;
-          const offset = seq - p.anchor_sequence;
-          const due = phys?.inv_due ?? (p.anchor_invoice_month && !p.step_days
-            ? dayInMonth(monthAdd(p.anchor_invoice_month, offset * Math.max(1, p.step_months ?? 1)), p.due_day)
-            : phys?.due_date ?? (p.step_days
-              ? addDays(p.anchor_due_date, offset * p.step_days)
-              : addMonths(p.anchor_due_date, offset * Math.max(1, p.step_months ?? 1))));
-          const ratio = phys?.status === 'PAID' || phys?.inv_status === 'PAID' ? 1
-            : phys?.inv_total && phys.inv_total > 0
-              ? Math.min(1, (phys.inv_paid ?? 0) / phys.inv_total) : 0;
-          const open = Math.round(signed * (1 - ratio));
-          desired.set(`plan:${p.id}:${seq}`, {
-            origin: `plan:${p.id}:${seq}`, tx: p.tx, plan: p.id,
-            inst: phys?.id ?? null, seq, cat: p.category_id,
-            budgetCat: p.category_id ? coveredBy.get(p.category_id) ?? null : null,
-            amount: signed, open, purchased: p.purchased, due,
-            invoice: phys?.invoice_id ?? null,
-            closedOn: open === 0 ? phys?.paid_on ?? null : null, paidOn: phys?.paid_on ?? null,
-          });
-        }
       }
     }
     const existing = await this.db.getAllAsync<{
@@ -1417,6 +1301,7 @@ export class BudgetService {
          LEFT JOIN nfce_documents d ON d.transaction_id = t.id
         WHERE t.kind = 'SIMPLE' AND t.status != 'VOIDED'
           AND t.source_system != 'INSTALLMENT'
+          AND t.recurrence_rule_id IS NULL
           AND (t.category_id IN (${marks}) OR d.budget_split_json IS NOT NULL)
           AND t.occurred_on <= ?
           AND t.id NOT IN (
