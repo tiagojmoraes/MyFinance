@@ -160,6 +160,14 @@ export interface PluggyInvestment {
   status: string | null;
 }
 
+/** Conta/investimento encontrado na sincronização, guardado no aparelho
+ *  (2026-12-31): a aba Contas do Conciliar pinta as sem decisão na hora,
+ *  sem esperar a rede — antes só os ids ficavam guardados e o nome/tipo
+ *  só chegava com o syncAll, segurando a tela no "Buscando…". */
+export type PluggyFoundAccount =
+  | { kind: 'account'; acc: PluggyAccount }
+  | { kind: 'investment'; inv: PluggyInvestment };
+
 /** Origem gravada para lançamentos da Pluggy (v110): o CHECK do banco não
  *  aceita 'PLUGGY' (src/db/schema.ts), então grava OFX_BANK/OFX_CARD com a
  *  marca da Pluggy na referência — a idempotência continua valendo. */
@@ -177,6 +185,7 @@ const KEY_ITEM_IDS = 'pluggy.itemIds';
 const KEY_ACCOUNT_LINKS = 'pluggy.accountLinks';
 const KEY_LAST_SYNC_AT = 'pluggy.lastSyncAt';
 const KEY_FOUND_IDS = 'pluggy.foundIds';
+const KEY_FOUND_ACCOUNTS = 'pluggy.foundAccounts';
 
 const PLUGGY_API = 'https://api.pluggy.ai';
 
@@ -557,6 +566,48 @@ export class PluggyService {
     } catch {
       return 0;
     }
+  }
+
+  /** Guarda o retrato das contas/investimentos encontrados (nome, tipo,
+   *  saldo do investimento) junto dos ids: é o que a aba Contas pinta
+   *  na abertura, antes da sincronização. Banco que falhou mantém o
+   *  retrato antigo dele (merge), igual aos ids. */
+  async saveFoundAccounts(
+    accounts: PluggyAccount[],
+    investments: PluggyInvestment[],
+    merge: boolean
+  ): Promise<void> {
+    let next: PluggyFoundAccount[] = [
+      ...accounts.map((acc) => ({ kind: 'account' as const, acc })),
+      ...investments.map((inv) => ({ kind: 'investment' as const, inv })),
+    ];
+    if (merge) {
+      const prev = await this.getFoundAccounts();
+      const freshIds = new Set(next.map((f) => (f.kind === 'account' ? f.acc.id : f.inv.id)));
+      next = [...next, ...prev.filter((f) => !freshIds.has(f.kind === 'account' ? f.acc.id : f.inv.id))];
+    }
+    await secureStore().setItemAsync(KEY_FOUND_ACCOUNTS, JSON.stringify(next));
+  }
+
+  private async getFoundAccounts(): Promise<PluggyFoundAccount[]> {
+    try {
+      const raw = await secureStore().getItemAsync(KEY_FOUND_ACCOUNTS);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as PluggyFoundAccount[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Contas/investimentos sem decisão já guardados no aparelho: leitura
+   *  local, sem rede. É a pintura imediata da aba Contas; a
+   *  sincronização atualiza por trás. */
+  async getUndecidedAccounts(): Promise<PluggyFoundAccount[]> {
+    const [found, links] = await Promise.all([this.getFoundAccounts(), this.getAccountLinks()]);
+    return found.filter((f) =>
+      f.kind === 'account' ? mapPluggyAccountType(f.acc.type) && !links[f.acc.id] : !links[f.inv.id]
+    );
   }
 
   /** v168 — vincula um investimento a uma poupança guardando junto o
@@ -993,6 +1044,7 @@ export class PluggyService {
       [...accounts.map((a) => a.id), ...investments.map((i) => i.id)],
       failedItemIds.length > 0
     ).catch(() => {});
+    await this.saveFoundAccounts(accounts, investments, failedItemIds.length > 0).catch(() => {});
     return { accounts, failedItemIds, investments, review };
   }
 

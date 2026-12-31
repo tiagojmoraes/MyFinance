@@ -319,7 +319,6 @@ export default function PluggyRevisaoScreen() {
   const [items, setItems] = React.useState<PluggyReviewItem[]>([]);
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
   const [chosen, setChosen] = React.useState<Record<string, string | null>>({});
-  const [loading, setLoading] = React.useState(true);
   /** Atualizando por trás com a lista guardada já na tela. */
   const [refreshing, setRefreshing] = React.useState(false);
   /** Sem lista guardada e a busca estourou o prazo/falhou: erro com retry. */
@@ -333,6 +332,11 @@ export default function PluggyRevisaoScreen() {
   // pílulas. Conta nova decide AQUI (o aviso mandando pra Bancos morreu).
   const [tab, setTab] = React.useState<'contas' | 'lancamentos' | null>(null);
   const tabChosenRef = React.useRef(false);
+  const tabRef = React.useRef<'contas' | 'lancamentos' | null>(null);
+  const chooseTab = React.useCallback((next: 'contas' | 'lancamentos' | null) => {
+    tabRef.current = next;
+    setTab(next);
+  }, []);
   const [undecided, setUndecided] = React.useState(0);
   const [contasNovas, setContasNovas] = React.useState<Array<
     | { kind: 'account'; acc: PluggyAccount }
@@ -392,10 +396,11 @@ export default function PluggyRevisaoScreen() {
     if (seq !== loadSeqRef.current) return;
     if (cached && !hasLoadedRef.current) {
       applyReview(cached.items);
-      setLoading(false);
     }
-    if (hasLoadedRef.current) setRefreshing(true);
-    else setLoading(true);
+    // 2026-12-31 (vídeo do Tiago): "Buscando…" não segura mais a tela
+    // inteira — pílulas e abas pintam do dado local e a sincronização
+    // é só o sinal discreto "Atualizando…" ao lado das pílulas.
+    setRefreshing(true);
     try {
       const dateTo = todaySP();
       const dateFrom = addDays(dateTo, -30);
@@ -449,12 +454,12 @@ export default function PluggyRevisaoScreen() {
         appliedSeqRef.current = seq;
         setUndecided((prev) => (contasNovasRef.current ? prev : undecidedCount));
         applyReview(synced.review.items);
-        if (!tabChosenRef.current) {
+        if (!tabChosenRef.current && tabRef.current === null) {
           const lanc = synced.review.items.filter(
             (i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS' || i.status === 'TO_CONFIRM'
           ).length;
-          if (undecidedCount > 0 && lanc === 0) setTab('contas');
-          else if (lanc > 0 && undecidedCount === 0) setTab('lancamentos');
+          if (undecidedCount > 0 && lanc === 0) chooseTab('contas');
+          else if (lanc > 0 && undecidedCount === 0) chooseTab('lancamentos');
         }
       };
       void work.then(({ synced, undecidedCount }) => applyOnce(synced, undecidedCount)).catch(() => {});
@@ -474,23 +479,44 @@ export default function PluggyRevisaoScreen() {
       else setLoadError(message);
     } finally {
       if (seq === loadSeqRef.current) {
-        setLoading(false);
         setRefreshing(false);
       }
     }
-  }, [services, applyReview]);
+  }, [services, applyReview, chooseTab]);
 
-  // Lista guardada pinta na montagem, fora da fila global: se outra
-  // tela segura a fila, a Revisão não fica em "Buscando…" com a lista
-  // já no aparelho.
+  // Dado local pinta na montagem, fora da fila global e sem rede
+  // (2026-12-31, vídeo do Tiago): quantidades das pílulas, contas sem
+  // decisão guardadas, última lista de lançamentos e a decisão de
+  // abertura (recolhido/direto na aba) vêm do aparelho na hora; a
+  // sincronização atualiza por trás.
   React.useEffect(() => {
     let alive = true;
-    void services.pluggy.getPersistedReview().then((cached) => {
-      if (alive && cached && !hasLoadedRef.current) {
-        applyReview(cached.items);
-        setLoading(false);
+    void (async () => {
+      const [cached, novas, undecidedCount, savedLinks, accs, cards] = await Promise.all([
+        services.pluggy.getPersistedReview().catch(() => null),
+        services.pluggy.getUndecidedAccounts().catch(() => []),
+        services.pluggy.countUndecided().catch(() => 0),
+        services.pluggy.getAccountLinks().catch(() => ({})),
+        services.form.loadAllAndSavingsAccounts().catch(() => ({ all: [], savings: [] })),
+        services.form.loadCards().catch(() => []),
+      ]);
+      if (!alive) return;
+      if (cached && !hasLoadedRef.current) applyReview(cached.items);
+      setContasNovas((prev) => prev ?? novas);
+      setUndecided((prev) => (contasNovasRef.current ? prev : Math.max(undecidedCount, novas.length)));
+      setLinks(savedLinks);
+      setLocalAccounts(accs.all);
+      setLocalSavings(accs.savings);
+      setLocalCards(cards);
+      if (!tabChosenRef.current && tabRef.current === null) {
+        const lanc = (cached?.items ?? []).filter(
+          (i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS' || i.status === 'TO_CONFIRM'
+        ).length;
+        const contas = Math.max(undecidedCount, novas.length);
+        if (contas > 0 && lanc === 0) chooseTab('contas');
+        else if (lanc > 0 && contas === 0) chooseTab('lancamentos');
       }
-    });
+    })();
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -506,13 +532,13 @@ export default function PluggyRevisaoScreen() {
   // ainda viva chegando logo depois (vídeo 2026-12-21: erro aos 8s,
   // lista aos 9s).
   React.useEffect(() => {
-    if (!loading || items.length > 0) return;
+    if (!refreshing || items.length > 0) return;
     const timer = setTimeout(() => {
-      setLoading(false);
+      setRefreshing(false);
       setLoadError('A sincronização demorou demais — confira a internet e tente de novo');
     }, 25000);
     return () => clearTimeout(timer);
-  }, [loading, items.length]);
+  }, [refreshing, items.length]);
 
   /** Otimista: muda o status na hora (o item sai da seção no swipe) e
    *  devolve o rollback para o caso de a gravação falhar. O retrato do
@@ -823,7 +849,7 @@ export default function PluggyRevisaoScreen() {
     return (
       <Pressable
         key={key}
-        onPress={() => { tabChosenRef.current = true; setTab(key); }}
+        onPress={() => { tabChosenRef.current = true; chooseTab(key); }}
         accessibilityRole="button"
         accessibilityLabel={count > 0 ? `${label}, ${count} pendente${count === 1 ? '' : 's'}` : label}
         accessibilityState={{ selected: on }}
@@ -871,14 +897,7 @@ export default function PluggyRevisaoScreen() {
         </View>
       }
     >
-      {loading ? (
-        <Card>
-          <View className="flex-row items-center gap-2">
-            <ActivityIndicator />
-            <Text className="text-slate-500 text-sm">Buscando…</Text>
-          </View>
-        </Card>
-      ) : loadError && items.length === 0 ? (
+      {loadError && items.length === 0 && (contasNovas?.length ?? 0) === 0 ? (
         <Card>
           <Text className="font-semibold text-slate-900">Não consegui buscar agora</Text>
           <Text className="text-sm text-slate-500 mt-1">{loadError}</Text>
@@ -887,13 +906,13 @@ export default function PluggyRevisaoScreen() {
           </View>
         </Card>
       ) : tab === 'contas' ? (
-        contasNovas === null ? (
-          <Card>
-            <View className="flex-row items-center gap-2">
-              <ActivityIndicator />
-              <Text className="text-slate-500 text-sm">Buscando…</Text>
-            </View>
-          </Card>
+        contasNovas === null || (contasNovas.length === 0 && refreshing) ? (
+          <View className="flex-row items-center gap-2 px-1 py-2">
+            <ActivityIndicator size="small" />
+            <Text className="text-slate-500 text-sm">Buscando…</Text>
+          </View>
+        ) : contasNovas.length === 0 ? (
+          <Text className="text-slate-500 text-sm px-1 py-2">Nada pendente</Text>
         ) : (
           contasNovas.map((item) => {
             const id = item.kind === 'account' ? item.acc.id : item.inv.id;
@@ -958,6 +977,14 @@ export default function PluggyRevisaoScreen() {
         )
       ) : tab === 'lancamentos' ? (
         <>
+          {items.length === 0 && refreshing ? (
+            <View className="flex-row items-center gap-2 px-1 py-2">
+              <ActivityIndicator size="small" />
+              <Text className="text-slate-500 text-sm">Buscando…</Text>
+            </View>
+          ) : items.length === 0 ? (
+            <Text className="text-slate-500 text-sm px-1 py-2">Nada pendente</Text>
+          ) : null}
           {novos.length > 0 ? (
             <View className="gap-1">
               <SectionHead tone="emerald" title="Novos lançamentos" count={novos.length} />
