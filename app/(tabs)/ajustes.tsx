@@ -18,7 +18,7 @@
  */
 
 import React from 'react';
-import { View, Text, Pressable, Switch, TextInput } from 'react-native';
+import { View, Text, Pressable, Switch } from 'react-native';
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -32,17 +32,6 @@ import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { showToast } from '../../lib/toast';
 import { SETTING_KEYS } from '../../src/services/SettingsService';
-import { spFileStamp } from '../../src/lib/dates';
-import {
-  getDriveBackupState,
-  connectDriveBackup,
-  runDriveBackup,
-  restoreDriveBackup,
-  getDriveProgress,
-  subscribeDriveProgress,
-  type DriveBackupState,
-  type DriveProgress,
-} from '../../src/lib/driveBackup';
 
 /** v39.2: versão 100% DINÂMICA — número e etiqueta derivados SEMPRE do app.json
  *  (expo-constants). Subiu a versão no app.json? O SOBRE acompanha sozinho,
@@ -231,50 +220,7 @@ export default function AjustesScreen() {
   const [biometricOn, setBiometricOn] = React.useState(true);
   /** v86: confirmação do "Começar do zero agora". */
   const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
-  /** v139 (item 56): diálogo "Backup criado" — Guardar ou Compartilhar
-   *  (antes abria o compartilhar sozinho, sem dizer que o backup foi criado). */
-  const [backupCreatedOpen, setBackupCreatedOpen] = React.useState(false);
-  const [createdBackupPath, setCreatedBackupPath] = React.useState<string | null>(null);
-  /** Backup automático Google Drive (2026-12-25): estado + senha da cópia. */
-  const [driveState, setDriveState] = React.useState<DriveBackupState | null>(null);
-  const [drivePassword, setDrivePassword] = React.useState('');
-  const [driveAction, setDriveAction] = React.useState<
-    'connect' | 'copy' | 'restore' | null
-  >(null);
-  /** Andamento da cópia (manual ou automática): etapa + % + segundos no
-   *  botão, nunca spinner sem número (pedido dele em 2026-12-26). */
-  const [driveProgress, setDriveProgress] = React.useState<DriveProgress | null>(
-    () => getDriveProgress()
-  );
-  const [nowMs, setNowMs] = React.useState(() => Date.now());
-  /** Card Backup enxuto (2026-12-26): frente só estado + restaurar da
-   *  nuvem; manual/compartilhar/JSON moram em Opções avançadas recolhido,
-   *  e o campo de senha só aparece ao restaurar (ou ao conectar). */
-  const [backupAdvancedOpen, setBackupAdvancedOpen] = React.useState(false);
-  const [restoreOpen, setRestoreOpen] = React.useState(false);
 
-  React.useEffect(
-    () =>
-      subscribeDriveProgress((p) => {
-        setDriveProgress(p);
-        // Terminou (100% ou erro): carimbo/erro da linha de estado atualiza
-        // e a lista local recarrega, para as duas datas ficarem frescas.
-        if (!p || p.percent === 100) {
-          void getDriveBackupState()
-            .then(setDriveState)
-            .catch(() => {});
-          bump();
-        }
-      }),
-    []
-  );
-
-  React.useEffect(() => {
-    if (!driveProgress || driveProgress.percent === 100) return;
-    setNowMs(Date.now());
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [driveProgress]);
 
   const load = React.useCallback(async () => {
     const backupSvc = makeBackupService(services);
@@ -305,7 +251,6 @@ export default function AjustesScreen() {
     setWishlistOn(wishlistOn);
     setSincronizarBancoOn(sincronizarBancoOn);
     setBiometricOn(biometricOn);
-    setDriveState(await getDriveBackupState().catch(() => null));
   }, [services]);
 
   useDataEffect(load);
@@ -327,84 +272,23 @@ export default function AjustesScreen() {
       copyFile: async (from, to) => {
         await FileSystem.copyAsync({ from, to });
       },
-      writeFile: async (p, content) => {
-        await FileSystem.writeAsStringAsync(p, content);
-      },
       deleteFile: async (p) => {
         await FileSystem.deleteAsync(p, { idempotent: true });
       },
       // Validação do arquivo de restauração: método do driver (makeBackup).
     });
 
-  /** v139 (item 56): criar o backup mostra "Backup criado" com as opções
-   *  Guardar (fica no aparelho) e Compartilhar — antes abria o compartilhar
-   *  sozinho, sem dizer que o backup foi criado. Sem compartilhar no
-   *  aparelho, só avisa que foi criado. */
+  /** Backup no aparelho (2026-12-31, Tiago): um toque gera a cópia e já
+   *  abre o compartilhar .zip. Sem compartilhar no aparelho, só avisa. */
   const backupNow = async () => {
     try {
-      const backupSvc = makeBackupService(services);
-      const path = await backupSvc.createBackup();
+      const path = await makeBackupService(services).createBackup();
       bump(); // recarrega pelo useDataEffect
       if (await Sharing.isAvailableAsync()) {
-        setCreatedBackupPath(path);
-        setBackupCreatedOpen(true);
+        await shareBackupZip(path);
       } else {
         showToast('Backup criado com sucesso');
       }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
-  /** v139 (item 56): compartilha o backup recém-criado (botão do diálogo
-   *  "Backup criado"). */
-  const shareCreatedBackup = async () => {
-    setBackupCreatedOpen(false);
-    if (!createdBackupPath) return;
-    try {
-      await shareBackupZip(createdBackupPath);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
-  /** Estrutura 2026-12-25: backup fora do aparelho sem integração nova —
-   *  compartilhar o último backup pelo Android (Drive, OneDrive etc.) e
-   *  exportação legível completa em JSON, também pelo compartilhar. */
-  const shareLastBackup = async () => {
-    // Relê a pasta na hora: compartilhar tem que pegar o backup manual
-    // mais novo do aparelho, não o que a tela carregou antes.
-    const fresh = await makeBackupService(services).listBackups().catch(() => backups);
-    setBackups(fresh);
-    const last = latestBackupName(fresh);
-    if (!last) return;
-    try {
-      await shareBackupZip(`${FileSystem.documentDirectory}backups/${last}`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
-  /** Dados crus da sincronização (2026-12-27, Tiago): o botão que era
-   *  "dados legíveis" agora exporta o retorno da API como veio, para a
-   *  regra de data ser auditada no cru. Sem sincronização com rede depois
-   *  da atualização, ainda não há cru guardado. */
-  const exportRawSync = async () => {
-    try {
-      const content = await services.pluggy.getLastRawSyncJson();
-      if (!content) {
-        showToast(
-          'Ainda não há dados crus guardados — sincronize o banco ou abra o app amanhã e exporte de novo',
-          'err'
-        );
-        return;
-      }
-      const path = `${FileSystem.documentDirectory}myfinance-sincronizacao-crua-${spFileStamp()}.json`;
-      await FileSystem.writeAsStringAsync(path, content);
-      await Sharing.shareAsync(path, {
-        mimeType: 'application/json',
-        dialogTitle: 'Dados crus da sincronização',
-      });
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -425,66 +309,6 @@ export default function AjustesScreen() {
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
-    }
-  };
-
-  /** Backup automático: conectar = conta Google + senha da cópia; a
-   *  primeira cópia já sobe para provar. Restaurar pede digital antes,
-   *  conta Google e senha (segurança em camadas, pedido dele). */
-  const refreshDriveState = async () =>
-    setDriveState(await getDriveBackupState().catch(() => null));
-
-  const connectDrive = async () => {
-    setDriveAction('connect');
-    try {
-      const res = await connectDriveBackup(services, drivePassword);
-      if (res.ok) {
-        setDrivePassword('');
-        showToast('Cópia automática ligada — primeira cópia no Google Drive ✓');
-      } else {
-        showToast(res.error ?? 'Não foi possível ligar a cópia automática', 'err');
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    } finally {
-      setDriveAction(null);
-      void refreshDriveState();
-    }
-  };
-
-  const driveCopyNow = async () => {
-    setDriveAction('copy');
-    try {
-      const res = await runDriveBackup(services, { force: true, interactive: true });
-      showToast(
-        res.ok ? 'Cópia enviada ao Google Drive ✓' : res.error ?? 'Cópia não enviada',
-        res.ok ? undefined : 'err'
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    } finally {
-      setDriveAction(null);
-      void refreshDriveState();
-    }
-  };
-
-  const restoreDrive = async () => {
-    if (!(await confirmWithFingerprint('Confirme sua digital para restaurar da nuvem'))) return;
-    setDriveAction('restore');
-    try {
-      const res = await restoreDriveBackup(services, drivePassword || undefined);
-      if (res.ok) {
-        setDrivePassword('');
-        setRestoreOpen(false);
-        showToast('Restauração concluída — feche e reabra o app (banco anterior guardado)');
-      } else {
-        showToast(res.error ?? 'Não foi possível restaurar da nuvem', 'err');
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), 'err');
-    } finally {
-      setDriveAction(null);
-      void refreshDriveState();
     }
   };
 
@@ -615,25 +439,6 @@ export default function AjustesScreen() {
 
   const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, relatoriosOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn].filter(Boolean).length;
   const lastBackup = latestBackupName(backups);
-  /** Última cópia em cada lugar, separadas (2026-12-26, Tiago): aparelho
-   *  e nuvem têm carimbo próprio, para ele saber qual foi a última vez. */
-  const cloudLabel = driveState?.lastOkIso
-    ? new Date(driveState.lastOkIso).toLocaleString('pt-BR', {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : null;
-
-  /** Rótulo do botão da cópia durante o envio: etapa, % e segundos
-   *  correndo — prova de que está acontecendo, sem spinner mudo. */
-  const driveProgressLabel = driveProgress
-    ? driveProgress.percent === 100
-      ? `${driveProgress.label} 100%`
-      : `${driveProgress.label}… ${driveProgress.percent}% · ${Math.max(0, Math.floor((nowMs - driveProgress.startedAt) / 1000))}s`
-    : null;
-
   // Hero verde-escuro do esboço aprovado (mesmo do Catálogo/Cadastro).
   const hero = (
     <View>
@@ -697,138 +502,36 @@ export default function AjustesScreen() {
         </Text>
       </Group>
 
-      {/* BACKUP enxuto (2026-12-26, Tiago): uma rotina só — a cópia
-          automática criptografada sobe sozinha e o JSON legível vai na
-          mesma rotina (mensal, também criptografado). Frente do card:
-          estado com carimbo/andamento + Restaurar da nuvem. Manual,
-          compartilhar, exportar e fazer cópia agora moram em Opções
-          avançadas recolhido; senha só aparece ao restaurar/conectar.
-          Nenhuma função apagada, só aglutinada. */}
+      {/* BACKUP (2026-12-31, Tiago, print aprovado): estado, Gerar e
+          compartilhar verde e Restaurar âmbar lado a lado. Drive, opções
+          avançadas e JSON cru saíram da tela e do código. */}
       <Group
         icon={<Feather name="download" size={21} color="#92600A" />}
         title="Backup"
-        summary={
-          lastBackup || cloudLabel
-            ? `Aparelho ${lastBackup ? formatBackupName(lastBackup).replace(' às ', ' ') : '—'} · Nuvem ${cloudLabel?.replace(', ', ' ') ?? '—'}`
-            : 'Nenhum backup ainda'
-        }
+        summary="Cópia dos seus dados, no seu aparelho"
       >
-        <Text className="text-[12.5px] font-semibold text-slate-700 mt-3">
-          {driveProgressLabel ??
-            (driveState?.connected
-              ? driveState.lastOkIso
-                ? `No Google Drive: ${cloudLabel} ✓`
-                : 'Cópia automática ligada — primeira cópia pendente'
-              : driveState && !driveState.nativeAvailable
-                ? 'Cópia automática: aguardando a APK nova'
-                : 'Cópia automática: não ligada')}
-        </Text>
-        <Text className="text-[12.5px] font-semibold text-slate-700 mt-1">
+        <Text className="text-[15px] font-bold text-slate-900 mt-3">
           {lastBackup
             ? `No aparelho: ${formatBackupName(lastBackup)} ✓`
             : 'No aparelho: nenhuma cópia ainda'}
         </Text>
-        {driveState?.lastError && !driveProgress ? (
-          <Text className="text-[11.5px] leading-4 mt-1" style={{ color: '#92600A' }}>
-            Última tentativa: {driveState.lastError}
-          </Text>
-        ) : null}
-        {!driveState?.connected ? (
-          <>
-            <Text className="text-[12.5px] text-slate-600 leading-[18px] mt-2">
-              Cópia automática no seu Google Drive, criptografada com a sua
-              senha. Restaurar pede digital, conta Google e senha.
-            </Text>
-            <TextInput
-              className="border border-slate-200 rounded-xl px-3 py-2.5 mt-3 text-slate-900"
-              value={drivePassword}
-              onChangeText={setDrivePassword}
-              placeholder="Crie a senha da cópia"
-              placeholderTextColor="#94a3b8"
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              accessibilityLabel="Senha da cópia automática"
-            />
-            <View className="mt-[9px]">
-              <Button
-                label={driveProgressLabel ?? 'Conectar Google Drive'}
-                onPress={connectDrive}
-                busy={driveAction !== null || driveProgress !== null}
-              />
-            </View>
-          </>
-        ) : null}
-        <View className="mt-[9px]">
-          <Button
-            label={restoreOpen ? 'Cancelar restauração' : 'Restaurar da nuvem'}
-            variant="outline"
-            onPress={() => setRestoreOpen((v) => !v)}
-            busy={driveAction === 'restore' || driveProgress !== null}
-          />
-        </View>
-        {restoreOpen ? (
-          <>
-            <TextInput
-              className="border border-slate-200 rounded-xl px-3 py-2.5 mt-3 text-slate-900"
-              value={drivePassword}
-              onChangeText={setDrivePassword}
-              placeholder="Senha da cópia (aparelho novo)"
-              placeholderTextColor="#94a3b8"
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              accessibilityLabel="Senha da cópia automática"
-            />
-            <View className="mt-[9px]">
-              <Button
-                label={driveAction === 'restore' ? 'Restaurando…' : 'Confirmar restauração'}
-                onPress={restoreDrive}
-                busy={driveAction !== null || driveProgress !== null}
-              />
-            </View>
-          </>
-        ) : null}
-        {/* Aparelho é manual (2026-12-26, Tiago): automática cuida da
-            nuvem na primeira abertura do dia; quando ele quiser uma no
-            aparelho, gera aqui e compartilha — um só, novo apaga anterior. */}
-        <View className="flex-row gap-[9px] mt-[9px]">
+        <Text className="text-[12.5px] text-slate-500 mt-1">
+          Um backup só — gerar um novo apaga o anterior.
+        </Text>
+        <View className="flex-row gap-[9px] mt-3">
           <View className="flex-1">
-            <Button label="Gerar no aparelho" variant="outline" onPress={backupNow} />
+            <Button label="Gerar e compartilhar" onPress={backupNow} />
           </View>
-          {lastBackup ? (
-            <View className="flex-1">
-              <Button label="Compartilhar" variant="outline" onPress={shareLastBackup} />
-            </View>
-          ) : null}
-        </View>
-        <View className="mt-[9px]">
-          <Button
-            label={backupAdvancedOpen ? 'Fechar opções avançadas' : 'Opções avançadas'}
-            variant="ghost"
-            onPress={() => setBackupAdvancedOpen((v) => !v)}
-          />
-        </View>
-        {backupAdvancedOpen ? (
-          <View className="gap-[9px] mt-[9px]">
-            {driveState?.connected ? (
-              <Button
-                label={driveProgressLabel ?? 'Fazer cópia na nuvem agora'}
-                variant="outline"
-                onPress={driveCopyNow}
-                busy={driveAction !== null || driveProgress !== null}
-              />
-            ) : null}
-            <Button label="Restaurar de arquivo" variant="outline" onPress={restore} />
-            <Button label="Exportar dados crus da sincronização (JSON)" variant="outline" onPress={exportRawSync} />
-            <Text className="text-[11.5px] text-slate-500 leading-4">
-              Automática só na nuvem, na primeira abertura do dia. No
-              aparelho é manual: um backup só, gerar um novo apaga o
-              anterior. Restaurar troca os dados atuais; depois, feche e
-              reabra o app.
-            </Text>
+          <View className="flex-1">
+            <Button
+              label="Restaurar"
+              variant="outline"
+              outlineClass="bg-[#FEF3C7] border border-[#F59E0B]"
+              outlineTextClass="text-[#92600A]"
+              onPress={restore}
+            />
           </View>
-        ) : null}
+        </View>
       </Group>
 
       {/* v68/v69 — DADOS: limpeza com confirmação.
@@ -855,20 +558,6 @@ export default function AjustesScreen() {
           Não dá para desfazer — crie um backup antes.
         </Text>
       </Group>
-
-      {/* v139 (item 56): "Backup criado" — Guardar (fica no aparelho) ou
-          Compartilhar. */}
-      <ConfirmDialog
-        visible={backupCreatedOpen}
-        title="Backup criado"
-        message="O backup já está salvo no aparelho. Guarde-o aqui ou compartilhe para levar para outro lugar."
-        buttons={[
-          { label: 'Guardar', color: 'gray', onPress: () => setBackupCreatedOpen(false) },
-          { label: 'Compartilhar', color: 'green', onPress: shareCreatedBackup },
-        ]}
-        onClose={() => setBackupCreatedOpen(false)}
-        hint={null}
-      />
 
       {/* v21 (bug 4): confirmação da limpeza total */}
       <ConfirmDialog
