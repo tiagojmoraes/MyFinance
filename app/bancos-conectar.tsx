@@ -132,6 +132,12 @@ export default function BancosConectarScreen() {
   // por vez (que nem Orçamento); parado ~3,5s recolhe, dedo segura.
   const [openGroup, setOpenGroup] = React.useState<string | null>(null);
   const [groupHolding, setGroupHolding] = React.useState(false);
+  const scrollEndRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onBancosScroll = React.useCallback(() => {
+    setGroupHolding(true);
+    if (scrollEndRef.current) clearTimeout(scrollEndRef.current);
+    scrollEndRef.current = setTimeout(() => setGroupHolding(false), 700);
+  }, []);
   React.useEffect(() => {
     if (!openGroup || groupHolding || editingId) return;
     const timer = setTimeout(() => setOpenGroup(null), 3500);
@@ -351,7 +357,6 @@ export default function BancosConectarScreen() {
     id: string;
     name: string;
     col2: string;
-    linkLabel: string;
     undecided: boolean;
     groupKey: string;
     groupLabel: string;
@@ -371,7 +376,7 @@ export default function BancosConectarScreen() {
       const col2 = `${mapped === 'CREDIT' ? 'Cartão' : typeLabel(acc.type)}${acc.balance != null ? ` · ${formatBRL(Math.round(acc.balance * 100))}` : ''}`;
       if (!mapped) {
         return {
-          id: acc.id, name: acc.name, col2, linkLabel: 'Sem destino', undecided: false,
+          id: acc.id, name: acc.name, col2, undecided: false,
           groupKey: '__nodest__', groupLabel: 'Sem destino no app', kind: 'nodest',
           children: <Text className="text-xs text-slate-500">Esta conta não tem destino no MyFinance e será ignorada na sincronização.</Text>,
         };
@@ -379,8 +384,7 @@ export default function BancosConectarScreen() {
       const isCard = mapped === 'CREDIT';
       const label = link && link.kind !== 'declined' ? fullLinkLabel(link) : null;
       return {
-        id: acc.id, name: acc.name, col2,
-        linkLabel: link ? (label ?? 'Não quero vincular') : 'Sem decisão',
+        id: acc.id, name: isCard && label?.match(/••\d+$/) ? `${acc.name} ${label.match(/••\d+$/)![0]}` : acc.name, col2,
         undecided: !link,
         groupKey: !link ? '__undecided__' : link.kind === 'declined' ? '__declined__' : (label ?? '').replace(/\s••\d+$/, ''),
         groupLabel: !link ? 'Sem decisão' : link.kind === 'declined' ? 'Não quero vincular' : (label ?? '').replace(/\s••\d+$/, ''),
@@ -403,11 +407,10 @@ export default function BancosConectarScreen() {
     }),
     ...investments.map((inv): FoundItem => {
       const link = links[inv.id];
-      const col2 = `${inv.subtype ?? inv.type ?? 'Investimento'}${inv.balance != null ? ` · ${formatBRL(Math.round(inv.balance * 100))}` : ''}${inv.amountProfit != null ? ` · ${inv.amountProfit >= 0 ? 'lucro' : 'prejuízo'} ${formatBRL(Math.round(inv.amountProfit * 100))}` : ''}`;
+      const col2 = `${inv.subtype ?? inv.type ?? 'Investimento'}${inv.balance != null ? ` · ${formatBRL(Math.round(inv.balance * 100))}` : ''}`;
       const label = link && link.kind !== 'declined' ? fullLinkLabel(link) : null;
       return {
         id: inv.id, name: inv.name, col2,
-        linkLabel: link ? (label ?? 'Não quero vincular') : 'Sem decisão',
         undecided: !link,
         groupKey: !link ? '__undecided__' : link.kind === 'declined' ? '__declined__' : (label ?? ''),
         groupLabel: !link ? 'Sem decisão' : link.kind === 'declined' ? 'Não quero vincular' : (label ?? ''),
@@ -455,7 +458,7 @@ export default function BancosConectarScreen() {
   const openFoundGroup = foundGroups.find((g) => g.key === openGroup) ?? null;
 
   return (
-    <Screen hero={hero}>
+    <Screen hero={hero} onScroll={onBancosScroll}>
       {loaded ? (
         <Group
           icon={<Feather name="settings" size={21} color="#92600A" />}
@@ -572,39 +575,36 @@ export default function BancosConectarScreen() {
                 })}
               </View>
               {openFoundGroup ? (
-                <View className="mt-3 rounded-[18px] border overflow-hidden" style={{ borderColor: '#E7E0CF' }}>
+                <View className="mt-3 -mx-[14px] rounded-[18px] border" style={{ borderColor: '#E7E0CF' }}>
                   {openFoundGroup.items.map((item, idx) => (
                     <View
                       key={item.id}
-                      className="px-4 py-2"
+                      className="px-4 py-3"
                       style={{
                         backgroundColor: '#FFFDF7',
                         borderTopWidth: idx === 0 ? 0 : 1,
                         borderTopColor: '#F1EAD9',
+                        borderTopLeftRadius: idx === 0 ? 18 : 0,
+                        borderTopRightRadius: idx === 0 ? 18 : 0,
+                        borderBottomLeftRadius: idx === openFoundGroup.items.length - 1 ? 18 : 0,
+                        borderBottomRightRadius: idx === openFoundGroup.items.length - 1 ? 18 : 0,
                       }}
                     >
                       <Pressable
                         onPress={() => setEditingId((cur) => (cur === item.id ? null : item.id))}
                         accessibilityRole="button"
                         accessibilityLabel={`${item.name} — tocar para ${item.undecided ? 'decidir o vínculo' : 'trocar o vínculo'}`}
-                        className="flex-row items-center active:opacity-70"
+                        className="flex-row items-center gap-2 active:opacity-70"
                       >
                         <Text
-                          className={`text-sm font-bold pr-2 ${item.undecided ? 'text-[#991B1B]' : 'text-slate-900'}`}
-                          style={{ flex: 1.2 }}
+                          className={`text-[13.5px] font-bold ${item.undecided ? 'text-[#991B1B]' : 'text-slate-900'}`}
+                          style={{ flex: 1 }}
                           numberOfLines={1}
                         >
                           {item.name}
                         </Text>
-                        <Text className="text-[13px] text-slate-500 pr-2" style={{ flex: 1 }} numberOfLines={1}>
+                        <Text className="text-[12.5px] font-semibold text-slate-600 text-right" numberOfLines={1}>
                           {item.col2}
-                        </Text>
-                        <Text
-                          className={`text-[13px] font-bold text-right ${item.undecided ? 'text-[#991B1B]' : 'text-emerald-700'}`}
-                          style={{ flex: 0.8 }}
-                          numberOfLines={1}
-                        >
-                          {item.linkLabel}
                         </Text>
                       </Pressable>
                       {editingId === item.id ? <View className="mt-2 mb-1">{item.children}</View> : null}
