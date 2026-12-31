@@ -17,7 +17,7 @@ import { nfceWebEngine, WEBENGINE_TIMEOUT_MS } from '../NfceWebEngine';
 import { NfceItemRepo } from '../../repos/misc';
 import type { NfceDocumentRow } from '../../repos/misc';
 import type { NfceContext } from './context';
-import { getCapturedHtml, findRegisteredTransactionId, readHtmlViaEngine } from './ingest';
+import { findRegisteredTransactionId, readHtmlViaEngine } from './ingest';
 import { hasPendingReview } from './queries';
 import { barcodeVariants } from '../../lib/productsCatalog';
 
@@ -82,16 +82,6 @@ export async function processItems(ctx: NfceContext, accessKey: string, htmlOver
       if (html) nfceLog(`serviço: ITENS — motor do aparelho conseguiu a página via ${url}`);
     }
     if (!html) {
-      // v72: última reserva LOCAL — a página capturada da última leitura bem
-      // sucedida (app_settings nfce_html_<chave>). A nota fiscal é imutável:
-      // reler o HTML guardado extrai os itens sem tocar na rede.
-      const captured = await getCapturedHtml(ctx, accessKey);
-      if (captured) {
-        html = captured;
-        nfceLog('serviço: ITENS — usando a página CAPTURADA da leitura anterior (reserva local, sem rede)');
-      }
-    }
-    if (!html) {
       // v31: sem página → sem itens (visível no terminal)
       nfceLog(`serviço: ITENS — nenhuma página disponível para extrair itens da nota ${accessKey.slice(0, 8)}…`);
       await ctx.documents.updateHeader(accessKey, {
@@ -107,7 +97,7 @@ export async function processItems(ctx: NfceContext, accessKey: string, htmlOver
     // v41: núcleo comum de ITENS — gravação + resolução de produtos. O estoque
     // automático segue no processItems (tela NFC-e); no Novo Lançamento o
     // usuário escolhe item a item (prepareFromHtml → autoStock: false).
-    return storeAndResolveItems(ctx, accessKey, html, doc, { autoStock: true, storeHtml: !!htmlOverride });
+    return storeAndResolveItems(ctx, accessKey, html, doc, { autoStock: true });
   }
 
 
@@ -120,20 +110,10 @@ export async function storeAndResolveItems(ctx: NfceContext,
     accessKey: string,
     html: string,
     doc: NfceDocumentRow,
-    opts: { autoStock: boolean; storeHtml: boolean }
+    opts: { autoStock: boolean }
   ): Promise<{ items: number; appliedToStock: number; needsReview: number }> {
-    // v26: guarda a ÚLTIMA página capturada (diagnóstico — "Compartilhar página capturada")
-    if (opts.storeHtml) {
-      try {
-        await ctx.db.runAsync(
-          `INSERT INTO app_settings (key, value) VALUES (?, ?)
-           ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-          [`nfce_html_${accessKey}`, html.slice(0, 600_000)]
-        );
-      } catch {
-        // diagnóstico é best-effort
-      }
-    }
+    // v121 (Tiago): o HTML inteiro da página NÃO é mais guardado —
+    // extraiu os itens, descarta. Reprocessar busca na SEFAZ de novo.
     const rawItems = parseNfceItems(html);
     // Processo único: líquido do item manda; desconto global da nota entra
     // como ajuste distribuído nos itens e o documento fecha no valor pago.
@@ -478,7 +458,7 @@ export async function prepareFromHtml(ctx: NfceContext,
     nfceStep(NFCE_STEP.RESULTADO, 'ok', `NOTA NO FORMULÁRIO — total ${nfceBRL(header.amountPaidCents ?? header.grossTotalCents)} · aguardando o usuário salvar (SEM lançamento automático)`);
     const doc = await ctx.documents.getById(accessKey);
     if (!doc) throw new Error('Documento NFC-e não encontrado');
-    await storeAndResolveItems(ctx, accessKey, html, doc, { autoStock: false, storeHtml: true });
+    await storeAndResolveItems(ctx, accessKey, html, doc, { autoStock: false });
     const rows = await ctx.items.getByDocument(accessKey);
     const items = toPreparedItems(ctx, rows);
     nfceLog(

@@ -153,7 +153,7 @@ export const SETTING_KEYS = {
  * v191: sincroniza as preferências do SQLite para o MMKV — uma consulta por
  * abertura do app, antes da UI (primeira abertura após a atualização e após
  * restaurar backup). Só as chaves de preferência (SETTING_KEYS): as chaves
- * do livro-razão (ledger_*) e o HTML da NF-e (nfce_html_*) ficam só no SQLite.
+ * do livro-razão (ledger_*) ficam só no SQLite.
  */
 export async function syncSettingsFromSqlite(db: DbDriver, store: SettingsStore): Promise<void> {
   const keys = Object.values(SETTING_KEYS);

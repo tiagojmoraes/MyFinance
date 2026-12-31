@@ -113,15 +113,6 @@ export async function ingestViaWebEngine(ctx: NfceContext, input: string): Promi
    * sem status podre (PENDING/FAILED). Documento velho quebrado NÃO trava o
    * reescaneamento: a nota volta a ser processada normalmente.
    */
-  /** v26: HTML da última captura desta nota (para diagnóstico/compartilhar). */
-export async function getCapturedHtml(ctx: NfceContext, accessKey: string): Promise<string | null> {
-    const row = await ctx.db.getFirstAsync<{ value: string }>(
-      'SELECT value FROM app_settings WHERE key = ?',
-      [`nfce_html_${accessKey}`]
-    );
-    return row?.value ?? null;
-  }
-
 
 export async function findRegisteredTransactionId(ctx: NfceContext, accessKey: string): Promise<string | null> {
     const doc = await ctx.documents.getById(accessKey);

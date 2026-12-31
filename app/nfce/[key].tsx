@@ -169,8 +169,7 @@ export default function NfceReviewScreen() {
     return pickerRef.current;
   }, [services]);
 
-  /** v99 — se ainda não há itens, tenta extrair da página capturada ou
-   *  reler do motor do aparelho uma única vez por tela (sem botões). */
+  /** v99 — se ainda não há itens, reler a página da SEFAZ pelo motor do aparelho uma única vez por tela (sem botões). */
   React.useEffect(() => {
     if (!doc || items.length > 0 || autoProcessedRef.current) return;
     autoProcessedRef.current = true;
@@ -352,12 +351,12 @@ export default function NfceReviewScreen() {
       <SectionTitle>Itens ({items.length})</SectionTitle>
       {items.length === 0 ? (
         autoProcessing ? (
-          <Card><Text className="text-sm text-slate-500">Buscando itens na página capturada…</Text></Card>
+          <Card><Text className="text-sm text-slate-500">Buscando itens na página da SEFAZ…</Text></Card>
         ) : (
           <EmptyState
             icon="🧾"
             title="Nenhum item encontrado"
-            hint="A página guardada não tem itens — confira se a nota foi lida com a chave certa."
+            hint="Não achei itens nesta nota — confira se ela foi lida com a chave certa."
           />
         )
       ) : null}

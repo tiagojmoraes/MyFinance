@@ -92,7 +92,7 @@ export const CLEAR_SAVINGS_SQL = /* sql */ `
 DELETE FROM savings_entries;
 `;
 
-type CatalogClassifyEntry = [string, string, string, string, 'G' | 'UN'];
+type CatalogClassifyEntry = [string, string, string, string, 'G' | 'UN', string?, boolean?];
 
 /**
  * v94 — classificação dos pendentes do Catálogo aprovada por Tiago em
@@ -230,6 +230,22 @@ const CATALOG_CLASSIFY_V113: CatalogClassifyEntry[] = [
 ];
 
 /**
+ * v121 — os 5 pendentes da nota Sendas de 2026-12-30, classificação
+ * aprovada por Tiago em 2026-12-31. Linguiça fatiada pesada e salame
+ * nascem novos em Proteína (o pacote de 400G é embalagem diferente);
+ * requeijão 380G não junta nos de 180G/400G; lâmpada é ocasional:
+ * classifica em Manutenção Residencial › Acabamento e o produto já
+ * nasce INATIVO (6º campo = categoria-mãe, 7º = inativar depois).
+ */
+const CATALOG_CLASSIFY_V121: CatalogClassifyEntry[] = [
+  ["06057223050861", "8476", "LINGUIÇA • CALABRESA • DEFUMADA • FATIADA", "Proteína", "G"],
+  ["06057223050861", "8145", "SALAME • ITALIANO • FATIADO", "Proteína", "G"],
+  ["06057223050861", "1101899", "LÂMPADA • LED • 12W", "Acabamento", "UN", "Manutenção Residencial", true],
+  ["06057223050861", "1225481", "REQUEIJÃO • 380G", "Refrigerado", "UN"],
+  ["06057223050861", "36049", "MOLHO • SHOYU • 150ML", "Molhos e temperos", "UN"],
+];
+
+/**
  * Classificação aprovada dos pendentes do Catálogo (v94/v97): vincula
  * cada grupo (cnpj + código da loja) ao produto do nome aprovado —
  * existente de mesma unidade é reaproveitado, novo nasce sem controle
@@ -245,7 +261,7 @@ async function classifyCatalogPending(
   now: string,
 ): Promise<void> {
   const affectedDocs = new Set<string>();
-  for (const [cnpj, code, name, subName, baseUnit] of entries) {
+  for (const [cnpj, code, name, subName, baseUnit, parentName, inactivate] of entries) {
     const items = await driver.getAllAsync<{
       id: string; access_key: string; qty: number | null;
       unit_original: string | null; ean_extracted: string | null;
@@ -263,8 +279,8 @@ async function classifyCatalogPending(
     const sub = await driver.getFirstAsync<{ id: string }>(
       `SELECT c.id FROM categories c
          JOIN categories p ON p.id = c.parent_id
-        WHERE c.name = ? AND p.name = 'Compra Mensal'`,
-      [subName] as never);
+        WHERE c.name = ? AND p.name = ?`,
+      [subName, parentName ?? 'Compra Mensal'] as never);
     if (!sub) continue;
     const ean = items.map((i) => canonicalBarcode(i.ean_extracted)).find(
       (e) => e && isValidEan(e)) ?? null;
@@ -367,6 +383,12 @@ async function classifyCatalogPending(
            (id, product_id, store_product_code, cnpj)
          VALUES (?, ?, ?, ?)`,
         [`${prefix}-alias-${cnpj}-${code}`, product.id, code, cnpj] as never);
+    }
+    // Ocasional aprovado: classifica e já inativa o produto.
+    if (inactivate) {
+      await driver.runAsync(
+        "UPDATE products_catalog SET status = 'INATIVO' WHERE id = ?",
+        [product.id] as never);
     }
     for (const item of items) {
       await driver.runAsync(
@@ -3919,6 +3941,23 @@ CREATE INDEX IF NOT EXISTS idx_nfce_items_product_ean
             month TEXT NOT NULL,
             PRIMARY KEY (origin_key, month)
           );`);
+      },
+    },
+    // v121 (Tiago, 2026-12-31): classifica os 5 pendentes da Sendas
+    // de 30/12 aprovados por ele e apaga o HTML inteiro das notas
+    // guardado em app_settings (nfce_html_*) — ele achou estranho
+    // guardar a página inteira; o app para de gravar (items.ts) e
+    // reprocessar busca a página na SEFAZ de novo. Itens já
+    // extraídos ficam intactos, nenhum número muda.
+    {
+      version: 121,
+      name: 'v121_classifica_sendas_2026_12_30_sem_html_nota',
+      sql: '',
+      fn: async (driver) => {
+        await classifyCatalogPending(
+          driver, CATALOG_CLASSIFY_V121, 'cat121', '2026-12-31T03:00:00.000Z');
+        await driver.execAsync(
+          "DELETE FROM app_settings WHERE key LIKE 'nfce_html_%'");
       },
     },
 ];
