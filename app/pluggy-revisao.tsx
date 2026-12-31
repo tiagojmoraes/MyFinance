@@ -58,7 +58,7 @@
 import React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, Button, CountBadge } from '../src/components/ui';
+import { Screen, Card, Button, CountBadge, Select } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
@@ -67,7 +67,7 @@ import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr, todaySP, addDays, monthLabel } from '../src/lib/dates';
-import type { PluggyReviewItem } from '../src/services/PluggyService';
+import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink, type PluggyInvestment, type PluggyReviewItem } from '../src/services/PluggyService';
 
 /** v126 — agrupa os itens por conta/cartão vinculado, na ordem em que aparecem. */
 function groupByLocalLabel(items: PluggyReviewItem[]): Array<{ label: string; items: PluggyReviewItem[] }> {
@@ -327,9 +327,25 @@ export default function PluggyRevisaoScreen() {
   const loadSeqRef = React.useRef(0);
   /** Carga já aplicada: o caminho do prazo e o da chegada não aplicam 2×. */
   const appliedSeqRef = React.useRef(0);
-  // v201.1 — contas novas sem decisão (bolinha do sincronizar): atalho
-  // daqui para Bancos, senão ele clica na bolinha e não sabe do que é.
+  // 2026-12-31 (Tiago, print aprovado) — tela Conciliar: pílulas Contas
+  // e Lançamentos, uma aba por vez. Abertura: as duas com pendente =
+  // recolhido (ele escolhe); só uma = abre direto nela; nenhuma = só as
+  // pílulas. Conta nova decide AQUI (o aviso mandando pra Bancos morreu).
+  const [tab, setTab] = React.useState<'contas' | 'lancamentos' | null>(null);
+  const tabChosenRef = React.useRef(false);
   const [undecided, setUndecided] = React.useState(0);
+  const [contasNovas, setContasNovas] = React.useState<Array<
+    | { kind: 'account'; acc: PluggyAccount }
+    | { kind: 'investment'; inv: PluggyInvestment }
+  > | null>(null);
+  const [links, setLinks] = React.useState<Record<string, PluggyAccountLink>>({});
+  const [localAccounts, setLocalAccounts] = React.useState<Array<{ id: string; label: string }>>([]);
+  const [localSavings, setLocalSavings] = React.useState<Array<{ id: string; label: string }>>([]);
+  const [localCards, setLocalCards] = React.useState<Array<{ id: string; label: string }>>([]);
+  /** Destino escolhido na linha "Ligar à conta <nome> ›" por conta nova. */
+  const [destino, setDestino] = React.useState<Record<string, string>>({});
+  const [editingDestinoId, setEditingDestinoId] = React.useState<string | null>(null);
+  const [busyContaId, setBusyContaId] = React.useState<string | null>(null);
   /** v136 — loading só no item tocado ('ALL' = o botão "Importar todos"). */
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
   /** v136 — categoria sendo trocada (só um item por vez mostra o seletor). */
@@ -346,12 +362,14 @@ export default function PluggyRevisaoScreen() {
    *  fechar sobre a lista do render em que a linha foi criada (categoria
    *  trocada na mão e rollback otimista dependem disso). Layout effect:
    *  atualiza logo após o commit, antes de qualquer toque/gesto. */
+  const contasNovasRef = React.useRef<typeof contasNovas>(null);
   const itemsRef = React.useRef<PluggyReviewItem[]>([]);
   const chosenRef = React.useRef<Record<string, string | null>>({});
   React.useLayoutEffect(() => {
     itemsRef.current = items;
     chosenRef.current = chosen;
-  }, [items, chosen]);
+    contasNovasRef.current = contasNovas;
+  }, [items, chosen, contasNovas]);
 
   const applyReview = React.useCallback((reviewItems: PluggyReviewItem[]) => {
     setItems(reviewItems);
@@ -393,7 +411,33 @@ export default function PluggyRevisaoScreen() {
         // com os lançamentos já prontos (vídeo 2026-12-21: 9s + erro).
         // Se a Início já sincroniza, fetchReview junta no mesmo voo.
         const reviewPromise = services.pluggy.fetchReview(dateFrom, dateTo, cats, { force });
-        void services.pluggy.syncAll(dateFrom, dateTo, cats, { force }).catch(() => {});
+        // Contas/investimentos por trás alimentam a aba Contas (decidir
+        // aqui); a revisão não espera por eles.
+        void services.pluggy.syncAll(dateFrom, dateTo, cats, { force })
+          .then(async (res) => {
+            if (seq !== loadSeqRef.current) return;
+            const [savedLinks, accs, cards] = await Promise.all([
+              services.pluggy.getAccountLinks(),
+              services.form.loadAllAndSavingsAccounts(),
+              services.form.loadCards(),
+            ]);
+            if (seq !== loadSeqRef.current) return;
+            setLinks(savedLinks);
+            setLocalAccounts(accs.all);
+            setLocalSavings(accs.savings);
+            setLocalCards(cards);
+            const novas: typeof contasNovas = [
+              ...res.accounts
+                .filter((a) => mapPluggyAccountType(a.type) && !savedLinks[a.id])
+                .map((acc) => ({ kind: 'account' as const, acc })),
+              ...res.investments
+                .filter((i) => !savedLinks[i.id])
+                .map((inv) => ({ kind: 'investment' as const, inv })),
+            ];
+            setContasNovas(novas);
+            setUndecided(novas.length);
+          })
+          .catch(() => {});
         const review = await reviewPromise;
         const undecidedCount = await services.pluggy.countUndecided().catch(() => 0);
         return { synced: { review }, undecidedCount };
@@ -403,8 +447,15 @@ export default function PluggyRevisaoScreen() {
       const applyOnce = (synced: { review: { items: PluggyReviewItem[] } }, undecidedCount: number) => {
         if (seq !== loadSeqRef.current || appliedSeqRef.current === seq) return;
         appliedSeqRef.current = seq;
-        setUndecided(undecidedCount);
+        setUndecided((prev) => (contasNovasRef.current ? prev : undecidedCount));
         applyReview(synced.review.items);
+        if (!tabChosenRef.current) {
+          const lanc = synced.review.items.filter(
+            (i) => i.status === 'NEW_TX' || i.status === 'AMBIGUOUS' || i.status === 'TO_CONFIRM'
+          ).length;
+          if (undecidedCount > 0 && lanc === 0) setTab('contas');
+          else if (lanc > 0 && undecidedCount === 0) setTab('lancamentos');
+        }
       };
       void work.then(({ synced, undecidedCount }) => applyOnce(synced, undecidedCount)).catch(() => {});
       const { synced, undecidedCount } = await Promise.race([
@@ -730,6 +781,64 @@ export default function PluggyRevisaoScreen() {
     </>
   );
 
+  // --- Aba Contas: decidir o vínculo aqui (lógica reaproveitada de Bancos) ---
+  const destinoOptions = (item: NonNullable<typeof contasNovas>[number]) =>
+    item.kind === 'investment'
+      ? localSavings
+      : mapPluggyAccountType(item.acc.type) === 'CREDIT'
+        ? localCards
+        : localAccounts;
+  const destinoAtual = (item: NonNullable<typeof contasNovas>[number]) => {
+    const options = destinoOptions(item);
+    const chosenId = destino[item.kind === 'account' ? item.acc.id : item.inv.id];
+    if (chosenId) return options.find((o) => o.id === chosenId) ?? null;
+    // Sugestão: conta do app com o nome do banco (ex.: "Inter · Corrente").
+    const name = item.kind === 'account' ? item.acc.name : item.inv.name;
+    const bank = name.split(/[\s·-]/)[0]?.toLowerCase();
+    return options.find((o) => bank && o.label.toLowerCase().includes(bank)) ?? options[0] ?? null;
+  };
+  const resolveConta = async (id: string, link: PluggyAccountLink | null, inv?: PluggyInvestment) => {
+    setBusyContaId(id);
+    try {
+      if (inv && link) await services.pluggy.linkInvestment(inv, link.localId, link.label);
+      else if (link) {
+        const next = { ...links, [id]: link };
+        setLinks(next);
+        await services.pluggy.saveAccountLinks(next);
+      }
+      setContasNovas((prev) => (prev ? prev.filter((c) => (c.kind === 'account' ? c.acc.id : c.inv.id) !== id) : prev));
+      setUndecided((n) => Math.max(0, n - 1));
+      setEditingDestinoId(null);
+      bumpSelf();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'err');
+    } finally {
+      setBusyContaId(null);
+    }
+  };
+
+  const lancPendentes = novos.length + ambiguos.length + aEfetivar.length;
+  const pill = (key: 'contas' | 'lancamentos', label: string, count: number) => {
+    const on = tab === key;
+    return (
+      <Pressable
+        key={key}
+        onPress={() => { tabChosenRef.current = true; setTab(key); }}
+        accessibilityRole="button"
+        accessibilityLabel={count > 0 ? `${label}, ${count} pendente${count === 1 ? '' : 's'}` : label}
+        accessibilityState={{ selected: on }}
+        className={`flex-row items-center gap-2 rounded-full px-4 py-2 border ${on ? 'bg-[#064E3B] border-[#064E3B]' : 'bg-white border-slate-200'}`}
+      >
+        <Text className={`text-sm font-bold ${on ? 'text-white' : 'text-slate-700'}`}>{label}</Text>
+        {count > 0 ? (
+          <View className="rounded-full min-w-[22px] h-[22px] px-1.5 items-center justify-center bg-[#B91C1C]">
+            <Text className="text-white text-xs font-extrabold">{count}</Text>
+          </View>
+        ) : null}
+      </Pressable>
+    );
+  };
+
   // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
   const hero = (
     <View className="flex-row items-center gap-3">
@@ -742,10 +851,7 @@ export default function PluggyRevisaoScreen() {
       >
         <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
       </Pressable>
-      <View className="flex-1">
-        <Text className="text-2xl font-bold text-white">Revisão da sincronização</Text>
-        <Text className="text-sm text-white/70 mt-0.5">Últimos 30 dias nas contas vinculadas</Text>
-      </View>
+      <Text className="text-2xl font-bold text-white flex-1">Conciliar</Text>
     </View>
   );
 
@@ -754,9 +860,8 @@ export default function PluggyRevisaoScreen() {
       hero={hero}
       headerArea={
         <View className="flex-row items-center gap-2">
-          <View className="self-start rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5">
-            <Text className="text-xs font-semibold text-emerald-700">Arraste para a direita: importa · para a esquerda: ignora</Text>
-          </View>
+          {pill('contas', 'Contas', undecided)}
+          {pill('lancamentos', 'Lançamentos', lancPendentes)}
           {refreshing ? (
             <View className="flex-row items-center gap-1.5">
               <ActivityIndicator size="small" />
@@ -781,37 +886,84 @@ export default function PluggyRevisaoScreen() {
             <Button label="Tentar de novo" onPress={() => void load(true)} bg="bg-[#064E3B]" />
           </View>
         </Card>
-      ) : (
+      ) : tab === 'contas' ? (
+        contasNovas === null ? (
+          <Card>
+            <View className="flex-row items-center gap-2">
+              <ActivityIndicator />
+              <Text className="text-slate-500 text-sm">Buscando…</Text>
+            </View>
+          </Card>
+        ) : (
+          contasNovas.map((item) => {
+            const id = item.kind === 'account' ? item.acc.id : item.inv.id;
+            const name = item.kind === 'account' ? item.acc.name : item.inv.name;
+            const dest = destinoAtual(item);
+            const options = destinoOptions(item);
+            const isCard = item.kind === 'account' && mapPluggyAccountType(item.acc.type) === 'CREDIT';
+            const destLabel = item.kind === 'investment' ? 'poupança' : isCard ? 'cartão' : 'conta';
+            return (
+              <Card key={id} className="gap-1">
+                <Text className="font-bold text-slate-900">{name}</Text>
+                <Text className="text-xs text-slate-500">Conta nova encontrada na sincronização</Text>
+                <Pressable
+                  onPress={() => setEditingDestinoId((cur) => (cur === id ? null : id))}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Ligar à ${destLabel} ${dest?.label ?? 'nenhuma'} — tocar para trocar`}
+                  className="flex-row items-center gap-1.5 mt-2 active:opacity-70"
+                >
+                  <Text className="text-sm text-slate-500">Ligar à {destLabel}</Text>
+                  <Text className="text-sm font-bold text-emerald-700">{dest ? `${dest.label} ›` : 'nenhuma cadastrada'}</Text>
+                </Pressable>
+                {editingDestinoId === id ? (
+                  <View className="mt-2">
+                    <Select
+                      label={item.kind === 'investment' ? 'Poupança no MyFinance' : isCard ? 'Cartão no MyFinance' : 'Conta no MyFinance'}
+                      items={options}
+                      selectedId={dest?.id ?? null}
+                      onSelect={(sel) => {
+                        if (sel) setDestino((prev) => ({ ...prev, [id]: sel }));
+                        setEditingDestinoId(null);
+                      }}
+                    />
+                  </View>
+                ) : null}
+                <View className="flex-row gap-[9px] mt-3">
+                  <View className="flex-1">
+                    <Button
+                      label="Vincular"
+                      disabled={!dest}
+                      loading={busyContaId === id}
+                      onPress={() => {
+                        if (!dest) return;
+                        const kind = item.kind === 'investment' ? 'investment' : isCard ? 'card' : 'account';
+                        void resolveConta(id, { kind, localId: dest.id, label: dest.label }, item.kind === 'investment' ? item.inv : undefined);
+                      }}
+                    />
+                  </View>
+                  <View className="flex-1">
+                    <Button
+                      label="Não quero vincular"
+                      variant="outline"
+                      outlineClass="bg-[#FEF3C7] border border-[#F59E0B]"
+                      outlineTextClass="text-[#92600A]"
+                      loading={busyContaId === id}
+                      onPress={() => void resolveConta(id, { kind: 'declined', localId: '', label: 'Não quero vincular' })}
+                    />
+                  </View>
+                </View>
+              </Card>
+            );
+          })
+        )
+      ) : tab === 'lancamentos' ? (
         <>
-          {undecided > 0 ? (
-            <Pressable
-              onPress={() => router.push('/bancos-conectar')}
-              accessibilityRole="button"
-              accessibilityLabel={`${undecided} conta(s) nova(s) sem decisão — tocar para decidir em Bancos`}
-              className="flex-row items-center gap-3 rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3"
-            >
-              <View className="bg-rose-600 rounded-full min-w-[24px] h-6 px-1.5 items-center justify-center">
-                <Text className="text-white text-sm font-bold">{undecided}</Text>
-              </View>
-              <View className="flex-1">
-                <Text className="font-bold text-rose-700">
-                  {undecided === 1 ? '1 conta nova sem decisão' : `${undecided} contas novas sem decisão`}
-                </Text>
-                <Text className="text-xs text-rose-600">Toque para vincular ou marcar "Não quero vincular"</Text>
-              </View>
-              <Text className="text-xl font-bold text-rose-400">›</Text>
-            </Pressable>
-          ) : null}
-          {/* v163 — "Nada pendente" quando não há Novos nem Ambíguos (sem
-              voltar o cartão grande "Tudo em dia" que saiu na v140).
-              v176 — "a efetivar" também é pendência. */}
-          {novos.length === 0 && ambiguos.length === 0 && aEfetivar.length === 0 ? (
-            <Text className="text-xs text-slate-500">Nada pendente</Text>
-          ) : null}
-
           {novos.length > 0 ? (
             <View className="gap-1">
               <SectionHead tone="emerald" title="Novos lançamentos" count={novos.length} />
+              <View className="self-start rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5">
+                <Text className="text-xs font-semibold text-emerald-700">Arraste para a direita: importa · para a esquerda: ignora</Text>
+              </View>
               <Button label={`Importar todos os ${novos.length} novos`} onPress={() => importItems(novos)} loading={busyKey === 'ALL'} bg="bg-[#064E3B]" />
               {renderGrouped(novosGrouped, true)}
             </View>
@@ -851,7 +1003,7 @@ export default function PluggyRevisaoScreen() {
             </View>
           ) : null}
         </>
-      )}
+      ) : null}
     </Screen>
   );
 }
