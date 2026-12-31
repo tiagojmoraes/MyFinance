@@ -92,6 +92,19 @@ function latestBackupName(backups: string[]): string | null {
   return best;
 }
 
+/** Compartilhar backup (2026-12-31, Tiago): o chat não aceita .db e ele
+ *  renomeava na mão. A cópia compartilhada sai .zip (conteúdo continua o
+ *  banco SQLite, sem compactar); o backup guardado no aparelho segue .db,
+ *  um só. A cópia mora no cache, fora da pasta de backups, e restaurar
+ *  aceita o .zip de volta porque a validação é pelo conteúdo. */
+async function shareBackupZip(dbPath: string): Promise<void> {
+  const name = dbPath.split('/').pop() ?? 'myfinance-backup.db';
+  const zipPath = `${FileSystem.cacheDirectory}${name.replace(/\.db$/, '.zip')}`;
+  await FileSystem.deleteAsync(zipPath, { idempotent: true });
+  await FileSystem.copyAsync({ from: dbPath, to: zipPath });
+  await Sharing.shareAsync(zipPath, { mimeType: 'application/zip', dialogTitle: 'Backup do MyFinance' });
+}
+
 /** Ajustes "melhor 3" aprovado por Tiago em 2026-12-24 (a opção 3 de
  *  cabeçalho bege ficou feia no aparelho): card branco por grupo, areia só
  *  no quadradinho do ícone de linha e na pílula da quantidade à direita
@@ -349,7 +362,7 @@ export default function AjustesScreen() {
     setBackupCreatedOpen(false);
     if (!createdBackupPath) return;
     try {
-      await Sharing.shareAsync(createdBackupPath, { mimeType: 'application/x-sqlite3', dialogTitle: 'Backup do MyFinance' });
+      await shareBackupZip(createdBackupPath);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
@@ -366,10 +379,7 @@ export default function AjustesScreen() {
     const last = latestBackupName(fresh);
     if (!last) return;
     try {
-      await Sharing.shareAsync(`${FileSystem.documentDirectory}backups/${last}`, {
-        mimeType: 'application/x-sqlite3',
-        dialogTitle: 'Backup do MyFinance',
-      });
+      await shareBackupZip(`${FileSystem.documentDirectory}backups/${last}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'err');
     }
