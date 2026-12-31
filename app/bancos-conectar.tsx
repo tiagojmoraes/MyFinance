@@ -46,23 +46,17 @@ import React from 'react';
 import { View, Text, Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
 import { theme } from '../src/theme';
-import { Screen, Card, Button, Select, EmptyState, SectionTitle } from '../src/components/ui';
+import { Screen, Button, Select, SectionTitle } from '../src/components/ui';
+import { Feather, Ionicons, MaterialCommunityIcons } from '../src/components/icons';
 import { ICONS } from '../src/theme/icons';
 import { Group } from '../src/components/Group';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
-import { ymdToBr, spDateOfIso, todaySP, addDays } from '../src/lib/dates';
+import { todaySP, addDays } from '../src/lib/dates';
 import type { CategoryOption } from '../src/components/CategorySelect';
 import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink, type PluggyInvestment } from '../src/services/PluggyService';
-
-/** Hora local (SP, UTC-3) de um instante ISO-UTC — mesmo padrão de spDateOfIso. */
-const spTimeOfIso = (iso: string): string => {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(11, 16);
-  return new Date(d.getTime() - 3 * 3600 * 1000).toISOString().slice(11, 16);
-};
 
 /**
  * v141 — campo mascarado com olhinho, mesmo padrão da senha do servidor:
@@ -96,7 +90,7 @@ function SecretField({ label, value, onChangeText, placeholder }: {
           accessibilityLabel={show ? `Esconder ${label}` : `Mostrar ${label}`}
           className="px-2 py-2"
         >
-          <Text className="text-xl">{show ? '🙈' : '👁️'}</Text>
+          <Ionicons name={show ? 'eye-off-outline' : 'eye-outline'} size={21} color="#64748b" />
         </Pressable>
       </View>
     </View>
@@ -128,11 +122,12 @@ export default function BancosConectarScreen() {
   const [localSavings, setLocalSavings] = React.useState<Array<{ id: string; label: string }>>([]);
   const [localCards, setLocalCards] = React.useState<Array<{ id: string; label: string }>>([]);
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
-  const [lastSync, setLastSync] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [syncing, setSyncing] = React.useState(false);
   const [tested, setTested] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
+  // 2026-12-31 — seletor de vínculo só abre ao tocar na linha da conta.
+  const [editingId, setEditingId] = React.useState<string | null>(null);
   const autoTestStateRef = React.useRef<'idle' | 'running' | 'done'>('idle');
 
   const bankItemIds = (): Array<{ label: string; itemId: string }> => [
@@ -210,7 +205,6 @@ export default function BancosConectarScreen() {
     setSyncing(true);
     try {
       const res = await services.pluggy.syncNow(categories, prefetched);
-      setLastSync(await services.pluggy.getLastSyncAt());
       showToast(
         res.errors.length
           ? `${res.created} importado(s) · ${res.errors.length} erro(s): ${res.errors[0]}`
@@ -225,13 +219,12 @@ export default function BancosConectarScreen() {
   };
 
   useDataEffect(async (svc) => {
-    const [cfg, savedLinks, accs, cards, cats, last] = await Promise.all([
+    const [cfg, savedLinks, accs, cards, cats] = await Promise.all([
       svc.pluggy.getConfig(),
       svc.pluggy.getAccountLinks(),
       svc.form.loadAllAndSavingsAccounts(),
       svc.form.loadCards(),
       svc.form.loadCategories(),
-      svc.pluggy.getLastSyncAt(),
     ]);
     setProxyUrl(cfg.proxyUrl);
     setProxyKey(cfg.proxyKey);
@@ -247,7 +240,6 @@ export default function BancosConectarScreen() {
     setLocalSavings(accs.savings);
     setLocalCards(cards);
     setCategories(cats);
-    setLastSync(last);
     setLoaded(true);
     // v111 — ao entrar na tela com a configuração já salva, as contas
     // carregam sozinhas (sem tocar em Testar conexão). Se falhar, tenta
@@ -334,9 +326,6 @@ export default function BancosConectarScreen() {
     tested &&
     (accounts.some((a) => mapPluggyAccountType(a.type) && !links[a.id]) ||
       investments.some((i) => !links[i.id]));
-  const lastSyncText = lastSync
-    ? `Última sincronização: ${ymdToBr(spDateOfIso(lastSync))} às ${spTimeOfIso(lastSync)}`
-    : 'Nunca sincronizado';
 
   // Hero verde-escuro do esboço aprovado (mesmo do Catálogo).
   const hero = (
@@ -354,16 +343,55 @@ export default function BancosConectarScreen() {
     </View>
   );
 
+  /** 2026-12-31 — linha aglutinada da conta/investimento (print aprovado):
+   *  nome e detalhe à esquerda, vínculo à direita em verde; sem decisão,
+   *  selo vermelho-escuro. Tocar abre a escolha (seletor não fica aberto). */
+  const linkRow = (opts: {
+    id: string;
+    name: string;
+    detail: string;
+    linkLabel: string | null;
+    linkSub: string;
+    undecided: boolean;
+    children?: React.ReactNode;
+  }) => (
+    <View key={opts.id} className="border-b border-slate-100 py-2.5">
+      <Pressable
+        onPress={() => setEditingId((cur) => (cur === opts.id ? null : opts.id))}
+        accessibilityRole="button"
+        accessibilityLabel={`${opts.name} — tocar para ${opts.undecided ? 'decidir o vínculo' : 'trocar o vínculo'}`}
+        className="flex-row items-center gap-3 active:opacity-70"
+      >
+        <View className="flex-1 min-w-0">
+          <Text className="font-bold text-slate-900" numberOfLines={1}>{opts.name}</Text>
+          <Text className="text-xs text-slate-500" numberOfLines={1}>{opts.detail}</Text>
+        </View>
+        {opts.undecided ? (
+          <View className="rounded-full bg-[#991B1B] px-2.5 py-1">
+            <Text className="text-[11px] font-extrabold text-white">Sem decisão</Text>
+          </View>
+        ) : (
+          <View className="items-end">
+            <Text className="font-bold text-emerald-700" numberOfLines={1}>{opts.linkLabel}</Text>
+            <Text className="text-[11px] text-slate-400">{opts.linkSub}</Text>
+          </View>
+        )}
+      </Pressable>
+      {editingId === opts.id ? <View className="mt-2">{opts.children}</View> : null}
+    </View>
+  );
+
   return (
     <Screen hero={hero}>
       {loaded ? (
         <Group
-          icon="🔌"
+          icon={<Feather name="settings" size={21} color="#92600A" />}
           title="Configurações"
-          summary={configured ? `${itemIdsCount} banco(s) · servidor configurado` : 'Toque para configurar'}
+          summary={configured ? `${itemIdsCount} ${itemIdsCount === 1 ? 'banco conectado' : 'bancos conectados'}` : 'Toque para configurar'}
+          count={itemIdsCount}
           defaultOpen={!configured}
         >
-          <SecretField label="Endereço do servidor" value={proxyUrl} onChangeText={setProxyUrl} placeholder="https://myfinance-pluggy-proxy.seu-dominio.workers.dev" />
+          <SecretField label="Endereço do servidor" value={proxyUrl} onChangeText={setProxyUrl} placeholder="https://seu-servidor.workers.dev" />
           <View className="gap-1">
             <Text className={`text-sm font-medium ${theme.textMuted}`}>Senha do servidor</Text>
             <View className="flex-row items-center gap-2">
@@ -371,7 +399,7 @@ export default function BancosConectarScreen() {
                 className={`flex-1 ${theme.surface} ${theme.border} border rounded-xl px-3 py-2.5 ${theme.text} text-base`}
                 value={proxyKey}
                 onChangeText={setProxyKey}
-                placeholder="A senha que você inventou no deploy"
+                placeholder="Senha do servidor"
                 placeholderTextColor="#94a3b8"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -383,7 +411,7 @@ export default function BancosConectarScreen() {
                 accessibilityLabel={showKey ? 'Esconder a senha' : 'Mostrar a senha'}
                 className="px-2 py-2"
               >
-                <Text className="text-xl">{showKey ? '🙈' : '👁️'}</Text>
+                <Ionicons name={showKey ? 'eye-off-outline' : 'eye-outline'} size={21} color="#64748b" />
               </Pressable>
             </View>
           </View>
@@ -395,146 +423,122 @@ export default function BancosConectarScreen() {
               Não foi possível buscar: {failedBanks.join(', ')} — confira o código.
             </Text>
           ) : null}
-          <Button label="Salvar" onPress={saveAll} loading={busy || syncing} />
-          {saveStep ? (
-            <Text className="text-xs text-slate-700">{saveStep}</Text>
-          ) : (
-            <Text className="text-xs text-slate-500">Salvar já testa a conexão e sincroniza os lançamentos novos.</Text>
-          )}
-          <Button label="Testar conexão" variant="outline" onPress={testConnection} loading={busy} />
-          <Text className="text-xs text-slate-500">
-            A chave secreta fica só no servidor — ela nunca entra no app.
-          </Text>
+          <View className="flex-row gap-[9px] mt-1">
+            <View className="flex-1">
+              <Button label="Salvar" onPress={saveAll} loading={busy || syncing} />
+            </View>
+            <View className="flex-1">
+              <Button
+                label="Testar conexão"
+                variant="outline"
+                outlineClass="bg-[#FEF3C7] border border-[#F59E0B]"
+                outlineTextClass="text-[#92600A]"
+                onPress={testConnection}
+                loading={busy}
+              />
+            </View>
+          </View>
+          {saveStep ? <Text className="text-xs text-slate-700">{saveStep}</Text> : null}
         </Group>
       ) : null}
 
       {loaded ? (
         <Group
           key={`contas-${tested}`}
-          icon="🏦"
+          icon={<MaterialCommunityIcons name="bank" size={21} color="#92600A" />}
           title="Contas conectadas"
           summary={
             !tested
               ? 'Carregando…'
               : accounts.length === 0
                 ? 'Nenhuma conta encontrada'
-                : `${accounts.length} conta(s) · ${linkedCount} vinculada(s)${undecidedCount > 0 ? ` · ${undecidedCount} sem decisão` : ''}`
+                : `${linkedCount} ${linkedCount === 1 ? 'vinculada' : 'vinculadas'}${undecidedCount > 0 ? ` · ${undecidedCount} sem decisão` : ''}`
           }
+          count={accounts.length}
           defaultOpen={!tested || hasUnlinked}
         >
           <SectionTitle>Contas encontradas</SectionTitle>
           {!tested ? (
-            <EmptyState icon="🏦" title="Contas ainda não carregadas" hint="Elas carregam sozinhas ao entrar na tela; se falhar, confira a configuração e toque em Testar conexão." />
+            <Text className="text-sm text-slate-500 py-2">Carregando…</Text>
           ) : accounts.length === 0 ? (
-            <EmptyState icon="🏦" title="Nenhuma conta" hint="Confira os códigos dos bancos e se os bancos estão conectados na sincronização." />
+            <Text className="text-sm text-slate-500 py-2">Confira os códigos dos bancos e se os bancos estão conectados na sincronização.</Text>
           ) : (
             accounts.map((acc) => {
               const mapped = mapPluggyAccountType(acc.type);
               const link = links[acc.id];
-              return (
-                <Card key={acc.id} className="gap-3 mb-2">
-                  <View>
-                    <View className="flex-row items-center gap-2">
-                      <Text className="font-semibold text-slate-900">{acc.name}</Text>
-                      {!link && mapped ? (
-                        <View className="rounded-full bg-rose-600 px-2 py-0.5">
-                          <Text className="text-[11px] font-bold text-white">Nova — sem decisão</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                    <Text className="text-xs text-slate-500">
-                      {typeLabel(acc.type)}
-                      {acc.balance != null ? ` · saldo ${formatBRL(Math.round(acc.balance * 100))}` : ''}
-                    </Text>
-                  </View>
-                  {mapped === 'CREDIT' ? (
-                    <Select
-                      label="Cartão no MyFinance"
-                      items={cardOptions}
-                      selectedId={link?.kind === 'declined' ? '__declined__' : link?.kind === 'card' ? link.localId : null}
-                      allowEmpty
-                      emptyLabel="Nova — sem decisão"
-                      onSelect={(id) => {
-                        if (id == null) { void unlink(acc.id); return; }
-                        if (id === '__declined__') { void decline(acc.id); return; }
-                        const card = localCards.find((c) => c.id === id);
-                        if (card) void setLink(acc.id, 'card', card.id, card.label);
-                      }}
-                    />
-                  ) : mapped ? (
-                    <Select
-                      label="Conta no MyFinance"
-                      items={accountOptions}
-                      selectedId={link?.kind === 'declined' ? '__declined__' : link?.kind === 'account' ? link.localId : null}
-                      allowEmpty
-                      emptyLabel="Nova — sem decisão"
-                      onSelect={(id) => {
-                        if (id == null) { void unlink(acc.id); return; }
-                        if (id === '__declined__') { void decline(acc.id); return; }
-                        const account = localAccounts.find((a) => a.id === id);
-                        if (account) void setLink(acc.id, 'account', account.id, account.label);
-                      }}
-                    />
-                  ) : (
-                    <Text className="text-xs text-slate-500">Esta conta não tem destino no MyFinance e será ignorada na sincronização.</Text>
-                  )}
-                </Card>
-              );
+              const detail = `${typeLabel(acc.type)}${acc.balance != null ? ` · saldo ${formatBRL(Math.round(acc.balance * 100))}` : ''}`;
+              if (!mapped) {
+                return linkRow({
+                  id: acc.id, name: acc.name, detail,
+                  linkLabel: null, linkSub: '', undecided: false,
+                  children: <Text className="text-xs text-slate-500">Esta conta não tem destino no MyFinance e será ignorada na sincronização.</Text>,
+                });
+              }
+              const isCard = mapped === 'CREDIT';
+              return linkRow({
+                id: acc.id, name: acc.name, detail,
+                linkLabel: link ? link.label : null,
+                linkSub: isCard ? 'cartão no MyFinance' : 'conta no MyFinance',
+                undecided: !link,
+                children: (
+                  <Select
+                    label={isCard ? 'Cartão no MyFinance' : 'Conta no MyFinance'}
+                    items={isCard ? cardOptions : accountOptions}
+                    selectedId={link?.kind === 'declined' ? '__declined__' : link ? link.localId : null}
+                    allowEmpty
+                    emptyLabel="Nova — sem decisão"
+                    onSelect={(id) => {
+                      setEditingId(null);
+                      if (id == null) { void unlink(acc.id); return; }
+                      if (id === '__declined__') { void decline(acc.id); return; }
+                      const dest = (isCard ? localCards : localAccounts).find((c) => c.id === id);
+                      if (dest) void setLink(acc.id, isCard ? 'card' : 'account', dest.id, dest.label);
+                    }}
+                  />
+                ),
+              });
             })
           )}
 
           <SectionTitle>Investimentos encontrados</SectionTitle>
           {!tested ? (
-            <EmptyState icon="📈" title="Nenhum teste ainda" hint="Elas carregam sozinhas ao entrar na tela, junto com as contas." />
+            <Text className="text-sm text-slate-500 py-2">Carregando…</Text>
           ) : investments.length === 0 ? (
-            <EmptyState icon="📈" title="Nenhum investimento" hint="Nenhum investimento encontrado nestes bancos." />
+            <Text className="text-sm text-slate-500 py-2">Nenhum investimento encontrado nestes bancos.</Text>
           ) : (
             investments.map((inv) => {
               const link = links[inv.id];
-              return (
-                <Card key={inv.id} className="gap-3 mb-2">
-                  <View>
-                    <View className="flex-row items-center gap-2">
-                      <Text className="font-semibold text-slate-900">{inv.name}</Text>
-                      {!link ? (
-                        <View className="rounded-full bg-rose-600 px-2 py-0.5">
-                          <Text className="text-[11px] font-bold text-white">Novo — sem decisão</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                    <Text className="text-xs text-slate-500">
-                      Investimento{inv.subtype ? ` · ${inv.subtype}` : inv.type ? ` · ${inv.type}` : ''}
-                      {inv.balance != null ? ` · saldo ${formatBRL(Math.round(inv.balance * 100))}` : ''}
-                      {inv.amountOriginal != null ? ` · investido ${formatBRL(Math.round(inv.amountOriginal * 100))}` : ''}
-                      {inv.amountProfit != null ? ` · ${inv.amountProfit >= 0 ? 'lucro' : 'prejuízo'} ${formatBRL(Math.round(inv.amountProfit * 100))}` : ''}
-                    </Text>
-                  </View>
-                  <Select
-                    label="Poupança no MyFinance"
-                    items={savingsOptions}
-                    selectedId={link?.kind === 'declined' ? '__declined__' : link?.kind === 'investment' ? link.localId : null}
-                    allowEmpty
-                    emptyLabel="Novo — sem decisão"
-                    onSelect={(id) => {
-                      if (id == null) { void unlink(inv.id); return; }
-                      if (id === '__declined__') { void decline(inv.id); return; }
-                      void setInvestmentLink(inv, id);
-                    }}
-                  />
-                  {localSavings.length === 0 ? (
-                    <Text className="text-xs text-slate-500">Cadastre uma poupança em Contas para vincular este investimento — investimento só liga em poupança.</Text>
-                  ) : null}
-                </Card>
-              );
+              const detail = `Investimento${inv.subtype ? ` · ${inv.subtype}` : inv.type ? ` · ${inv.type}` : ''}${inv.balance != null ? ` · saldo ${formatBRL(Math.round(inv.balance * 100))}` : ''}${inv.amountOriginal != null ? ` · investido ${formatBRL(Math.round(inv.amountOriginal * 100))}` : ''}${inv.amountProfit != null ? ` · ${inv.amountProfit >= 0 ? 'lucro' : 'prejuízo'} ${formatBRL(Math.round(inv.amountProfit * 100))}` : ''}`;
+              return linkRow({
+                id: inv.id, name: inv.name, detail,
+                linkLabel: link ? link.label : null,
+                linkSub: 'poupança no MyFinance',
+                undecided: !link,
+                children: (
+                  <>
+                    <Select
+                      label="Poupança no MyFinance"
+                      items={savingsOptions}
+                      selectedId={link?.kind === 'declined' ? '__declined__' : link ? link.localId : null}
+                      allowEmpty
+                      emptyLabel="Novo — sem decisão"
+                      onSelect={(id) => {
+                        setEditingId(null);
+                        if (id == null) { void unlink(inv.id); return; }
+                        if (id === '__declined__') { void decline(inv.id); return; }
+                        void setInvestmentLink(inv, id);
+                      }}
+                    />
+                    {localSavings.length === 0 ? (
+                      <Text className="text-xs text-slate-500 mt-1">Cadastre uma poupança em Contas para vincular este investimento — investimento só liga em poupança.</Text>
+                    ) : null}
+                  </>
+                ),
+              });
             })
           )}
         </Group>
       ) : null}
-
-      <View className="gap-2 mt-3">
-        <Button label="Revisar e importar lançamentos" onPress={() => router.push('/pluggy-revisao')} bg="bg-[#064E3B]" />
-        <Text className="text-xs text-slate-500 text-center">{lastSyncText}</Text>
-      </View>
     </Screen>
   );
 }

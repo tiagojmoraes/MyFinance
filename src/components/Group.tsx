@@ -1,43 +1,63 @@
 /**
- * Group — card recolhível com cabeçalho próprio (v69, extraído de
- * app/ajustes.tsx na v111 para reutilizar nas telas de configuração).
- * Cabeçalho com seta, pictograma, título e resumo curto (some quando
- * expandido); o conteúdo vive num Card logo abaixo.
+ * Group — card recolhível no layout novo (2026-12-31, aprovado por
+ * Tiago no print dos Bancos): card branco único, ícone desenhado no
+ * quadradinho bege, título sem caixa alta, resumo slim sempre visível
+ * e selo verde-escuro com a quantidade no lugar da flechinha — mesmo
+ * desenho do Group local de Ajustes, com a quantidade no selo.
  */
 
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
-import { Card } from './ui';
 
-export function Group({ icon, title, summary, children, defaultOpen = false }: {
-  icon: string;
+export function Group({ icon, title, summary, count, children, defaultOpen = false }: {
+  icon: React.ReactNode;
   title: string;
-  /** Resumo curto mostrado no cabeçalho (some quando expandido). */
+  /** Resumo curto no cabeçalho, visível aberto ou recolhido. */
   summary?: string;
+  /** Quantidade no selo verde-escuro à direita (sem número, sem selo). */
+  count?: number;
   children: React.ReactNode;
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = React.useState(defaultOpen);
   return (
-    <View className="mt-3">
+    <View
+      className="mt-3 bg-white border rounded-[18px] overflow-hidden"
+      style={{ borderColor: '#E7E0CF' }}
+    >
       <Pressable
         onPress={() => setOpen((v) => !v)}
         accessibilityRole="button"
         accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} ${title}`}
-        className="flex-row items-center gap-3 bg-white border border-slate-200 rounded-2xl px-3 py-3"
+        accessibilityState={{ expanded: open }}
+        className="flex-row items-center gap-[11px] px-[14px] py-[13px] active:opacity-70"
       >
-        <View className="w-12 h-12 rounded-xl bg-emerald-50 items-center justify-center">
-          <Text className="text-2xl">{icon}</Text>
+        <View
+          className="w-10 h-10 rounded-[13px] items-center justify-center"
+          style={{ backgroundColor: '#F7ECD4' }}
+        >
+          {icon}
         </View>
-        <View className="flex-1">
-          <Text className="text-sm font-bold uppercase tracking-wide text-slate-800">{title}</Text>
-          {!open && summary ? (
-            <Text className="text-xs text-slate-500 mt-0.5" numberOfLines={1}>{summary}</Text>
+        <View className="flex-1 min-w-0">
+          <Text className="text-[15px] font-bold text-slate-900">{title}</Text>
+          {summary ? (
+            <Text className="text-xs font-semibold text-slate-500 mt-px" numberOfLines={1}>{summary}</Text>
           ) : null}
         </View>
-        <Text className="text-slate-400 text-lg">{open ? '⌄' : '›'}</Text>
+        {count != null && count > 0 ? (
+          <View className="rounded-full min-w-[26px] h-[26px] px-[7px] items-center justify-center bg-[#064E3B]">
+            <Text className="text-[12.5px] font-extrabold text-white">{count}</Text>
+          </View>
+        ) : null}
       </Pressable>
-      {open ? <Card className="gap-2 mt-1.5">{children}</Card> : null}
+      {open ? (
+        <View
+          className="px-[14px] pb-[13px] border-t gap-2"
+          style={{ borderColor: '#EEF2F6' }}
+        >
+          {children}
+        </View>
+      ) : null}
     </View>
   );
 }
