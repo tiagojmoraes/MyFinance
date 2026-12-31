@@ -73,7 +73,7 @@
 import React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, Button, Select } from '../src/components/ui';
+import { Screen, Card, Button, Select, CountBadge } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
@@ -311,8 +311,9 @@ const HistoryRow = React.memo(function HistoryRow({
 });
 
 /** Linha recolhida do histórico (mês, conta, Já vinculadas): toque
- *  generoso na linha inteira, só nome + bolinha vermelha da quantidade
- *  — sem flechinha (Tiago, vídeo 2026-12-31): clicou abre, clicou
+ *  generoso na linha inteira, só nome + número em cima, no canto da
+ *  linha (CountBadge alert, padrão do app — Tiago, 2026-12-31), sem
+ *  flechinha: clicou abre, clicou
  *  recolhe. Sem onToggle, a linha agrupada basta (nada a abrir).
  *  Dedo pousado segura o recolhimento automático. */
 const HistoryHead = React.memo(function HistoryHead({ label, count, open, headKey, indent, amber, onToggle, onHold, onRelease }: {
@@ -322,14 +323,12 @@ const HistoryHead = React.memo(function HistoryHead({ label, count, open, headKe
   onRelease: () => void;
 }) {
   const inner = (
-    <View className="flex-row items-center gap-2.5">
+    <>
       <Text className={`${indent ? 'text-sm' : 'text-base'} font-bold ${amber ? 'text-[#92600A]' : 'text-slate-900'}`}>{label}</Text>
-      <View className="rounded-full min-w-[24px] h-6 px-[7px] items-center justify-center bg-[#B91C1C]">
-        <Text className="text-white text-xs font-extrabold">{count}</Text>
-      </View>
-    </View>
+      {count > 0 ? <CountBadge count={count} variant="alert" /> : null}
+    </>
   );
-  const className = `bg-white border border-[#E7E2D5] rounded-2xl ${indent ? 'ml-[18px] px-4 py-3' : 'px-[18px] py-[15px]'} mt-2`;
+  const className = `relative bg-white border border-[#E7E2D5] rounded-2xl ${indent ? 'ml-[18px] px-4 py-3' : 'px-[18px] py-[15px]'} mt-2`;
   if (!onToggle) return <View className={className}>{inner}</View>;
   return (
     <Pressable
@@ -951,14 +950,10 @@ export default function PluggyRevisaoScreen() {
         accessibilityRole="button"
         accessibilityLabel={count > 0 ? `${label}, ${count} pendente${count === 1 ? '' : 's'}` : label}
         accessibilityState={{ selected: on }}
-        className={`flex-row items-center gap-2 rounded-full px-4 py-2 border ${on ? 'bg-[#064E3B] border-[#064E3B]' : 'bg-white border-slate-200'}`}
+        className={`relative flex-row items-center rounded-full px-4 py-2 border ${on ? 'bg-[#064E3B] border-[#064E3B]' : 'bg-white border-slate-200'}`}
       >
         <Text className={`text-sm font-bold ${on ? 'text-white' : 'text-slate-700'}`}>{label}</Text>
-        {count > 0 ? (
-          <View className="rounded-full min-w-[22px] h-[22px] px-1.5 items-center justify-center bg-[#B91C1C]">
-            <Text className="text-white text-xs font-extrabold">{count}</Text>
-          </View>
-        ) : null}
+        {count > 0 ? <CountBadge count={count} variant="alert" /> : null}
       </Pressable>
     );
   };
