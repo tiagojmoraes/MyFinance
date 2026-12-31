@@ -46,7 +46,7 @@ import React from 'react';
 import { View, Text, Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
 import { theme } from '../src/theme';
-import { Screen, Button, Select, SectionTitle } from '../src/components/ui';
+import { Screen, Button, Select, CountBadge } from '../src/components/ui';
 import { Feather, Ionicons, MaterialCommunityIcons } from '../src/components/icons';
 import { ICONS } from '../src/theme/icons';
 import { Group } from '../src/components/Group';
@@ -128,6 +128,15 @@ export default function BancosConectarScreen() {
   const [loaded, setLoaded] = React.useState(false);
   // 2026-12-31 — seletor de vínculo só abre ao tocar na linha da conta.
   const [editingId, setEditingId] = React.useState<string | null>(null);
+  // 2026-12-31 — quadrado aberto da grade de Contas conectadas: um só
+  // por vez (que nem Orçamento); parado ~3,5s recolhe, dedo segura.
+  const [openGroup, setOpenGroup] = React.useState<string | null>(null);
+  const [groupHolding, setGroupHolding] = React.useState(false);
+  React.useEffect(() => {
+    if (!openGroup || groupHolding || editingId) return;
+    const timer = setTimeout(() => setOpenGroup(null), 3500);
+    return () => clearTimeout(timer);
+  }, [openGroup, groupHolding, editingId]);
   const autoTestStateRef = React.useRef<'idle' | 'running' | 'done'>('idle');
 
   const bankItemIds = (): Array<{ label: string; itemId: string }> => [
@@ -334,43 +343,116 @@ export default function BancosConectarScreen() {
     </View>
   );
 
-  /** 2026-12-31 — linha aglutinada da conta/investimento (print aprovado):
-   *  nome e detalhe à esquerda, vínculo à direita em verde; sem decisão,
-   *  selo vermelho-escuro. Tocar abre a escolha (seletor não fica aberto). */
-  const linkRow = (opts: {
+  /** 2026-12-31 — Contas conectadas em quadrados (print aprovado):
+   *  grade lado a lado, um quadrado por conta do app vinculada, mais
+   *  "Não quero vincular" e, havendo, "Sem decisão" vermelho no topo.
+   *  Clicou, expande embaixo da grade em colunas; um só aberto. */
+  type FoundItem = {
     id: string;
     name: string;
-    detail: string;
-    linkLabel: string | null;
-    linkSub: string;
+    col2: string;
+    linkLabel: string;
     undecided: boolean;
+    groupKey: string;
+    groupLabel: string;
+    kind: 'account' | 'card' | 'investment' | 'declined' | 'undecided' | 'nodest';
     children?: React.ReactNode;
-  }) => (
-    <View key={opts.id} className="border-b border-slate-100 py-2.5">
-      <Pressable
-        onPress={() => setEditingId((cur) => (cur === opts.id ? null : opts.id))}
-        accessibilityRole="button"
-        accessibilityLabel={`${opts.name} — tocar para ${opts.undecided ? 'decidir o vínculo' : 'trocar o vínculo'}`}
-        className="flex-row items-center gap-3 active:opacity-70"
-      >
-        <View className="flex-1 min-w-0">
-          <Text className={`font-bold ${opts.undecided ? 'text-[#991B1B]' : 'text-slate-900'}`} numberOfLines={1}>{opts.name}</Text>
-          <Text className="text-xs text-slate-500" numberOfLines={1}>{opts.detail}</Text>
-        </View>
-        {opts.undecided ? (
-          <View className="rounded-full bg-[#991B1B] px-2.5 py-1">
-            <Text className="text-[11px] font-extrabold text-white">Sem decisão</Text>
-          </View>
-        ) : (
-          <View className="items-end">
-            <Text className="font-bold text-emerald-700" numberOfLines={1}>{opts.linkLabel}</Text>
-            <Text className="text-[11px] text-slate-400">{opts.linkSub}</Text>
-          </View>
-        )}
-      </Pressable>
-      {editingId === opts.id ? <View className="mt-2">{opts.children}</View> : null}
-    </View>
-  );
+  };
+  const fullLinkLabel = (link: PluggyAccountLink): string => {
+    const pool = link.kind === 'card' ? localCards : link.kind === 'investment' ? localSavings : localAccounts;
+    return pool.find((o) => o.id === link.localId)?.label
+      ?? localAccounts.find((o) => o.id === link.localId)?.label
+      ?? link.label;
+  };
+  const foundItems: FoundItem[] = [
+    ...accounts.map((acc): FoundItem => {
+      const mapped = mapPluggyAccountType(acc.type);
+      const link = links[acc.id];
+      const col2 = `${mapped === 'CREDIT' ? 'Cartão' : typeLabel(acc.type)}${acc.balance != null ? ` · ${formatBRL(Math.round(acc.balance * 100))}` : ''}`;
+      if (!mapped) {
+        return {
+          id: acc.id, name: acc.name, col2, linkLabel: 'Sem destino', undecided: false,
+          groupKey: '__nodest__', groupLabel: 'Sem destino no app', kind: 'nodest',
+          children: <Text className="text-xs text-slate-500">Esta conta não tem destino no MyFinance e será ignorada na sincronização.</Text>,
+        };
+      }
+      const isCard = mapped === 'CREDIT';
+      const label = link && link.kind !== 'declined' ? fullLinkLabel(link) : null;
+      return {
+        id: acc.id, name: acc.name, col2,
+        linkLabel: link ? (label ?? 'Não quero vincular') : 'Sem decisão',
+        undecided: !link,
+        groupKey: !link ? '__undecided__' : link.kind === 'declined' ? '__declined__' : (label ?? '').replace(/\s••\d+$/, ''),
+        groupLabel: !link ? 'Sem decisão' : link.kind === 'declined' ? 'Não quero vincular' : (label ?? '').replace(/\s••\d+$/, ''),
+        kind: !link ? 'undecided' : link.kind === 'declined' ? 'declined' : isCard ? 'card' : 'account',
+        children: (
+          <Select
+            label={isCard ? 'Cartão no MyFinance' : 'Conta no MyFinance'}
+            items={isCard ? cardOptions : accountOptions}
+            selectedId={link?.kind === 'declined' ? '__declined__' : link ? link.localId : null}
+            emptyLabel="Escolher"
+            onSelect={(id) => {
+              setEditingId(null);
+              if (id === '__declined__') { void decline(acc.id); return; }
+              const dest = (isCard ? localCards : localAccounts).find((c) => c.id === id);
+              if (dest) void setLink(acc.id, isCard ? 'card' : 'account', dest.id, dest.label);
+            }}
+          />
+        ),
+      };
+    }),
+    ...investments.map((inv): FoundItem => {
+      const link = links[inv.id];
+      const col2 = `${inv.subtype ?? inv.type ?? 'Investimento'}${inv.balance != null ? ` · ${formatBRL(Math.round(inv.balance * 100))}` : ''}${inv.amountProfit != null ? ` · ${inv.amountProfit >= 0 ? 'lucro' : 'prejuízo'} ${formatBRL(Math.round(inv.amountProfit * 100))}` : ''}`;
+      const label = link && link.kind !== 'declined' ? fullLinkLabel(link) : null;
+      return {
+        id: inv.id, name: inv.name, col2,
+        linkLabel: link ? (label ?? 'Não quero vincular') : 'Sem decisão',
+        undecided: !link,
+        groupKey: !link ? '__undecided__' : link.kind === 'declined' ? '__declined__' : (label ?? ''),
+        groupLabel: !link ? 'Sem decisão' : link.kind === 'declined' ? 'Não quero vincular' : (label ?? ''),
+        kind: !link ? 'undecided' : link.kind === 'declined' ? 'declined' : 'investment',
+        children: (
+          <>
+            <Select
+              label="Poupança no MyFinance"
+              items={savingsOptions}
+              selectedId={link?.kind === 'declined' ? '__declined__' : link ? link.localId : null}
+              emptyLabel="Escolher"
+              onSelect={(id) => {
+                setEditingId(null);
+                if (id === '__declined__') { void decline(inv.id); return; }
+                if (id) void setInvestmentLink(inv, id);
+              }}
+            />
+            {localSavings.length === 0 ? (
+              <Text className="text-xs text-slate-500 mt-1">Cadastre uma poupança em Contas para vincular este investimento — investimento só liga em poupança.</Text>
+            ) : null}
+          </>
+        ),
+      };
+    }),
+  ];
+  const foundGroups = (() => {
+    const byKey = new Map<string, { key: string; label: string; sub: string; items: FoundItem[] }>();
+    for (const item of foundItems) {
+      const group = byKey.get(item.groupKey) ?? { key: item.groupKey, label: item.groupLabel, sub: '', items: [] };
+      group.items.push(item);
+      byKey.set(item.groupKey, group);
+    }
+    for (const group of byKey.values()) {
+      group.sub =
+        group.key === '__undecided__' ? 'precisa decidir'
+        : group.key === '__declined__' ? 'decisão tomada'
+        : group.key === '__nodest__' ? 'ignorado na sincronização'
+        : group.items.every((i) => i.kind === 'investment') ? 'poupança no MyFinance'
+        : group.items.some((i) => i.kind === 'account') ? 'conta no MyFinance'
+        : 'cartão no MyFinance';
+    }
+    const rank = (key: string) => key === '__undecided__' ? 0 : key === '__declined__' ? 2 : key === '__nodest__' ? 3 : 1;
+    return [...byKey.values()].sort((a, b) => rank(a.key) - rank(b.key) || a.label.localeCompare(b.label, 'pt-BR'));
+  })();
+  const openFoundGroup = foundGroups.find((g) => g.key === openGroup) ?? null;
 
   return (
     <Screen hero={hero}>
@@ -448,81 +530,89 @@ export default function BancosConectarScreen() {
           count={accounts.length}
           defaultOpen={!tested || hasUnlinked}
         >
-          <SectionTitle>Contas encontradas</SectionTitle>
           {!tested ? (
             <Text className="text-sm text-slate-500 py-2">Carregando…</Text>
-          ) : accounts.length === 0 ? (
+          ) : foundItems.length === 0 ? (
             <Text className="text-sm text-slate-500 py-2">Confira os códigos dos bancos e se os bancos estão conectados na sincronização.</Text>
           ) : (
-            accounts.map((acc) => {
-              const mapped = mapPluggyAccountType(acc.type);
-              const link = links[acc.id];
-              const detail = `${typeLabel(acc.type)}${acc.balance != null ? ` · saldo ${formatBRL(Math.round(acc.balance * 100))}` : ''}`;
-              if (!mapped) {
-                return linkRow({
-                  id: acc.id, name: acc.name, detail,
-                  linkLabel: null, linkSub: '', undecided: false,
-                  children: <Text className="text-xs text-slate-500">Esta conta não tem destino no MyFinance e será ignorada na sincronização.</Text>,
-                });
-              }
-              const isCard = mapped === 'CREDIT';
-              return linkRow({
-                id: acc.id, name: acc.name, detail,
-                linkLabel: link ? link.label : null,
-                linkSub: isCard ? 'cartão no MyFinance' : 'conta no MyFinance',
-                undecided: !link,
-                children: (
-                  <Select
-                    label={isCard ? 'Cartão no MyFinance' : 'Conta no MyFinance'}
-                    items={isCard ? cardOptions : accountOptions}
-                    selectedId={link?.kind === 'declined' ? '__declined__' : link ? link.localId : null}
-                    emptyLabel="Escolher"
-                    onSelect={(id) => {
-                      setEditingId(null);
-                      if (id === '__declined__') { void decline(acc.id); return; }
-                      const dest = (isCard ? localCards : localAccounts).find((c) => c.id === id);
-                      if (dest) void setLink(acc.id, isCard ? 'card' : 'account', dest.id, dest.label);
-                    }}
-                  />
-                ),
-              });
-            })
-          )}
-
-          <SectionTitle>Investimentos encontrados</SectionTitle>
-          {!tested ? (
-            <Text className="text-sm text-slate-500 py-2">Carregando…</Text>
-          ) : investments.length === 0 ? (
-            <Text className="text-sm text-slate-500 py-2">Nenhum investimento encontrado nestes bancos.</Text>
-          ) : (
-            investments.map((inv) => {
-              const link = links[inv.id];
-              const detail = `Investimento${inv.subtype ? ` · ${inv.subtype}` : inv.type ? ` · ${inv.type}` : ''}${inv.balance != null ? ` · saldo ${formatBRL(Math.round(inv.balance * 100))}` : ''}${inv.amountOriginal != null ? ` · investido ${formatBRL(Math.round(inv.amountOriginal * 100))}` : ''}${inv.amountProfit != null ? ` · ${inv.amountProfit >= 0 ? 'lucro' : 'prejuízo'} ${formatBRL(Math.round(inv.amountProfit * 100))}` : ''}`;
-              return linkRow({
-                id: inv.id, name: inv.name, detail,
-                linkLabel: link ? link.label : null,
-                linkSub: 'poupança no MyFinance',
-                undecided: !link,
-                children: (
-                  <>
-                    <Select
-                      label="Poupança no MyFinance"
-                      items={savingsOptions}
-                      selectedId={link?.kind === 'declined' ? '__declined__' : link ? link.localId : null}
-                      emptyLabel="Escolher"
-                      onSelect={(id) => {
-                        setEditingId(null);
-                        if (id === '__declined__') { void decline(inv.id); return; }
-                        if (id) void setInvestmentLink(inv, id);
+            <View
+              className="mt-2"
+              onTouchStart={() => setGroupHolding(true)}
+              onTouchEnd={() => setGroupHolding(false)}
+              onTouchCancel={() => setGroupHolding(false)}
+            >
+              <View className="flex-row flex-wrap gap-3">
+                {foundGroups.map((group) => {
+                  const open = openGroup === group.key;
+                  const undecidedGroup = group.key === '__undecided__';
+                  return (
+                    <Pressable
+                      key={group.key}
+                      onPress={() => { setEditingId(null); setOpenGroup(open ? null : group.key); }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${group.label}, ${group.items.length} — tocar para ${open ? 'recolher' : 'expandir'}`}
+                      accessibilityState={{ expanded: open }}
+                      className="relative rounded-[18px] border p-4 active:opacity-70"
+                      style={{
+                        flexBasis: '47%', flexGrow: 1, maxWidth: '49%', minHeight: 92,
+                        borderColor: undecidedGroup ? '#991B1B' : open ? '#047857' : '#E7E0CF',
+                        backgroundColor: undecidedGroup ? '#FEF2F2' : open ? '#ECFDF5' : '#FFFFFF',
                       }}
-                    />
-                    {localSavings.length === 0 ? (
-                      <Text className="text-xs text-slate-500 mt-1">Cadastre uma poupança em Contas para vincular este investimento — investimento só liga em poupança.</Text>
-                    ) : null}
-                  </>
-                ),
-              });
-            })
+                    >
+                      <CountBadge count={group.items.length} variant="alert" />
+                      <Text
+                        className={`text-[15px] font-bold leading-5 ${undecidedGroup ? 'text-[#991B1B]' : 'text-slate-900'}`}
+                        numberOfLines={2}
+                      >
+                        {group.label}
+                      </Text>
+                      <Text className="text-xs text-slate-500 mt-1" numberOfLines={1}>{group.sub}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {openFoundGroup ? (
+                <View className="mt-3 rounded-[18px] border overflow-hidden" style={{ borderColor: '#E7E0CF' }}>
+                  {openFoundGroup.items.map((item, idx) => (
+                    <View
+                      key={item.id}
+                      className="px-4 py-2"
+                      style={{
+                        backgroundColor: '#FFFDF7',
+                        borderTopWidth: idx === 0 ? 0 : 1,
+                        borderTopColor: '#F1EAD9',
+                      }}
+                    >
+                      <Pressable
+                        onPress={() => setEditingId((cur) => (cur === item.id ? null : item.id))}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${item.name} — tocar para ${item.undecided ? 'decidir o vínculo' : 'trocar o vínculo'}`}
+                        className="flex-row items-center active:opacity-70"
+                      >
+                        <Text
+                          className={`text-sm font-bold pr-2 ${item.undecided ? 'text-[#991B1B]' : 'text-slate-900'}`}
+                          style={{ flex: 1.2 }}
+                          numberOfLines={1}
+                        >
+                          {item.name}
+                        </Text>
+                        <Text className="text-[13px] text-slate-500 pr-2" style={{ flex: 1 }} numberOfLines={1}>
+                          {item.col2}
+                        </Text>
+                        <Text
+                          className={`text-[13px] font-bold text-right ${item.undecided ? 'text-[#991B1B]' : 'text-emerald-700'}`}
+                          style={{ flex: 0.8 }}
+                          numberOfLines={1}
+                        >
+                          {item.linkLabel}
+                        </Text>
+                      </Pressable>
+                      {editingId === item.id ? <View className="mt-2 mb-1">{item.children}</View> : null}
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </View>
           )}
         </Group>
       ) : null}
