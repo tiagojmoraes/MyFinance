@@ -48,6 +48,13 @@
  * falhar), o bump próprio não recarrega esta tela (as outras recarregam
  * ao ganhar foco) e recarga externa mantém a lista visível.
  *
+ * 2026-12-31 (Tiago, print aprovado) — HISTÓRICO no fim da aba
+ * Lançamentos: "Já existe" + "Ignorados" reorganizados mês > conta
+ * vinculada, tudo recolhido com bolinha vermelha da quantidade em
+ * cada nível, um aberto por vez; ignorado continua restaurável.
+ * Aba Contas ganha "Já vinculadas" recolhido, só leitura. Espaço em
+ * tela é vital: pendente protagonista, histórico nunca empurra.
+ *
  * 2026-12-21 (depois): abrir a Revisão ficava eternamente em "Buscando…"
  * — a busca era sequencial (banco a banco, conta a conta, teto de 30s
  * por pedido) e a tela só pintava no fim. Agora a última lista buscada
@@ -58,7 +65,7 @@
 import React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, Button, CountBadge, Select } from '../src/components/ui';
+import { Screen, Card, Button, Select } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
@@ -66,7 +73,7 @@ import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { showToast } from '../lib/toast';
 import { formatBRL } from '../src/lib/money';
-import { ymdToBr, todaySP, addDays, monthLabel } from '../src/lib/dates';
+import { ymdToBr, todaySP, addDays } from '../src/lib/dates';
 import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink, type PluggyInvestment, type PluggyReviewItem } from '../src/services/PluggyService';
 
 /** v126 — agrupa os itens por conta/cartão vinculado, na ordem em que aparecem. */
@@ -80,18 +87,36 @@ function groupByLocalLabel(items: PluggyReviewItem[]): Array<{ label: string; it
   return [...byLabel.entries()].map(([label, groupItems]) => ({ label, items: groupItems }));
 }
 
-/** v153 — agrupa os itens por ano/mês, do mês mais recente para o mais antigo. */
-function groupByMonth(items: PluggyReviewItem[]): Array<{ ym: string; label: string; items: PluggyReviewItem[] }> {
-  const byYm = new Map<string, PluggyReviewItem[]>();
+/** 2026-12-31 — histórico em dois níveis recolhidos: mês (recente
+ *  primeiro) > conta vinculada, cada nível com a sua quantidade. */
+const monthLongFmt = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+function monthLongLabel(ym: string): string {
+  const label = monthLongFmt.format(new Date(`${ym}-01T00:00:00Z`));
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+function groupHistory(items: PluggyReviewItem[]) {
+  const byYm = new Map<string, Map<string, PluggyReviewItem[]>>();
   for (const item of items) {
     const ym = item.date.slice(0, 7);
-    const arr = byYm.get(ym) ?? [];
+    const byLabel = byYm.get(ym) ?? new Map<string, PluggyReviewItem[]>();
+    const arr = byLabel.get(item.localLabel) ?? [];
     arr.push(item);
-    byYm.set(ym, arr);
+    byLabel.set(item.localLabel, arr);
+    byYm.set(ym, byLabel);
   }
   return [...byYm.entries()]
     .sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0))
-    .map(([ym, groupItems]) => ({ ym, label: monthLabel(ym), items: groupItems }));
+    .map(([ym, byLabel]) => {
+      const accounts = [...byLabel.entries()].map(([label, groupItems]) => ({ label, items: groupItems }));
+      return { ym, label: monthLongLabel(ym), accounts, count: accounts.reduce((n, a) => n + a.items.length, 0) };
+    });
+}
+
+/** Marca do que já foi feito, na linha cinza do histórico. */
+function historyMark(status: PluggyReviewItem['status']): string {
+  if (status === 'DISMISSED') return 'ignorado';
+  if (status === 'ALREADY_IMPORTED') return 'importado';
+  return 'efetivado';
 }
 
 /** v159 — cores dos cabeçalhos de seção (classes literais, para o NativeWind gerar). */
@@ -107,8 +132,8 @@ type Tone = keyof typeof TONES;
  *  e a setinha ▸/▾ quando é recolhível. v163 — sem o total em R$.
  *  Memoizado com props primitivas + onPress estável: repintar a tela
  *  (busy, categoria aberta, refreshing) não repinta os cabeçalhos. */
-const SectionHead = React.memo(function SectionHead({ tone, title, count, open, onPress }: {
-  tone: Tone; title: string; count: number; open?: boolean; onPress?: () => void;
+const SectionHead = React.memo(function SectionHead({ tone, title, count, onPress }: {
+  tone: Tone; title: string; count: number; onPress?: () => void;
 }) {
   const t = TONES[tone];
   const inner = (
@@ -122,24 +147,6 @@ const SectionHead = React.memo(function SectionHead({ tone, title, count, open, 
   );
   if (!onPress) return inner;
   return <Pressable onPress={onPress}>{inner}</Pressable>;
-});
-
-/** v159 — cabeçalho de mês dentro da lista contínua, no padrão da Fatura
- *  (v157, "24 de junho"): mês em maiúsculas e contagem. v163 — vira
- *  tocável, com sua própria setinha ▸/▾; sem o total do mês em R$.
- *  Memoizado: recebe a chave do mês (primitiva) e o handler estável da
- *  tela, em vez de um onPress novo a cada render. */
-const MonthHead = React.memo(function MonthHead({ label, count, open, monthKey, onToggle }: {
-  label: string; count: number; open: boolean; monthKey: string; onToggle: (key: string) => void;
-}) {
-  return (
-    <Pressable onPress={() => onToggle(monthKey)}>
-      <View className="flex-row items-center gap-2 py-1">
-        <Text className="text-xs font-bold uppercase tracking-wide text-slate-500 flex-1">{label}</Text>
-        <CountBadge count={count} open={open} />
-      </View>
-    </Pressable>
-  );
 });
 
 /**
@@ -263,18 +270,17 @@ const ReviewRow = React.memo(function ReviewRow({
   );
 });
 
-/** v153 — cartão do item ignorado, com o botão Restaurar. Memoizado
- *  igual à ReviewRow: props primitivas + handler estável por chave. */
-const IgnoredRow = React.memo(function IgnoredRow({
-  itemKey, description, date, localLabel, reason, amountCents, txType, isBusy, onRestore,
+/** 2026-12-31 — linha do histórico: cinza porque já foi feito, com a
+ *  marca do que foi (importado/efetivado/ignorado). Ignorado mantém o
+ *  Restaurar onde já era. Memoizada igual à ReviewRow. */
+const HistoryRow = React.memo(function HistoryRow({
+  itemKey, description, date, mark, amountCents, isBusy, onRestore,
 }: {
   itemKey: string;
   description: string;
   date: string;
-  localLabel: string;
-  reason: string;
+  mark: string;
   amountCents: number;
-  txType: 'DEBIT' | 'CREDIT';
   isBusy: boolean;
   onRestore: (key: string) => void;
 }) {
@@ -282,20 +288,43 @@ const IgnoredRow = React.memo(function IgnoredRow({
     <Card className="!py-3 mb-1">
       <View className="flex-row justify-between items-center gap-2">
         <View className="flex-1">
-          <Text className="font-semibold text-slate-900" numberOfLines={2}>{description}</Text>
-          <Text className="text-xs text-slate-500">
-            {ymdToBr(date)} · {localLabel}
-            {reason ? ` · ${reason}` : ''}
-          </Text>
+          <Text className="font-semibold text-slate-500" numberOfLines={2}>{description}</Text>
+          <Text className="text-xs text-slate-400">{ymdToBr(date).slice(0, 5)} · {mark}</Text>
         </View>
-        <Text className={`font-bold ${txType === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'}`}>
-          {formatBRL(amountCents)}
-        </Text>
+        <Text className="font-bold text-slate-400">{formatBRL(amountCents)}</Text>
       </View>
-      <View className="mt-2">
-        <Button label="Restaurar" variant="outline" onPress={() => onRestore(itemKey)} loading={isBusy} />
-      </View>
+      {mark === 'ignorado' ? (
+        <View className="mt-2">
+          <Button label="Restaurar" variant="outline" onPress={() => onRestore(itemKey)} loading={isBusy} />
+        </View>
+      ) : null}
     </Card>
+  );
+});
+
+/** Linha recolhida do histórico (mês, conta, Já vinculadas): toque
+ *  generoso na linha inteira, bolinha vermelha da quantidade, setinha. */
+const HistoryHead = React.memo(function HistoryHead({ label, count, open, headKey, indent, amber, onToggle }: {
+  label: string; count: number; open: boolean; headKey: string; indent?: boolean; amber?: boolean;
+  onToggle: (key: string) => void;
+}) {
+  return (
+    <Pressable
+      onPress={() => onToggle(headKey)}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, ${count} ${count === 1 ? 'item' : 'itens'}`}
+      accessibilityState={{ expanded: open }}
+      hitSlop={6}
+      className={`bg-white border border-[#E7E2D5] rounded-2xl ${indent ? 'ml-[18px] px-4 py-3' : 'px-[18px] py-[15px]'} mt-2 active:opacity-70`}
+    >
+      <View className="flex-row items-center gap-2.5">
+        <Text className={`${indent ? 'text-sm' : 'text-base'} font-bold ${amber ? 'text-[#92600A]' : 'text-slate-900'}`}>{label}</Text>
+        <View className="rounded-full min-w-[24px] h-6 px-[7px] items-center justify-center bg-[#B91C1C]">
+          <Text className="text-white text-xs font-extrabold">{count}</Text>
+        </View>
+        <Text className="ml-auto text-slate-400 font-bold">{open ? '▾' : '›'}</Text>
+      </View>
+    </Pressable>
   );
 });
 
@@ -354,13 +383,11 @@ export default function PluggyRevisaoScreen() {
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
   /** v136 — categoria sendo trocada (só um item por vez mostra o seletor). */
   const [editingCategoryKey, setEditingCategoryKey] = React.useState<string | null>(null);
-  /** v136 — "Já existe" começa recolhido. */
-  const [existentesOpen, setExistentesOpen] = React.useState(false);
-  /** v140 — "Ignorados" começa recolhido, igual ao "Já existe". */
-  const [ignoradosOpen, setIgnoradosOpen] = React.useState(false);
-  /** v163 — meses de "Já existe" e "Ignorados" começam recolhidos, cada um
-   *  com sua própria setinha (chave "seção:AAAAMM"). */
-  const [openMonths, setOpenMonths] = React.useState<Record<string, boolean>>({});
+  /** 2026-12-31 — histórico tudo recolhido: um mês aberto por vez, uma
+   *  conta aberta por vez dentro dele; tocar de novo recolhe. */
+  const [openHistMonth, setOpenHistMonth] = React.useState<string | null>(null);
+  const [openHistAccount, setOpenHistAccount] = React.useState<string | null>(null);
+  const [vinculadasOpen, setVinculadasOpen] = React.useState(false);
   /** Espelho do estado para os handlers estáveis das linhas memoizadas:
    *  eles recebem só a chave e acham o item/categoria ATUAIS aqui, sem
    *  fechar sobre a lista do render em que a linha foi criada (categoria
@@ -688,11 +715,14 @@ export default function PluggyRevisaoScreen() {
     setChosen((prev) => ({ ...prev, [key]: id }));
     setEditingCategoryKey(null);
   }, []);
-  const toggleExistentes = React.useCallback(() => setExistentesOpen((v) => !v), []);
-  const toggleIgnorados = React.useCallback(() => setIgnoradosOpen((v) => !v), []);
-  const toggleMonth = React.useCallback((key: string) => {
-    setOpenMonths((prev) => ({ ...prev, [key]: !prev[key] }));
+  const toggleHistMonth = React.useCallback((ym: string) => {
+    setOpenHistMonth((cur) => (cur === ym ? null : ym));
+    setOpenHistAccount(null);
   }, []);
+  const toggleHistAccount = React.useCallback((key: string) => {
+    setOpenHistAccount((cur) => (cur === key ? null : key));
+  }, []);
+  const toggleVinculadas = React.useCallback(() => setVinculadasOpen((v) => !v), []);
 
   // Seções e agrupamentos memoizados: repintar (busy, categoria aberta)
   // não refaz filter/group da lista inteira.
@@ -714,13 +744,15 @@ export default function PluggyRevisaoScreen() {
   const novosGrouped = React.useMemo(() => groupByLocalLabel(novos), [novos]);
   const aEfetivarGrouped = React.useMemo(() => groupByLocalLabel(aEfetivar), [aEfetivar]);
   const ambiguosGrouped = React.useMemo(() => groupByLocalLabel(ambiguos), [ambiguos]);
-  const existentesByMonth = React.useMemo(
-    () => (existentesOpen ? groupByMonth(existentes) : []),
-    [existentesOpen, existentes]
+  const historico = React.useMemo(
+    () => groupHistory([...existentes, ...ignorados].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))),
+    [existentes, ignorados]
   );
-  const ignoradosByMonth = React.useMemo(
-    () => (ignoradosOpen ? groupByMonth(ignorados) : []),
-    [ignoradosOpen, ignorados]
+  const historicoCount = existentes.length + ignorados.length;
+  /** Já vinculadas (aba Contas, só leitura): vínculo salvo, sem as recusadas. */
+  const vinculadas = React.useMemo(
+    () => Object.values(links).filter((l) => l.kind !== 'declined'),
+    [links]
   );
 
   // Monta o elemento da linha memoizada desmontando o item em props
@@ -761,16 +793,14 @@ export default function PluggyRevisaoScreen() {
     );
   };
 
-  const renderIgnoredRow = (item: PluggyReviewItem) => (
-    <IgnoredRow
+  const renderHistoryRow = (item: PluggyReviewItem) => (
+    <HistoryRow
       key={item.key}
       itemKey={item.key}
       description={item.description}
       date={item.date}
-      localLabel={item.localLabel}
-      reason={item.reason}
+      mark={historyMark(item.status)}
       amountCents={item.amountCents}
-      txType={item.pluggyTx.type}
       isBusy={busyKey === item.key}
       onRestore={onRestoreRow}
     />
@@ -788,24 +818,6 @@ export default function PluggyRevisaoScreen() {
     </>
   );
 
-  /** v159 — lista contínua agrupada só por mês/ano: o mês vira uma linha
-   *  dentro da lista (mesmo padrão da Fatura, v157), sem blocos separados
-   *  por conta — a conta já aparece na linha de cada item. v163 — cada mês
-   *  tem sua própria setinha e começa recolhido. */
-  const renderByMonth = (section: string, grouped: Array<{ ym: string; label: string; items: PluggyReviewItem[] }>, renderFn: (item: PluggyReviewItem) => React.ReactNode) => (
-    <>
-      {grouped.map((m) => {
-        const key = `${section}:${m.ym}`;
-        const open = openMonths[key] ?? false;
-        return (
-          <View key={m.ym}>
-            <MonthHead label={m.label} count={m.items.length} open={open} monthKey={key} onToggle={toggleMonth} />
-            {open ? m.items.map((item) => renderFn(item)) : null}
-          </View>
-        );
-      })}
-    </>
-  );
 
   // --- Aba Contas: decidir o vínculo aqui (lógica reaproveitada de Bancos) ---
   const destinoOptions = (item: NonNullable<typeof contasNovas>[number]) =>
@@ -826,7 +838,10 @@ export default function PluggyRevisaoScreen() {
   const resolveConta = async (id: string, link: PluggyAccountLink | null, inv?: PluggyInvestment) => {
     setBusyContaId(id);
     try {
-      if (inv && link) await services.pluggy.linkInvestment(inv, link.localId, link.label);
+      if (inv && link) {
+        await services.pluggy.linkInvestment(inv, link.localId, link.label);
+        setLinks((prev) => ({ ...prev, [id]: link }));
+      }
       else if (link) {
         const next = { ...links, [id]: link };
         setLinks(next);
@@ -906,7 +921,8 @@ export default function PluggyRevisaoScreen() {
           </View>
         </Card>
       ) : tab === 'contas' ? (
-        contasNovas === null || (contasNovas.length === 0 && refreshing) ? (
+        <>
+        {contasNovas === null || (contasNovas.length === 0 && refreshing) ? (
           <View className="flex-row items-center gap-2 px-1 py-2">
             <ActivityIndicator size="small" />
             <Text className="text-slate-500 text-sm">Buscando…</Text>
@@ -974,7 +990,32 @@ export default function PluggyRevisaoScreen() {
               </Card>
             );
           })
-        )
+        )}
+        {vinculadas.length > 0 ? (
+          <View className="mt-4">
+            <Text className="text-xs font-extrabold tracking-wider text-slate-500">HISTÓRICO</Text>
+            <HistoryHead
+              label="Já vinculadas"
+              count={vinculadas.length}
+              open={vinculadasOpen}
+              headKey="vinculadas"
+              onToggle={toggleVinculadas}
+            />
+            {vinculadasOpen
+              ? vinculadas.map((l, idx) => (
+                  <Card key={`${l.kind}-${l.localId}-${idx}`} className="!py-3 mb-1 mt-2">
+                    <View className="flex-row items-center gap-2">
+                      <Text className="font-semibold text-slate-500 flex-1">{l.label}</Text>
+                      <Text className="text-xs text-slate-400">
+                        {l.kind === 'card' ? 'cartão' : l.kind === 'investment' ? 'poupança' : 'conta'}
+                      </Text>
+                    </View>
+                  </Card>
+                ))
+              : null}
+          </View>
+        ) : null}
+        </>
       ) : tab === 'lancamentos' ? (
         <>
           {items.length === 0 && refreshing ? (
@@ -1016,17 +1057,44 @@ export default function PluggyRevisaoScreen() {
             </View>
           ) : null}
 
-          {existentes.length > 0 ? (
-            <View className="gap-1">
-              <SectionHead tone="emerald" title="Já existe" count={existentes.length} open={existentesOpen} onPress={toggleExistentes} />
-              {existentesOpen ? renderByMonth('existentes', existentesByMonth, (item) => renderReviewRow(item, false)) : null}
-            </View>
-          ) : null}
-
-          {ignorados.length > 0 ? (
-            <View className="gap-1">
-              <SectionHead tone="slate" title="Ignorados" count={ignorados.length} open={ignoradosOpen} onPress={toggleIgnorados} />
-              {ignoradosOpen ? renderByMonth('ignorados', ignoradosByMonth, renderIgnoredRow) : null}
+          {historicoCount > 0 ? (
+            <View className="mt-2">
+              <Text className="text-xs font-extrabold tracking-wider text-slate-500">HISTÓRICO</Text>
+              {historico.map((m) => (
+                <View key={m.ym}>
+                  <HistoryHead
+                    label={m.label}
+                    count={m.count}
+                    open={openHistMonth === m.ym}
+                    headKey={m.ym}
+                    onToggle={toggleHistMonth}
+                  />
+                  {openHistMonth === m.ym
+                    ? m.accounts.map((a) => {
+                        const accountKey = `${m.ym}:${a.label}`;
+                        const accountOpen = openHistAccount === accountKey;
+                        return (
+                          <View key={accountKey}>
+                            <HistoryHead
+                              label={a.label}
+                              count={a.items.length}
+                              open={accountOpen}
+                              headKey={accountKey}
+                              indent
+                              amber
+                              onToggle={toggleHistAccount}
+                            />
+                            {accountOpen ? (
+                              <View className="ml-[18px] mt-2">
+                                {a.items.map((item) => renderHistoryRow(item))}
+                              </View>
+                            ) : null}
+                          </View>
+                        );
+                      })
+                    : null}
+                </View>
+              ))}
             </View>
           ) : null}
         </>
