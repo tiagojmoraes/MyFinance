@@ -555,14 +555,19 @@ export class PluggyService {
     await secureStore().setItemAsync(KEY_FOUND_IDS, JSON.stringify(next));
   }
 
-  /** Quantos itens encontrados ainda estão sem decisão do usuário. */
+  /** Quantos itens encontrados ainda estão sem decisão do usuário.
+   *  Fonte única das três contagens (bolinha da inicial, pílula Contas
+   *  do Conciliar e lista de Bancos): conta sem destino no app não
+   *  entra — ela nunca pede decisão (2026-12-31). */
   async countUndecided(): Promise<number> {
+    const found = await this.getFoundAccounts();
+    if (found.length > 0) return (await this.getUndecidedAccounts()).length;
     const raw = await secureStore().getItemAsync(KEY_FOUND_IDS);
     if (!raw) return 0;
     try {
-      const found = JSON.parse(raw) as string[];
+      const ids = JSON.parse(raw) as string[];
       const links = await this.getAccountLinks();
-      return found.filter((id) => !links[id]).length;
+      return ids.filter((id) => !links[id]).length;
     } catch {
       return 0;
     }
@@ -1107,7 +1112,10 @@ export class PluggyService {
     // Banco que falhou: mantém os ids antigos dele (merge) para a bolinha
     // de "sem decisão" não piscar por erro de busca.
     await this.saveFoundIds(
-      [...accounts.map((a) => a.id), ...investments.map((i) => i.id)],
+      [
+        ...accounts.filter((a) => mapPluggyAccountType(a.type)).map((a) => a.id),
+        ...investments.map((i) => i.id),
+      ],
       failedItemIds.length > 0
     ).catch(() => {});
     await this.saveFoundAccounts(accounts, investments, failedItemIds.length > 0).catch(() => {});

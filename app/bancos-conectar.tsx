@@ -263,23 +263,14 @@ export default function BancosConectarScreen() {
     await services.pluggy.saveAccountLinks(next);
   };
 
-  /** Desvincula um item do banco (conta, cartão ou investimento): apaga o
-   *  vínculo guardado e o item volta a não ter destino — a sincronização
-   *  passa a ignorá-lo. No investimento, o saldo guardado some junto. */
   /** v201.1 — "Não quero vincular": decisão explícita, diferente de
-   *  ainda não ter decidido (que acende a bolinha vermelha). */
+   *  ainda não ter decidido (que acende a bolinha vermelha). Sem decisão
+   *  não é escolha: não entra no seletor (2026-12-31, palavra do Tiago). */
   const decline = async (pluggyAccountId: string) => {
     const next = {
       ...links,
       [pluggyAccountId]: { kind: 'declined' as const, localId: '', label: 'Não quero vincular' },
     };
-    setLinks(next);
-    await services.pluggy.saveAccountLinks(next);
-  };
-
-  const unlink = async (pluggyAccountId: string) => {
-    const next = { ...links };
-    delete next[pluggyAccountId];
     setLinks(next);
     await services.pluggy.saveAccountLinks(next);
   };
@@ -363,7 +354,7 @@ export default function BancosConectarScreen() {
         className="flex-row items-center gap-3 active:opacity-70"
       >
         <View className="flex-1 min-w-0">
-          <Text className="font-bold text-slate-900" numberOfLines={1}>{opts.name}</Text>
+          <Text className={`font-bold ${opts.undecided ? 'text-[#991B1B]' : 'text-slate-900'}`} numberOfLines={1}>{opts.name}</Text>
           <Text className="text-xs text-slate-500" numberOfLines={1}>{opts.detail}</Text>
         </View>
         {opts.undecided ? (
@@ -485,11 +476,9 @@ export default function BancosConectarScreen() {
                     label={isCard ? 'Cartão no MyFinance' : 'Conta no MyFinance'}
                     items={isCard ? cardOptions : accountOptions}
                     selectedId={link?.kind === 'declined' ? '__declined__' : link ? link.localId : null}
-                    allowEmpty
-                    emptyLabel="Nova — sem decisão"
+                    emptyLabel="Escolher"
                     onSelect={(id) => {
                       setEditingId(null);
-                      if (id == null) { void unlink(acc.id); return; }
                       if (id === '__declined__') { void decline(acc.id); return; }
                       const dest = (isCard ? localCards : localAccounts).find((c) => c.id === id);
                       if (dest) void setLink(acc.id, isCard ? 'card' : 'account', dest.id, dest.label);
@@ -520,13 +509,11 @@ export default function BancosConectarScreen() {
                       label="Poupança no MyFinance"
                       items={savingsOptions}
                       selectedId={link?.kind === 'declined' ? '__declined__' : link ? link.localId : null}
-                      allowEmpty
-                      emptyLabel="Novo — sem decisão"
+                      emptyLabel="Escolher"
                       onSelect={(id) => {
                         setEditingId(null);
-                        if (id == null) { void unlink(inv.id); return; }
                         if (id === '__declined__') { void decline(inv.id); return; }
-                        void setInvestmentLink(inv, id);
+                        if (id) void setInvestmentLink(inv, id);
                       }}
                     />
                     {localSavings.length === 0 ? (
