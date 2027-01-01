@@ -1064,7 +1064,14 @@ export default function PluggyRevisaoScreen() {
                       onPress={() => {
                         if (!dest) return;
                         const kind = item.kind === 'investment' ? 'investment' : isCard ? 'card' : 'account';
-                        void resolveConta(id, { kind, localId: dest.id, label: dest.label }, item.kind === 'investment' ? item.inv : undefined);
+                        void resolveConta(id, {
+                          kind, localId: dest.id, label: dest.label,
+                          // Conta/cartão já nasce com o saldo da sincronização
+                          // (2026-12-31): detalhe nunca pelado sem valor.
+                          ...(item.kind === 'account' && item.acc.balance != null
+                            ? { balanceCents: Math.round(item.acc.balance * 100) }
+                            : {}),
+                        }, item.kind === 'investment' ? item.inv : undefined);
                       }}
                     />
                   </View>

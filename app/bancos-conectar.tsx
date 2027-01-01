@@ -272,8 +272,15 @@ export default function BancosConectarScreen() {
     }
   });
 
-  const setLink = async (pluggyAccountId: string, kind: 'account' | 'card' | 'investment', localId: string, label: string) => {
-    const next = { ...links, [pluggyAccountId]: { kind, localId, label } };
+  const setLink = async (pluggyAccountId: string, kind: 'account' | 'card' | 'investment', localId: string, label: string, balance?: number | null) => {
+    // Conta/cartão já nasce com o saldo da sincronização (2026-12-31).
+    const next = {
+      ...links,
+      [pluggyAccountId]: {
+        kind, localId, label,
+        ...(balance != null ? { balanceCents: Math.round(balance * 100) } : {}),
+      },
+    };
     setLinks(next);
     await services.pluggy.saveAccountLinks(next);
   };
@@ -399,7 +406,7 @@ export default function BancosConectarScreen() {
               setEditingId(null);
               if (id === '__declined__') { void decline(acc.id); return; }
               const dest = (isCard ? localCards : localAccounts).find((c) => c.id === id);
-              if (dest) void setLink(acc.id, isCard ? 'card' : 'account', dest.id, dest.label);
+              if (dest) void setLink(acc.id, isCard ? 'card' : 'account', dest.id, dest.label, acc.balance);
             }}
           />
         ),

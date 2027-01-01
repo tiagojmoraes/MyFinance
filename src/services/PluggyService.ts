@@ -117,10 +117,13 @@ export type PluggyAccountLink = {
   kind: 'account' | 'card' | 'investment' | 'declined';
   localId: string;
   label: string;
-  /** v168 — último saldo buscado na Pluggy do investimento vinculado
-   *  (só kind 'investment'): saldo líquido, investido e lucro, em
-   *  centavos, e quando foi buscado (ISO). A poupança vinculada mostra
-   *  esse saldo em vez do saldo dos lançamentos. */
+  /** v168 — último saldo buscado na Pluggy do investimento vinculado:
+   *  saldo líquido, investido e lucro, em centavos, e quando foi
+   *  buscado (ISO). A poupança vinculada mostra esse saldo em vez do
+   *  saldo dos lançamentos. Conta/cartão também guardam o saldo
+   *  (2026-12-31, vídeo do Tiago: detalhe do Já vinculadas mostrava
+   *  valor só no investimento) — investido/lucro seguem só do
+   *  investimento. */
   balanceCents?: number | null;
   investedCents?: number | null;
   profitCents?: number | null;
@@ -141,6 +144,15 @@ function investmentSnapshot(inv: PluggyInvestment) {
     balanceCents: inv.balance != null ? Math.round(inv.balance * 100) : null,
     investedCents: inv.amountOriginal != null ? Math.round(inv.amountOriginal * 100) : null,
     profitCents: inv.amountProfit != null ? Math.round(inv.amountProfit * 100) : null,
+    balanceUpdatedAt: nowIso(),
+  };
+}
+
+/** Foto do saldo de uma conta/cartão da Pluggy, em centavos
+ *  (2026-12-31): mesmo retrato do investimento, sem investido/lucro. */
+function accountSnapshot(acc: PluggyAccount) {
+  return {
+    balanceCents: acc.balance != null ? Math.round(acc.balance * 100) : null,
     balanceUpdatedAt: nowIso(),
   };
 }
@@ -524,11 +536,31 @@ export class PluggyService {
   async getAccountLinks(): Promise<Record<string, PluggyAccountLink>> {
     const raw = await secureStore().getItemAsync(KEY_ACCOUNT_LINKS);
     if (!raw) return {};
+    let links: Record<string, PluggyAccountLink>;
     try {
-      return JSON.parse(raw) as Record<string, PluggyAccountLink>;
+      links = JSON.parse(raw) as Record<string, PluggyAccountLink>;
     } catch {
       return {};
     }
+    // Vínculo de conta/cartão de antes de guardar saldo (2026-12-31):
+    // completa do retrato já guardado no aparelho e grava, para o
+    // detalhe não sair pelado esperando a próxima sincronização.
+    const missing = Object.entries(links).filter(
+      ([, l]) => (l.kind === 'account' || l.kind === 'card') && l.balanceCents == null
+    );
+    if (missing.length > 0) {
+      const found = await this.getFoundAccounts().catch(() => [] as PluggyFoundAccount[]);
+      let changed = false;
+      for (const f of found) {
+        if (f.kind !== 'account' || f.acc.balance == null) continue;
+        const link = links[f.acc.id];
+        if (!link || (link.kind !== 'account' && link.kind !== 'card') || link.balanceCents != null) continue;
+        links[f.acc.id] = { ...link, ...accountSnapshot(f.acc) };
+        changed = true;
+      }
+      if (changed) await this.writeAccountLinks(links).catch(() => {});
+    }
+    return links;
   }
 
   async saveAccountLinks(links: Record<string, PluggyAccountLink>): Promise<void> {
@@ -634,6 +666,21 @@ export class PluggyService {
       const link = links[inv.id];
       if (!link || link.kind !== 'investment') continue;
       links[inv.id] = { ...link, ...investmentSnapshot(inv) };
+      changed = true;
+    }
+    if (changed) await this.writeAccountLinks(links);
+  }
+
+  /** Ao carregar as contas, atualiza o saldo guardado das vinculadas
+   *  (conta e cartão), igual ao investimento (2026-12-31): é esse
+   *  retrato que o detalhe do Já vinculadas mostra. */
+  async updateAccountBalances(accounts: PluggyAccount[]): Promise<void> {
+    const links = await this.getAccountLinks();
+    let changed = false;
+    for (const acc of accounts) {
+      const link = links[acc.id];
+      if (!link || (link.kind !== 'account' && link.kind !== 'card')) continue;
+      links[acc.id] = { ...link, ...accountSnapshot(acc) };
       changed = true;
     }
     if (changed) await this.writeAccountLinks(links);
@@ -1109,6 +1156,7 @@ export class PluggyService {
     const accounts = perItem.flatMap((r) => r.accounts);
     const failedItemIds = perItem.filter((r) => r.failed).map((r) => r.itemId);
     await this.updateInvestmentBalances(investments);
+    await this.updateAccountBalances(accounts);
     // Banco que falhou: mantém os ids antigos dele (merge) para a bolinha
     // de "sem decisão" não piscar por erro de busca.
     await this.saveFoundIds(
