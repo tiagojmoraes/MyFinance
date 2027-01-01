@@ -34,6 +34,9 @@
  * verde do mês recolhe para uma faixa breve (título, selo,
  * percentual, Estourou/Falta e barrinha) e sobra tela para os
  * cards; recolheu o grupo, o verde volta a expandir.
+ * Mês fechado (2027-01-01): mesmo desenho e números, tudo em
+ * cinza e travado — sem ＋, sem Alterar/Nova subcategoria;
+ * expandir e Lista completa continuam (só leitura).
  */
 
 import React from 'react';
@@ -63,10 +66,11 @@ function saldoLabel(cents: number): string {
  *  completa dele: pílula pela cor do saldo e bolinha da
  *  quantidade em cima, perto do "ta". */
 const SubCard = React.memo(function SubCard({
-  sub, count, onList, onEdit,
+  sub, count, closed, onList, onEdit,
 }: {
   sub: BudgetSubRow;
   count: number | undefined;
+  closed: boolean;
   onList: (sub: BudgetSubRow) => void;
   onEdit: (sub: BudgetSubRow) => void;
 }) {
@@ -75,20 +79,20 @@ const SubCard = React.memo(function SubCard({
     <View
       className="rounded-2xl"
       style={{
-        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#F8FAFC',
+        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: closed ? '#F1F5F9' : '#F8FAFC',
         paddingHorizontal: 14, paddingVertical: 11,
       }}
     >
       <View className="flex-row items-center" style={{ gap: 7 }}>
-        <Text className="font-bold text-slate-900 flex-1" style={{ fontSize: 15 }} numberOfLines={1}>
+        <Text className={`font-bold flex-1 ${closed ? 'text-slate-600' : 'text-slate-900'}`} style={{ fontSize: 15 }} numberOfLines={1}>
           {sub.icon ? `${sub.icon} ` : ''}{sub.name}
         </Text>
-        <Seal label={over ? 'Fora' : 'Dentro'} bg={over ? '#FFE4E6' : '#D1FAE5'} color={over ? '#9F1239' : '#065F46'} />
+        <Seal label={over ? 'Fora' : 'Dentro'} bg={closed ? '#E2E8F0' : over ? '#FFE4E6' : '#D1FAE5'} color={closed ? '#475569' : over ? '#9F1239' : '#065F46'} />
         <View className="items-end">
           <Text className="font-bold" style={{ fontSize: 9.5, letterSpacing: 0.8, color: '#94A3B8' }}>SALDO</Text>
           <Text
             className="font-extrabold tabular-nums"
-            style={{ fontSize: 15, color: over ? '#E11D48' : '#047857' }}
+            style={{ fontSize: 15, color: closed ? '#475569' : over ? '#E11D48' : '#047857' }}
           >
             {saldoLabel(sub.remainingCents)}
           </Text>
@@ -108,7 +112,7 @@ const SubCard = React.memo(function SubCard({
           </Text>
         </View>
       </View>
-      <ProgressBar pct={sub.pct} className="mt-2" />
+      <ProgressBar pct={sub.pct} grey={closed} className="mt-2" />
       <View className="flex-row items-center justify-between" style={{ marginTop: 10 }}>
         <Pressable
           onPress={() => onList(sub)}
@@ -118,11 +122,11 @@ const SubCard = React.memo(function SubCard({
           style={{
             paddingHorizontal: 18, paddingVertical: 8,
             borderWidth: 1.5,
-            borderColor: over ? '#FDA4AF' : '#6EE7B7',
-            backgroundColor: over ? '#FFF1F2' : '#ECFDF5',
+            borderColor: closed ? '#CBD5E1' : over ? '#FDA4AF' : '#6EE7B7',
+            backgroundColor: closed ? '#F1F5F9' : over ? '#FFF1F2' : '#ECFDF5',
           }}
         >
-          <Text className="font-extrabold" style={{ fontSize: 14, color: over ? '#BE123C' : '#047857' }}>
+          <Text className="font-extrabold" style={{ fontSize: 14, color: closed ? '#475569' : over ? '#BE123C' : '#047857' }}>
             Lista completa
           </Text>
           {count != null ? (
@@ -130,7 +134,7 @@ const SubCard = React.memo(function SubCard({
               className="absolute items-center justify-center rounded-full"
               style={{
                 top: -12, right: -8, minWidth: 21, height: 21, paddingHorizontal: 5,
-                backgroundColor: over ? '#E11D48' : '#047857',
+                backgroundColor: closed ? '#64748B' : over ? '#E11D48' : '#047857',
                 borderWidth: 2, borderColor: '#FFFFFF',
               }}
             >
@@ -138,6 +142,7 @@ const SubCard = React.memo(function SubCard({
             </View>
           ) : null}
         </Pressable>
+        {!closed ? (
         <Pressable
           onPress={() => onEdit(sub)}
           accessibilityRole="button"
@@ -147,6 +152,7 @@ const SubCard = React.memo(function SubCard({
         >
           <Text className="font-extrabold text-white" style={{ fontSize: 14 }}>Alterar</Text>
         </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -156,20 +162,21 @@ const SubCard = React.memo(function SubCard({
  *  cheio no topo, faixa breve fixa rolando ou com grupo
  *  aberto. Cor comunica o estado (Tiago, 2026-12-29):
  *  estourou, vermelho-escuro inteiro; dentro, verde. */
-function TotalCard({ summary, pct, over, brief }: {
+function TotalCard({ summary, pct, over, brief, closed }: {
   summary: BudgetMonthSummary;
   pct: number;
   over: boolean;
   brief: boolean;
+  closed: boolean;
 }) {
   const shown = Math.round(pct);
   return (
     <CardMesMovimento
-      bg={over ? '#7F1D1D' : '#064E3B'}
+      bg={closed ? '#475569' : over ? '#7F1D1D' : '#064E3B'}
       title="Orçamento do mês"
       briefTitle="Orçamento"
       icon={<BarrinhasIcon />}
-      seal={<Seal label={over ? 'Fora' : 'Dentro'} bg={over ? '#FFE4E6' : '#D1FAE5'} color={over ? '#9F1239' : '#065F46'} />}
+      seal={<Seal label={over ? 'Fora' : 'Dentro'} bg={closed ? '#E2E8F0' : over ? '#FFE4E6' : '#D1FAE5'} color={closed ? '#475569' : over ? '#9F1239' : '#065F46'} />}
       sub={(
         <>
           <Text className="font-extrabold">Orçado</Text>{' '}
@@ -281,9 +288,11 @@ export default function OrcamentoScreen() {
         <Text className="text-2xl font-bold text-white leading-7">{ICONS.voltar}</Text>
       </Pressable>
       <Text className="text-2xl font-bold text-white flex-1" numberOfLines={1}>Orçamento</Text>
-      <Pressable onPress={() => router.push({ pathname: '/orcamento-editar', params: { month } })} className="bg-white/20 rounded-full w-11 h-11 items-center justify-center">
-        <Text className="text-2xl font-bold text-white leading-7">＋</Text>
-      </Pressable>
+      {!closed ? (
+        <Pressable onPress={() => router.push({ pathname: '/orcamento-editar', params: { month } })} className="bg-white/20 rounded-full w-11 h-11 items-center justify-center">
+          <Text className="text-2xl font-bold text-white leading-7">＋</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 
@@ -304,6 +313,7 @@ export default function OrcamentoScreen() {
           summary={summary}
           pct={totalPct}
           over={totalOver}
+          closed={closed}
           brief={expandedGroup != null || scrolled}
         />
       ) : undefined}
@@ -351,7 +361,7 @@ export default function OrcamentoScreen() {
             );
             const parentId = parentRow ? (parentRow.parent_id ?? parentRow.category_id) : g.categoryId;
             return (
-              <Card key={g.name} className="!py-3.5" style={{ overflow: 'hidden' }}>
+              <Card key={g.name} muted={closed} className="!py-3.5" style={{ overflow: 'hidden' }}>
                 <Pressable
                   onPress={() => {
                     if (expanded) {
@@ -372,14 +382,14 @@ export default function OrcamentoScreen() {
                     className="items-center justify-center rounded-2xl"
                     style={{
                       width: 48, height: 48,
-                      backgroundColor: over ? '#FFF1F2' : g.pct > 60 ? '#FEF3C7' : '#ECFDF5',
+                      backgroundColor: closed ? '#E2E8F0' : over ? '#FFF1F2' : g.pct > 60 ? '#FEF3C7' : '#ECFDF5',
                     }}
                   >
-                    <Text style={{ fontSize: 24 }}>{g.icon ?? ICONS.orcamento}</Text>
-                    <CountBadge count={subs.length} variant="tile" />
+                    <Text style={{ fontSize: 24, opacity: closed ? 0.55 : 1 }}>{g.icon ?? ICONS.orcamento}</Text>
+                    <CountBadge count={subs.length} variant="tile" grey={closed} />
                   </View>
                   <View className="flex-1">
-                    <Text className="font-extrabold text-slate-900" style={{ fontSize: 17 }} numberOfLines={1}>
+                    <Text className={`font-extrabold ${closed ? 'text-slate-600' : 'text-slate-900'}`} style={{ fontSize: 17 }} numberOfLines={1}>
                       {g.name}
                     </Text>
                     <Text className="text-xs text-slate-500" style={{ marginTop: 3 }}>
@@ -389,18 +399,18 @@ export default function OrcamentoScreen() {
                       <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(g.spentCents)}</Text>
                     </Text>
                   </View>
-                  <Seal label={over ? 'Fora' : 'Dentro'} bg={over ? '#FFE4E6' : '#D1FAE5'} color={over ? '#9F1239' : '#065F46'} />
+                  <Seal label={over ? 'Fora' : 'Dentro'} bg={closed ? '#E2E8F0' : over ? '#FFE4E6' : '#D1FAE5'} color={closed ? '#475569' : over ? '#9F1239' : '#065F46'} />
                   </View>
                   {/* Barra dentro do alvo: o card inteiro parece
                       tocável, então o card inteiro toca. */}
-                  <ProgressBar pct={g.pct} className="mt-2" overRightLabel={`estourou ${formatBRL(Math.abs(g.remainingCents))}`} />
+                  <ProgressBar pct={g.pct} grey={closed} className="mt-2" overRightLabel={`estourou ${formatBRL(Math.abs(g.remainingCents))}`} />
                 </Pressable>
                 {/* Recolhe tipo cartão: subcards entram atrás um
                     do outro e a pilha atrás do cabeçalho; o timer
                     de 2,5s e o toque no grupo só mudam o open. */}
                 <CardStackCollapse
                   open={expanded}
-                  fallbackHeights={[...subs.map(() => 160), 46]}
+                  fallbackHeights={closed ? subs.map(() => 160) : [...subs.map(() => 160), 46]}
                   onTouchStart={holdExpandedTimer}
                   onTouchEnd={() => armExpandedTimer(g.name)}
                   items={[
@@ -408,11 +418,13 @@ export default function OrcamentoScreen() {
                       <SubCard
                         key={sub.key}
                         sub={sub}
+                        closed={closed}
                         count={counts[sub.categoryId]}
                         onList={openList}
                         onEdit={editSub}
                       />
                     )),
+                    ...(!closed ? [
                     <Pressable
                       key="nova-subcategoria"
                       onPress={() => router.push({
@@ -432,6 +444,7 @@ export default function OrcamentoScreen() {
                         ＋ Nova subcategoria
                       </Text>
                     </Pressable>,
+                    ] : []),
                   ]}
                 />
               </Card>
@@ -439,7 +452,7 @@ export default function OrcamentoScreen() {
           })}
 
           {inactive.map((b) => (
-            <Card key={b.id} className="!py-3">
+            <Card key={b.id} muted={closed} className="!py-3">
               <View className="flex-row justify-between items-center gap-2">
                 <View className="flex-1">
                   <Text className="font-semibold text-slate-500" numberOfLines={1}>
@@ -447,6 +460,7 @@ export default function OrcamentoScreen() {
                   </Text>
                   <Text className="text-xs text-slate-400">{formatBRL(b.amount_cents)} por mês</Text>
                 </View>
+                {!closed ? (
                 <Pressable
                   onPress={() => startEdit(b)}
                   className="rounded-full items-center justify-center"
@@ -454,6 +468,7 @@ export default function OrcamentoScreen() {
                 >
                   <Text className="font-extrabold text-white" style={{ fontSize: 14 }}>Alterar</Text>
                 </Pressable>
+                ) : null}
               </View>
             </Card>
           ))}

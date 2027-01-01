@@ -10,6 +10,8 @@
  * topo, faixa breve resumida rolando ou com grupo aberto;
  * grupos Prioridade/Necessário/Desejo recolhidos com bolinha,
  * um aberto por vez, recolhe em 2,5s deslizando tipo cartão.
+ * Mês fechado (2027-01-01): mesmo desenho, tudo em cinza e
+ * travado — sem ＋, sem Reservar/Comprar/Alterar/Excluir.
  *
  * METODOLOGIA (hierarquia — 5.2): Orçamento + Poupança Mensal entram primeiro
  * (obrigatórios); a sobra do mês concorre para a Programação de Compra na ordem
@@ -81,6 +83,7 @@ export default function ListaDesejosScreen() {
       : null;
   const month = fluxoMonth ?? monthOf(todaySP());
 
+  const closed = budgetMonthClosed(month, monthOf(todaySP()));
   const [classes, setClasses] = React.useState<WishlistClassView[]>([]);
   const [method, setMethod] = React.useState<WishlistMethodology | null>(null);
   // Grupo aberto: começa tudo recolhido, um por vez, recolhe
@@ -247,20 +250,20 @@ export default function ListaDesejosScreen() {
       key={it.id}
       className="rounded-2xl"
       style={{
-        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#F8FAFC',
+        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: closed ? '#F1F5F9' : '#F8FAFC',
         paddingHorizontal: 14, paddingVertical: 11,
       }}
     >
       <View className="flex-row items-center" style={{ gap: 7 }}>
-        <Text className="font-bold text-slate-900 flex-1" style={{ fontSize: 15 }} numberOfLines={1}>
+        <Text className={`font-bold flex-1 ${closed ? 'text-slate-600' : 'text-slate-900'}`} style={{ fontSize: 15 }} numberOfLines={1}>
           {it.description}
         </Text>
         {it.pronto ? (
-          <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#D1FAE5' }}>
-            <Text className="font-extrabold" style={{ fontSize: 11, color: '#065F46' }}>✓ Pronto para comprar</Text>
+          <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: closed ? '#E2E8F0' : '#D1FAE5' }}>
+            <Text className="font-extrabold" style={{ fontSize: 11, color: closed ? '#475569' : '#065F46' }}>✓ Pronto para comprar</Text>
           </View>
         ) : (
-          <Text className="font-extrabold tabular-nums" style={{ fontSize: 15, color: '#047857' }}>
+          <Text className="font-extrabold tabular-nums" style={{ fontSize: 15, color: closed ? '#475569' : '#047857' }}>
             {formatBRL(it.target_cents)}
           </Text>
         )}
@@ -281,9 +284,10 @@ export default function ListaDesejosScreen() {
           </Text>
         </View>
       </View>
-      <ProgressBar pct={it.pct} kind="meta" leftWord="reservado" className="mt-2" />
+      <ProgressBar pct={it.pct} kind="meta" grey={closed} leftWord="reservado" className="mt-2" />
+      {!closed || it.link ? (
       <View className="flex-row items-center" style={{ gap: 8, marginTop: 10 }}>
-        {!it.pronto ? (
+        {closed ? null : !it.pronto ? (
           <Pressable
             onPress={() => abrirReserva(it)}
             accessibilityRole="button"
@@ -304,6 +308,8 @@ export default function ListaDesejosScreen() {
             <Text className="font-extrabold text-white" style={{ fontSize: 13 }}>Comprar</Text>
           </Pressable>
         )}
+        {!closed ? (
+        <>
         <Pressable
           onPress={() => alterar(it)}
           accessibilityRole="button"
@@ -325,6 +331,8 @@ export default function ListaDesejosScreen() {
         >
           <Text className="font-extrabold" style={{ fontSize: 13, color: '#B91C1C' }}>Excluir</Text>
         </Pressable>
+        </>
+        ) : null}
         {it.link ? (
           <Pressable
             onPress={() => Linking.openURL(it.link!).catch(() => showToast('Não foi possível abrir o link', 'err'))}
@@ -333,10 +341,11 @@ export default function ListaDesejosScreen() {
             className="ml-auto"
             hitSlop={8}
           >
-            <Text className="font-extrabold" style={{ fontSize: 12.5, color: '#0369A1' }}>🔗 link</Text>
+            <Text className="font-extrabold" style={{ fontSize: 12.5, color: closed ? '#64748B' : '#0369A1' }}>🔗 link</Text>
           </Pressable>
         ) : null}
       </View>
+      ) : null}
     </View>
   );
 
@@ -351,7 +360,7 @@ export default function ListaDesejosScreen() {
         ? `do ${mc.startMonth}º ao ${mc.endMonth}º mês`
         : 'sem sobra, não começa';
     return (
-      <Card key={c.cls} className="!py-3.5" style={{ overflow: 'hidden' }}>
+      <Card key={c.cls} muted={closed} className="!py-3.5" style={{ overflow: 'hidden' }}>
         <Pressable
           onPress={() => {
             if (expanded) {
@@ -370,13 +379,13 @@ export default function ListaDesejosScreen() {
           <View className="flex-row items-center" style={{ gap: 11 }}>
             <View
               className="items-center justify-center rounded-2xl"
-              style={{ width: 48, height: 48, backgroundColor: '#FEF3C7' }}
+              style={{ width: 48, height: 48, backgroundColor: closed ? '#E2E8F0' : '#FEF3C7' }}
             >
-              <Text style={{ fontSize: 24 }}>{CLASS_ICONS[c.cls]}</Text>
-              <CountBadge count={c.itemCount} variant="tile" />
+              <Text style={{ fontSize: 24, opacity: closed ? 0.55 : 1 }}>{CLASS_ICONS[c.cls]}</Text>
+              <CountBadge count={c.itemCount} variant="tile" grey={closed} />
             </View>
             <View className="flex-1">
-              <Text className="font-extrabold text-slate-900" style={{ fontSize: 17 }} numberOfLines={1}>
+              <Text className={`font-extrabold ${closed ? 'text-slate-600' : 'text-slate-900'}`} style={{ fontSize: 17 }} numberOfLines={1}>
                 {c.label}
               </Text>
               <Text className="text-xs text-slate-500" style={{ marginTop: 3 }} numberOfLines={1}>
@@ -391,7 +400,7 @@ export default function ListaDesejosScreen() {
             </View>
           </View>
           {c.itemCount > 0 ? (
-            <ProgressBar pct={pct} kind="meta" leftWord="reservado" className="mt-2" />
+            <ProgressBar pct={pct} kind="meta" grey={closed} leftWord="reservado" className="mt-2" />
           ) : null}
         </Pressable>
         {/* Recolhe tipo cartão: itens entram atrás um do outro
@@ -425,6 +434,7 @@ export default function ListaDesejosScreen() {
         <Text className="text-xl font-bold text-white" numberOfLines={1}>Programação de Compra</Text>
         <Text className="text-sm text-white/85 mt-0.5" numberOfLines={1}>{monthLabel(month)}</Text>
       </View>
+      {!closed ? (
       <Pressable
         onPress={novoItem}
         accessibilityRole="button"
@@ -434,6 +444,7 @@ export default function ListaDesejosScreen() {
       >
         <Text className="text-2xl font-bold text-white leading-7">＋</Text>
       </Pressable>
+      ) : null}
     </View>
   );
 
@@ -443,7 +454,6 @@ export default function ListaDesejosScreen() {
     (a, c) => a + c.items.reduce((b, it) => b + it.reserved_cents, 0), 0
   );
   const pctReservado = totalCents > 0 ? Math.round((reservedCents / totalCents) * 100) : 0;
-  const closed = budgetMonthClosed(month, monthOf(todaySP()));
 
   return (
     <Screen
@@ -454,13 +464,13 @@ export default function ListaDesejosScreen() {
       }}
       headerArea={totalItens > 0 ? (
         <CardMesMovimento
-          bg="#92400E"
+          bg={closed ? '#475569' : '#92400E'}
           title="Como conseguir comprar"
           briefTitle="Programação"
           icon={<CalendarioIcon />}
           seal={(
-            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#FEF3C7' }}>
-              <Text className="font-extrabold" style={{ fontSize: 11, color: '#92400E' }}>
+            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: closed ? '#E2E8F0' : '#FEF3C7' }}>
+              <Text className="font-extrabold" style={{ fontSize: 11, color: closed ? '#475569' : '#92400E' }}>
                 {totalItens} {totalItens === 1 ? 'item' : 'itens'}
               </Text>
             </View>
@@ -506,7 +516,7 @@ export default function ListaDesejosScreen() {
         <EmptyState
           icon={ICONS.listaDesejos}
           title="Nenhum item na Programação de Compra"
-          hint="Cadastre o primeiro item pelo ＋ no topo: Prioridade, Descrição e Valor (link é opcional)."
+          hint={closed ? undefined : 'Cadastre o primeiro item pelo ＋ no topo: Prioridade, Descrição e Valor (link é opcional).'}
         />
       ) : (
         classes.map(renderClassGroup)

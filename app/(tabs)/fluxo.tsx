@@ -2979,7 +2979,9 @@ React.useEffect(() => {
 const configureWish = React.useCallback(() => {
   router.push({ pathname: '/programacao', params: { month } });
 }, [month]);
-const configureSavings = React.useCallback(() => router.push('/poupanca'), []);
+const configureSavings = React.useCallback(() => {
+  router.push({ pathname: '/poupanca', params: { month } });
+}, [month]);
 const configureBudget = React.useCallback(() => {
   router.push({ pathname: '/orcamento', params: { month } });
 }, [month]);
@@ -3068,6 +3070,7 @@ const configureBudget = React.useCallback(() => {
     <SavingsResumoCard
       key="card-poupanca"
       savingsSum={savingsSum}
+      month={month}
       open={savingsOpen}
       efetivando={efetivandoFechamento}
       onToggle={toggleSavings}

@@ -63,15 +63,17 @@ export const Badge = React.memo(function Badge({ status, className = '' }: { sta
  * - `archived`: âmbar #D97706 no canto do ícone de arquivados
  *   (-top-1/-right-1, mínimo 22×22).
  */
-export const CountBadge = React.memo(function CountBadge({ count, open = false, variant = 'pill' }: {
+export const CountBadge = React.memo(function CountBadge({ count, open = false, variant = 'pill', grey = false }: {
   count: number;
   open?: boolean;
+  /** Mês fechado (2027-01-01): bolinha em cinza, retrato histórico. */
+  grey?: boolean;
   variant?: 'pill' | 'tile' | 'alert' | 'archived';
 }) {
   if (variant === 'tile') {
     return (
       <View
-        className="absolute items-center justify-center rounded-full bg-emerald-800"
+        className={`absolute items-center justify-center rounded-full ${grey ? 'bg-slate-500' : 'bg-emerald-800'}`}
         style={{ right: -3, bottom: -3, width: 20, height: 20, borderWidth: 2.5, borderColor: '#fff' }}
       >
         <Text className="text-white font-extrabold" style={{ fontSize: 11, lineHeight: 13 }}>{count}</Text>

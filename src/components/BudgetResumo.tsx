@@ -79,7 +79,7 @@ const DeckCardFace = React.memo(function DeckCardFace({
         className="flex-1"
         style={{
           borderRadius: 13,
-          backgroundColor: TONE_BG[budgetTone(item.pct)],
+          backgroundColor: closed ? '#475569' : TONE_BG[budgetTone(item.pct)],
           paddingHorizontal: 14,
           paddingVertical: 8,
         }}
@@ -97,8 +97,8 @@ const DeckCardFace = React.memo(function DeckCardFace({
           ) : null}
           <Seal
             label={over ? 'Fora' : 'Dentro'}
-            bg={over ? '#FFE4E6' : '#D1FAE5'}
-            color={over ? '#9F1239' : '#065F46'}
+            bg={closed ? '#E2E8F0' : over ? '#FFE4E6' : '#D1FAE5'}
+            color={closed ? '#475569' : over ? '#9F1239' : '#065F46'}
           />
         </View>
         <Text style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.88)', marginTop: 2 }} numberOfLines={1}>
@@ -292,9 +292,11 @@ export const BudgetDeckCard = React.memo(function BudgetDeckCard({
     return (
       <View className="gap-2">
         <Text className="text-xs text-center text-emerald-900/70 py-1">
-          Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.
+          {closed ? 'Nenhum orçamento neste mês.' : 'Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.'}
         </Text>
-        <Button label="Cadastrar / alterar orçamento" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+        {!closed ? (
+          <Button label="Cadastrar / alterar orçamento" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+        ) : null}
       </View>
     );
   }
@@ -341,7 +343,7 @@ export const BudgetDeckCard = React.memo(function BudgetDeckCard({
                 width: 9,
                 height: 9,
                 borderRadius: 999,
-                backgroundColor: index === frontIndex ? '#07503a' : '#cbd5e1',
+                backgroundColor: index === frontIndex ? (closed ? '#475569' : '#07503a') : '#cbd5e1',
               }}
             />
           ))}

@@ -18,6 +18,8 @@
  * grupos Mensal/Fechamento recolhidos com bolinha, um aberto
  * por vez, recolhe em 2,5s deslizando tipo cartão. Novo plano
  * pelo ＋ no topo, em telinha à parte.
+ * Mês fechado (2027-01-01): mesmo desenho, tudo em cinza e
+ * travado — sem ＋, sem Desativar/Ativar/Excluir, só leitura.
  */
 
 import React from 'react';
@@ -62,6 +64,7 @@ export default function PoupancaScreen() {
       ? monthParam
       : monthOf(todaySP());
 
+  const closed = budgetMonthClosed(month, monthOf(todaySP()));
   const [formOpen, setFormOpen] = React.useState(false);
   const [mode, setMode] = React.useState<SavingsMode>('MONTHLY');
   const [amount, setAmount] = React.useState(0);
@@ -184,17 +187,17 @@ export default function PoupancaScreen() {
         key={p.id}
         className="rounded-2xl"
         style={{
-          borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#F8FAFC',
+          borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: closed ? '#F1F5F9' : '#F8FAFC',
           paddingHorizontal: 14, paddingVertical: 11,
           opacity: ativo ? 1 : 0.65,
         }}
       >
         <View className="flex-row items-center" style={{ gap: 7 }}>
-          <Text className="font-bold text-slate-900 flex-1" style={{ fontSize: 15 }} numberOfLines={1}>
+          <Text className={`font-bold flex-1 ${closed ? 'text-slate-600' : 'text-slate-900'}`} style={{ fontSize: 15 }} numberOfLines={1}>
             {p.mode === 'MONTHLY' ? `Mensal · dia ${p.day_of_month ?? '—'}` : '🌙 Fechamento de mês'}
           </Text>
           {p.mode === 'MONTHLY' ? (
-            <Text className="font-extrabold tabular-nums" style={{ fontSize: 15, color: '#0F766E' }}>
+            <Text className="font-extrabold tabular-nums" style={{ fontSize: 15, color: closed ? '#475569' : '#0F766E' }}>
               {formatBRL(p.amount_cents ?? 0)}
             </Text>
           ) : null}
@@ -202,10 +205,10 @@ export default function PoupancaScreen() {
             className="rounded-full"
             style={{
               paddingHorizontal: 8, paddingVertical: 2,
-              backgroundColor: ativo ? '#D1FAE5' : '#E2E8F0',
+              backgroundColor: closed || !ativo ? '#E2E8F0' : '#D1FAE5',
             }}
           >
-            <Text className="font-extrabold" style={{ fontSize: 11, color: ativo ? '#065F46' : '#64748B' }}>
+            <Text className="font-extrabold" style={{ fontSize: 11, color: closed || !ativo ? '#64748B' : '#065F46' }}>
               {ativo ? '✓ Ativo' : 'Inativo'}
             </Text>
           </View>
@@ -234,8 +237,9 @@ export default function PoupancaScreen() {
           </View>
         </View>
         {ativo && guardado + falta > 0 ? (
-          <ProgressBar pct={pct} kind="meta" leftWord="guardado" className="mt-2" />
+          <ProgressBar pct={pct} kind="meta" grey={closed} leftWord="guardado" className="mt-2" />
         ) : null}
+        {!closed ? (
         <View className="flex-row items-center" style={{ gap: 8, marginTop: 10 }}>
           <Pressable
             onPress={() => toggleActive(p)}
@@ -261,6 +265,7 @@ export default function PoupancaScreen() {
             <Text className="font-extrabold" style={{ fontSize: 13, color: '#B91C1C' }}>Excluir</Text>
           </Pressable>
         </View>
+        ) : null}
       </View>
     );
   };
@@ -288,7 +293,7 @@ export default function PoupancaScreen() {
             {' · você efetiva quando quiser'}
           </>;
     return (
-      <Card key={g.id} className="!py-3.5" style={{ overflow: 'hidden' }}>
+      <Card key={g.id} muted={closed} className="!py-3.5" style={{ overflow: 'hidden' }}>
         <Pressable
           onPress={() => {
             if (expanded) {
@@ -307,13 +312,13 @@ export default function PoupancaScreen() {
           <View className="flex-row items-center" style={{ gap: 11 }}>
             <View
               className="items-center justify-center rounded-2xl"
-              style={{ width: 48, height: 48, backgroundColor: '#CCFBF1' }}
+              style={{ width: 48, height: 48, backgroundColor: closed ? '#E2E8F0' : '#CCFBF1' }}
             >
-              <Text style={{ fontSize: 24 }}>{g.icon}</Text>
-              <CountBadge count={groupPlans.length} variant="tile" />
+              <Text style={{ fontSize: 24, opacity: closed ? 0.55 : 1 }}>{g.icon}</Text>
+              <CountBadge count={groupPlans.length} variant="tile" grey={closed} />
             </View>
             <View className="flex-1">
-              <Text className="font-extrabold text-slate-900" style={{ fontSize: 17 }} numberOfLines={1}>
+              <Text className={`font-extrabold ${closed ? 'text-slate-600' : 'text-slate-900'}`} style={{ fontSize: 17 }} numberOfLines={1}>
                 {g.label}
               </Text>
               <Text className="text-xs text-slate-500" style={{ marginTop: 3 }} numberOfLines={1}>
@@ -322,7 +327,7 @@ export default function PoupancaScreen() {
             </View>
           </View>
           {groupPlans.length > 0 && guardado + falta > 0 ? (
-            <ProgressBar pct={pct} kind="meta" leftWord="guardado" className="mt-2" />
+            <ProgressBar pct={pct} kind="meta" grey={closed} leftWord="guardado" className="mt-2" />
           ) : null}
         </Pressable>
         {/* Recolhe tipo cartão: planos entram atrás um do outro
@@ -353,6 +358,7 @@ export default function PoupancaScreen() {
         <Text className="text-2xl font-bold text-white" numberOfLines={1}>Poupança</Text>
         <Text className="text-sm text-white/85 mt-0.5" numberOfLines={1}>{monthLabel(month)}</Text>
       </View>
+      {!closed ? (
       <Pressable
         onPress={() => setFormOpen(true)}
         accessibilityRole="button"
@@ -362,13 +368,13 @@ export default function PoupancaScreen() {
       >
         <Text className="text-2xl font-bold text-white leading-7">＋</Text>
       </Pressable>
+      ) : null}
     </View>
   );
 
   const programado = overview?.programadoCents ?? 0;
   const guardado = overview?.effectedCents ?? 0;
   const pctGuardado = programado > 0 ? Math.round((guardado / programado) * 100) : 0;
-  const closed = budgetMonthClosed(month, monthOf(todaySP()));
 
   return (
     <Screen
@@ -379,13 +385,13 @@ export default function PoupancaScreen() {
       }}
       headerArea={plans.length > 0 ? (
         <CardMesMovimento
-          bg="#0F766E"
+          bg={closed ? '#475569' : '#0F766E'}
           title="Guardado no mês"
           briefTitle="Guardado"
           icon={<DinheiroIcon />}
           seal={(
-            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#CCFBF1' }}>
-              <Text className="font-extrabold" style={{ fontSize: 11, color: '#0F766E' }}>
+            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: closed ? '#E2E8F0' : '#CCFBF1' }}>
+              <Text className="font-extrabold" style={{ fontSize: 11, color: closed ? '#475569' : '#0F766E' }}>
                 {plans.length} {plans.length === 1 ? 'plano' : 'planos'}
               </Text>
             </View>
@@ -431,7 +437,7 @@ export default function PoupancaScreen() {
         <EmptyState
           icon="🐷"
           title="Nenhum plano de poupança"
-          hint="Crie um plano mensal ou ative o fechamento de mês pelo ＋ no topo."
+          hint={closed ? undefined : 'Crie um plano mensal ou ative o fechamento de mês pelo ＋ no topo.'}
         />
       ) : (
         GROUPS.map(renderGroup)

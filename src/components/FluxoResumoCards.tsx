@@ -14,7 +14,7 @@ import { Ionicons } from './icons';
 import { ConfirmDialog } from './ConfirmDialog';
 import { LancamentoRow } from './LancamentoRow'; // v67 (BUG 2): esqueleto ÚNICO das linhas
 import { BudgetDeckCard } from './BudgetResumo';
-import { budgetCategoryGroups } from '../lib/budgetSummaryView';
+import { budgetCategoryGroups, budgetMonthClosed } from '../lib/budgetSummaryView';
 import { FlowSwipeRow, type SwipeAction } from './FlowSwipeRow'; // v68: swipe das linhas
 import { showToast } from '../lib/toast';
 import { MonthScroller, MONTH_SCROLLER_COLLAPSE_DELTA, MONTH_SCROLLER_COLLAPSE_RANGE, createSortDirStore, type SortDirStore } from './MonthScroller';
@@ -91,10 +91,12 @@ export const WishlistResumoCard = React.memo(function WishlistResumoCard({
   const reservedCents = visItems.reduce((a, it) => a + it.reserved_cents, 0);
   const pct = totalCents > 0 ? Math.round((reservedCents / totalCents) * 100) : 0;
   const mounted = useMountedWhileClosing(open);
+  // Mês fechado: cinza e travado, só leitura (2027-01-01).
+  const closed = budgetMonthClosed(month, monthOf(todaySP()));
   return (
     <View className="gap-1.5">
       <Pressable
-        onPress={totalItens === 0 ? onConfigure : onToggle}
+        onPress={totalItens === 0 ? (closed ? onToggle : onConfigure) : onToggle}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         accessibilityLabel={totalItens === 0
@@ -104,7 +106,7 @@ export const WishlistResumoCard = React.memo(function WishlistResumoCard({
       >
         <View
           className="rounded-3xl"
-          style={{ backgroundColor: '#92400E', paddingHorizontal: 16, paddingVertical: 14 }}
+          style={{ backgroundColor: closed ? '#475569' : '#92400E', paddingHorizontal: 16, paddingVertical: 14 }}
         >
           <View className="flex-row items-center" style={{ gap: 7 }}>
             <CalendarioIcon />
@@ -117,8 +119,8 @@ export const WishlistResumoCard = React.memo(function WishlistResumoCard({
             >
               Programação de Compra
             </Text>
-            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#FEF3C7' }}>
-              <Text className="font-extrabold" style={{ fontSize: 11, color: '#92400E' }}>
+            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: closed ? '#E2E8F0' : '#FEF3C7' }}>
+              <Text className="font-extrabold" style={{ fontSize: 11, color: closed ? '#475569' : '#92400E' }}>
                 {totalItens} {totalItens === 1 ? 'item' : 'itens'}
               </Text>
             </View>
@@ -173,11 +175,14 @@ export const WishlistResumoCard = React.memo(function WishlistResumoCard({
                 faltaGrupoCents={faltaGrupoCents}
                 cabeCents={cabeCents}
                 open={!!classOpen[cOrig.cls]}
+                closed={closed}
                 onToggleClass={onToggleClass}
               />
             );
           })}
-          <Button label="Cadastrar / alterar programação" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+          {!closed ? (
+            <Button label="Cadastrar / alterar programação" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -186,7 +191,7 @@ export const WishlistResumoCard = React.memo(function WishlistResumoCard({
 
 /** Classificação da Programação memoizada: abrir uma não repinta as outras. */
 export const WishlistClassRow = React.memo(function WishlistClassRow({
-  cls, label, items, faltaGrupoCents, cabeCents, open, onToggleClass,
+  cls, label, items, faltaGrupoCents, cabeCents, open, closed = false, onToggleClass,
 }: {
   cls: string;
   label: string;
@@ -194,6 +199,7 @@ export const WishlistClassRow = React.memo(function WishlistClassRow({
   faltaGrupoCents: number;
   cabeCents: number;
   open: boolean;
+  closed?: boolean;
   onToggleClass: (cls: string) => void;
 }) {
   const handleToggle = React.useCallback(() => onToggleClass(cls), [onToggleClass, cls]);
@@ -204,7 +210,7 @@ export const WishlistClassRow = React.memo(function WishlistClassRow({
     <View
       className="rounded-2xl"
       style={{
-        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF',
+        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: closed ? '#F1F5F9' : '#FFFFFF',
         paddingHorizontal: 14, paddingVertical: 11,
       }}
     >
@@ -218,10 +224,10 @@ export const WishlistClassRow = React.memo(function WishlistClassRow({
         <View className="flex-row items-center" style={{ gap: 11 }}>
           <View
             className="items-center justify-center rounded-2xl"
-            style={{ width: 42, height: 42, backgroundColor: '#FEF3C7' }}
+            style={{ width: 42, height: 42, backgroundColor: closed ? '#E2E8F0' : '#FEF3C7' }}
           >
-            <Text style={{ fontSize: 20 }}>{WISH_CLASS_ICONS[cls] ?? '⭐'}</Text>
-            <CountBadge count={items.length} variant="tile" />
+            <Text style={{ fontSize: 20, opacity: closed ? 0.55 : 1 }}>{WISH_CLASS_ICONS[cls] ?? '⭐'}</Text>
+            <CountBadge count={items.length} variant="tile" grey={closed} />
           </View>
           <View className="flex-1">
             <Text className="font-extrabold text-slate-900" style={{ fontSize: 15 }} numberOfLines={1}>
@@ -240,7 +246,7 @@ export const WishlistClassRow = React.memo(function WishlistClassRow({
             </Text>
           </View>
         </View>
-        <ProgressBar pct={pct} kind="meta" leftWord="reservado" className="mt-2" />
+        <ProgressBar pct={pct} kind="meta" grey={closed} leftWord="reservado" className="mt-2" />
       </Pressable>
       <SlidingCollapse open={open} contentStyle={{ paddingTop: 10 }}>
         <View className="gap-2">
@@ -258,7 +264,7 @@ export const WishlistClassRow = React.memo(function WishlistClassRow({
                 {' · falta '}
                 <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(it.faltaCents)}</Text>
               </Text>
-              <ProgressBar pct={it.pct} kind="meta" leftWord="reservado" />
+              <ProgressBar pct={it.pct} kind="meta" grey={closed} leftWord="reservado" />
             </View>
           ))}
         </View>
@@ -279,7 +285,7 @@ export const SAVINGS_GROUP_ICONS: Record<string, string> = {
 };
 
 export const SavingsGroupRow = React.memo(function SavingsGroupRow({
-  mode, label, plans, subtitle, pct, open, onToggle,
+  mode, label, plans, subtitle, pct, open, closed = false, onToggle,
 }: {
   mode: string;
   label: string;
@@ -287,6 +293,7 @@ export const SavingsGroupRow = React.memo(function SavingsGroupRow({
   subtitle: React.ReactNode;
   pct: number;
   open: boolean;
+  closed?: boolean;
   onToggle: (mode: string) => void;
 }) {
   const handleToggle = React.useCallback(() => onToggle(mode), [onToggle, mode]);
@@ -294,7 +301,7 @@ export const SavingsGroupRow = React.memo(function SavingsGroupRow({
     <View
       className="rounded-2xl"
       style={{
-        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF',
+        borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: closed ? '#F1F5F9' : '#FFFFFF',
         paddingHorizontal: 14, paddingVertical: 11,
       }}
     >
@@ -308,10 +315,10 @@ export const SavingsGroupRow = React.memo(function SavingsGroupRow({
         <View className="flex-row items-center" style={{ gap: 11 }}>
           <View
             className="items-center justify-center rounded-2xl"
-            style={{ width: 42, height: 42, backgroundColor: '#CCFBF1' }}
+            style={{ width: 42, height: 42, backgroundColor: closed ? '#E2E8F0' : '#CCFBF1' }}
           >
-            <Text style={{ fontSize: 20 }}>{SAVINGS_GROUP_ICONS[mode] ?? '🐷'}</Text>
-            <CountBadge count={plans.length} variant="tile" />
+            <Text style={{ fontSize: 20, opacity: closed ? 0.55 : 1 }}>{SAVINGS_GROUP_ICONS[mode] ?? '🐷'}</Text>
+            <CountBadge count={plans.length} variant="tile" grey={closed} />
           </View>
           <View className="flex-1">
             <Text className="font-extrabold text-slate-900" style={{ fontSize: 15 }} numberOfLines={1}>
@@ -322,7 +329,7 @@ export const SavingsGroupRow = React.memo(function SavingsGroupRow({
             </Text>
           </View>
         </View>
-        <ProgressBar pct={pct} kind="meta" leftWord="guardado" className="mt-2" />
+        <ProgressBar pct={pct} kind="meta" grey={closed} leftWord="guardado" className="mt-2" />
       </Pressable>
       <SlidingCollapse open={open} contentStyle={{ paddingTop: 10 }}>
         <View className="gap-2">
@@ -351,9 +358,10 @@ export const SavingsGroupRow = React.memo(function SavingsGroupRow({
 });
 
 export const SavingsResumoCard = React.memo(function SavingsResumoCard({
-  savingsSum, open, efetivando, onToggle, onEfetivar, onConfigure,
+  savingsSum, month, open, efetivando, onToggle, onEfetivar, onConfigure,
 }: {
   savingsSum: SavingsMonthOverview | null;
+  month: string;
   open: boolean;
   efetivando: boolean;
   onToggle: () => void;
@@ -361,6 +369,7 @@ export const SavingsResumoCard = React.memo(function SavingsResumoCard({
   onConfigure: () => void;
 }) {
   const mounted = useMountedWhileClosing(open);
+  const closed = budgetMonthClosed(month, monthOf(todaySP()));
   // Grupo aberto dentro do card (Mensal/Fechamento): estado
   // local, o abrir/recolher do Resumo não muda.
   const [groupOpen, setGroupOpen] = React.useState<string | null>(null);
@@ -383,7 +392,7 @@ export const SavingsResumoCard = React.memo(function SavingsResumoCard({
   return (
     <View className="gap-1.5">
       <Pressable
-        onPress={totalPlanos === 0 ? onConfigure : onToggle}
+        onPress={totalPlanos === 0 ? (closed ? onToggle : onConfigure) : onToggle}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         accessibilityLabel={totalPlanos === 0
@@ -393,7 +402,7 @@ export const SavingsResumoCard = React.memo(function SavingsResumoCard({
       >
         <View
           className="rounded-3xl"
-          style={{ backgroundColor: '#0F766E', paddingHorizontal: 16, paddingVertical: 14 }}
+          style={{ backgroundColor: closed ? '#475569' : '#0F766E', paddingHorizontal: 16, paddingVertical: 14 }}
         >
           <View className="flex-row items-center" style={{ gap: 7 }}>
             <DinheiroIcon />
@@ -406,8 +415,8 @@ export const SavingsResumoCard = React.memo(function SavingsResumoCard({
             >
               Poupança
             </Text>
-            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#CCFBF1' }}>
-              <Text className="font-extrabold" style={{ fontSize: 11, color: '#0F766E' }}>
+            <View className="rounded-full" style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: closed ? '#E2E8F0' : '#CCFBF1' }}>
+              <Text className="font-extrabold" style={{ fontSize: 11, color: closed ? '#475569' : '#0F766E' }}>
                 {totalPlanos} {totalPlanos === 1 ? 'plano' : 'planos'}
               </Text>
             </View>
@@ -456,6 +465,7 @@ export const SavingsResumoCard = React.memo(function SavingsResumoCard({
                 plans={monthlyPlans}
                 pct={groupPct(monthlyPlans)}
                 open={groupOpen === 'MONTHLY'}
+                closed={closed}
                 onToggle={toggleGroup}
                 subtitle={(
                   <>
@@ -476,6 +486,7 @@ export const SavingsResumoCard = React.memo(function SavingsResumoCard({
                 plans={closingPlans}
                 pct={groupPct(closingPlans)}
                 open={groupOpen === 'CLOSING'}
+                closed={closed}
                 onToggle={toggleGroup}
                 subtitle={(
                   <>
@@ -488,8 +499,8 @@ export const SavingsResumoCard = React.memo(function SavingsResumoCard({
                 )}
               />
             ) : null}
-            {(savingsSum?.closingSuggestion && savingsSum.closingSuggestion.amountCents > 0) ||
-            savingsSum?.entries.some((e) => e.kind === 'CLOSING' && !e.effected) ? (
+            {!closed && ((savingsSum?.closingSuggestion && savingsSum.closingSuggestion.amountCents > 0) ||
+            savingsSum?.entries.some((e) => e.kind === 'CLOSING' && !e.effected)) ? (
               <Button
                 label={efetivando ? 'Efetivando…' : 'Efetivar fechamento'}
                 variant="primary"
@@ -497,12 +508,16 @@ export const SavingsResumoCard = React.memo(function SavingsResumoCard({
                 loading={efetivando}
               />
             ) : null}
-            <Button label="Cadastrar / alterar poupança" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+            {!closed ? (
+              <Button label="Cadastrar / alterar poupança" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+            ) : null}
           </View>
         ) : (
           <View className="gap-1.5">
             <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
-            <Button label="Cadastrar / alterar poupança" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+            {!closed ? (
+              <Button label="Cadastrar / alterar poupança" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+            ) : null}
           </View>
         )
       ) : null}
