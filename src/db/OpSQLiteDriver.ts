@@ -1,9 +1,9 @@
 /**
  * Adapter op-sqlite (runtime Android) — implementa DbDriver com transações
  * reentrantes (BEGIN IMMEDIATE externo, SAVEPOINT aninhado) — ARQ-004.
- * v192: MESMO arquivo do expo-sqlite. O op-sqlite, sem `location`, abriria
- * `databases/myfinance.db`; o expo-sqlite guarda em `files/SQLite/myfinance.db`
- * (ver ExpoSQLiteModule.defaultDatabaseDirectory e app/ajustes.tsx:158).
+ * v192: MESMO arquivo de sempre (caminho herdado). O op-sqlite, sem `location`, abriria
+ * `databases/myfinance.db`; o banco do app mora em `files/SQLite/myfinance.db`
+ * (caminho herdado do driver anterior — NÃO muda).
  * Por isso `open` recebe o diretório do chamador — sem ele, o app abriria
  * um banco VAZIO e os dados "sumiriam".
  *
@@ -99,6 +99,14 @@ export class OpSQLiteDriver implements DbDriver {
     const executar = async (): Promise<T | null> => {
       const res = await this.db.execute(sql, params);
       return (res.rows[0] as unknown as T) ?? null;
+    };
+    return this.txDepth > 0 ? executar() : this.enfileirar(executar);
+  }
+
+  async getAllValuesAsync(sql: string, params: SqlValue[] = []): Promise<SqlValue[][]> {
+    const executar = async (): Promise<SqlValue[][]> => {
+      const res = await this.db.executeRaw(sql, params);
+      return res.rawRows as SqlValue[][];
     };
     return this.txDepth > 0 ? executar() : this.enfileirar(executar);
   }

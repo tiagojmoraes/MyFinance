@@ -385,7 +385,7 @@ export class BalanceService {
     }
     const marks = contas.map(() => '?').join(',');
     // v98 — DESEMPENHO DO FLUXO: as 5 consultas rodam EM PARALELO
-    // (antes: sequencial; expo-sqlite serializa internamente mas a economia
+    // (antes: sequencial; o driver serializa internamente mas a economia
     // é o tempo de JS entre as chamadas + latência da ponte JS↔nativo).
     // O NOT EXISTS por linha foi trocado por LEFT JOIN — varrida uma vez só
     // na tabela `installments` em vez de subconsulta por linha de `fm`.

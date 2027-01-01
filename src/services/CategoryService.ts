@@ -11,7 +11,10 @@
  *  - SEM nenhuma movimentação: pode ser EXCLUÍDA definitivamente (remove).
  */
 
+import { asc, isNull } from 'drizzle-orm';
 import type { DbDriver } from '../db/types';
+import { createDrizzle, type DrizzleDb } from '../db/drizzle';
+import { categories } from '../db/drizzle/schema';
 import { genId } from '../lib/id';
 import { nowIso } from '../lib/dates';
 import type { CategoryDirection } from '../theme/icons';
@@ -35,7 +38,12 @@ export interface CreateCategoryInput {
 }
 
 export class CategoryService {
-  constructor(private db: DbDriver) {}
+  /** Drizzle sobre o mesmo driver (Grupo 5) — só leitura tipada por ora. */
+  private orm: DrizzleDb;
+
+  constructor(private db: DbDriver) {
+    this.orm = createDrizzle(db);
+  }
 
   list(): Promise<CategoryRow[]> {
     return this.db.getAllAsync<CategoryRow>(
@@ -50,11 +58,26 @@ export class CategoryService {
     );
   }
 
-  /** v17 (melhoria 5): lista das categorias ATIVAS (para escolhas de lançamento). */
+  /**
+   * v17 (melhoria 5): lista das categorias ATIVAS (para escolhas de lançamento).
+   * Grupo 5 (2027-01-01): primeira consulta tipada do Drizzle — mesmo
+   * SELECT de antes (mesmas colunas, mesmo WHERE, mesmo ORDER BY),
+   * executado pelo mesmo DbDriver. Resultado idêntico ao SQL manual.
+   */
   listActive(): Promise<CategoryRow[]> {
-    return this.db.getAllAsync<CategoryRow>(
-      'SELECT id, name, parent_id, color_hex, icon, direction, archived_at FROM categories WHERE archived_at IS NULL ORDER BY name'
-    );
+    return this.orm
+      .select({
+        id: categories.id,
+        name: categories.name,
+        parent_id: categories.parentId,
+        color_hex: categories.colorHex,
+        icon: categories.icon,
+        direction: categories.direction,
+        archived_at: categories.archivedAt,
+      })
+      .from(categories)
+      .where(isNull(categories.archivedAt))
+      .orderBy(asc(categories.name));
   }
 
   async create(input: CreateCategoryInput): Promise<CategoryRow> {

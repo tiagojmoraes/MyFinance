@@ -1,0 +1,55 @@
+# Swipe para a direita numa linha do Fluxo efetiva o lançamento.
+#
+# ATENÇÃO: este fluxo ALTERA DADO de verdade (efetiva mesmo, igual ao
+# dedo). Rode em aparelho/emulador de teste ou desfaça depois deslizando
+# a mesma linha de novo (o botão vira "Desfazer").
+#
+# Pré-condições:
+# - Bloqueio por digital desligado (Ajustes > Preferências > Segurança >
+#   "Pedir digital para entrar") ou emulador sem digital cadastrada.
+# - Um lançamento simples (despesa/receita/transferência, fora de cartão
+#   e fora de grupo consolidado) ainda NÃO efetivado no mês atual do
+#   Fluxo. Passe a descrição dele na variável LANCAMENTO:
+#     maestro test -e LANCAMENTO="Aluguel" .maestro/fluxo-swipe-efetiva.yaml
+# - De preferência um mês em que nenhum outro lançamento visível já
+#   esteja "Pago"/"Recebido": a asserção final procura esse texto na
+#   tela e não sabe de qual linha ele é.
+#
+# Seletores conferidos no código (o app não usa testID):
+# - Aba "Fluxo": src/components/Footer.tsx (label da aba).
+# - Descrição da linha: título do LancamentoRow (accessibilityLabel).
+# - Botão revelado à direita: "Pagar"/"Receber"/"Transferir" (linha
+#   simples) ou "Efetivar" (grupo) — app/(tabs)/fluxo.tsx, primaryForTx.
+# - Status depois de efetivar: "Pago"/"Recebido"/"Transferido" —
+#   app/(tabs)/fluxo.tsx, txStatus.
+# Gesto (src/components/FlowSwipeRow.tsx): deslizar até passar da metade
+# da linha dispara direto; deslizar menos abre o botão para tocar. O
+# fluxo cobre os dois caminhos: desliza e, se o botão tiver ficado
+# aberto, toca nele (optional — se já disparou no deslize, não há botão).
+appId: com.zai.myfinancepantry
+name: Fluxo - swipe direita efetiva
+tags:
+  - altera-dados
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Fluxo"
+    timeout: 15000
+- tapOn: "Fluxo"
+- scrollUntilVisible:
+    element:
+      text: ".*${LANCAMENTO}.*"
+    direction: DOWN
+    timeout: 15000
+- swipe:
+    from:
+      text: ".*${LANCAMENTO}.*"
+    direction: RIGHT
+    duration: 500
+# Se o deslize só abriu o botão (não passou da metade), toca nele.
+# Se já efetivou no deslize, o botão não existe e o passo é pulado.
+- tapOn:
+    text: "(Pagar|Receber|Transferir|Efetivar)"
+    optional: true
+- assertVisible: "(Pago|Recebido|Transferido)"
+- takeScreenshot: fluxo-swipe-efetiva

@@ -28,8 +28,7 @@
       "versionCode": 3,
       "softwareKeyboardLayoutMode": "pan",
       "permissions": [
-        "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.CAMERA"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
@@ -39,18 +38,17 @@
     },
     "plugins": [
       "expo-router",
-      "expo-sqlite",
       [
         "expo-camera",
         {
-          "cameraPermission": "Permita o uso da câmera para escanear o QR Code da NFC-e."
+          "cameraPermission": "Permita o uso da câmera para escanear o QR Code da NFC-e.",
+          "recordAudioAndroid": false
         }
       ],
       "expo-document-picker",
       "expo-asset",
       "./plugins/withWebViewSefazSsl",
-      "expo-secure-store",
-      "expo-web-browser"
+      "expo-secure-store"
     ],
     "extra": {
       "router": {},

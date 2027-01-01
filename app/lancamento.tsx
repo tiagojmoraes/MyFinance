@@ -43,6 +43,7 @@ import { CategorySelect, SubcategorySelect, categoryMatchesFilter, type Category
 import { AccountSelect, type AccountGroup } from '../src/components/AccountSelect';
 import { NfceScannerModal } from '../src/components/NfceScannerModal';
 import { MoneyInput } from '../src/components/MoneyInput';
+import { FolhaComTeclado } from '../src/components/teclado-folha';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { extractAccessKey as extractAccessKeyNfce, type NfceHeader } from '../src/parsers/nfce';
@@ -1079,6 +1080,8 @@ export default function LancamentoScreen() {
   }
 
   return (
+    // Folha sobe junto com o teclado (sem pulo); na APK antiga, View comum.
+    <FolhaComTeclado>
     <Screen
       hero={hero}
       footerArea={
@@ -1849,5 +1852,6 @@ export default function LancamentoScreen() {
         onClose={() => setConfirmEditOpen(false)}
       />
     </Screen>
+    </FolhaComTeclado>
   );
 }

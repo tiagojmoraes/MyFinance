@@ -1,0 +1,50 @@
+# Resumo do mês no Fluxo: expandir, recolher no toque e recolher
+# sozinho parado (autor recolhimento de 2,5s).
+#
+# Pré-condições:
+# - Bloqueio por digital desligado (Ajustes > Preferências > Segurança >
+#   "Pedir digital para entrar") ou emulador sem digital cadastrada.
+# - Pelo menos 2 módulos do Resumo ativos (Orçamento/Programação/
+#   Poupança) e mês visto a partir do primeiro mês de planejamento:
+#   com 0/1 módulo o cabeçalho "Resumo do mês" nem aparece
+#   (app/(tabs)/fluxo.tsx, modulosMes/resumoMes).
+#
+# Seletores conferidos no código (o app não usa testID):
+# - "Resumo do mês" e labels "Expandir resumo do mês" /
+#   "Recolher resumo do mês": app/(tabs)/fluxo.tsx (cabeçalho do Resumo).
+# - Aba "Fluxo": src/components/Footer.tsx.
+#
+# O toque de recolher é optional de propósito: se o autorrecolhimento
+# de 2,5s chegar antes do toque, o label já virou "Expandir..." e a
+# asserção seguinte prova o recolhimento do mesmo jeito. A segunda
+# metade testa o autorrecolhimento de forma explícita.
+appId: com.zai.myfinancepantry
+name: Fluxo - Resumo expande e recolhe
+tags:
+  - leitura
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Fluxo"
+    timeout: 15000
+- tapOn: "Fluxo"
+- assertVisible: "Resumo do mês"
+# Expande (se já estiver expandido ao abrir, o toque é pulado).
+- tapOn:
+    text: "Expandir resumo do mês"
+    optional: true
+- assertVisible: "Recolher resumo do mês"
+# Recolhe no toque — ou o autorrecolhimento chega antes (optional).
+- tapOn:
+    text: "Recolher resumo do mês"
+    optional: true
+- extendedWaitUntil:
+    visible: "Expandir resumo do mês"
+    timeout: 8000
+# Expande de novo e NÃO toca: parado, recolhe sozinho em ~2,5s.
+- tapOn: "Expandir resumo do mês"
+- assertVisible: "Recolher resumo do mês"
+- extendedWaitUntil:
+    visible: "Expandir resumo do mês"
+    timeout: 8000
+- takeScreenshot: fluxo-resumo-recolhe

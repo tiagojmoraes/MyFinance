@@ -9,11 +9,27 @@
 // Validade da lista: 3 dias da criação. Passou disso, acabou — quem
 // clicar vê "Lista expirada" e pede uma lista nova. Sem renovação:
 // salvar o andamento não estica a validade da lista.
+//
+// Backup cifrado automático (Grupo 6, 2027-01-01): mesmo Worker e
+// mesmo KV, rota /api/backup/<id>. O app cifra o banco no aparelho
+// (XChaCha20-Poly1305, chave da senha via scrypt) e sobe só o pacote
+// fechado em base64; a senha nunca chega aqui. O <id> e o token do
+// cabeçalho x-backup-auth derivam da senha no aparelho — sem a senha
+// não se acha a gaveta nem se baixa o pacote. Sem validade: a cópia
+// fica até ser substituída (a anterior fica guardada como geração
+// anterior) ou apagada pelo app. Aqui só o hash do token é gravado.
 
 const TTL_SECONDS = 3 * 24 * 60 * 60;
 const MAX_DOC_BYTES = 1024 * 1024;
 const MAX_STATE_BYTES = 256 * 1024;
 const ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+// Pacote em base64: teto de 20 MiB de texto (~15 MiB de banco) —
+// bem abaixo dos 25 MiB por valor do KV; o banco real tem ~3 MB.
+const MAX_BACKUP_B64_BYTES = 20 * 1024 * 1024;
+const AUTH_RE = /^[A-Za-z0-9_-]{32,64}$/;
+// Começo em base64 do magic "MFEB" do pacote: só entra backup nosso,
+// o KV não vira depósito genérico de arquivo.
+const BACKUP_B64_PREFIX = 'TUZFQg';
 
 // Página de abertura: baixa o pacote, abre com a chave do fragmento,
 // carrega o andamento salvo e mostra a lista. Sem a chave certa (ou
@@ -104,6 +120,113 @@ function text(body, status = 200, type = 'text/plain; charset=utf-8') {
   });
 }
 
+function json(body, status = 200) {
+  return text(JSON.stringify(body), status, 'application/json; charset=utf-8');
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function sameSecret(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function b64DecodedBytes(body) {
+  const padding = body.endsWith('==') ? 2 : body.endsWith('=') ? 1 : 0;
+  return (body.length / 4) * 3 - padding;
+}
+
+/**
+ * Rotas do backup cifrado:
+ *   PUT    /api/backup/<id>            sobe a cópia (anterior vira geração anterior)
+ *   GET    /api/backup/<id>            baixa a cópia atual (?geracao=anterior: a anterior)
+ *   GET    /api/backup/<id>/meta       estado sem baixar o pacote
+ *   DELETE /api/backup/<id>            apaga cópia, anterior e credencial
+ * Todas exigem x-backup-auth; a primeira subida grava o hash do token
+ * (só quem sabe a senha deriva id+token, então não há cadastro).
+ */
+async function handleBackup(request, env, parts, url) {
+  const id = parts[2] ?? '';
+  const isMeta = parts.length === 4 && parts[3] === 'meta';
+  if (!ID_RE.test(id) || (parts.length !== 3 && !isMeta)) {
+    return text('não encontrado', 404);
+  }
+  const token = request.headers.get('x-backup-auth') ?? '';
+  if (!AUTH_RE.test(token)) return text('sem autorização', 401);
+  const tokenHash = await sha256Hex(token);
+  const authKey = `backup-auth:${id}`;
+  const backupKey = `backup:${id}`;
+  const prevKey = `backup-prev:${id}`;
+  const storedHash = await env.LISTAS.get(authKey);
+
+  if (request.method === 'PUT' && !isMeta) {
+    if (storedHash != null && !sameSecret(storedHash, tokenHash)) {
+      return text('sem autorização', 401);
+    }
+    const body = await request.text();
+    if (
+      !body || body.length > MAX_BACKUP_B64_BYTES || body.length % 4 !== 0 ||
+      !body.startsWith(BACKUP_B64_PREFIX) || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)
+    ) {
+      return text('pacote inválido', 413);
+    }
+    if (storedHash == null) await env.LISTAS.put(authKey, tokenHash);
+    // Geração anterior: a cópia que está saindo fica de rede de
+    // segurança até a próxima subida substituí-la.
+    const current = await env.LISTAS.getWithMetadata(backupKey);
+    if (current.value != null) {
+      await env.LISTAS.put(prevKey, current.value, { metadata: current.metadata ?? {} });
+    }
+    const metadata = { uploadedAt: new Date().toISOString(), bytes: b64DecodedBytes(body) };
+    await env.LISTAS.put(backupKey, body, { metadata });
+    return json({ exists: true, ...metadata, hasPrevious: current.value != null });
+  }
+
+  // Daqui em diante a gaveta precisa existir e o token precisa bater:
+  // endereço certo com token errado não confirma nem que há cópia.
+  if (storedHash == null) return text('não encontrado', 404);
+  if (!sameSecret(storedHash, tokenHash)) return text('sem autorização', 401);
+
+  if (request.method === 'GET' && isMeta) {
+    const current = await env.LISTAS.getWithMetadata(backupKey);
+    if (current.value == null) return json({ exists: false });
+    const prev = await env.LISTAS.list({ prefix: prevKey, limit: 1 });
+    return json({
+      exists: true,
+      uploadedAt: current.metadata?.uploadedAt,
+      bytes: current.metadata?.bytes,
+      hasPrevious: prev.keys.length > 0,
+    });
+  }
+
+  if (request.method === 'GET') {
+    const previous = url.searchParams.get('geracao') === 'anterior';
+    const found = await env.LISTAS.getWithMetadata(previous ? prevKey : backupKey);
+    if (found.value == null) return text('não encontrado', 404);
+    return new Response(found.value, {
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-backup-uploaded-at': found.metadata?.uploadedAt ?? '',
+      },
+    });
+  }
+
+  if (request.method === 'DELETE' && !isMeta) {
+    await env.LISTAS.delete(backupKey);
+    await env.LISTAS.delete(prevKey);
+    await env.LISTAS.delete(authKey);
+    return json({ exists: false });
+  }
+
+  return text('método não permitido', 405);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -124,6 +247,10 @@ export default {
         + '<text x="256" y="330" font-size="240" text-anchor="middle">🛒</text></svg>',
         200, 'image/svg+xml; charset=utf-8',
       );
+    }
+
+    if (parts[0] === 'api' && parts[1] === 'backup') {
+      return handleBackup(request, env, parts, url);
     }
 
     if (parts[0] !== 'api' || !ID_RE.test(parts[1] ?? '')) {

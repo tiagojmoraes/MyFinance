@@ -19,6 +19,12 @@ export interface DbDriver {
   /** Retorna a primeira linha ou null. */
   getFirstAsync<T = unknown>(sql: string, params?: SqlValue[]): Promise<T | null>;
   /**
+   * Linhas como arrays de valores, na ordem das colunas do SELECT
+   * (sem nomes). É o formato que o Drizzle (sqlite-proxy) consome —
+   * ver src/db/drizzle/index.ts. Mesma fila/transação das demais.
+   */
+  getAllValuesAsync(sql: string, params?: SqlValue[]): Promise<SqlValue[][]>;
+  /**
    * Transação reentrante: no nível externo usa BEGIN IMMEDIATE (ARQ-004);
    * níveis internos usam SAVEPOINTs. All-or-nothing.
    */

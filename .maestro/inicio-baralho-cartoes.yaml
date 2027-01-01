@@ -1,0 +1,54 @@
+# Baralho de cartões no Início: expandir o grupo, girar o leque
+# deslizando e trocar de carta pela bolinha — sem abrir fatura
+# (tocar no meio da carta da frente abre a fatura; este fluxo não toca).
+#
+# Pré-condições:
+# - Bloqueio por digital desligado (Ajustes > Preferências > Segurança >
+#   "Pedir digital para entrar") ou emulador sem digital cadastrada.
+# - Pelo menos 2 cartões de crédito cadastrados: com 1 só não há leque
+#   nem bolinhas (src/components/CreditCardRow.tsx, CreditCardDeck).
+#
+# Seletores conferidos no código (o app não usa testID):
+# - "Visão Geral", "Cartões de Crédito" e label "Expandir cartões de
+#   crédito": app/(tabs)/index.tsx (CardsGroup).
+# - Label da carta da frente "Abrir fatura do cartão <nome>" e das
+#   bolinhas "Mostrar o cartão <nome>": src/components/CreditCardRow.tsx.
+# - Aba "Início": src/components/Footer.tsx.
+# Gesto: deslizar para a esquerda joga a carta da frente para trás e a
+# próxima assume (progresso = -deslocamento/190 em CreditCardRow.tsx).
+appId: com.zai.myfinancepantry
+name: Inicio - baralho de cartoes gira
+tags:
+  - leitura
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Início"
+    timeout: 15000
+- tapOn: "Início"
+- assertVisible: "Visão Geral"
+- scrollUntilVisible:
+    element:
+      text: "Cartões de Crédito"
+    direction: DOWN
+    timeout: 15000
+# Expande o grupo (se já estiver expandido, o toque é pulado).
+- tapOn:
+    text: "Expandir cartões de crédito"
+    optional: true
+- assertVisible: "Abrir fatura do cartão .*"
+# Gira o leque: carta da frente vai para trás.
+- swipe:
+    from:
+      text: "Abrir fatura do cartão .*"
+    direction: LEFT
+    duration: 400
+- waitForAnimationToEnd
+- assertVisible: "Abrir fatura do cartão .*"
+# Troca de carta pela segunda bolinha (index 1).
+- tapOn:
+    text: "Mostrar o cartão .*"
+    index: 1
+- waitForAnimationToEnd
+- assertVisible: "Abrir fatura do cartão .*"
+- takeScreenshot: inicio-baralho-cartoes

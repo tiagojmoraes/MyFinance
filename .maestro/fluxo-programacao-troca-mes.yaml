@@ -1,0 +1,48 @@
+# Troca de mês no Fluxo mantendo o módulo Programação selecionado no
+# Resumo (regressão corrigida em 6dade9c: o carrossel renascia na
+# página 0 — Orçamento na tela com o pictograma da Programação aceso).
+#
+# Pré-condições:
+# - Bloqueio por digital desligado (Ajustes > Preferências > Segurança >
+#   "Pedir digital para entrar") ou emulador sem digital cadastrada.
+# - Módulo Programação ativo e pelo menos mais um módulo do Resumo
+#   (Orçamento ou Poupança), mês a partir do primeiro mês de
+#   planejamento — senão o cabeçalho do Resumo nem aparece
+#   (app/(tabs)/fluxo.tsx, modulosMes/showWishlistCard).
+#
+# Seletores conferidos no código (o app não usa testID):
+# - Pictograma do módulo: label "Ver Programação, N ativo(s)"
+#   (app/(tabs)/fluxo.tsx, cabeçalho do Resumo).
+# - Título do card "Programação de Compra":
+#   src/components/FluxoResumoCards.tsx (WishlistResumoCard).
+# - Setas do seletor de mês: labels "Próximo mês" / "Mês anterior"
+#   (src/components/MonthScroller.tsx).
+# - Aba "Fluxo": src/components/Footer.tsx.
+#
+# O Resumo recolhe sozinho parado em ~2,5s: os passos são seguidos, sem
+# espera longa, para a asserção cair com ele ainda aberto. Se falhar só
+# por tempo (card recolhido), rode de novo antes de concluir regressão.
+appId: com.zai.myfinancepantry
+name: Fluxo - troca de mes mantem Programacao
+tags:
+  - leitura
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Fluxo"
+    timeout: 15000
+- tapOn: "Fluxo"
+- assertVisible: "Resumo do mês"
+# Seleciona o módulo Programação pelo pictograma (abre o Resumo nele).
+- tapOn: "Ver Programação, .*"
+- assertVisible: "Programação de Compra"
+# Avança um mês: o card que volta tem que ser o da Programação.
+- tapOn: "Próximo mês"
+- waitForAnimationToEnd
+- assertVisible: "Programação de Compra"
+- takeScreenshot: fluxo-programacao-mes-seguinte
+# Volta um mês: continua na Programação.
+- tapOn: "Mês anterior"
+- waitForAnimationToEnd
+- assertVisible: "Programação de Compra"
+- takeScreenshot: fluxo-programacao-mes-anterior

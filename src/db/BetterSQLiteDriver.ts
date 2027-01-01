@@ -56,6 +56,10 @@ export class BetterSQLiteDriver implements DbDriver {
     return row ?? null;
   }
 
+  async getAllValuesAsync(sql: string, params: SqlValue[] = []): Promise<SqlValue[][]> {
+    return this.db.prepare(sql).raw(true).all(...params) as SqlValue[][];
+  }
+
   async transactionAsync<T>(fn: () => Promise<T>): Promise<T> {
     if (this.txDepth > 0) return this.execTransaction(fn);
     const anterior = this.filaTop;

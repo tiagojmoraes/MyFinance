@@ -49,7 +49,7 @@ export type IsCurrent = () => boolean;
 /**
  * v26 — FILA ÚNICA DE CARGAS (raiz do "saldo do dia errado depois de mexer na
  * data", que os testes não pegavam):
- *  No Android o driver expo-sqlite usa UMA conexão e um contador de transação
+ *  No Android o driver do banco usa UMA conexão e um contador de transação
  *  (txDepth) compartilhado. Cada bump dispara a carga de TODAS as telas
  *  montadas (são dezenas de useDataEffect) e várias delas escrevem no banco
  *  (promoção de vencidas, previsão das fixas) dentro de transações. Rodando

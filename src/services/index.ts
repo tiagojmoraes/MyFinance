@@ -67,6 +67,9 @@ class DeferredDriver implements DbDriver {
   getFirstAsync<T>(sql: string, params?: SqlValue[]): Promise<T | null> {
     return this.d().getFirstAsync<T>(sql, params);
   }
+  getAllValuesAsync(sql: string, params?: SqlValue[]): Promise<SqlValue[][]> {
+    return this.d().getAllValuesAsync(sql, params);
+  }
   transactionAsync<T>(fn: () => Promise<T>): Promise<T> {
     return this.d().transactionAsync(fn);
   }
