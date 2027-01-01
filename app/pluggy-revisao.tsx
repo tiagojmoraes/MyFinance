@@ -414,10 +414,20 @@ export default function PluggyRevisaoScreen() {
   const [histHolding, setHistHolding] = React.useState(false);
   const holdHistory = React.useCallback(() => setHistHolding(true), []);
   const releaseHistory = React.useCallback(() => setHistHolding(false), []);
+  // Rolando, o relógio pausa e só rearma 0,7s depois de parar (igual
+  // Bancos): recolher no meio da rolagem colapsava a altura sob o dedo
+  // e duplicava o texto na tela (vídeo 2026-12-31).
+  const [histScrolling, setHistScrolling] = React.useState(false);
+  const scrollEndRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onConciliarScroll = React.useCallback(() => {
+    setHistScrolling(true);
+    if (scrollEndRef.current) clearTimeout(scrollEndRef.current);
+    scrollEndRef.current = setTimeout(() => setHistScrolling(false), 700);
+  }, []);
   // Aberto parado recolhe sozinho em ~3,5s (pedido dele neste vídeo;
   // resto do app usa 2,5s). Qualquer abertura/troca rearma o relógio.
   React.useEffect(() => {
-    if (histHolding) return;
+    if (histHolding || histScrolling) return;
     if (!openHistMonth && !openHistAccount && !vinculadasOpen && !openVinculadaGroup) return;
     const timer = setTimeout(() => {
       setOpenHistMonth(null);
@@ -426,7 +436,7 @@ export default function PluggyRevisaoScreen() {
       setOpenVinculadaGroup(null);
     }, 3500);
     return () => clearTimeout(timer);
-  }, [histHolding, openHistMonth, openHistAccount, vinculadasOpen, openVinculadaGroup]);
+  }, [histHolding, histScrolling, openHistMonth, openHistAccount, vinculadasOpen, openVinculadaGroup]);
   /** Espelho do estado para os handlers estáveis das linhas memoizadas:
    *  eles recebem só a chave e acham o item/categoria ATUAIS aqui, sem
    *  fechar sobre a lista do render em que a linha foi criada (categoria
@@ -815,9 +825,12 @@ export default function PluggyRevisaoScreen() {
   /** Já vinculadas (aba Contas, só leitura): vínculo salvo, sem as
    *  recusadas, AGRUPADO por conta do app com nome completo — os CDBs
    *  vinculados à mesma poupança são uma linha só com a quantidade
-   *  (vídeo 2026-12-31: 23 linhas "Caução · poupança" repetidas). */
+   *  (vídeo 2026-12-31: 23 linhas "Caução · poupança" repetidas).
+   *  Saldo zero sai desta tela (continua vinculado, só não aparece —
+   *  vídeo 2026-12-31 21:21); bolinhas contam o que aparece. Conta/
+   *  cartão sem saldo guardado (null) continua aparecendo. */
   const vinculadas = React.useMemo(
-    () => Object.values(links).filter((l) => l.kind !== 'declined'),
+    () => Object.values(links).filter((l) => l.kind !== 'declined' && l.balanceCents !== 0),
     [links]
   );
   const vinculadasGrouped = React.useMemo(() => {
@@ -977,6 +990,7 @@ export default function PluggyRevisaoScreen() {
   return (
     <Screen
       hero={hero}
+      onScroll={onConciliarScroll}
       headerArea={
         <View className="flex-row items-center gap-2">
           {pill('contas', 'Contas', undecided)}
@@ -1085,9 +1099,9 @@ export default function PluggyRevisaoScreen() {
               <View onTouchStart={holdHistory} onTouchEnd={releaseHistory} onTouchCancel={releaseHistory}>
                 {vinculadasGrouped.map((g) => {
                   const groupOpen = openVinculadaGroup === g.key;
-                  // Detalhe só quando há o que mostrar (saldo guardado do
-                  // investimento); só repetição, a linha agrupada basta.
-                  const hasDetail = g.links.some((l) => l.balanceCents != null);
+                  // Todo grupo expande (vídeo 2026-12-31 21:21: Inter e
+                  // Inter ••6830 não abriam porque só investimento tem
+                  // saldo guardado e o toque dependia disso).
                   return (
                     <View key={g.key}>
                       <HistoryHead
@@ -1097,11 +1111,11 @@ export default function PluggyRevisaoScreen() {
                         headKey={g.key}
                         indent
                         amber
-                        onToggle={hasDetail ? toggleVinculadaGroup : undefined}
+                        onToggle={toggleVinculadaGroup}
                         onHold={holdHistory}
                         onRelease={releaseHistory}
                       />
-                      {groupOpen && hasDetail
+                      {groupOpen
                         ? g.links.map((l, idx) => (
                             <Card key={`${g.key}-${idx}`} className="!py-3 mb-1 mt-2 ml-[18px]">
                               <View className="flex-row items-center gap-2">
