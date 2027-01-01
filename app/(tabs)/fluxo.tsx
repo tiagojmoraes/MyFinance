@@ -843,15 +843,20 @@ export default function FluxoScreen() {
       let savingsFlag = false;
       let wishlistFlag = false;
       try {
-        const [show, lastDate, bFlag, sFlag, wFlag, swipeFlag, swipeMes] = await Promise.all([
+        const [show, bFlag, sFlag, wFlag, swipeFlag, swipeMes] = await Promise.all([
           svc.settings.getBool(SETTING_KEYS.fluxoSaldoPorDia, false),
-          svc.balance.getLastActivityDate(month),
           svc.settings.getBool(SETTING_KEYS.budgetsAtivado, false),
           svc.settings.getBool(SETTING_KEYS.poupancaAtivado, false),
           svc.settings.getBool(SETTING_KEYS.wishlistNaHome, false),
           svc.settings.getBool(SETTING_KEYS.fluxoSwipeDicaVista, false),
           svc.settings.get(SETTING_KEYS.fluxoSwipeDicaVistaEm),
         ]);
+        // Ultima atividade so alimenta o saldo do dia/livro: sem
+        // modulo ligado, a consulta nem roda (antes rodava em toda
+        // carga do Fluxo).
+        const lastDate = show || bFlag || sFlag || wFlag
+          ? await svc.balance.getLastActivityDate(month)
+          : null;
         if (!isCurrent()) return false;
         showDailyFlag = show;
         budgetsFlag = bFlag;
