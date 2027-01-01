@@ -55,17 +55,19 @@ import { SETTING_KEYS } from '../services/SettingsService';
 import type { BudgetMonthSummary } from '../services/BudgetService';
 import type { SavingsMonthOverview } from '../services/SavingsService';
 import type { WishlistClassView, WishlistProjection } from '../services/WishlistService';
-import { projectionMonthPlan } from '../services/WishlistService'; // v95: plano do mês visto (card fixo + Saldo do dia)
+import { projectionMonthPlan, monthEmpenho } from '../services/WishlistService'; // v95: plano do mês visto (card fixo + Saldo do dia)
 import { ICONS } from '../theme/icons';
 import type { AccountRepo } from '../repos/accounts';
 
 type Filter = 'ALL' | 'INCOME' | 'EXPENSE';
 export const WishlistResumoCard = React.memo(function WishlistResumoCard({
-  wishClasses, wishMonthPlan, month, open, classOpen,
+  wishClasses, wishMonthPlan, wishSeparadoMesCents = 0, month, open, classOpen,
   onToggle, onToggleClass, onConfigure,
 }: {
   wishClasses: WishlistClassView[];
   wishMonthPlan: ReturnType<typeof projectionMonthPlan>;
+  /** Reservas efetivadas dentro do mês visto (execução do empenho). */
+  wishSeparadoMesCents?: number;
   month: string;
   open: boolean;
   classOpen: Record<string, boolean>;
@@ -88,8 +90,11 @@ export const WishlistResumoCard = React.memo(function WishlistResumoCard({
   const visItems = wishClasses.flatMap((c) => visByClass.get(c.cls) ?? []);
   const totalItens = visItems.length;
   const totalCents = visItems.reduce((a, it) => a + it.target_cents, 0);
-  const reservedCents = visItems.reduce((a, it) => a + it.reserved_cents, 0);
-  const pct = totalCents > 0 ? Math.round((reservedCents / totalCents) * 100) : 0;
+  // Empenho DAQUELE mês (2027-01-01): falta separar é o número
+  // grande, total vira informação menor — nunca o total igual
+  // em todo mês. Transferir move falta → separado.
+  const empenho = monthEmpenho(wishMonthPlan.planoCents, wishSeparadoMesCents);
+  const pct = empenho.pctSeparado;
   const mounted = useMountedWhileClosing(open);
   // Mês fechado: cinza e travado, só leitura (2027-01-01).
   const closed = budgetMonthClosed(month, monthOf(todaySP()));
@@ -136,25 +141,27 @@ export const WishlistResumoCard = React.memo(function WishlistResumoCard({
               adjustsFontSizeToFit
               minimumFontScale={0.8}
             >
-              <Text className="font-extrabold">Total</Text>{' '}
-              <Text className="font-extrabold text-white tabular-nums">{formatBRL(totalCents)}</Text>
+              <Text className="font-extrabold">Empenho do mês</Text>{' '}
+              <Text className="font-extrabold text-white tabular-nums">{formatBRL(empenho.empenhoCents)}</Text>
               {' · '}
-              <Text className="font-extrabold">Reservado</Text>{' '}
-              <Text className="font-extrabold text-white tabular-nums">{formatBRL(reservedCents)}</Text>
+              <Text className="font-extrabold">total</Text>{' '}
+              <Text className="font-extrabold text-white tabular-nums">{formatBRL(totalCents)}</Text>
             </Text>
           )}
           <ProgressBar
             pct={pct}
             kind="meta"
             onColor
-            leftLabel={`${pct}% reservado`}
+            leftLabel={`${pct}% separado`}
             rightLabel={`${Math.max(0, 100 - pct)}% faltando`}
             className="mt-2"
           />
           <View className="flex-row items-end justify-between" style={{ marginTop: 6 }}>
-            <Text className="font-extrabold text-white" style={{ fontSize: 12.5 }}>Cabe neste mês</Text>
+            <Text className="font-extrabold text-white" style={{ fontSize: 12.5 }}>
+              {empenho.empenhoCents > 0 ? 'Falta separar' : 'Não cabe neste mês'}
+            </Text>
             <Text className="font-extrabold text-white tabular-nums" style={{ fontSize: 18 }}>
-              {formatBRL(wishMonthPlan.planoCents)}
+              {formatBRL(empenho.faltaCents)}
             </Text>
           </View>
         </View>

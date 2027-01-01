@@ -138,6 +138,8 @@ export interface FluxoSnapshot {
   budAdj: DayAdjustState | null;
   savAdj: DayAdjustState | null;
   wishProjection: WishlistProjection | null;
+  /** Reservas efetivadas dentro do mês visto (execução do empenho). */
+  wishSeparadoMesCents: number;
   wishClasses: WishlistClassView[];
   showDaily: boolean;
   budgetsOn: boolean;
@@ -156,7 +158,7 @@ export const EMPTY_FLUXO_SNAPSHOT: FluxoSnapshot = {
   txs: [], invoicesDue: [], accountInst: [], groupMonths: {}, childrenMap: {},
   dailyBal: { efetivado: {}, previsto: {} }, monthLedgerRow: null,
   budgetSum: null, savingsSum: null, budAdj: null, savAdj: null,
-  wishProjection: null, wishClasses: [],
+  wishProjection: null, wishSeparadoMesCents: 0, wishClasses: [],
   showDaily: false, budgetsOn: false, savingsOn: false, wishlistOn: false, planningFirstMonth: null,
   lastActivityDate: null, swipeHintSeen: true, focusTick: 0,
 };

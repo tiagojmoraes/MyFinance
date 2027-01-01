@@ -174,6 +174,41 @@ export function projectionMonthPlan(
 }
 
 /**
+ * Empenho DAQUELE mês (aprovado por Tiago em 2027-01-01, igual
+ * orçamento): o card mostra quanto separar no mês visto, nunca o
+ * total da Programação repetido em todo mês.
+ *
+ * · `faltaCents`    = cobertura da cascata do mês (`planoCents`):
+ *   a transferência de reserva já saiu do saldo e já abateu a
+ *   falta do item, então a cascata recalculada devolve só o que
+ *   ainda falta separar naquele mês;
+ * · `separadoCents` = reservas efetivadas dentro do mês;
+ * · `empenhoCents`  = falta + separado (o compromisso do mês,
+ *   estável durante a execução: transferir só move de falta
+ *   para separado, o número grande cai até zerar).
+ *
+ * Furou o mês sem transferir: nada aqui guarda o empenho velho —
+ * no mês seguinte a falta fresca (target − reservado) volta à
+ * cascata e o empenho empurrado aparece maior no card dele.
+ */
+export function monthEmpenho(planoCents: number, separadoCents: number): {
+  empenhoCents: number;
+  faltaCents: number;
+  separadoCents: number;
+  pctSeparado: number;
+} {
+  const faltaCents = Math.max(0, planoCents);
+  const separado = Math.max(0, separadoCents);
+  const empenhoCents = faltaCents + separado;
+  return {
+    empenhoCents,
+    faltaCents,
+    separadoCents: separado,
+    pctSeparado: empenhoCents > 0 ? Math.round((separado / empenhoCents) * 100) : 0,
+  };
+}
+
+/**
  * v90 — Callback opcional para a projeção MÊS A MÊS: dado o mês simulated m,
  * devolve o saldo previsto do fim daquele mês e os resumos de
  * Orçamento/Poupança daquele mês (se o módulo estiver ligado). Quando o
@@ -513,6 +548,29 @@ export class WishlistService {
       bucket.items.push({ itemId: r.item_id, description: r.description, targetCents: r.target_cents, reservedCents: r.reserved });
     }
     return out;
+  }
+
+  /**
+   * Reservas efetivadas DENTRO do mês (execução do empenho): mês
+   * da transferência vinculada; sem lançamento, mês da criação
+   * em São Paulo. Alimenta o "separado" do card do mês.
+   */
+  async reservedInMonthCents(month: string): Promise<number> {
+    const rows = await this.db.getAllAsync<{
+      amount_cents: number;
+      occurred_on: string | null;
+      created_at: string;
+    }>(
+      `SELECT r.amount_cents, t.occurred_on, r.created_at
+         FROM wishlist_reserves r
+         LEFT JOIN transactions t ON t.id = r.transaction_id`
+    );
+    let total = 0;
+    for (const r of rows) {
+      const m = r.occurred_on ? r.occurred_on.slice(0, 7) : monthOf(spDateOfIso(r.created_at));
+      if (m === month) total += r.amount_cents;
+    }
+    return total;
   }
 
   // ------------------------------------------------------- metodologia ----

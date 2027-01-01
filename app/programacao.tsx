@@ -12,6 +12,9 @@
  * um aberto por vez, recolhe em 2,5s deslizando tipo cartão.
  * Mês fechado (2027-01-01): mesmo desenho, tudo em cinza e
  * travado — sem ＋, sem Reservar/Comprar/Alterar/Excluir.
+ * Empenho do mês (2027-01-01): card mostra quanto separar
+ * NAQUELE mês (falta grande, total menor), igual orçamento;
+ * transferir abate a falta, furar empurra pra cascata seguinte.
  *
  * METODOLOGIA (hierarquia — 5.2): Orçamento + Poupança Mensal entram primeiro
  * (obrigatórios); a sobra do mês concorre para a Programação de Compra na ordem
@@ -53,7 +56,7 @@ import { ICONS } from '../src/theme/icons';
 import type {
   WishlistClass, WishlistClassView, WishlistItemView, WishlistMethodology,
 } from '../src/services/WishlistService';
-import { RESERVA_ACCOUNT_NAME } from '../src/services/WishlistService';
+import { RESERVA_ACCOUNT_NAME, projectionMonthPlan, monthEmpenho } from '../src/services/WishlistService';
 
 const CLASSES: Array<{ id: WishlistClass; label: string }> = [
   { id: 'PRIORIDADE', label: 'Prioridade' },
@@ -86,6 +89,8 @@ export default function ListaDesejosScreen() {
   const closed = budgetMonthClosed(month, monthOf(todaySP()));
   const [classes, setClasses] = React.useState<WishlistClassView[]>([]);
   const [method, setMethod] = React.useState<WishlistMethodology | null>(null);
+  // Empenho daquele mês: falta separar (cascata) + separado no mês.
+  const [empenhoMes, setEmpenhoMes] = React.useState(() => monthEmpenho(0, 0));
   // Grupo aberto: começa tudo recolhido, um por vez, recolhe
   // sozinho em 2,5s parado (dedo pousado dentro segura).
   const [expandedCls, setExpandedCls] = React.useState<string | null>(null);
@@ -131,15 +136,18 @@ export default function ListaDesejosScreen() {
     // dataVersion nas duas leituras da lista: a 2ª (dentro da
     // metodologia) acerta o cache em vez de reler itens+reservas.
     const repo = services.repos.accounts;
-    const [classes, method, accs, box] = await Promise.all([
+    const [classes, method, projection, separadoMes, accs, box] = await Promise.all([
       services.wishlist.listOpen(dataVersion),
       services.wishlist.getMethodology(month, { dataVersion }).catch(() => null),
+      services.wishlist.getProjection(month, { dataVersion }).catch(() => null),
+      services.wishlist.reservedInMonthCents(month).catch(() => 0),
       // v99: as contas moram no AccountRepo.
       repo.listWithInclude(),
       repo.getByName(RESERVA_ACCOUNT_NAME),
     ]);
     setClasses(classes);
     setMethod(method);
+    setEmpenhoMes(monthEmpenho(projectionMonthPlan(projection, month).planoCents, separadoMes));
     setAccounts(accs.map((a) => ({ id: a.id, label: a.name, include: a.include, type: a.type })));
     setBoxId(box?.id ?? null);
     // v87 (BUG BAIXO): o `load` dependia de `origem` e DEFINIA `origem` dentro
@@ -450,10 +458,6 @@ export default function ListaDesejosScreen() {
 
   const totalItens = classes.reduce((a, c) => a + c.itemCount, 0);
   const totalCents = classes.reduce((a, c) => a + c.totalCents, 0);
-  const reservedCents = classes.reduce(
-    (a, c) => a + c.items.reduce((b, it) => b + it.reserved_cents, 0), 0
-  );
-  const pctReservado = totalCents > 0 ? Math.round((reservedCents / totalCents) * 100) : 0;
 
   return (
     <Screen
@@ -477,19 +481,19 @@ export default function ListaDesejosScreen() {
           )}
           sub={(
             <>
-              <Text className="font-extrabold">Total</Text>{' '}
-              <Text className="font-extrabold text-white tabular-nums">{formatBRL(totalCents)}</Text>
+              <Text className="font-extrabold">Empenho do mês</Text>{' '}
+              <Text className="font-extrabold text-white tabular-nums">{formatBRL(empenhoMes.empenhoCents)}</Text>
               {' · '}
-              <Text className="font-extrabold">Reservado</Text>{' '}
-              <Text className="font-extrabold text-white tabular-nums">{formatBRL(reservedCents)}</Text>
+              <Text className="font-extrabold">total</Text>{' '}
+              <Text className="font-extrabold text-white tabular-nums">{formatBRL(totalCents)}</Text>
             </>
           )}
-          pct={pctReservado}
-          leftText={`${pctReservado}% reservado`}
-          rightText={`${Math.max(0, 100 - pctReservado)}% faltando`}
-          footLabel="Sobra do mês"
+          pct={empenhoMes.pctSeparado}
+          leftText={`${empenhoMes.pctSeparado}% separado`}
+          rightText={`${Math.max(0, 100 - empenhoMes.pctSeparado)}% faltando`}
+          footLabel={empenhoMes.empenhoCents > 0 ? 'Falta separar' : 'Não cabe neste mês'}
           footLabelExitsBrief
-          footValueCents={method?.sobraCents ?? 0}
+          footValueCents={empenhoMes.faltaCents}
           brief={expandedCls != null || scrolled}
         />
       ) : undefined}

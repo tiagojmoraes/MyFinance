@@ -219,7 +219,7 @@ export default function FluxoScreen() {
   const {
     txs, invoicesDue, accountInst, dailyBal, lastActivityDate, monthLedgerRow,
     showDaily, childrenMap, groupMonths, budgetsOn, savingsOn, wishlistOn,
-    wishProjection, wishClasses, budgetSum, savingsSum, budAdj,
+    wishProjection, wishSeparadoMesCents, wishClasses, budgetSum, savingsSum, budAdj,
     savAdj, swipeHintSeen, planningFirstMonth,
   } = page.snap;
   const loading = paintedMonth !== month;
@@ -1099,7 +1099,12 @@ export default function FluxoScreen() {
             })(),
             (async (): Promise<void> => {
               try {
-                snap.wishProjection = await svc.wishlist.getProjection(month, { dataVersion, ledgerEnsured: !!snap.monthLedgerRow });
+                const [projection, separadoMes] = await Promise.all([
+                  svc.wishlist.getProjection(month, { dataVersion, ledgerEnsured: !!snap.monthLedgerRow }),
+                  svc.wishlist.reservedInMonthCents(month),
+                ]);
+                snap.wishProjection = projection;
+                snap.wishSeparadoMesCents = separadoMes;
               } catch {
                 // projeção ausente: card mostra zeros, como antes
               }
@@ -1130,6 +1135,7 @@ export default function FluxoScreen() {
           budAdj: snap.budAdj ?? null,
           savAdj: snap.savAdj ?? null,
           wishProjection: snap.wishProjection ?? null,
+          wishSeparadoMesCents: snap.wishSeparadoMesCents ?? 0,
           wishClasses: snap.wishClasses ?? [],
           showDaily: snap.showDaily ?? false,
           budgetsOn: snap.budgetsOn ?? false,
@@ -3029,6 +3035,7 @@ const configureBudget = React.useCallback(() => {
       key="card-programacao"
       wishClasses={wishClasses}
       wishMonthPlan={wishMonthPlan}
+      wishSeparadoMesCents={wishSeparadoMesCents}
       month={month}
       open={wishOpen}
       classOpen={wishClassOpen}
