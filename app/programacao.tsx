@@ -37,11 +37,7 @@
 
 import React from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
-import { View, Text, Pressable, Linking, Modal, BackHandler, useWindowDimensions } from 'react-native';
-import {
-  BottomSheetModal, BottomSheetBackdrop, BottomSheetView,
-  type BottomSheetBackdropProps,
-} from '@gorhom/bottom-sheet';
+import { View, Text, Pressable, Linking, Modal } from 'react-native';
 import {
   Screen, Card, Button, EmptyState, Select, TextField, ProgressBar, CountBadge,
 } from '../src/components/ui';
@@ -100,6 +96,8 @@ export default function ListaDesejosScreen() {
   const [expandedCls, setExpandedCls] = React.useState<string | null>(null);
   const [scrolled, setScrolled] = React.useState(false);
   const expandedTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollIdleTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const expandedClsRef = React.useRef<string | null>(null);
   const armExpandedTimer = React.useCallback((cls?: string) => {
     if (expandedTimer.current) clearTimeout(expandedTimer.current);
     expandedTimer.current = setTimeout(
@@ -110,18 +108,16 @@ export default function ListaDesejosScreen() {
   const holdExpandedTimer = React.useCallback(() => {
     if (expandedTimer.current) clearTimeout(expandedTimer.current);
   }, []);
+  React.useEffect(() => { expandedClsRef.current = expandedCls; }, [expandedCls]);
   React.useEffect(() => () => {
     if (expandedTimer.current) clearTimeout(expandedTimer.current);
+    if (scrollIdleTimer.current) clearTimeout(scrollIdleTimer.current);
   }, []);
   const [accounts, setAccounts] = React.useState<Array<{ id: string; label: string; include: number; type: string }>>([]);
   const [boxId, setBoxId] = React.useState<string | null>(null);
 
   // cadastro / alteração
   const [formOpen, setFormOpen] = React.useState(false);
-  // Grupo 2 (2027-01-01): a telinha virou Bottom Sheet do Gorhom (arrastar
-  // e snap) — mesmo conteúdo/cores/botões; só o invólucro trocou.
-  const formSheetRef = React.useRef<BottomSheetModal>(null);
-  const { height: windowHeight } = useWindowDimensions();
   const [editId, setEditId] = React.useState<string | null>(null);
   const [formCls, setFormCls] = React.useState<WishlistClass>('PRIORIDADE');
   const [formDesc, setFormDesc] = React.useState('');
@@ -175,39 +171,6 @@ export default function ListaDesejosScreen() {
     setFormCents(0);
     setFormLink('');
   };
-
-  // formOpen continua a fonte única: abre/fecha a folha por ele (salvar,
-  // cancelar, tocar fora e arrastar para baixo caem todos no resetForm).
-  React.useEffect(() => {
-    if (formOpen) formSheetRef.current?.present();
-    else formSheetRef.current?.dismiss();
-  }, [formOpen]);
-
-  // Voltar do Android fecha a folha (o Modal antigo fazia via onRequestClose;
-  // a lib não trata o botão voltar).
-  React.useEffect(() => {
-    if (!formOpen) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      resetForm();
-      return true;
-    });
-    return () => sub.remove();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formOpen]);
-
-  // Fundo escuro igual ao do Modal antigo (bg-black/40), toque fora fecha.
-  const renderFormBackdrop = React.useCallback(
-    (props: BottomSheetBackdropProps) => (
-      <BottomSheetBackdrop
-        {...props}
-        appearsOnIndex={0}
-        disappearsOnIndex={-1}
-        opacity={0.4}
-        pressBehavior="close"
-      />
-    ),
-    []
-  );
 
   const novoItem = () => {
     setEditId(null);
@@ -506,6 +469,14 @@ export default function ListaDesejosScreen() {
       onScroll={(e) => {
         const y = e.nativeEvent.contentOffset.y;
         setScrolled((cur) => (cur ? y > 8 : y > 40));
+        // Rolando, o recolhimento automático pausa: recolher no meio da
+        // rolagem duplicava o texto dos cards (ghosting, vídeo 2027-01-01).
+        // Parou de rolar, o relógio de 2,5s volta a contar.
+        holdExpandedTimer();
+        if (scrollIdleTimer.current) clearTimeout(scrollIdleTimer.current);
+        scrollIdleTimer.current = setTimeout(() => {
+          if (expandedClsRef.current) armExpandedTimer(expandedClsRef.current);
+        }, 700);
       }}
       headerArea={totalItens > 0 ? (
         <CardMesMovimento
@@ -567,28 +538,14 @@ export default function ListaDesejosScreen() {
         classes.map(renderClassGroup)
       )}
 
-      {/* Cadastro / alteração (Bottom Sheet do Gorhom — a MESMA tela serve
-          pela Ações rápidas; arrastar para baixo fecha, soltar no meio
-          volta com snap para a altura do conteúdo) */}
-      <BottomSheetModal
-        ref={formSheetRef}
-        enablePanDownToClose
-        enableDynamicSizing
-        maxDynamicContentSize={Math.round(windowHeight * 0.85)}
-        // v147: termina acima do menu de baixo (Footer ~64-72px + folga)
-        detached
-        bottomInset={88}
-        backdropComponent={renderFormBackdrop}
-        backgroundStyle={{ backgroundColor: '#FFFFFF', borderRadius: 24 }}
-        handleIndicatorStyle={{ backgroundColor: '#CBD5E1' }}
-        keyboardBehavior="interactive"
-        keyboardBlurBehavior="restore"
-        android_keyboardInputMode="adjustPan"
-        onDismiss={resetForm}
-      >
-          {/* paddingTop menor compensa a alça de arrastar (24px) no topo;
-              style puro porque className não atravessa componente da lib */}
-          <BottomSheetView style={{ padding: 16, paddingTop: 4, gap: 8 }}>
+      {/* Cadastro / alteração (modal — a MESMA tela serve pela Ações rápidas).
+          2027-01-01: Bottom Sheet do Gorhom não abria no aparelho (Alterar
+          morto no vídeo do Tiago); voltou a telinha que funcionava —
+          função acima de biblioteca. */}
+      <Modal visible={formOpen} transparent animationType="fade" onRequestClose={resetForm}>
+        <Pressable className="flex-1 bg-black/40 justify-end" onPress={resetForm}>
+          {/* v147: termina acima do menu de baixo (Footer ~64-72px + folga) */}
+          <Pressable className="bg-white rounded-3xl max-h-[85%] p-4 gap-2 mb-[88px]" onPress={() => {}}>
             <Text className="text-lg font-bold text-slate-900">
               {editId ? 'Alterar item' : 'Novo item da Programação de Compra'}
             </Text>
@@ -629,8 +586,9 @@ export default function ListaDesejosScreen() {
               disabled={!formDesc.trim() || formCents <= 0}
             />
             <Button label="Cancelar" variant="ghost" onPress={resetForm} />
-          </BottomSheetView>
-      </BottomSheetModal>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Reserva — destino BOX (fora do saldo) ou POUPANÇA (fatia separada) */}
       <Modal visible={reserving != null} transparent animationType="fade" onRequestClose={() => setReserving(null)}>

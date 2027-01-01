@@ -356,6 +356,7 @@ function StackPiece({ a, index, count, tops, hs, onMeasure, children }: {
         // baixo — o fantasma que Tiago viu no vídeo (2026-12-29).
         zIndex: count - index,
       }, style]}
+      collapsable={false}
       onLayout={(e) => onMeasure(index, e.nativeEvent.layout.height)}
     >
       {children}
@@ -423,6 +424,7 @@ export function CardStackCollapse({ open, items, fallbackHeights, onTouchStart, 
   return (
     <Animated.View
       style={containerStyle}
+      collapsable={false}
       pointerEvents={open ? 'auto' : 'none'}
       importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
       onTouchStart={onTouchStart}

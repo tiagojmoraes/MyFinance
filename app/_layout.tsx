@@ -6,9 +6,6 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Updates from 'expo-updates';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-// Grupo 2 (2027-01-01): Bottom Sheet do Gorhom nas telinhas de alteração —
-// provider único na raiz (JS puro, reanimated/gesture-handler já presentes).
-import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 // Teclado da folha de Novo lançamento — import protegido dentro do módulo:
 // na APK antiga (sem o nativo, recebendo só o EAS Update) vira transparente.
 import { TecladoProvider } from '../src/components/teclado-folha';
@@ -157,7 +154,6 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
       <TecladoProvider>
-      <BottomSheetModalProvider>
         <StatusBar style="dark" />
         <GlobalErrorBoundary>
         {/* Desempenho: capivara/digital são camada OPACA por cima; o app
@@ -216,7 +212,6 @@ export default function RootLayout() {
           <BiometricLock onUnlocked={handleUnlocked} onNotAvailable={handleBioNotAvailable} />
         ) : null}
         </GlobalErrorBoundary>
-      </BottomSheetModalProvider>
       </TecladoProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
