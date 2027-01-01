@@ -965,7 +965,6 @@ export class TransactionService {
 
   /** v10: nulifica referências que apontam para a transação (OFX, despensa, NFC-e). */
   private async detachTransactionRefs(transactionId: string): Promise<void> {
-    await this.db.runAsync('UPDATE ofx_statement_lines SET matched_transaction_id = NULL WHERE matched_transaction_id = ?', [transactionId]);
     await this.db.runAsync('UPDATE pantry_ledger SET transaction_id = NULL WHERE transaction_id = ?', [transactionId]);
     await this.db.runAsync('UPDATE nfce_documents SET transaction_id = NULL WHERE transaction_id = ?', [transactionId]);
   }

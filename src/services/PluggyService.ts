@@ -29,7 +29,7 @@ import type { DbDriver } from '../db/types';
 import { TransactionRepo, InstallmentRepo } from '../repos/finance';
 import type { TransactionService } from './TransactionService';
 import type { InstallmentService } from './InstallmentService';
-import { matchOfxLine, matchCardInstallment, type ExistingTx } from '../lib/ofxMatch';
+import { matchBankLine, matchCardInstallment, type ExistingTx } from '../lib/bankMatch';
 import { buildGroupMonths, groupStatusItems, openGroupMonthTotals, paidGroupMonthTotals, type FlowTx, type PaidGroupMonthTotal } from '../lib/flowModel';
 import { normalizeText } from '../lib/text';
 import { addDays, daysBetween, noonUtcIsoOf, nowIso, spDateOfIso, todaySP } from '../lib/dates';
@@ -1402,7 +1402,7 @@ export class PluggyService {
         }
 
         const candidates = candidatesFor(pluggyAccountId, amountCents, date, 'CONFIRMED');
-        const result = matchOfxLine(
+        const result = matchBankLine(
           { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
           candidates.map((c) => ({
             id: c.id,
@@ -1443,7 +1443,7 @@ export class PluggyService {
         // se casou com um efetivado, vale o efetivado (acima) e nada muda.
         // Dois previstos empatados ficam ambíguos, mesmo princípio da v113.
         const pendingCandidates = candidatesFor(pluggyAccountId, amountCents, date, 'PENDING');
-        const pendingResult = matchOfxLine(
+        const pendingResult = matchBankLine(
           { fitid: tx.id, postedOn: date, amountCents: signed, memo: tx.description },
           pendingCandidates.map((c) => ({
             id: c.id,

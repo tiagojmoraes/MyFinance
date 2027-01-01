@@ -8,7 +8,7 @@
  *  Se 2+ candidatos com mesmo score -> AMBIGUOUS (não amarra sozinho).
  */
 export interface ExistingTx { id: string; amountCents: number; occurredOn: string; type: 'INCOME'|'EXPENSE'|'TRANSFER'; description: string | null; cardId?: string | null; accountId?: string | null; installmentId?: string | null; }
-export interface OfxLineInput { fitid: string; postedOn: string; amountCents: number; memo: string; }
+export interface BankLineInput { fitid: string; postedOn: string; amountCents: number; memo: string; }
 export type MatchResult = { status: 'MATCHED_AUTO'|'AMBIGUOUS'|'NEW_TX'; txId: string | null; score: number; candidates: ExistingTx[]; reason: string };
 
 function absDays(a: string, b: string): number {
@@ -16,13 +16,13 @@ function absDays(a: string, b: string): number {
   const db = new Date(b + 'T00:00:00Z').getTime();
   return Math.abs(Math.round((da - db) / 86400000));
 }
-export function typeMatchesOfx(ofxAmount: number, txType: string): boolean {
-  if (ofxAmount > 0) return txType === 'INCOME';
+export function typeMatchesBank(bankAmount: number, txType: string): boolean {
+  if (bankAmount > 0) return txType === 'INCOME';
   return txType === 'EXPENSE' || txType === 'TRANSFER';
 }
 /** v55 — match principal. `windowDays` = 10 (conta) ou 5 (cartão). */
-export function matchOfxLine(line: OfxLineInput, existing: ExistingTx[], windowDays = 10): MatchResult {
-  const cands = existing.filter(tx => tx.amountCents === Math.abs(line.amountCents) && typeMatchesOfx(line.amountCents, tx.type) && absDays(line.postedOn, tx.occurredOn) <= windowDays);
+export function matchBankLine(line: BankLineInput, existing: ExistingTx[], windowDays = 10): MatchResult {
+  const cands = existing.filter(tx => tx.amountCents === Math.abs(line.amountCents) && typeMatchesBank(line.amountCents, tx.type) && absDays(line.postedOn, tx.occurredOn) <= windowDays);
   if (!cands.length) return { status: 'NEW_TX', txId: null, score: 0, candidates: [], reason: `Sem lançamento com valor ${Math.abs(line.amountCents)} e data ±${windowDays}d` };
   const scored = cands.map(tx => ({ tx, score: 1 - absDays(line.postedOn, tx.occurredOn) * 0.1 })).sort((a,b) => b.score - a.score);
   const best = scored[0]; const second = scored[1];
@@ -40,7 +40,7 @@ export function matchOfxLine(line: OfxLineInput, existing: ExistingTx[], windowD
  *  Nunca criar 1 lançamento de R$ 1200 a partir de 3 linhas de R$ 400 — isso duplicaria.
  */
 export interface InstallmentRow { id: string; sequenceNumber: number; totalInstallments: number; amountCents: number; dueDate: string; cardId: string; description: string; }
-export function matchCardInstallment(line: OfxLineInput, installments: InstallmentRow[], windowDays = 5): { status: 'MATCHED_AUTO'|'AMBIGUOUS'|'NEW_TX'; installmentId: string | null; reason: string } {
+export function matchCardInstallment(line: BankLineInput, installments: InstallmentRow[], windowDays = 5): { status: 'MATCHED_AUTO'|'AMBIGUOUS'|'NEW_TX'; installmentId: string | null; reason: string } {
   const cands = installments.filter(i => i.amountCents === Math.abs(line.amountCents) && absDays(line.postedOn, i.dueDate) <= windowDays);
   if (!cands.length) return { status: 'NEW_TX', installmentId: null, reason: 'Nenhuma parcela com esse valor e data' };
   const scored = cands.map(i => ({ i, d: absDays(line.postedOn, i.dueDate) })).sort((a,b) => a.d - b.d);
@@ -50,5 +50,5 @@ export function matchCardInstallment(line: OfxLineInput, installments: Installme
 
 /** v8 — o memo NÃO desempata mais (texto do extrato é sujo). Data+valor
  *  decidem; candidatos empatados na data ficam AMBIGUOUS e o usuário decide
- *  na tela de OFX. `matchOfxLine` é o único match (conta e cartão).
+ *  na tela de OFX. `matchBankLine` é o único match (conta e cartão).
  */

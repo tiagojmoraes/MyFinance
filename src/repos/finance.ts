@@ -471,7 +471,7 @@ export class InstallmentRepo {
   }
 
   /** v106: parcelas de um cartão, em aberto e já pagas, com os campos do
-   *  match de cartão (src/lib/ofxMatch.ts) — descrição vem da
+   *  match de cartão (src/lib/bankMatch.ts) — descrição vem da
    *  transação-âncora. v151: inclui as pagas, para a linha do banco
    *  casar com a parcela já baixada no Fluxo e aparecer como "Já existe".
    *  v176: traz o `status`, para a parcela em aberto cair em "a efetivar"

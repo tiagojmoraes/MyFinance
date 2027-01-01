@@ -663,7 +663,6 @@ export class RecurrenceService {
       );
       for (const tx of rows) {
         // Libera referências cruzadas antes de apagar (OFX, despensa, NFC-e)
-        await this.db.runAsync('UPDATE ofx_statement_lines SET matched_transaction_id = NULL WHERE matched_transaction_id = ?', [tx.id]);
         await this.db.runAsync('UPDATE pantry_ledger SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
         await this.db.runAsync('UPDATE nfce_documents SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
         // v18 (bug 4): item de fatura da ocorrência em cartão sai ANTES da transação
@@ -703,7 +702,6 @@ export class RecurrenceService {
       );
       for (const tx of rows) {
         // Libera referências cruzadas antes de apagar (OFX, despensa, NFC-e)
-        await this.db.runAsync('UPDATE ofx_statement_lines SET matched_transaction_id = NULL WHERE matched_transaction_id = ?', [tx.id]);
         await this.db.runAsync('UPDATE pantry_ledger SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
         await this.db.runAsync('UPDATE nfce_documents SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
         // v18 (bug 4): item de fatura da ocorrência em cartão sai ANTES da transação
@@ -992,7 +990,6 @@ export class RecurrenceService {
         [ruleId, transactionId, tx.occurred_on, `REC:${ruleId}:${novoMes}`]
       );
       for (const r of rows) {
-        await this.db.runAsync('UPDATE ofx_statement_lines SET matched_transaction_id = NULL WHERE matched_transaction_id = ?', [r.id]);
         if (r.card_id) {
           const item = await this.db.getFirstAsync<{ invoice_id: string }>('SELECT invoice_id FROM invoice_items WHERE transaction_id = ?', [r.id]);
           await this.db.runAsync('DELETE FROM invoice_items WHERE transaction_id = ?', [r.id]);
@@ -1044,7 +1041,6 @@ export class RecurrenceService {
         [ruleId, anchorYmd]
       );
       for (const tx of rows) {
-        await this.db.runAsync('UPDATE ofx_statement_lines SET matched_transaction_id = NULL WHERE matched_transaction_id = ?', [tx.id]);
         if (tx.card_id) {
           const item = await this.db.getFirstAsync<{ invoice_id: string }>(
             'SELECT invoice_id FROM invoice_items WHERE transaction_id = ?',

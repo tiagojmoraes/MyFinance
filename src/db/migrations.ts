@@ -33,7 +33,7 @@ export interface Migration {
 /**
  * v10 — LIMPEZA DE DADOS (regra pedida pelo usuário):
  * ZERA todos os lançamentos e movimentações (transações, movimentos, faturas,
- * pagamentos, parcelas, planos, recorrências, importações OFX) e MANTÉM
+ * pagamentos, parcelas, planos, recorrências, importações bancárias) e MANTÉM
  * INTOCADOS os cadastros base: CARTÕES, CONTAS e CATEGORIAS.
  * NFC-e reais, despensa e catálogo de produtos também são preservados.
  */
@@ -41,7 +41,6 @@ export const CLEAR_MOVEMENTS_SQL = /* sql */ `
 -- 1. Libera referências cruzadas (FKs) antes de apagar
 UPDATE nfce_documents SET transaction_id = NULL;
 UPDATE pantry_ledger SET transaction_id = NULL;
-UPDATE ofx_statement_lines SET matched_transaction_id = NULL;
 UPDATE installment_plans SET original_transaction_id = NULL;
 -- v42: as ocorrências da POUPANÇA saem junto com os lançamentos (ver
 -- CLEAR_SAVINGS_SQL — roda SÓ quando a tabela já existe, porque este SQL
@@ -65,8 +64,6 @@ DELETE FROM invoices;
 DELETE FROM recurrence_exclusions;
 DELETE FROM recurrence_rules;
 DELETE FROM transactions;
-DELETE FROM ofx_statement_lines;
-DELETE FROM ofx_imports;
 -- v19 (pedido do usuário): NFC-e SALVAS também saem — documentos, itens e o
 -- vínculo de estoque (ledger) que veio delas. pantry_ledger aponta para
 -- nfce_items (FK), então sai ANTES; a despensa (pantry_stock) fica intacta.
@@ -100,8 +97,15 @@ export const CLEAR_SAVINGS_SQL = /* sql */ `
 DELETE FROM savings_entries;
 `;
 
-/** Migrations futuras (> 122). Vazia na faxina: baseline é o ponto de partida. */
-export const MIGRATIONS: Migration[] = [];
+/** Migrations futuras (> 122). */
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 123,
+    name: 'remove tabelas OFX mortas',
+    sql: `DROP TABLE IF EXISTS ofx_statement_lines;
+DROP TABLE IF EXISTS ofx_imports;`,
+  },
+];
 
 /** Semeia a tabela de unidades da nota (estrutural, sem dado pessoal). */
 async function seedUnitConversions(driver: DbDriver): Promise<void> {

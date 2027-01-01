@@ -2,13 +2,13 @@
  *
  *  v56 perguntava "fuzzy funciona?": para PRODUTO, sim — productSimilarity
  *  por tokens (v37). Na v100 o passo fuzzy SAIU da resolução (NF e OFX):
- *  memoSimilarity, isFuzzyMatch e matchOfxLineWithMemo foram removidos. O
+ *  memoSimilarity, isFuzzyMatch e matchBankLineWithMemo foram removidos. O
  *  item parecido cai nos Pendentes do Catálogo e a semelhança aparece como
  *  SUGESTÃO na tela "＋ Criar produto" (suggestTop3). O casamento de OFX
- *  ficou determinístico: data + valor (matchOfxLine), empate → AMBIGUOUS.
+ *  ficou determinístico: data + valor (matchBankLine), empate → AMBIGUOUS.
  */
 import { productSimilarity } from '../../lib/text';
-import { matchOfxLine } from '../../lib/ofxMatch';
+import { matchBankLine } from '../../lib/bankMatch';
 
 describe('v56 FUZZY PRODUTO — SIM, funciona (tokens)', () => {
   const iguais = [
@@ -35,7 +35,7 @@ describe('v56 FUZZY PRODUTO — SIM, funciona (tokens)', () => {
   });
 });
 
-describe('v100 OFX — casamento determinístico por data + valor (matchOfxLine)', () => {
+describe('v100 OFX — casamento determinístico por data + valor (matchBankLine)', () => {
   const mesmosValores = [
     { id: 'a', amountCents: 5000, occurredOn: '2026-11-04', type: 'EXPENSE' as const, description: 'Mercado' },
     { id: 'b', amountCents: 5000, occurredOn: '2026-11-06', type: 'EXPENSE' as const, description: 'Farmácia' },
@@ -60,7 +60,7 @@ describe('v100 OFX — casamento determinístico por data + valor (matchOfxLine)
       status: 'NEW_TX', txId: null,
     },
   ])('$desc', ({ line, existing, status, txId }) => {
-    const r = matchOfxLine(line, existing);
+    const r = matchBankLine(line, existing);
     expect(r.status).toBe(status);
     expect(r.txId).toBe(txId);
   });

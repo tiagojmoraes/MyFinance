@@ -279,24 +279,6 @@ CREATE TABLE IF NOT EXISTS nfce_unit_exceptions (
             updated_at TEXT,
             PRIMARY KEY (unit_token, scope_key)
           );
-CREATE TABLE IF NOT EXISTS ofx_imports (
-  id TEXT PRIMARY KEY NOT NULL,
-  content_hash_sha256 TEXT UNIQUE NOT NULL,
-  account_id TEXT NOT NULL REFERENCES accounts(id),
-  imported_at TEXT NOT NULL,
-  lines_processed INTEGER NOT NULL,
-  errors_json TEXT
-);
-CREATE TABLE IF NOT EXISTS ofx_statement_lines (
-  id TEXT PRIMARY KEY NOT NULL,
-  import_id TEXT NOT NULL REFERENCES ofx_imports(id),
-  fitid TEXT NOT NULL,
-  posted_on TEXT,
-  amount_cents INTEGER,
-  memo TEXT,
-  matched_transaction_id TEXT REFERENCES transactions(id),
-  match_status TEXT NOT NULL DEFAULT 'UNPROCESSED' CHECK (match_status IN ('UNPROCESSED','MATCHED_AUTO','AMBIGUOUS','NEW_TX'))
-);
 CREATE TABLE IF NOT EXISTS pantry_ledger (
   id TEXT PRIMARY KEY NOT NULL,
   product_id TEXT NOT NULL REFERENCES products_catalog(id),
@@ -530,7 +512,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_ledger_nfce_item
 CREATE UNIQUE INDEX IF NOT EXISTS uq_nfce_doc_transaction
   ON nfce_documents(transaction_id) WHERE transaction_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_nfce_item_line ON nfce_items(access_key, line_number);
-CREATE UNIQUE INDEX IF NOT EXISTS uq_ofx_line_fitid ON ofx_statement_lines(import_id, fitid);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_savings_closing
   ON savings_entries(month) WHERE kind = 'CLOSING';
 CREATE UNIQUE INDEX IF NOT EXISTS uq_savings_monthly
@@ -1726,8 +1707,6 @@ export const BASELINE_COLUMNS: Record<string, Array<{ name: string; type: string
  "nfce_store_categories": [{"name": "cnpj", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "category_id", "type": "TEXT", "notnull": 0, "dflt": null}, {"name": "updated_at", "type": "TEXT", "notnull": 0, "dflt": null}],
  "nfce_unit_conversions": [{"name": "unit_token", "type": "TEXT", "notnull": 0, "dflt": null}, {"name": "base_unit", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "factor", "type": "REAL", "notnull": 1, "dflt": null}, {"name": "confirmed", "type": "INTEGER", "notnull": 1, "dflt": "1"}, {"name": "updated_at", "type": "TEXT", "notnull": 0, "dflt": null}],
  "nfce_unit_exceptions": [{"name": "unit_token", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "scope_key", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "product_id", "type": "TEXT", "notnull": 0, "dflt": null}, {"name": "base_unit", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "factor", "type": "REAL", "notnull": 1, "dflt": null}, {"name": "updated_at", "type": "TEXT", "notnull": 0, "dflt": null}],
- "ofx_imports": [{"name": "id", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "content_hash_sha256", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "account_id", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "imported_at", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "lines_processed", "type": "INTEGER", "notnull": 1, "dflt": null}, {"name": "errors_json", "type": "TEXT", "notnull": 0, "dflt": null}],
- "ofx_statement_lines": [{"name": "id", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "import_id", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "fitid", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "posted_on", "type": "TEXT", "notnull": 0, "dflt": null}, {"name": "amount_cents", "type": "INTEGER", "notnull": 0, "dflt": null}, {"name": "memo", "type": "TEXT", "notnull": 0, "dflt": null}, {"name": "matched_transaction_id", "type": "TEXT", "notnull": 0, "dflt": null}, {"name": "match_status", "type": "TEXT", "notnull": 1, "dflt": "'UNPROCESSED'"}],
  "pantry_ledger": [{"name": "id", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "product_id", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "delta_base", "type": "INTEGER", "notnull": 1, "dflt": null}, {"name": "reason_code", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "nfce_item_id", "type": "TEXT", "notnull": 0, "dflt": null}, {"name": "transaction_id", "type": "TEXT", "notnull": 0, "dflt": null}, {"name": "created_at", "type": "TEXT", "notnull": 1, "dflt": null}],
  "pantry_stock": [{"name": "product_id", "type": "TEXT", "notnull": 0, "dflt": null}, {"name": "quantity_base", "type": "INTEGER", "notnull": 1, "dflt": "0"}, {"name": "low_threshold_base", "type": "INTEGER", "notnull": 0, "dflt": null}, {"name": "last_movement_at", "type": "TEXT", "notnull": 0, "dflt": null}],
  "pluggy_dismissed": [{"name": "pluggy_tx_id", "type": "TEXT", "notnull": 1, "dflt": null}, {"name": "dismissed_at", "type": "TEXT", "notnull": 1, "dflt": null}],

@@ -413,60 +413,10 @@ export class BankMessageService {
     await this.db.runAsync(`UPDATE bank_messages SET status = 'DESCARTADA' WHERE id = ? AND status = 'NEW'`, [id]);
   }
 
-  /**
-   * "Lançar" concluído — marca a notificação como LANCADA com o lançamento
-   * criado e faz a CONCILIAÇÃO AUTOMÁTICA com o OFX já importado (data + valor,
-   * sem duplicar):
-   *  · linha UNPROCESSED/AMBIGUOUS de mesmo valor e data próxima (±3 dias) na
-   *    MESMA conta vira MATCHED_AUTO apontando para o lançamento do usuário —
-   *    o extrato não duplica o lançamento;
-   *  · linha NEW_TX (o próprio OFX já tinha criado lançamento) → v70 APAGA o
-   *    lançamento duplicado criado pelo OFX (source OFX_BANK) e vincula a linha
-   *    ao lançamento do usuário — o mesmo dinheiro deixa de contar duas vezes.
-   */
-  async markLancado(id: string, transactionId: string, accountId: string | null): Promise<number> {
+  /** "Lançar" concluído — marca a notificação como LANCADA com o lançamento criado. */
+  async markLancado(id: string, transactionId: string, _accountId: string | null): Promise<number> {
     await this.db.runAsync(`UPDATE bank_messages SET status = 'LANCADO', transaction_id = ? WHERE id = ?`, [transactionId, id]);
-    if (!accountId) return 0;
-    const msg = await this.getById(id);
-    if (!msg) return 0;
-    const sinal = msg.kind === 'CREDIT' ? 1 : -1;
-    const dataRef = msg.tx_date;
-    if (!dataRef) return 0;
-    const linhas = await this.db.getAllAsync<{ id: string; match_status: string; matched_transaction_id: string | null }>(
-      `SELECT o.id, o.match_status, o.matched_transaction_id
-         FROM ofx_statement_lines o
-         JOIN ofx_imports i ON i.id = o.import_id
-        WHERE i.account_id = ?
-          AND o.amount_cents = ?
-          AND o.posted_on IS NOT NULL
-          AND julianday(o.posted_on) BETWEEN julianday(?, '-3 days') AND julianday(?, '+3 days')
-          AND o.match_status IN ('UNPROCESSED', 'AMBIGUOUS', 'NEW_TX')
-        ORDER BY ABS(julianday(o.posted_on) - julianday(?))
-        LIMIT 1`,
-      [accountId, sinal * msg.amount_cents, dataRef, dataRef, dataRef] as never
-    );
-    let vinculadas = 0;
-    for (const linha of linhas) {
-      // v70: a linha NEW_TX criou lançamento PRÓPRIO do extrato — com o
-      // lançamento do usuário na mão, aquele é DUPLICADO: sai (movimento +
-      // transação) e a linha passa a apontar para o lançamento do usuário.
-      // ORDEM IMPORTA: solta a FK da linha (matched_transaction_id referencia
-      // transactions) ANTES de apagar o lançamento do OFX.
-      if (linha.match_status === 'NEW_TX' && linha.matched_transaction_id) {
-        await this.db.runAsync(
-          'UPDATE ofx_statement_lines SET matched_transaction_id = NULL WHERE id = ?',
-          [linha.id]
-        );
-        await this.db.runAsync('DELETE FROM financial_moves WHERE transaction_id = ?', [linha.matched_transaction_id]);
-        await this.db.runAsync('DELETE FROM transactions WHERE id = ?', [linha.matched_transaction_id]);
-      }
-      await this.db.runAsync(
-        `UPDATE ofx_statement_lines SET match_status = 'MATCHED_AUTO', matched_transaction_id = ? WHERE id = ?`,
-        [transactionId, linha.id]
-      );
-      vinculadas++;
-    }
-    return vinculadas;
+    return 0;
   }
 
   /**
