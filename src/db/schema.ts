@@ -450,6 +450,78 @@ END;
   )
 ).join('');
 
+// Gatilhos de sujeira da Programação e da Poupança (v124): sujam só
+// do primeiro mês que a mudança pode afetar, nunca desde 0000-00.
+// - Item da Programação só entra na cascata no mês corrente ou no
+//   start_month futuro (MonthLedgerService.cascadeWishlistForMonth):
+//   salvar item não muda mês fechado, então recalcular o passado era
+//   desperdício (25–36 meses de livro por item salvo).
+// - Plano de poupança só conta do mês de criação em diante
+//   (SavingsService.monthlyTotalForMonth): suja desse mês pra frente.
+// Fonte única: baseline cria, migration v124 troca os antigos.
+const TODAY_MONTH_SQL = `substr(date('now', '-3 hours'), 1, 7)`;
+const dirtyFromSql = (monthExpr: string) => `UPDATE app_settings
+  SET value = CASE
+    WHEN value = '0000-00' THEN value
+    WHEN (${monthExpr}) < value THEN (${monthExpr})
+    ELSE value
+  END
+  WHERE key = 'ledger_dirty_from';`;
+const wishEntryMonthSql = (row: 'OLD' | 'NEW') =>
+  `CASE WHEN ${row}.start_month IS NOT NULL AND ${row}.start_month > ${TODAY_MONTH_SQL} THEN ${row}.start_month ELSE ${TODAY_MONTH_SQL} END`;
+const savingsPlanMonthSql = (row: 'OLD' | 'NEW') =>
+  `COALESCE(substr(${row}.created_at, 1, 7), ${TODAY_MONTH_SQL})`;
+export const LEDGER_DIRTY_MODULE_TRIGGERS_SQL = /* sql */ `
+CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_savings_plans_delete
+AFTER DELETE ON savings_plans
+FOR EACH ROW
+BEGIN
+  ${dirtyFromSql(savingsPlanMonthSql('OLD'))}
+END;
+CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_savings_plans_insert
+AFTER INSERT ON savings_plans
+FOR EACH ROW
+BEGIN
+  ${dirtyFromSql(savingsPlanMonthSql('NEW'))}
+END;
+CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_savings_plans_update
+AFTER UPDATE ON savings_plans
+FOR EACH ROW
+WHEN OLD.mode IS NOT NEW.mode
+  OR OLD.amount_cents IS NOT NEW.amount_cents
+  OR OLD.day_of_month IS NOT NEW.day_of_month
+  OR OLD.source_account_id IS NOT NEW.source_account_id
+  OR OLD.target_account_id IS NOT NEW.target_account_id
+  OR OLD.is_active IS NOT NEW.is_active
+BEGIN
+  ${dirtyFromSql(`MIN(${savingsPlanMonthSql('OLD')}, ${savingsPlanMonthSql('NEW')})`)}
+END;
+CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_wishlist_items_delete
+AFTER DELETE ON wishlist_items
+FOR EACH ROW
+BEGIN
+  ${dirtyFromSql(wishEntryMonthSql('OLD'))}
+END;
+CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_wishlist_items_insert
+AFTER INSERT ON wishlist_items
+FOR EACH ROW
+BEGIN
+  ${dirtyFromSql(wishEntryMonthSql('NEW'))}
+END;
+CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_wishlist_items_update
+AFTER UPDATE ON wishlist_items
+FOR EACH ROW
+WHEN OLD.classificacao IS NOT NEW.classificacao
+  OR OLD.target_cents IS NOT NEW.target_cents
+  OR OLD.reserved_cents IS NOT NEW.reserved_cents
+  OR OLD.status IS NOT NEW.status
+  OR OLD.bought_transaction_id IS NOT NEW.bought_transaction_id
+  OR OLD.start_month IS NOT NEW.start_month
+BEGIN
+  ${dirtyFromSql(`MIN(${wishEntryMonthSql('OLD')}, ${wishEntryMonthSql('NEW')})`)}
+END;
+`;
+
 export const BASELINE_INDEXES_SQL = /* sql */ `
 CREATE INDEX IF NOT EXISTS idx_aliases_cnpj_code
            ON product_aliases (cnpj, store_product_code)
@@ -1163,35 +1235,7 @@ BEGIN
   WHERE key = 'ledger_dirty_from';
 
 END;
-CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_savings_plans_delete
-AFTER DELETE ON savings_plans
-FOR EACH ROW
-BEGIN
-
-  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
-
-END;
-CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_savings_plans_insert
-AFTER INSERT ON savings_plans
-FOR EACH ROW
-BEGIN
-
-  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
-
-END;
-CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_savings_plans_update
-AFTER UPDATE ON savings_plans
-FOR EACH ROW
-WHEN OLD.mode IS NOT NEW.mode
-  OR OLD.amount_cents IS NOT NEW.amount_cents
-  OR OLD.day_of_month IS NOT NEW.day_of_month
-  OR OLD.source_account_id IS NOT NEW.source_account_id
-  OR OLD.target_account_id IS NOT NEW.target_account_id
-  OR OLD.is_active IS NOT NEW.is_active
-BEGIN
-  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
-END;
-CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_transactions_del
+${LEDGER_DIRTY_MODULE_TRIGGERS_SQL}CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_transactions_del
 AFTER DELETE ON transactions
 FOR EACH ROW
 BEGIN
@@ -1231,34 +1275,6 @@ BEGIN
        ELSE value
      END
    WHERE key = 'ledger_dirty_from';
-END;
-CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_wishlist_items_delete
-AFTER DELETE ON wishlist_items
-FOR EACH ROW
-BEGIN
-
-  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
-
-END;
-CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_wishlist_items_insert
-AFTER INSERT ON wishlist_items
-FOR EACH ROW
-BEGIN
-
-  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
-
-END;
-CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_wishlist_items_update
-AFTER UPDATE ON wishlist_items
-FOR EACH ROW
-WHEN OLD.classificacao IS NOT NEW.classificacao
-  OR OLD.target_cents IS NOT NEW.target_cents
-  OR OLD.reserved_cents IS NOT NEW.reserved_cents
-  OR OLD.status IS NOT NEW.status
-  OR OLD.bought_transaction_id IS NOT NEW.bought_transaction_id
-  OR OLD.start_month IS NOT NEW.start_month
-BEGIN
-  UPDATE app_settings SET value = '0000-00' WHERE key = 'ledger_dirty_from';
 END;
 CREATE TRIGGER IF NOT EXISTS trg_ledger_dirty_wishlist_reserves_del
 AFTER DELETE ON wishlist_reserves

@@ -19,6 +19,7 @@ import {
   BASELINE_TABLES_SQL,
   BASELINE_INDEXES_SQL,
   BASELINE_COLUMNS,
+  LEDGER_DIRTY_MODULE_TRIGGERS_SQL,
 } from './schema';
 import { NFCE_UNIT_TABLE_SEED } from '../parsers/nfceText';
 
@@ -104,6 +105,22 @@ export const MIGRATIONS: Migration[] = [
     name: 'remove tabelas OFX mortas',
     sql: `DROP TABLE IF EXISTS ofx_statement_lines;
 DROP TABLE IF EXISTS ofx_imports;`,
+  },
+  {
+    // Desempenho: salvar item da Programação (ou plano de poupança)
+    // sujava o livro desde 0000-00 e recalculava 25–36 meses. Os
+    // gatilhos novos sujam só do primeiro mês afetável (mês corrente
+    // ou start_month futuro; mês de criação do plano) — impacto
+    // continua visível na hora, passado fechado intocado.
+    version: 124,
+    name: 'gatilhos Programacao/Poupanca sujam so do mes afetavel',
+    sql: `DROP TRIGGER IF EXISTS trg_ledger_dirty_savings_plans_delete;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_savings_plans_insert;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_savings_plans_update;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_wishlist_items_delete;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_wishlist_items_insert;
+DROP TRIGGER IF EXISTS trg_ledger_dirty_wishlist_items_update;
+${LEDGER_DIRTY_MODULE_TRIGGERS_SQL}`,
   },
 ];
 
