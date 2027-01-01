@@ -3463,6 +3463,51 @@ const configureBudget = React.useCallback(() => {
     resumoWasOpenRef.current = resumoOpen;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumoOpen, resumoPageIdx, resumoPageStep]);
+  // Troca de mês (vídeo 2027-01-01): durante o carregamento o
+  // Resumo desmonta (nunca número do mês anterior) e o carrossel
+  // renasce na página 0 — Orçamento na tela com o pictograma da
+  // Programação ainda selecionado. Na remontagem, devolve o
+  // carrossel ao módulo selecionado (pela chave: se o conjunto de
+  // módulos muda no mês novo, o índice sozinho apontaria para
+  // outro módulo). Layout effect: reposiciona antes de pintar.
+  const resumoPagerMontadoRef = React.useRef(false);
+  const resumoPageKeyRef = React.useRef<string | null>(null);
+  const resumoKeysPrevRef = React.useRef<string | null>(null);
+  const resumoKeysStr = modulosMes.map((m) => m.key).join(',');
+  React.useLayoutEffect(() => {
+    if (!resumoOverlayVisivel) {
+      resumoPagerMontadoRef.current = false;
+      return;
+    }
+    const remontou = !resumoPagerMontadoRef.current;
+    resumoPagerMontadoRef.current = true;
+    const keysMudaram = resumoKeysPrevRef.current != null
+      && resumoKeysPrevRef.current !== resumoKeysStr;
+    resumoKeysPrevRef.current = resumoKeysStr;
+    if (!remontou && !keysMudaram) {
+      resumoPageKeyRef.current = modulosMes[resumoPageIdx]?.key
+        ?? resumoPageKeyRef.current;
+      return;
+    }
+    const idxKey = resumoPageKeyRef.current
+      ? modulosMes.findIndex((m) => m.key === resumoPageKeyRef.current)
+      : -1;
+    const idx = idxKey >= 0 ? idxKey : resumoPageIdx;
+    resumoPageKeyRef.current = modulosMes[idx]?.key ?? resumoPageKeyRef.current;
+    setResumoPageTarget(idx);
+    if (idx !== resumoPage) setResumoPage(idx);
+    resumoPagerRef.current?.scrollTo({ x: idx * resumoPageStep, animated: false });
+    // Se o scrollTo caiu antes da medição nativa do conteúdo
+    // (clampado em 0, sem evento), tenta de novo no quadro
+    // seguinte — só se o alvo ainda é este (dedo/toque cancela).
+    requestAnimationFrame(() => {
+      if (resumoPageTargetRef.current === idx) {
+        resumoPagerRef.current?.scrollTo({ x: idx * resumoPageStep, animated: false });
+      }
+    });
+    // setResumoPageTarget é estável na prática (refs) — fora das deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumoOverlayVisivel, resumoKeysStr, resumoPage, resumoPageIdx, resumoPageStep]);
   // Medição da altura natural de cada página do Resumo. Durante
   // um recolhimento deslizando a altura muda a cada quadro:
   // atualizar o estado a cada quadro repintava a tela inteira —
