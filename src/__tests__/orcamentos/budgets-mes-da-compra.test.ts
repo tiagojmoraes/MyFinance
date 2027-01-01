@@ -1,8 +1,7 @@
 /**
- * v72 — ORÇAMENTO: regra do MÊS DA COMPRA (pedido do usuário).
- *  · "o orçamento é dentro do mês mesmo que o pagamento seja no próximo":
- *    parcelas (em conta e no cartão) somam NO MÊS DA COMPRA (âncora), o
- *    plano INTEIRO — nunca espalhado pelos vencimentos até 2027;
+ * ORÇAMENTO (regra 2026-12-31): só gasto pontual À VISTA compõe, pelo
+ *    mês da compra. Fixo e parcelado são dívida já assumida — não somam
+ *    em nenhum mês (nem âncora, nem vencimento).
  *  · o pai cobre a SUBÁRVORE inteira: subitens SEM orçamento também entram
  *    no gasto do pai (antes escapavam da composição);
  *  · saldo do dia: compra no cartão (pendente OU efetivada) reserva desde a
@@ -16,8 +15,8 @@ import { todaySP, monthOf, monthAdd, dayInMonth, lastDayNumberOf } from '../../l
 
 const mes = () => monthOf(todaySP());
 
-describe('v72 Orçamento — parcelas pelo MÊS DA COMPRA', () => {
-  test('plano comprado no mês soma INTEIRO no mês da compra; meses seguintes não herdam', async () => {
+describe('Orçamento — parcelado não compõe', () => {
+  test('plano comprado no mês não soma no mês da compra nem nos seguintes', async () => {
     const { db, services } = await makeCtx();
     const acc = await seedAccount(db, 'Conta Parcelas V72');
     // v88: o app não cria mais categorias de seed — o teste cria a sua
@@ -45,12 +44,11 @@ describe('v72 Orçamento — parcelas pelo MÊS DA COMPRA', () => {
     }
     await services.budgets.save('cat-compras', 150_000);
 
-    // MÊS DA COMPRA: o plano inteiro (1.200) entra — não só a 1ª parcela;
-    // a âncora (1.200) NÃO conta em dobro.
+    // Parcelado não compõe: nem âncora nem parcelas entram no gasto.
     const sumCompra = await services.budgets.getMonthSummary(mesCompra);
     const compras = sumCompra.items.find((i) => i.categoryId === 'cat-compras')!;
-    expect(compras.spentCents).toBe(120_000);
-    expect(compras.previstoCents).toBe(120_000); // parcelas em aberto = Previsto
+    expect(compras.spentCents).toBe(0);
+    expect(compras.previstoCents).toBe(0);
     expect(compras.efetivadoCents).toBe(0);
 
     // MÊS SEGUINTE: nada — o vencimento das parcelas não interessa ao orçamento
@@ -59,7 +57,7 @@ describe('v72 Orçamento — parcelas pelo MÊS DA COMPRA', () => {
     expect(comprasProx.spentCents).toBe(0);
   });
 
-  test('parcelas QUITADAS viram Gasto (efetivado) no mês da compra', async () => {
+  test('parcelas quitadas também não compõem o orçamento', async () => {
     const { db, services } = await makeCtx();
     const acc = await seedAccount(db, 'Conta Quitadas V72');
     // v88: o app não cria mais categorias de seed — o teste cria a sua
@@ -87,9 +85,9 @@ describe('v72 Orçamento — parcelas pelo MÊS DA COMPRA', () => {
 
     const sum = await services.budgets.getMonthSummary(mesCompra);
     const compras = sum.items.find((i) => i.categoryId === 'cat-compras')!;
-    expect(compras.spentCents).toBe(30_000); // comprometido = plano inteiro
-    expect(compras.efetivadoCents).toBe(20_000); // 2 parcelas pagas
-    expect(compras.previstoCents).toBe(10_000); // 1 parcela em aberto
+    expect(compras.spentCents).toBe(0);
+    expect(compras.efetivadoCents).toBe(0);
+    expect(compras.previstoCents).toBe(0);
   });
 });
 

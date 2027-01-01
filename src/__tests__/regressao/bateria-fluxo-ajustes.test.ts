@@ -304,12 +304,13 @@ describe('v68 AJUSTES — grupos expansíveis e conteúdo certo', () => {
     expect(src).not.toContain('Zerar tudo');
   });
 
-  test('BACKUP: "Criar Backup agora" (sem VACUUM INTO no rótulo) e "Restaurar Dados"', () => {
+  test('BACKUP slim (2026-12-31): Fazer backup e Restaurar lado a lado, sem Drive', () => {
     const src = ajustesSrc();
-    expect(src).toContain('label="Gerar no aparelho"');
+    expect(src).toContain('label="Fazer backup"');
+    expect(src).toContain('label="Restaurar"');
+    expect(src).not.toContain('Gerar no aparelho');
+    expect(src).not.toContain('Restaurar da nuvem');
     expect(src).not.toContain('Criar backup agora (VACUUM INTO)');
-    expect(src).toContain("label={restoreOpen ? 'Cancelar restauração' : 'Restaurar da nuvem'}");
-    expect(src).not.toContain('Restaurar de arquivo .db');
   });
 
   test('DADOS (limpeza) virou DADOS; SOBRE enxuto com "Versão do Schema"', () => {

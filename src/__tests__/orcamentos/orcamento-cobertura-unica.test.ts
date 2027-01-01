@@ -50,8 +50,8 @@ describe('cobertura única — definição (budgetCoverage)', () => {
   });
 });
 
-describe('cobertura única — compromisso futuro (parcelas conta + fatura)', () => {
-  test('parcela em conta em subcategoria SEM teto, pai orçada: abate no mês do vencimento', async () => {
+describe('cobertura única — compromisso futuro (só fatura à vista; parcelado fora)', () => {
+  test('parcela em conta não compõe: compromisso futuro zero (regra 2026-12-31)', async () => {
     const { db, services } = await makeCtx();
     const acc = await seedAccount(db, 'Conta', 700_000);
     const pai = await services.categories.create({ name: 'Casa Cobertura', direction: 'DEBIT' });
@@ -70,8 +70,8 @@ describe('cobertura única — compromisso futuro (parcelas conta + fatura)', ()
       categoryId: sub.id,
     });
 
-    // Antes da rodada 4: 0 (categoria exata não tinha orçamento).
-    expect(await services.budgets.getFutureDueCommitmentCents(futuro)).toBe(50_000);
+    // Parcelado é dívida assumida: não abate o orçamento futuro.
+    expect(await services.budgets.getFutureDueCommitmentCents(futuro)).toBe(0);
   });
 
   test('fatura com compra direto na pai (só subs orçadas): abate no vencimento, igual à transitória', async () => {
@@ -142,13 +142,12 @@ describe('cobertura única — compromisso futuro (parcelas conta + fatura)', ()
     const hoje = monthOf(todaySP());
     const futuro = monthAdd(hoje, 1);
     const budgetId = await services.budgets.save(pai.id, 230_000, hoje);
-    await services.installments.createPlan({
-      description: 'Parcelado vigência',
-      mode: 'FIXED_PER_MONTH',
-      fixedAmountCents: 50_000,
-      totalInstallments: 2,
-      firstDueDate: `${hoje}-15`,
-      accountId: acc,
+    const card = await seedCard(db, acc, 'Cartão Vigência', 15, 10);
+    await services.transactions.createCardExpense({
+      description: 'Compra à vista vigência',
+      amountCents: 50_000,
+      cardId: card,
+      date: `${hoje}-10`,
       categoryId: sub.id,
     });
     expect(await services.budgets.getFutureDueCommitmentCents(futuro)).toBe(50_000);

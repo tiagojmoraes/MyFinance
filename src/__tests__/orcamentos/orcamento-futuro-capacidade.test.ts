@@ -13,10 +13,12 @@
  * saldo previsto que JÁ descontava as pendências daquele mês → capacidade
  * da cascade = 0.
  *
- * Correção: `BudgetService.getFutureDueCommitmentCents` (parcelas em conta
- * + faturas pelo VENCIMENTO, parte das categorias orçadas, compras de
- * meses ANTERIORES) passa a abater o restante do orçamento em
+ * Correção: `BudgetService.getFutureDueCommitmentCents` (faturas pelo
+ * VENCIMENTO, parte das categorias orçadas, compras à vista de meses
+ * ANTERIORES) passa a abater o restante do orçamento em
  * `MonthLedgerService.computeMonth` para meses > corrente.
+ * Regra 2026-12-31: fixo e parcelado não compõem o orçamento — o
+ * compromisso futuro é só fatura de compra à vista.
  *
  * Cenário do 1º teste (R$): saldo 7.000 · orçado 2.300/mês · compra
  * parcelada 2× 500 (âncora no mês corrente) · fixa 800 no mês futuro ·
@@ -34,7 +36,7 @@ beforeEach(async () => {
   ctx = await makeCtx();
 });
 
-describe('v18 — orçamento futuro abate parcelas/faturas pelo vencimento', () => {
+describe('orçamento futuro abate só fatura à vista pelo vencimento', () => {
   test('mês seguinte passa a cobrir a DIFERENÇA da falta (não mais zero) e o closing não vira dívida', async () => {
     const { db, services } = ctx;
     const acc = await seedAccount(db, 'Conta', 700_000);
@@ -85,22 +87,20 @@ describe('v18 — orçamento futuro abate parcelas/faturas pelo vencimento', () 
       targetCents: 600_000,
     });
 
-    // Compromisso de vencimento do mês futuro: só a parcela (a fixa é
-    // previstoCents — não pode entrar aqui, senão contaria duas vezes).
+    // Parcelado e fixo não compõem (2026-12-31): compromisso futuro zero.
     const commitment = await services.budgets.getFutureDueCommitmentCents(futuro);
-    expect(commitment).toBe(50_000);
+    expect(commitment).toBe(0);
 
     const rowFut = await services.monthLedger.getMonthLedgerSummary(futuro);
     expect(rowFut).not.toBeNull();
-    // restante do orçamento futuro = 2.300 − 800 (fixa) − 500 (parcela) = 1.000
-    expect(rowFut!.budgetRemainingCents).toBe(100_000);
+    // restante do orçamento futuro = meta inteira (fixo/parcelado fora)
+    expect(rowFut!.budgetRemainingCents).toBe(230_000);
     // saldo previsto no dia-alvo = 5.000 − 800 − 500 = 3.700; capacidade =
     // 3.700 − 1.000 = 2.700 → a DIFERENÇA que viajou (800) é coberta INTEIRA
     // (antes: restante 1.500 → cabe 0)
     expect(rowFut!.wishlistAllocatedCents).toBe(80_000);
-    // closing SEM dívida fantasma (antes seria 3.700 − 1.500 − 0 = +2.200 —
-    // e nos números do usuário, negativo)
-    expect(rowFut!.closingPrevCents).toBe(190_000);
+    // closing = 3.700 − 2.300 (restante) − 800 (alocado) = 600
+    expect(rowFut!.closingPrevCents).toBe(60_000);
   });
 
   test('fatura de cartão vencendo no mês futuro abate a parte das categorias orçadas', async () => {
@@ -135,7 +135,7 @@ describe('v18 — orçamento futuro abate parcelas/faturas pelo vencimento', () 
     expect(rowFut!.budgetRemainingCents).toBe(200_000);
   });
 
-  test('mês CORRENTE mantém a regra v72 da âncora; plano ancorado no próprio mês futuro não abate duas vezes', async () => {
+  test('parcelado não abate compromisso em nenhum mês', async () => {
     const { db, services } = ctx;
     const acc = await seedAccount(db, 'Conta', 700_000);
     const cat = await services.categories.create({ name: 'Mercado', direction: 'DEBIT' });
