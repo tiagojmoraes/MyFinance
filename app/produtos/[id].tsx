@@ -62,6 +62,18 @@ export default function ProdutoEditScreen() {
   const [categoryId, setCategoryId] = React.useState<string | null>(null);
   const [subcategoryId, setSubcategoryId] = React.useState<string | null>(null);
   const [baseUnit, setBaseUnit] = React.useState<BaseUnit>('UN');
+  // v122 — unidade da nota pela tabela: conhecida já vem setada
+  // ("veio da nota"); exceção pinta de vermelho e ele escolhe uma vez.
+  const [pendingUnit, setPendingUnit] = React.useState<{
+    token: string; qty: number | null; exception: boolean; suggested: BaseUnit | null;
+  } | null>(null);
+  const [unitChosen, setUnitChosen] = React.useState(false);
+  const unitTouched = React.useRef(false);
+  const chooseUnit = (v: BaseUnit) => {
+    unitTouched.current = true;
+    setUnitChosen(true);
+    setBaseUnit(v);
+  };
   const [stockControl, setStockControl] = React.useState<StockControl>(1);
   const [threshold, setThreshold] = React.useState('');
   const [status, setStatus] = React.useState<Status>('ATIVO');
@@ -195,6 +207,18 @@ export default function ProdutoEditScreen() {
         }
         if (!alive) return;
 
+        // v122 — unidade da nota: tabela seta, exceção pergunta.
+        if (pending.itemId) {
+          const pu = await services.nfce.getPendingUnit(pending.itemId).catch(() => null);
+          if (pu && alive) {
+            setPendingUnit({ token: pu.token, qty: pu.qty, exception: pu.exception, suggested: pu.suggested });
+            if (!unitTouched.current) {
+              if (pu.baseUnit) setBaseUnit(pu.baseUnit);
+              else if (pu.suggested) setBaseUnit(pu.suggested);
+            }
+          }
+        }
+
         // EAN do item pendente (nunca vem do TextField — campo foi removido).
         if (pending.itemId) {
           const raw = await services.nfce.getItemEan(pending.itemId);
@@ -313,6 +337,11 @@ export default function ProdutoEditScreen() {
   const save = async () => {
     if (saving) return; // v201.1 — toque duplo não salva duas vezes
     if (!name.trim()) { showToast('Informe o nome do produto', 'err'); return; }
+    // v122 — exceção de unidade: sem escolha dele não salva no chute.
+    if (pendingUnit?.exception && !unitChosen) {
+      showToast(`Confirme a unidade: na nota veio ${pendingUnit.token}`, 'err');
+      return;
+    }
     setSaving(true);
     try {
       const finalCategoryId = subcategoryId ?? categoryId;
@@ -388,6 +417,10 @@ export default function ProdutoEditScreen() {
       }
       if (!isNew) {
         // setLowThreshold pode falhar — aplicado dentro do save() acima para !isNew
+      }
+      // v122 — a escolha de unidade entra na tabela/exceção: uma vez só.
+      if (isNew && pending?.itemId && pendingUnit) {
+        await services.nfce.learnUnitChoice(pending.itemId, productId, baseUnit).catch(() => {});
       }
       bump();
       router.back();
@@ -679,11 +712,30 @@ export default function ProdutoEditScreen() {
         <Card className="gap-3">
           <Text className={`font-bold ${theme.primaryText}`}>Unidade e estoque</Text>
           <Text className={`text-sm font-medium ${theme.textMuted}`}>Unidade Medida</Text>
+          {pendingUnit ? (
+            pendingUnit.exception && !unitChosen ? (
+              <View className="bg-red-50 border border-red-200 p-3 rounded-lg">
+                <Text className="text-sm text-red-800 font-bold">
+                  Unidade da nota: {pendingUnit.token} — confirma?
+                </Text>
+                <Text className="text-xs text-red-700 mt-0.5">
+                  Na nota: {pendingUnit.qty != null ? `${String(pendingUnit.qty).replace('.', ',')} ` : ''}{pendingUnit.token}
+                  {pendingUnit.suggested ? ` — normalmente vira ${pendingUnit.suggested === 'G' ? 'Kilos' : pendingUnit.suggested === 'ML' ? 'Litros' : 'Unidade'}` : ''}. Escolha uma vez, o app aprende.
+                </Text>
+              </View>
+            ) : (
+              <View className="bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-full self-start">
+                <Text className="text-sm text-emerald-800 font-bold">
+                  {unitLabel} ✓ veio da nota ({pendingUnit.token})
+                </Text>
+              </View>
+            )
+          ) : null}
           <Segmented<BaseUnit> options={[
             { value: 'UN', label: 'Unidade' },
             { value: 'G', label: 'Kilos' },
             { value: 'ML', label: 'Litros' },
-          ]} value={baseUnit} onChange={setBaseUnit} />
+          ]} value={pendingUnit?.exception && !unitChosen ? ('' as BaseUnit) : baseUnit} onChange={chooseUnit} />
           <Text className={`text-sm font-medium ${theme.textMuted}`}>Controle de estoque</Text>
           <Segmented<'YES' | 'NO'> options={[
             { value: 'YES', label: 'Com controle' },

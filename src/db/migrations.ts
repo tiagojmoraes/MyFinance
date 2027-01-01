@@ -10,7 +10,7 @@ import { spDateOfIso } from '../lib/dates';
 import { distributeProportional } from '../parsers/nfceTotals';
 import { isValidEan } from '../parsers/nfceItems';
 import { barcodeVariants, canonicalBarcode } from '../lib/productsCatalog';
-import { convertToBaseUnit } from '../parsers/nfceText';
+import { convertToBaseUnit, NFCE_UNIT_TABLE_SEED } from '../parsers/nfceText';
 import { recomputeBudgetSplitDb } from '../services/nfce/budgetSplit';
 
 export interface Migration {
@@ -3958,6 +3958,44 @@ CREATE INDEX IF NOT EXISTS idx_nfce_items_product_ean
           driver, CATALOG_CLASSIFY_V121, 'cat121', '2026-12-31T03:00:00.000Z');
         await driver.execAsync(
           "DELETE FROM app_settings WHERE key LIKE 'nfce_html_%'");
+      },
+    },
+    // v122 (Tiago, 2026-12-31): tabela de unidades da nota — trabalhar
+    // uma vez só. Semeada do histórico real dele; sigla conhecida já
+    // vem setada na classificação, exceção pergunta uma vez e entra
+    // na tabela, divergente vira exceção do produto sem sobrescrever
+    // o padrão. Nenhum dado apagado, produto classificado não muda.
+    {
+      version: 122,
+      name: 'v122_tabela_unidades_nota',
+      sql: '',
+      fn: async (driver) => {
+        await driver.execAsync(`
+          CREATE TABLE IF NOT EXISTS nfce_unit_conversions (
+            unit_token TEXT PRIMARY KEY,
+            base_unit TEXT NOT NULL,
+            factor REAL NOT NULL,
+            confirmed INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT
+          );
+          CREATE TABLE IF NOT EXISTS nfce_unit_exceptions (
+            unit_token TEXT NOT NULL,
+            scope_key TEXT NOT NULL,
+            product_id TEXT,
+            base_unit TEXT NOT NULL,
+            factor REAL NOT NULL,
+            updated_at TEXT,
+            PRIMARY KEY (unit_token, scope_key)
+          );
+          CREATE INDEX IF NOT EXISTS idx_unit_exc_product
+            ON nfce_unit_exceptions(product_id);`);
+        for (const seed of NFCE_UNIT_TABLE_SEED) {
+          await driver.runAsync(
+            `INSERT INTO nfce_unit_conversions (unit_token, base_unit, factor, confirmed, updated_at)
+             VALUES (?, ?, ?, ?, NULL)
+             ON CONFLICT(unit_token) DO NOTHING`,
+            [seed.token, seed.base, seed.factor, seed.confirmed] as never);
+        }
       },
     },
 ];

@@ -207,6 +207,23 @@ export const BASE_UNIT_CONVERSIONS: Record<string, { factor: number; base: 'G' |
   DZ: { factor: 12, base: 'UN' }, // dúzia
 };
 
+/**
+ * Semente da tabela de unidades da nota (v122): só o que já veio nas
+ * notas dele e para onde foi convertido (backup 2026-12-31). Sem ML
+ * inventado — nunca veio. KG/UND têm conflito no histórico (KG virou
+ * Unidade 3×, UND virou Kilos 1×): nascem não confirmados e perguntam
+ * uma vez; o resto já entra automático.
+ */
+export const NFCE_UNIT_TABLE_SEED: Array<{
+  token: string; base: 'G' | 'ML' | 'UN'; factor: number; confirmed: 0 | 1;
+}> = [
+  ...['UN', 'PC', 'PCT', 'BDJ', 'GF', 'FR', 'PT', 'LATA', 'LA', 'TBO', 'MCO', 'AM', 'UNID']
+    .map((token) => ({ token, base: 'UN' as const, factor: 1, confirmed: 1 as const })),
+  { token: 'UND', base: 'UN', factor: 1, confirmed: 0 },
+  { token: 'KG', base: 'G', factor: 1000, confirmed: 0 },
+  { token: 'L', base: 'ML', factor: 1000, confirmed: 1 },
+];
+
 export function convertToBaseUnit(qty: number, unitOriginal: string | null): { deltaBase: number; baseUnit: 'G' | 'ML' | 'UN' } | null {
   // v31: ignora ponto/espaços no fim ("UN.", "PCT.") e normaliza maiúsculas
   // v33: ignora também o dígito de nota de rodapé ("BDJ9" → "BDJ")

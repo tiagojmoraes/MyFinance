@@ -5,6 +5,7 @@ import { nowIso } from '../../lib/dates';
 import { nfceLog, nfceStep, NFCE_STEP } from '../../lib/nfcelog';
 import { barcodeVariants, canonicalBarcode } from '../../lib/productsCatalog';
 import { convertToBaseUnit } from '../../parsers/nfce';
+import { convertItemUnit } from './unitConversions';
 import type { NfceContext } from './context';
 import { hasPendingReview } from './queries';
 import { computeBudgetSplitDb, recomputeBudgetSplitDb } from './budgetSplit';
@@ -78,7 +79,7 @@ export async function recomputeBudgetSplit(ctx: NfceContext, accessKey: string):
 export async function confirmItemProduct(ctx: NfceContext, itemId: string): Promise<void> {
     const item = await ctx.items.getById(itemId);
     if (!item || !item.product_id) throw new Error('Item sem produto vinculado');
-    const conversion = item.qty != null ? convertToBaseUnit(item.qty, item.unit_original) : null;
+    const conversion = await convertItemUnit(ctx.db, item, item.product_id);
     if (!conversion) throw new Error('Unidade não conversível — ajuste manualmente na despensa');
     // v37: guarda de unidade — KG em produto UN não entra (dimensões diferentes)
     const product = await ctx.productService.getProduct(item.product_id);
@@ -424,7 +425,7 @@ export async function classifyPendingBatch(ctx: NfceContext, input: { cnpj: stri
       );
       for (const r of items) {
         if ((r.stock_control ?? 0) !== 1) continue;
-        const conv = r.qty != null ? convertToBaseUnit(r.qty, r.unit_original) : null;
+        const conv = await convertItemUnit(ctx.db, r, input.productId);
         if (!conv) continue;
         if (r.base_unit && conv.baseUnit !== r.base_unit) continue;
         await ctx.pantryService.applySingleNfceItem(docKey, r.id, input.productId, conv.deltaBase);

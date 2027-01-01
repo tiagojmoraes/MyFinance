@@ -98,6 +98,7 @@ import { findRegisteredTransactionId, ingestByDirectFetch, ingestFromHtml } from
 import { processItems, prepareFromHtml, prepareByDirectFetch, prepareFromDocument } from './nfce/items';
 import { getRememberedCategoryByCnpj, getItemEan, getCategoryByNfceItem, getDocument, listDocuments, listPendingItems } from './nfce/queries';
 import { attachToTransaction, confirmItemProduct, linkItemToProduct, ignoreItem, createProductFromItem, decideImport, classifyPendingBatch, ignorePendingBatch, listIgnoredRules, restoreIgnoreRule } from './nfce/linking';
+import { getPendingUnit, learnUnitChoice, type BaseUnit as NfceBaseUnit } from './nfce/unitConversions';
 
 export type { NfcePreparedItem } from './nfce/items';
 
@@ -150,6 +151,16 @@ export class NfceService {
 
   async getCategoryByNfceItem(...args: Parameters<SemCtx<typeof getCategoryByNfceItem>>): ReturnType<SemCtx<typeof getCategoryByNfceItem>> {
     return getCategoryByNfceItem(this.ctx, ...args);
+  }
+
+  /** v122 — unidade do pendente pela tabela da nota (exceção = pergunta). */
+  async getPendingUnit(itemId: string) {
+    return getPendingUnit(this.ctx.db, itemId);
+  }
+
+  /** v122 — registra a escolha de unidade ao salvar a classificação. */
+  async learnUnitChoice(itemId: string, productId: string, baseUnit: NfceBaseUnit) {
+    return learnUnitChoice(this.ctx.db, itemId, productId, baseUnit);
   }
 
   async getDocument(...args: Parameters<SemCtx<typeof getDocument>>): ReturnType<SemCtx<typeof getDocument>> {

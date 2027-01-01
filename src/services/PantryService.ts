@@ -9,8 +9,9 @@
 import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { nowIso, spDateOfIso } from '../lib/dates';
-import { BASE_UNIT_CONVERSIONS, convertToBaseUnit, normalizeUnitToken } from '../parsers/nfce';
+import { BASE_UNIT_CONVERSIONS, normalizeUnitToken } from '../parsers/nfce';
 import { PantryStockRepo, PantryLedgerRepo } from '../repos/misc';
+import { convertItemUnit } from './nfce/unitConversions';
 import type { PantryLedgerRow } from '../repos/misc';
 
 export type MovementReason = PantryLedgerRow['reason_code'];
@@ -81,7 +82,7 @@ export class PantryService {
       const toApply = itemIds ? eligible.filter((i) => itemIds.includes(i.id)) : eligible;
       let applied = 0;
       for (const item of toApply) {
-        const conv = convertToBaseUnit(item.qty ?? 0, item.unit_original);
+        const conv = await convertItemUnit(this.db, item, item.product_id);
         if (item.qty == null || !conv) continue;
         if (item.base_unit && conv.baseUnit !== item.base_unit) continue;
         const delta = conv.deltaBase;
