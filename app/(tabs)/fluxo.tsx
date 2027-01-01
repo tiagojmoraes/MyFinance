@@ -5045,7 +5045,7 @@ const configureBudget = React.useCallback(() => {
                   <EmptyState
                     icon="🗓️"
                     title="Sem lançamentos no mês"
-                    hint="Registre um lançamento manual ou importe um OFX."
+                    hint="Registre um lançamento manual."
                   />
                 )}
               </View>

@@ -102,16 +102,6 @@ describe('v52 BUG — Idempotência e duplicata', () => {
     const c2 = (await services.db.getAllAsync("SELECT * FROM transactions WHERE status='PENDING'")).length;
     expect(c2).toBe(c1);
   });
-  test('BUG v52-15 OFX mesmo fitid 2x não duplica', async () => {
-    const { services } = await makeCtx();
-    const acc = await seedAccount(services.db, 'Banco', 0);
-    if (typeof (services.ofx as any).importBatchV46 === 'function') {
-      const r1 = await (services.ofx as any).importBatchV46([{ fitid: 'DUP1', amount_cents: -1000, occurred_on: '2026-11-05', description: 'Compra', account_id: acc }]);
-      const r2 = await (services.ofx as any).importBatchV46([{ fitid: 'DUP1', amount_cents: -1000, occurred_on: '2026-11-05', description: 'Compra', account_id: acc }]);
-      expect(r2.skipped).toBe(1);
-      expect(r1.imported).toBe(1);
-    } else expect(true).toBe(true);
-  });
   test('BUG v52-16 NFCE mesma chave 2x não duplica documento', async () => {
     const { services } = await makeCtx();
     // listDocuments deve ser idempotente por access_key (unique)

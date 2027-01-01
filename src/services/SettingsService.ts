@@ -122,15 +122,13 @@ export const SETTING_KEYS = {
   poupancaAtivado: 'poupanca_ativado',
   /** v68: atalho NFC-e na tela inicial (Ações rápidas) — ligado por padrão. */
   nfceNaHome: 'nfce_na_home',
-  /** v68: atalho OFX na tela inicial (Ações rápidas) — ligado por padrão. */
-  ofxNaHome: 'ofx_na_home',
   /** v68: atalho Despensa na tela inicial (Ações rápidas) — ligado por padrão. */
   despensaNaHome: 'despensa_na_home',
   relatoriosNaHome: 'relatorios_na_home',
   /** v69: atalho Mensagens bancárias na tela inicial (Ações rápidas). */
   mensagensNaHome: 'mensagens_na_home',
-  /** Ordem dos atalhos da tela inicial (OFX · Despensa · Mensagens), definida
-   *  pelo usuário arrastando — CSV com os ids, ex.: 'mensagens,ofx,despensa'. */
+  /** Ordem dos atalhos da tela inicial (Despensa · Mensagens), definida
+   *  pelo usuário arrastando — CSV com os ids, ex.: 'mensagens,despensa'. */
   atalhosOrdem: 'atalhos_ordem',
   /** v158: atalho "Sincronizar banco" na tela inicial (Ações rápidas) — ligado por padrão. */
   sincronizarBancoNaHome: 'sincronizar_banco_na_home',

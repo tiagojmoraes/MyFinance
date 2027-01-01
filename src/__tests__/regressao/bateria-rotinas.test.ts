@@ -154,19 +154,6 @@ describe('v50 BATERIA — Despensa + Produtos', () => {
 });
 
 describe('v50 BATERIA — OFX + NFC-e + Gate', () => {
-  test('OFX batch: dedup por fitid, tudo ou nada', async () => {
-    const { services } = await makeCtx();
-    const acc = await seedAccount(services.db, 'Banco', 0);
-    // importBatchV46 se existir, senão pula
-    if (typeof (services.ofx as any).importBatchV46 === 'function') {
-      const r1 = await (services.ofx as any).importBatchV46([{ fitid: 'F1', amount_cents: -1000, occurred_on: '2026-11-05', description: 'Compra', account_id: acc }]);
-      expect(r1.imported).toBe(1);
-      const r2 = await (services.ofx as any).importBatchV46([{ fitid: 'F1', amount_cents: -1000, occurred_on: '2026-11-05', description: 'Compra', account_id: acc }]);
-      expect(r2.skipped).toBe(1);
-    } else {
-      expect(true).toBe(true);
-    }
-  });
   test('NFC-e gate: bloqueio / portão não quebra parser', async () => {
     const { services } = await makeCtx();
     // Só verifica que o service existe e não lança ao instanciar

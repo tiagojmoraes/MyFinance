@@ -2,7 +2,6 @@
  *  v54 — BANCOS COM LOGO + CARTÃO AMARRADO AO OFX
  */
 import { BANK_CATALOG, BANKS_BY_CODE, bankByCode, bankByName, CARD_BRANDS, cardBrandById } from '../../lib/banks';
-import { parseOfx, ofxKind, ofxCardLast4 } from '../../parsers/ofx';
 import { makeCtx, seedAccount, seedCard } from '../helpers';
 describe('v54 BANCOS — catálogo com logo', () => {
   test('Catálogo tem os principais bancos, sem duplicar código', () => {
@@ -54,27 +53,5 @@ describe('v54 CONTA — cadastro com banco + últimos 4', () => {
       // Se a migração ainda não rodou, o teste falha com mensagem clara — é o que a v54 corrige
       expect(String(e)).toContain('no such column');
     }
-  });
-  test('OFX BANKID 341 + ACCTID ...1234 casa com conta Itaú ...1234', async () => {
-    const { services } = await makeCtx();
-    const acc = await seedAccount(services.db, 'Itaú', 0);
-    try { await services.db.runAsync('UPDATE accounts SET bank_code=?, bank_acct_last4=? WHERE id=?', ['341', '1234', acc]); } catch {}
-    const ofx = `<OFX><BANKMSGSRSV1><STMTTRS><STMTRS><CURDEF>BRL</CURDEF><BANKACCTFROM><BANKID>341</BANKID><ACCTID>0001234</ACCTID></BANKACCTFROM><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261105</DTPOSTED><TRNAMT>-100.00</TRNAMT><FITID>1</FITID><MEMO>Mercado</MEMO></STMTTRN></BANKTRANLIST></STMTRS></STMTTRS></BANKMSGSRSV1></OFX>`;
-    const parsed = parseOfx(ofx);
-    expect(parsed.bankId).toBe('341');
-    expect(parsed.accountId).toBe('0001234');
-    expect(parsed.accountId?.slice(-4)).toBe('1234');
-    expect(ofxKind(ofx)).toBe('BANK');
-    // Casa: BANKID igual + últimos 4 iguais
-    const row: any = await services.db.getFirstAsync('SELECT * FROM accounts WHERE id=?', [acc]);
-    const matches = row.bank_code === parsed.bankId && row.bank_acct_last4 === parsed.accountId?.slice(-4);
-    expect(matches).toBe(true);
-  });
-  test('OFX de outro banco NÃO casa (não sugere conta errada)', () => {
-    const ofx = `<OFX><BANKMSGSRSV1><STMTTRS><STMTRS><BANKACCTFROM><BANKID>237</BANKID><ACCTID>9999</ACCTID></BANKACCTFROM><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261105</DTPOSTED><TRNAMT>-10.00</TRNAMT><FITID>1</FITID><MEMO>X</MEMO></STMTTRN></BANKTRANLIST></STMTRS></STMTTRS></BANKMSGSRSV1></OFX>`;
-    const parsed = parseOfx(ofx);
-    expect(parsed.bankId).toBe('237');
-    // Conta Itaú 341/1234 não casa com Bradesco 237/9999
-    expect(parsed.bankId === '341' && parsed.accountId?.slice(-4) === '1234').toBe(false);
   });
 });

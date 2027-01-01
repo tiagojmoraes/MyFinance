@@ -25,8 +25,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { makeCtx, seedAccount, type TestCtx } from '../helpers';
-import { parseOfx, dedupeByFitid, parseOfxAmount, sanitizeOfxText } from '../../parsers/ofx';
-import { OfxService } from '../../services/OfxService';
 import {
   BankMessageService, parseBankMessage, parseValorTexto,
 } from '../../services/BankMessageService';
@@ -103,38 +101,6 @@ describe('v70 · 4 — área temporária: Lançar/Deletar e conciliação sem du
     expect(txs!.n).toBe(0); // ninguém lançou nada sozinho
   });
 
-  test('"Lançar" sobre OFX já importado (NEW_TX) APAGA o duplicado criado pelo OFX', async () => {
-    const acc = await seedAccount(ctx.db, 'Inter', 0);
-    const ofx = new OfxService(ctx.db);
-    await ofx.importOfx(acc, OFX_REAL); // cria lançamento OFX para -59,47 (NEW_TX)
-    const bank = new BankMessageService(ctx.db);
-    const r = await bank.ingest(
-      null,
-      'Olá Tiago, você acaba de comprar no débito SORVETERIA GYGABOM o valor de R$ 59,47.'
-    );
-    expect(r.inserted).toBe(true);
-    // determinismo: sem data no texto, a notificação nasce com tx_date = HOJE;
-    // a conciliação (±3 dias) precisa apontar para a DATA DO OFX (fixture 2026-11-07)
-    await ctx.db.runAsync("UPDATE bank_messages SET tx_date = '2026-11-07' WHERE id = ?", [r.id!]);
-    // usuário lança a notificação: cria o lançamento DELE e concilia
-    const txRow = await ctx.services.transactions.createAccountExpense({
-      description: 'SORVETERIA GYGABOM',
-      amountCents: 5947,
-      accountId: acc,
-    });
-    const tx = txRow.id;
-    const vinculadas = await bank.markLancado(r.id!, tx, acc);
-    expect(vinculadas).toBe(1);
-    // o lançamento duplicado do OFX para esse valor FOI APAGADO — resta 1
-    const n = await ctx.db.getFirstAsync<{ n: number }>(
-      'SELECT COUNT(*) AS n FROM transactions WHERE account_id = ? AND amount_cents = 5947 AND status != \'VOIDED\'',
-      [acc]
-    );
-    expect(n!.n).toBe(1);
-    const msg = await bank.getById(r.id!);
-    expect(msg!.status).toBe('LANCADO');
-    expect(msg!.transaction_id).toBe(tx);
-  });
 
   test('"Deletar" tira da lista (status DESCARTADA)', async () => {
     const bank = new BankMessageService(ctx.db);

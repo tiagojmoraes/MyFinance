@@ -12,7 +12,6 @@ import { RecurrenceService } from './RecurrenceService';
 import { ProductService } from './ProductService';
 import { PantryService } from './PantryService';
 import { NfceService } from './NfceService';
-import { OfxService } from './OfxService';
 import { BackupService } from './BackupService';
 import { CategoryService } from './CategoryService';
 import { SettingsService, SqliteSettingsStore, MmkvSettingsStore, syncSettingsFromSqlite, type SettingsStore } from './SettingsService';
@@ -113,7 +112,6 @@ export interface Services {
   products: ProductService;
   pantry: PantryService;
   nfce: NfceService;
-  ofx: OfxService;
   backup: BackupService;
   categories: CategoryService;
   settings: SettingsService;
@@ -160,7 +158,6 @@ export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsSto
   const products = new ProductService(db);
   const pantry = new PantryService(db);
   const nfce = new NfceService(db, products, pantry);
-  const ofx = new OfxService(db);
   const backup = new BackupService(db, {
     databasePath: '',
     backupsDir: '',
@@ -239,7 +236,7 @@ export function buildServices(db: DbDriver, opts?: { settingsStore?: SettingsSto
       }
     }),
   });
-  return { db, repos, form, flow, panel, data, makeBackup, balance, invoices, transactions, installments, recurrences, products, pantry, nfce, ofx, backup, categories, settings, budgets, savings, dashboard, search, bankMessages, wishlist, shoppingList, monthLedger, statement, pluggy, monthGroup };
+  return { db, repos, form, flow, panel, data, makeBackup, balance, invoices, transactions, installments, recurrences, products, pantry, nfce, backup, categories, settings, budgets, savings, dashboard, search, bankMessages, wishlist, shoppingList, monthLedger, statement, pluggy, monthGroup };
 }
 
 let singleton: Services | null = null;

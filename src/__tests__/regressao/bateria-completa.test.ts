@@ -79,16 +79,6 @@ describe('v51 INCLUSÕES — todas as classes de lançamento', () => {
     const p2 = await services.installments.createPlan({ description: 'Sofá conta', mode: 'FIXED_PER_MONTH', fixedAmountCents: 20000, totalInstallments: 2, firstDueDate: '2026-11-10', accountId: acc, purchaseDate: '2026-10-20' });
     expect(p1.planId).toBeDefined(); expect(p2.planId).toBeDefined();
   });
-  test('OFX_BANK / OFX_CARD: importação vira lançamento com source_system', async () => {
-    const { services } = await makeCtx();
-    const acc = await seedAccount(services.db, 'Banco', 0);
-    if (typeof (services.ofx as any).importBatchV46 === 'function') {
-      const r = await (services.ofx as any).importBatchV46([{ fitid: 'OFX1', amount_cents: -5000, occurred_on: '2026-11-05', description: 'OFX compra', account_id: acc }]);
-      expect(r.imported + r.skipped).toBeGreaterThanOrEqual(1);
-      const tx = await services.db.getFirstAsync('SELECT * FROM transactions WHERE external_ref_id=?', ['OFX1']);
-      expect(tx).toBeDefined();
-    } else expect(true).toBe(true);
-  });
   test('NFCE: parser extrai header + itens + total', async () => {
     // HTML mínimo realista (parser deve tolerar)
     const html = '<html><body><div>Nota Fiscal</div><span>Arroz 5,00</span><span>Total 5,00</span></body></html>';

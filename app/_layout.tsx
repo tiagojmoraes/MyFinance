@@ -194,7 +194,6 @@ export default function RootLayout() {
           {/* v104: lista de compra — tela própria para MONTAR nova lista (＋ da aba Lista de Compra). */}
           <Stack.Screen name="lista-compra-nova" />
           <Stack.Screen name="nfce" />
-          <Stack.Screen name="ofx" />
         </Stack>
             </View>
             {/* Rodapé ÚNICO e fixo, fora do Stack: não desliza na troca de

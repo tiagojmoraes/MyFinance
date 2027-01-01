@@ -25,8 +25,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { makeCtx, seedAccount, type TestCtx } from '../helpers';
-import { parseOfx, dedupeByFitid, parseOfxAmount, sanitizeOfxText } from '../../parsers/ofx';
-import { OfxService } from '../../services/OfxService';
 import {
   BankMessageService, parseBankMessage, parseValorTexto,
 } from '../../services/BankMessageService';

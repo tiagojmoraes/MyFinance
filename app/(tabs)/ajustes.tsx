@@ -203,12 +203,11 @@ export default function AjustesScreen() {
   /** v42: flags ORÇAMENTOS e POUPANÇA — ligam as ações na tela inicial e os cards no Fluxo. */
   const [budgetsOn, setBudgetsOn] = React.useState(false);
   const [savingsOn, setSavingsOn] = React.useState(false);
-  /** v68: atalhos OFX / Despensa na tela inicial (toggles daqui).
+  /** v68: atalhos Despensa na tela inicial (toggles daqui).
    *  v72: o NFC-e SAIU das preferências — a entrada para ler notas é o botão
    *  QR dentro do Novo Lançamento (e o atalho da tela inicial foi embora).
    *  v88: o padrão passou a DESLIGADO — na primeira abertura NENHUM atalho
    *  vem ligado; quem quiser, liga aqui (e a escolha fica salva). */
-  const [ofxOn, setOfxOn] = React.useState(false);
   const [despensaOn, setDespensaOn] = React.useState(false);
   const [relatoriosOn, setRelatoriosOn] = React.useState(true);
   /** v69: atalhos Mensagens bancárias / Programação de Compra na tela inicial. */
@@ -224,14 +223,13 @@ export default function AjustesScreen() {
 
   const load = React.useCallback(async () => {
     const backupSvc = makeBackupService(services);
-    const [row, backups, showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, relatoriosOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn] =
+    const [row, backups, showDaily, budgetsOn, savingsOn, despensaOn, relatoriosOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn] =
       await Promise.all([
         services.panel.schemaVersion(),
         backupSvc.listBackups(),
         services.settings.getBool(SETTING_KEYS.fluxoSaldoPorDia, false),
         services.settings.getBool(SETTING_KEYS.budgetsAtivado, false),
         services.settings.getBool(SETTING_KEYS.poupancaAtivado, false),
-        services.settings.getBool(SETTING_KEYS.ofxNaHome, false),
         services.settings.getBool(SETTING_KEYS.despensaNaHome, false),
         services.settings.getBool(SETTING_KEYS.relatoriosNaHome, true),
         services.settings.getBool(SETTING_KEYS.mensagensNaHome, false),
@@ -244,7 +242,6 @@ export default function AjustesScreen() {
     setShowDaily(showDaily);
     setBudgetsOn(budgetsOn);
     setSavingsOn(savingsOn);
-    setOfxOn(ofxOn);
     setDespensaOn(despensaOn);
     setRelatoriosOn(relatoriosOn);
     setMensagensOn(mensagensOn);
@@ -334,11 +331,6 @@ export default function AjustesScreen() {
   };
 
   /** v68: grava os atalhos da tela inicial (persistidos no banco). */
-  const setOfxOnPref = async (value: boolean) => {
-    setOfxOn(value);
-    await services.settings.setBool(SETTING_KEYS.ofxNaHome, value);
-    bumpHomePrefs();
-  };
   const setDespensaOnPref = async (value: boolean) => {
     setDespensaOn(value);
     await services.settings.setBool(SETTING_KEYS.despensaNaHome, value);
@@ -436,7 +428,7 @@ export default function AjustesScreen() {
     }
   };
 
-  const totalToggles = [showDaily, budgetsOn, savingsOn, ofxOn, despensaOn, relatoriosOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn].filter(Boolean).length;
+  const totalToggles = [showDaily, budgetsOn, savingsOn, despensaOn, relatoriosOn, mensagensOn, wishlistOn, sincronizarBancoOn, biometricOn].filter(Boolean).length;
   const lastBackup = latestBackupName(backups);
   // Hero verde-escuro do esboço aprovado (mesmo do Catálogo/Cadastro).
   const hero = (
@@ -450,7 +442,7 @@ export default function AjustesScreen() {
       {/* v90 — PREFERENCIAS reorganizadas em DUAS sub-seções dentro do grupo
           Preferencias:
           · "Atalhos na tela inicial" — o que aparece em AÇÕES RÁPIDAS
-            (OFX, Despensa, Notificações do banco, Sincronizar banco).
+            (Despensa, Notificações do banco, Conciliar).
             Só esses quatro, como na tela inicial.
           · "Tela de Fluxo" — o que aparece como CARD no Fluxo
             (Saldo do dia, Orçamento, Poupança, Programação de Compra).
@@ -459,11 +451,10 @@ export default function AjustesScreen() {
       <Group
         icon={<Feather name="settings" size={21} color="#92600A" />}
         title="Preferências"
-        pill={`${totalToggles} de 10`}
+        pill={`${totalToggles} de 9`}
         summary="Atalhos, Fluxo e segurança"
       >
         <SectionTitle>Atalhos na tela inicial</SectionTitle>
-        <PrefToggle label="Importar extrato (OFX)" value={ofxOn} onChange={setOfxOnPref} />
         <PrefToggle label="Despensa" value={despensaOn} onChange={setDespensaOnPref} />
         <PrefToggle label="Relatórios" value={relatoriosOn} onChange={setRelatoriosOnPref} />
         <PrefToggle label="Notificações do banco" value={mensagensOn} onChange={setMensagensOnPref} />
@@ -558,7 +549,7 @@ export default function AjustesScreen() {
       <ConfirmDialog
         visible={clearConfirmOpen}
         title="Limpar lançamentos e movimentações?"
-        message="TUDO será apagado de vez: transações, faturas, pagamentos, parcelas, recorrências, OFX e as NFC-e salvas. Cartões, Contas e Categorias permanecem. Recomendado: crie um backup antes. Será pedida sua digital."
+        message="TUDO será apagado de vez: transações, faturas, pagamentos, parcelas, recorrências e as NFC-e salvas. Cartões, Contas e Categorias permanecem. Recomendado: crie um backup antes. Será pedida sua digital."
         buttons={[
           { label: 'Limpar tudo', color: 'red', onPress: clearMovements },
           { label: 'Cancelar', color: 'gray', onPress: () => setClearConfirmOpen(false) },
