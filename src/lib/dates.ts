@@ -184,31 +184,6 @@ export function dayLabelExtenso(ymd: Ymd): string {
   return `${d} de ${MONTH_SHORT[m - 1] ?? '—'} • ${week}`;
 }
 
-/**
- * Converte texto digitado em 'YYYY-MM-DD' (padrão do sistema: dd/mm/aaaa).
- * Aceita: 'dd/mm/aaaa', 'ddmmyyyy' (máscara) e 'aaaa-mm-dd' (colar de fora).
- * Retorna null se incompleto ou data inválida (ex.: 31/02/2026).
- */
-export function brToYmd(text: string): Ymd | null {
-  const t = text.trim();
-  if (!t) return null;
-  let d: number, m: number, y: number;
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
-  const br = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
-  const digits = /^(\d{2})(\d{2})(\d{4})$/.exec(t.replace(/\D/g, ''));
-  if (iso) {
-    y = +iso[1]; m = +iso[2]; d = +iso[3];
-  } else if (br) {
-    d = +br[1]; m = +br[2]; y = +br[3];
-  } else if (digits && t.replace(/\D/g, '').length === 8) {
-    d = +digits[1]; m = +digits[2]; y = +digits[3];
-  } else {
-    return null;
-  }
-  if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1) return null;
-  if (d > lastDayOfMonth(y, m)) return null;
-  return makeYmd(y, m, d);
-}
 
 /** Aplica máscara dd/mm/aaaa enquanto o usuário digita (só dígitos). */
 export function maskBrDate(text: string): string {

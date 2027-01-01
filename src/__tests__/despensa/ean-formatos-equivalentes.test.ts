@@ -7,7 +7,7 @@
  * primeira camada, GTIN-14 de embalagem não é o GTIN-13.
  */
 import { makeCtx } from '../helpers';
-import { barcodeVariants, canonicalBarcode, findByEan, learnAlias } from '../../lib/productsCatalog';
+import { barcodeVariants, canonicalBarcode } from '../../lib/productsCatalog';
 import type { DbDriver } from '../../db/types';
 
 const DORI13 = '7896058599473';
@@ -73,14 +73,6 @@ describe('barcodeVariants — fonte única da equivalência', () => {
     expect(barcodeVariants(PESO_VARIAVEL)).toEqual([]);
     expect(barcodeVariants('7896058599474')).toEqual([]); // dígito errado
     expect(barcodeVariants('SEM GTIN')).toEqual([]);
-  });
-  test('findByEan/learnAlias em memória casam o outro formato', () => {
-    const prods = [{ id: '1', name: 'Granulado', ean: DORI14, categoryId: null, subcategoryId: null, pantryPolicy: 'NEVER' as const, lowThresholdBase: null, baseUnit: 'UN' as const }];
-    expect(findByEan(prods, DORI13)?.id).toBe('1');
-    expect(findByEan(prods, EMBALAGEM14)).toBeNull();
-    const { products } = learnAlias([], [{ ...prods[0], ean: null }],
-      { cnpj: '1', storeCode: '9', eanRaw: DORI14, aliasText: 'X' }, '1');
-    expect(products[0].ean).toBe(DORI13);
   });
 });
 

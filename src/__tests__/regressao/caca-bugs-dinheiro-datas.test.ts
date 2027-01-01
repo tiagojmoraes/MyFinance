@@ -4,8 +4,8 @@
  *  transferência para si mesmo, valor zero, valor gigante, fuso, exclusão em cascata.
  */
 import { makeCtx, seedAccount, seedCard } from '../helpers';
-import { divideCents, parseMoneyToCents, formatCentsInput, formatBRL, sumCents } from '../../lib/money';
-import { addMonths, makeYmd, brToYmd, lastDayOfMonth, monthAdd, effectiveClosingDay, todaySP, addDays } from '../../lib/dates';
+import { divideCents, parseMoneyToCents, formatCentsInput, formatBRL } from '../../lib/money';
+import { addMonths, makeYmd, lastDayOfMonth, monthAdd, effectiveClosingDay, todaySP, addDays } from '../../lib/dates';
 
 describe('v52 BUG — Dinheiro: negativos, resto, float, gigante', () => {
   test('BUG v52-1 divideCents negativo: -100/3 = -33,-33,-34 (não -34,-34,-32)', () => {
@@ -34,10 +34,6 @@ describe('v52 BUG — Dinheiro: negativos, resto, float, gigante', () => {
     expect(parseMoneyToCents('19,99')).toBe(1999);
     expect(parseMoneyToCents('0,07')).toBe(7);
   });
-  test('BUG v52-5 sumCents com valores grandes (não estoura 32-bit)', () => {
-    expect(sumCents([100000000, 200000000])).toBe(300000000);
-    expect(sumCents([2147483647, 1])).toBe(2147483648);
-  });
   test('BUG v52-6 formatBRL negativo mostra -R$', () => {
     expect(formatBRL(-5000)).toContain('-');
     expect(formatBRL(0)).toContain('0,00');
@@ -53,15 +49,6 @@ describe('v52 BUG — Datas: 31, fevereiro, bissexto, fuso', () => {
   test('BUG v52-8 makeYmd clamp: 31/02 -> 28/02, 31/04 -> 30/04', () => {
     expect(makeYmd(2026, 2, 31)).toBe('2026-02-28');
     expect(makeYmd(2026, 4, 31)).toBe('2026-04-30');
-  });
-  test('BUG v52-9 brToYmd rejeita 31/02, 00/00, ano fora', () => {
-    expect(brToYmd('31/02/2026')).toBeNull();
-    expect(brToYmd('00/00/0000')).toBeNull();
-    expect(brToYmd('32/01/2026')).toBeNull();
-    expect(brToYmd('15/13/2026')).toBeNull();
-    expect(brToYmd('15/01/2026')).toBe('2026-01-15');
-    expect(brToYmd('29/02/2024')).toBe('2024-02-29');
-    expect(brToYmd('29/02/2026')).toBeNull(); // 2026 não é bissexto
   });
   test('BUG v52-10 effectiveClosingDay: fechamento 31 em fev = 28', () => {
     expect(effectiveClosingDay('2026-02', 31)).toBe(28);

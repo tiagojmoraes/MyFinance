@@ -17,9 +17,3 @@ export function categoryMatchesFilter(cat: { direction?: CategoryDirectionLite }
   return dir === filter || dir === 'BOTH';
 }
 
-/** Direção pedida para um tipo de operação (regra geral de dados). */
-export function filterForKind(kind: 'INCOME' | 'EXPENSE' | string): 'DEBIT' | 'CREDIT' | 'ANY' {
-  if (kind === 'INCOME') return 'CREDIT';
-  if (kind === 'EXPENSE') return 'DEBIT';
-  return 'ANY';
-}

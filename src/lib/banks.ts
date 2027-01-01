@@ -81,6 +81,3 @@ export const CARD_BRANDS = [
   { id: 'HIPERCARD', label: 'Hipercard', color: '#B50025', short: 'HC' },
   { id: 'OUTRA', label: 'Outra', color: '#64748B', short: '••' },
 ] as const;
-export function cardBrandById(id: string | null | undefined) {
-  return CARD_BRANDS.find(b => b.id === id) ?? CARD_BRANDS[5];
-}

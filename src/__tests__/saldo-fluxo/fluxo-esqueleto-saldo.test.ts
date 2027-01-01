@@ -24,7 +24,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { makeCtx, seedAccount } from '../helpers';
-import { categoryMatchesFilter, filterForKind } from '../../lib/categories';
+import { categoryMatchesFilter } from '../../lib/categories';
 import { monthOf, monthAdd, todaySP } from '../../lib/dates';
 
 const root = path.join(__dirname, '..', '..', '..');
@@ -341,11 +341,6 @@ describe('v67 BUG 5 — cada direção com a sua lista; trocar limpa a categoria
     expect(categoryMatchesFilter({ direction: 'CREDIT' }, 'ANY')).toBe(true);
   });
 
-  test('filterForKind: Despesa→DEBIT, Receita→CREDIT', () => {
-    expect(filterForKind('EXPENSE')).toBe('DEBIT');
-    expect(filterForKind('INCOME')).toBe('CREDIT');
-    expect(filterForKind('TRANSFER')).toBe('ANY');
-  });
 
   test('lancamento limpa a categoria ao trocar o tipo (formulário e linhas do grupo)', () => {
     const src = lancSrc();

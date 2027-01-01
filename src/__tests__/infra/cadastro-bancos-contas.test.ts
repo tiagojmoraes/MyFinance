@@ -1,7 +1,7 @@
 /** (v80) Parte de v54-bancos-cartoes-ofx.test.ts — bancos + cadastro de conta.
  *  v54 — BANCOS COM LOGO + CARTÃO AMARRADO AO OFX
  */
-import { BANK_CATALOG, BANKS_BY_CODE, bankByCode, bankByName, CARD_BRANDS, cardBrandById } from '../../lib/banks';
+import { BANK_CATALOG, BANKS_BY_CODE, bankByCode, bankByName, CARD_BRANDS } from '../../lib/banks';
 import { makeCtx, seedAccount, seedCard } from '../helpers';
 describe('v54 BANCOS — catálogo com logo', () => {
   test('Catálogo tem os principais bancos, sem duplicar código', () => {
@@ -33,8 +33,6 @@ describe('v54 BANCOS — catálogo com logo', () => {
   });
   test('Bandeiras de cartão: Visa, Master, Elo, Amex, Hipercard, Outra', () => {
     expect(CARD_BRANDS.map(b => b.id)).toEqual(['VISA','MASTERCARD','ELO','AMEX','HIPERCARD','OUTRA']);
-    expect(cardBrandById('VISA').label).toBe('Visa');
-    expect(cardBrandById('XXX').id).toBe('OUTRA');
   });
 });
 

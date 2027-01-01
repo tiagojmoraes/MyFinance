@@ -1,8 +1,8 @@
 /** Utils — dinheiro (centavos), datas SP e fuzzy. */
 
 import { parseMoneyToCents, formatBRL, divideCents } from '../../lib/money';
-import { addMonths, monthAdd, effectiveClosingDay, spDateOfIso, lastDayNumberOf, brToYmd, ymdToBr, maskBrDate } from '../../lib/dates';
-import { levenshteinSimilarity, jaroWinkler, normalizeText, productSimilarity, FUZZY_ASK_THRESHOLD, truncateLabel } from '../../lib/text';
+import { addMonths, monthAdd, effectiveClosingDay, spDateOfIso, lastDayNumberOf, ymdToBr, maskBrDate } from '../../lib/dates';
+import { levenshteinSimilarity, jaroWinkler, normalizeText, productSimilarity, FUZZY_ASK_THRESHOLD } from '../../lib/text';
 
 describe('money', () => {
   test('parse pt-BR e en-US em centavos (Math.round(input*100))', () => {
@@ -54,21 +54,7 @@ describe('dates America/Sao_Paulo', () => {
     expect(ymdToBr('2026-12-31')).toBe('31/12/2026');
   });
 
-  test('brToYmd aceita dd/mm/aaaa, ddmmyyyy e aaaa-mm-dd (v7.0.4)', () => {
-    expect(brToYmd('07/03/2026')).toBe('2026-03-07');
-    expect(brToYmd('7/3/2026')).toBe('2026-03-07');
-    expect(brToYmd('07032026')).toBe('2026-03-07');
-    expect(brToYmd('2026-03-07')).toBe('2026-03-07'); // colado de fora
-    expect(brToYmd('29/02/2024')).toBe('2024-02-29'); // bissexto
-  });
 
-  test('brToYmd rejeita data inválida/incompleta', () => {
-    expect(brToYmd('31/02/2026')).toBeNull(); // fevereiro não tem 31
-    expect(brToYmd('13/13/2026')).toBeNull();
-    expect(brToYmd('31/12')).toBeNull(); // incompleta
-    expect(brToYmd('')).toBeNull();
-    expect(brToYmd('abc')).toBeNull();
-  });
 
   test('maskBrDate formata enquanto digita', () => {
     expect(maskBrDate('07')).toBe('07');
@@ -105,12 +91,3 @@ describe('fuzzy (productSimilarity v37, zona de pergunta v100)', () => {
   });
 });
 
-describe('truncateLabel (botões do diálogo de exclusão — v7.0.6)', () => {
-  test('nome curto passa intacto; longo é truncado com reticências', () => {
-    expect(truncateLabel('Aluguel')).toBe('Aluguel');
-    expect(truncateLabel('Assinatura streaming família', 20)).toBe('Assinatura streaming…');
-    expect(truncateLabel('', 20)).toBe('—');
-    expect(truncateLabel(null, 20)).toBe('—');
-    expect(truncateLabel('  Espaços  ', 20)).toBe('Espaços');
-  });
-});

@@ -3,7 +3,6 @@
  *    O EAN continua sendo aprendido sozinho por dentro (resolveOrRegister).
  *  - Fuzzy: mesmo com 100% nunca unifica sozinho — sempre needsReview.
  */
-import { pantryDecisionFor } from '../../lib/productsCatalog';
 import { makeCtx } from '../helpers';
 
 describe('v59 SEM EAN NA TELA — criar produto sem EAN funciona', () => {
@@ -65,7 +64,5 @@ describe('v59 VINCULAÇÃO DURANTE — 5 SEMPRE + 2 NUNCA (memória da despensa)
     await services.products.setPantryPolicy(p.id, 'NEVER');
     const got: any = await services.products.getProduct(p.id);
     expect(got.pantry_policy).toBe('NEVER');
-    // 2ª nota: NUNCA = pula sem perguntar (decisão fora da tela, na lógica v57)
-    expect(pantryDecisionFor({ ...got, pantryPolicy: got.pantry_policy } as any)).toBe('OUT');
   });
 });

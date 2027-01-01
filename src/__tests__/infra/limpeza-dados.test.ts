@@ -26,7 +26,7 @@ import {
   WishlistService, RESERVA_ACCOUNT_NAME, CLASS_LABELS,
   type WishlistMethodology,
 } from '../../services/WishlistService';
-import { pctOf, orcadoPrevistoGastoLinha } from '../../lib/fluxoFormat';
+import { orcadoPrevistoGastoLinha } from '../../lib/fluxoFormat';
 import { TransactionService } from '../../services/TransactionService';
 import { formatBRL } from '../../lib/money';
 import { clearLancamentos } from '../../db/seed';

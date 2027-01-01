@@ -40,18 +40,6 @@ export function formatCentsInput(cents: number): string {
   return _fmtInput.format(safe / 100);
 }
 
-/** Soma sempre em inteiros (evita float drift).
- *  v87 (BUG BAIXA): o `v | 0` truncava para int32 (valores acima de ~R$ 21
- *  milhões viravam lixo) e ainda descartava os centavos. Agora soma os
- *  inteiros com segurança (sem overflow de int32). */
-export function sumCents(values: number[]): number {
-  let total = 0;
-  for (const v of values) {
-    const inteiro = Math.round(v);
-    total += inteiro;
-  }
-  return total;
-}
 
 /** Divide total em n parcelas de inteiros, com resto na última (sem perder centavos). */
 export function divideCents(totalCents: number, n: number): number[] {

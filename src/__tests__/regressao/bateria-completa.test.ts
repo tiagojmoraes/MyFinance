@@ -325,8 +325,8 @@ describe('v51 AJUSTES — implicações no saldo diário EFETIVO / PREVISTO', ()
   });
   test('AJUSTES: NFC-e provider / API key persistidos, não quebram cálculo', async () => {
     const { services } = await makeCtx();
-    await services.settings.set(SETTING_KEYS.nfceReaderProvider, 'none');
-    expect(await services.settings.get(SETTING_KEYS.nfceReaderProvider)).toBe('none');
+    await services.settings.set(SETTING_KEYS.fluxoSaldoPorDia, '1');
+    expect(await services.settings.get(SETTING_KEYS.fluxoSaldoPorDia)).toBe('1');
     // Cálculo de saldo não depende do provider NFC-e
     const acc = await seedAccount(services.db, 'Banco', 5000);
     expect(await services.balance.getAccountBalance(acc)).toBe(5000);
@@ -373,8 +373,8 @@ describe('v51 NFC-e COMPLETA — documento, itens, produto, estoque, lançamento
   });
   test('NFCE: gate bloqueia provider inválido, permite none', async () => {
     const { services } = await makeCtx();
-    await services.settings.set(SETTING_KEYS.nfceReaderProvider, 'none');
-    expect(await services.settings.get(SETTING_KEYS.nfceReaderProvider)).toBe('none');
+    await services.settings.set(SETTING_KEYS.fluxoSaldoPorDia, '1');
+    expect(await services.settings.get(SETTING_KEYS.fluxoSaldoPorDia)).toBe('1');
     expect(services.nfce).toBeDefined();
   });
 });

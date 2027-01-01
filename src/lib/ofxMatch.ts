@@ -16,7 +16,6 @@ function absDays(a: string, b: string): number {
   const db = new Date(b + 'T00:00:00Z').getTime();
   return Math.abs(Math.round((da - db) / 86400000));
 }
-export function directionOf(amountCents: number): 'CREDIT'|'DEBIT' { return amountCents > 0 ? 'CREDIT' : 'DEBIT'; }
 export function typeMatchesOfx(ofxAmount: number, txType: string): boolean {
   if (ofxAmount > 0) return txType === 'INCOME';
   return txType === 'EXPENSE' || txType === 'TRANSFER';

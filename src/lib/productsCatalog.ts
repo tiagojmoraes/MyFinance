@@ -7,19 +7,6 @@
  *  - Estoque por unidade da NF: KG e UN separados, sem conversão.
  */
 
-export type PantryPolicy = 'ALWAYS' | 'ASK' | 'NEVER';
-export type StockUnit = 'G' | 'ML' | 'UN' | 'KG' | 'L';
-
-export interface CatalogProduct {
-  id: string;
-  name: string;
-  ean: string | null; // null = nunca veio EAN (maioria)
-  categoryId: string | null; // ex: 'Alimentos'
-  subcategoryId: string | null; // ex: 'Verduras' / 'Frutas'
-  pantryPolicy: PantryPolicy; // SEMPRE / PERGUNTAR / NUNCA
-  lowThresholdBase: number | null;
-  baseUnit: StockUnit;
-}
 export interface ProductAlias {
   cnpj: string | null; // lugar
   storeCode: string; // código da loja (cProd) — sempre tem
@@ -81,69 +68,3 @@ export function barcodeVariants(raw: string | null | undefined): string[] {
   return variants;
 }
 
-/** 1º passo: EAN (global), casando formatos equivalentes do mesmo
- *  código (GTIN-14 com zero na frente / GTIN-12 = GTIN-13). Código
- *  fora da trava (inválido/peso variável) mantém o casamento exato
- *  antigo nesta camada em memória. */
-export function findByEan(products: CatalogProduct[], eanRaw: string | null | undefined): CatalogProduct | null {
-  const ean = normalizeEan(eanRaw);
-  if (!ean) return null;
-  const code = canonicalBarcode(eanRaw);
-  return products.find(p => {
-    if (!p.ean) return false;
-    if (code) return canonicalBarcode(p.ean) === code;
-    return normalizeEan(p.ean) === ean;
-  }) ?? null;
-}
-/** 2º passo: Alias (CNPJ + código da loja) — a chave da verdade local. */
-export function findByAlias(aliases: ProductAlias[], cnpj: string | null | undefined, storeCode: string | null | undefined, products: CatalogProduct[]): CatalogProduct | null {
-  if (!storeCode) return null;
-  const a = aliases.find(x => x.storeCode === storeCode && (x.cnpj ?? null) === (cnpj ?? null));
-  if (!a) return null;
-  return products.find(p => p.id === a.productId) ?? null;
-}
-/** Resolve um item da NF: EAN → Alias → Pergunta (sem fuzzy). */
-export type NfItemResolution =
-  | { kind: 'AUTO_EAN'; product: CatalogProduct }
-  | { kind: 'AUTO_ALIAS'; product: CatalogProduct }
-  | { kind: 'ASK_NEW' };
-export function resolveNfItem(input: { name: string; eanRaw: string | null; cnpj: string | null; storeCode: string | null }, products: CatalogProduct[], aliases: ProductAlias[]): NfItemResolution {
-  const byEan = findByEan(products, input.eanRaw);
-  if (byEan) return { kind: 'AUTO_EAN', product: byEan };
-  const byAlias = findByAlias(aliases, input.cnpj, input.storeCode, products);
-  if (byAlias) return { kind: 'AUTO_ALIAS', product: byAlias };
-  return { kind: 'ASK_NEW' };
-}
-/** Ao confirmar um vínculo, grava/ensina o alias (CNPJ+código → produto) e, se veio EAN, grava EAN no produto. */
-export function learnAlias(aliases: ProductAlias[], products: CatalogProduct[], input: { cnpj: string | null; storeCode: string; eanRaw: string | null; aliasText: string }, productId: string): { aliases: ProductAlias[]; products: CatalogProduct[] } {
-  // Aprende no formato canônico: o mesmo código no outro formato casa
-  // depois. Fora da trava, guarda como veio (comportamento antigo).
-  const ean = canonicalBarcode(input.eanRaw) ?? normalizeEan(input.eanRaw);
-  const exists = aliases.some(a => a.storeCode === input.storeCode && (a.cnpj ?? null) === (input.cnpj ?? null) && a.productId === productId);
-  const nextAliases = exists ? aliases : [...aliases, { cnpj: input.cnpj, storeCode: input.storeCode, ean, productId, aliasText: input.aliasText }];
-  const nextProducts = products.map(p => p.id === productId && ean && !p.ean ? { ...p, ean } : p);
-  return { aliases: nextAliases, products: nextProducts };
-}
-/** Decisão de despensa na hora do item: respeita a memória. */
-export function pantryDecisionFor(product: CatalogProduct): 'IN' | 'OUT' | 'ASK' {
-  if (product.pantryPolicy === 'ALWAYS') return 'IN';
-  if (product.pantryPolicy === 'NEVER') return 'OUT';
-  return 'ASK';
-}
-/** Estoque por unidade da NF: nunca converte KG ↔ UN. */
-export interface StockLine { productId: string; unit: StockUnit; qty: number }
-export function addStock(lines: StockLine[], productId: string, unit: StockUnit, qty: number): StockLine[] {
-  const i = lines.findIndex(l => l.productId === productId && l.unit === unit);
-  if (i === -1) return [...lines, { productId, unit, qty }];
-  const next = [...lines]; next[i] = { ...next[i], qty: next[i].qty + qty }; return next;
-}
-export function stockFor(lines: StockLine[], productId: string): StockLine[] { return lines.filter(l => l.productId === productId); }
-/** Gasto por categoria (R$) + estoque por categoria (quantidades por unidade). */
-export function spendByCategory(items: { product: CatalogProduct; amountCents: number }[]): Map<string, number> {
-  const m = new Map<string, number>();
-  for (const it of items) {
-    const key = `${it.product.categoryId ?? 'Sem categoria'} / ${it.product.subcategoryId ?? '—'}`;
-    m.set(key, (m.get(key) ?? 0) + it.amountCents);
-  }
-  return m;
-}

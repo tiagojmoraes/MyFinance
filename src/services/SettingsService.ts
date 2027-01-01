@@ -110,18 +110,12 @@ export class SettingsService {
 /** Chaves centralizadas (mapa único — mesma convenção dos ícones). */
 export const SETTING_KEYS = {
   fluxoSaldoPorDia: 'fluxo_saldo_por_dia',
-  /** v33: provedor do serviço de leitura de NFC-e ('none' | 'scrapingbee' | 'scraperapi'). */
-  nfceReaderProvider: 'nfce_reader_provider',
-  /** v33: chave da API do serviço de leitura — fica SOMENTE no aparelho do usuário. */
-  nfceReaderApiKey: 'nfce_reader_apikey',
   /** v40: histórico das últimas entradas NFC-e (JSON array) — fim da digitação. */
   nfceRecentInputs: 'nfce_recent_inputs',
   /** v42: flag ORÇAMENTOS — liga a ação "Orçamento" na tela inicial e o card no Fluxo. */
   budgetsAtivado: 'orcamentos_ativado',
   /** v42: flag POUPANÇA — liga a ação "Poupança" na tela inicial e o card no Fluxo. */
   poupancaAtivado: 'poupanca_ativado',
-  /** v68: atalho NFC-e na tela inicial (Ações rápidas) — ligado por padrão. */
-  nfceNaHome: 'nfce_na_home',
   /** v68: atalho Despensa na tela inicial (Ações rápidas) — ligado por padrão. */
   despensaNaHome: 'despensa_na_home',
   relatoriosNaHome: 'relatorios_na_home',
@@ -136,8 +130,6 @@ export const SETTING_KEYS = {
   biometricLock: 'biometric_lock',
   /** v69: atalho Programação de Compra na tela inicial (Ações rápidas). */
   wishlistNaHome: 'wishlist_na_home',
-  /** v72: carrinho da LISTA DE COMPRA da Despensa (JSON array de product_id). */
-  despensaListaCompra: 'despensa_lista_compra',
   /** v68: a dica de deslizar a 1ª linha do Fluxo já foi exibida (mostra 1× por mês, v131). */
   fluxoSwipeDicaVista: 'fluxo_swipe_dica_vista',
   /** v131: mês (AAAA-MM) da última exibição da dica de deslizar — a dica

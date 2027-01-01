@@ -26,7 +26,7 @@ import {
   RESERVA_ACCOUNT_NAME, CLASS_LABELS,
   type WishlistMethodology, type WishlistService,
 } from '../../services/WishlistService';
-import { pctOf, orcadoPrevistoGastoLinha, orcadoGastoLinha } from '../../lib/fluxoFormat';
+import { orcadoPrevistoGastoLinha, orcadoGastoLinha } from '../../lib/fluxoFormat';
 import { TransactionService } from '../../services/TransactionService';
 import { formatBRL } from '../../lib/money';
 import {
@@ -384,8 +384,6 @@ describe('v69 · 6 — Poupança do Fluxo (cabeçalho, programado, falta, transf
 
 describe('v94 · 7 — linha "Orçado • Gasto" (uma linha, % por movimento, sem Previsto)', () => {
   test('porcentagem por movimento — exemplo 1 do usuário (400/0 de 400 → 100/0)', () => {
-    expect(pctOf(400, 400)).toBe(100);
-    expect(pctOf(0, 400)).toBe(0);
     const linha = orcadoGastoLinha(40_000, 0);
     expect(linha).toBe(
       `Orçado ${formatBRL(40000)} • Gasto ${formatBRL(0)} (0%)`
@@ -394,8 +392,6 @@ describe('v94 · 7 — linha "Orçado • Gasto" (uma linha, % por movimento, se
 
   test('porcentagem por movimento — exemplo 2 do usuário (350/100 de 450 → 78/22)', () => {
     // 350/450 = 77,77… → 78; 100/450 = 22,22… → 22.
-    expect(pctOf(350, 450)).toBe(78);
-    expect(pctOf(100, 450)).toBe(22);
     const linha = orcadoGastoLinha(35_000, 10_000);
     expect(linha).toBe(
       `Orçado ${formatBRL(35000)} • Gasto ${formatBRL(10000)} (29%)`
@@ -403,16 +399,11 @@ describe('v94 · 7 — linha "Orçado • Gasto" (uma linha, % por movimento, se
   });
 
   test('total zerado não divide por zero', () => {
-    expect(pctOf(0, 0)).toBe(0);
     expect(orcadoGastoLinha(0, 0)).toBe(
       `Orçado ${formatBRL(0)} • Gasto ${formatBRL(0)} (0%)`
     );
   });
 
-  test('estouro arredonda sem decimal', () => {
-    expect(pctOf(1, 3)).toBe(33);
-    expect(pctOf(2, 3)).toBe(67);
-  });
 
   // v69 mantida para compat: testa que o helper legado (3 números) ainda
   // monta a linha com "Previsto" no meio — alguns testes antigos podem usar.

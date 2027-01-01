@@ -173,14 +173,4 @@ function jaccard(a: string[], b: string[]): number {
 /** v37: >= isto SUGERE na tela "＋ Criar produto" (candidato provável); abaixo, nada. */
 export const FUZZY_ASK_THRESHOLD = 0.84;
 
-/**
- * Nome curto para botões de diálogo (v7.0.6): trunca em `max` caracteres
- * com reticências para caber em "Excluir apenas este — {nome} - {valor}".
- */
-export function truncateLabel(text: string | null | undefined, max = 20): string {
-  const t = (text ?? '').trim();
-  if (!t) return '—';
-  if (t.length <= max) return t;
-  return `${t.slice(0, max).trimEnd()}…`;
-}
 

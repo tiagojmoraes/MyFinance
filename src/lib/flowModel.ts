@@ -758,28 +758,6 @@ export function groupStatusInfo(
   return { allDone, isIncome: grp.header.type === 'INCOME', count };
 }
 
-/**
- * v17 (melhoria 2): "sabor" do consolidado NO MÊS — o card do grupo segue o
- * MESMO padrão visual dos lançamentos normais na mesma linha:
- *   [Número da Parcela/Total] [Parcelado] [Status]  · ou  ·  [✓ Fixa] [Fixo] [Status]
- *  - fixo: existem ocorrências de conta fixa do grupo neste mês (bolinha ✓).
- *  - parcelado: existem parcelas em conta deste mês (pill X/N da 1ª parcela).
- *  - Um grupo misto (fixa + parcelado) mostra os dois marcadores.
- */
-export function groupKindInfo(grp: GroupMonth): {
-  fixo: boolean;
-  parcelado: boolean;
-  /** Pill representativa do parcelamento (1ª parcela à vista no mês). */
-  pill: { current: number; total: number } | null;
-} {
-  const fixo = grp.occurrences.length > 0;
-  const first = grp.installments[0];
-  return {
-    fixo,
-    parcelado: grp.installments.length > 0,
-    pill: first ? { current: first.sequenceNumber, total: first.totalInstallments } : null,
-  };
-}
 
 /** v14 — item ordenado da expansão do CONSOLIDADO (receitas primeiro, depois
  *  despesas; cada bloco do MAIOR valor para o MENOR; empate por descrição A→Z). */

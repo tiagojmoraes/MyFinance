@@ -4,12 +4,11 @@
 
 import { formatBRL } from './money';
 
-/** Porcentagem por movimento, SEMPRE número redondo sem decimal
- *  (ex.: Previsto 250 de 350 movimentados → 71%). */
-export function pctOf(part: number, total: number): number {
+function pctOf(part: number, total: number): number {
   if (total <= 0) return 0;
   return Math.round((part / total) * 100);
 }
+
 
 /** Linha ÚNICA "Orçado X (p1%) • Gasto Z (p2%)" — a porcentagem é POR
  *  MOVIMENTO: fatia de cada valor sobre o total movimentado (orçado + gasto);

@@ -23,7 +23,6 @@
 import { makeCtx, seedAccount, seedCard, getAccountBalance } from '../helpers';
 import {
   buildGroupMonths,
-  groupKindInfo,
   groupMonthTotals,
   groupStatusInfo,
   type FlowTx,
@@ -410,77 +409,6 @@ describe('Bug 3 — Alterar valores aceita Dividir total E Parcela fixa', () => 
 /* ================================================================
  * MELHORIA 2 — CONSOLIDADO NO PADRÃO DOS LANÇAMENTOS NORMAIS
  * ================================================================ */
-describe('Melhoria 2 — groupKindInfo (chips Fixo/Parcelado + pill no card do grupo)', () => {
-  test('grupo com FIXA: fixo=true; com PARCELADO: parcelado=true + pill 1/N; misto mostra os dois', async () => {
-    const { db, services } = ctx;
-    const accId = await seedAccount(db, 'Conta Padrão', 900_00);
-
-    // --- grupo só com FIXA (dia 2 já vencido → ocorrência nasce CONFIRMED)
-    const g1 = await services.transactions.createConsolidatedGroup({
-      description: 'Casa',
-      date: '2026-11-02',
-      accountId: accId,
-      lines: [],
-      headerAmountCents: 100_00,
-      headerType: 'EXPENSE',
-    });
-    await services.recurrences.createRule({
-      description: 'Luz', type: 'EXPENSE', amountCents: 100_00, dayOfMonth: 2,
-      startDate: '2026-11-02', accountId: accId, groupTransactionId: g1!.id,
-    });
-    await services.recurrences.runDueRecurrences('2026-11-03');
-
-    // --- grupo com PARCELADO
-    const g2 = await services.transactions.createConsolidatedGroup({
-      description: 'Obras',
-      date: '2026-11-02',
-      accountId: accId,
-      lines: [],
-      headerAmountCents: 10_00,
-      headerType: 'EXPENSE',
-    });
-    await services.installments.createPlan({
-      description: 'Obra', mode: 'DIVIDE_TOTAL', totalCents: 10_00, totalInstallments: 5,
-      firstDueDate: '2026-11-10', accountId: accId, groupTransactionId: g2!.id,
-    });
-
-    const rows = (await services.transactions.listFlow('2026-11')) as unknown as FlowTx[];
-    const { gm } = await buildGroupMonths(db, '2026-11', rows);
-
-    const k1 = groupKindInfo(gm[g1!.id]);
-    expect(k1.fixo).toBe(true);
-    expect(k1.parcelado).toBe(false);
-    expect(k1.pill).toBeNull();
-
-    const k2 = groupKindInfo(gm[g2!.id]);
-    expect(k2.fixo).toBe(false);
-    expect(k2.parcelado).toBe(true);
-    expect(k2.pill).toEqual({ current: 1, total: 5 });
-  });
-
-  test('mesmo grupo RECOLHIDO mantém saldo e status (padrão único dos cards)', async () => {
-    const { db, services } = ctx;
-    const accId = await seedAccount(db, 'Conta Recolhido', 500_00);
-    const g = await services.transactions.createConsolidatedGroup({
-      description: 'Mercado do mês',
-      date: '2026-11-02',
-      accountId: accId,
-      lines: [{ direction: 'DEBIT', description: 'Feira', amountCents: 80_00, categoryId: null }],
-      headerAmountCents: 80_00,
-      headerType: 'EXPENSE',
-    });
-    const rows = (await services.transactions.listFlow('2026-11')) as unknown as FlowTx[];
-    const { gm, childrenByGroup } = await buildGroupMonths(db, '2026-11', rows);
-    const grp = gm[g!.id];
-    const { debits } = groupMonthTotals(grp);
-    expect(debits).toBe(80_00);
-    // status do grupo com os FILHOS carregados (como a tela Fluxo faz)
-    expect(groupStatusInfo(grp, childrenByGroup[g!.id] ?? [])).not.toBeNull();
-    const k = groupKindInfo(grp);
-    expect(k.fixo).toBe(false);
-    expect(k.parcelado).toBe(false); // só linha à vista: sem chip FIXO/PARCELADO
-  });
-});
 
 /* ================================================================
  * MELHORIA 5 — CATEGORIAS: ARQUIVAR (com uso) / EXCLUIR (sem uso)
@@ -596,14 +524,6 @@ describe('Melhorias v17 — marcadores de fonte (UI)', () => {
   // 2026-12-09: o teste 'bug 3' (editor inline de Parcelamentos) saiu junto
   // com a tela — a edição de valores vive em /plano/[id] desde a v78.
 
-  test('melhoria 2 → v18 melhoria 1: flowModel mantém groupKindInfo; o card do grupo fica LIMPO', () => {
-    const flowModel = read('src/lib/flowModel.ts');
-    expect(flowModel).toContain('export function groupKindInfo');
-    const fluxo = read('app/(tabs)/fluxo.tsx');
-    // v18: o CABEÇALHO não renderiza mais Fixo/Parcelado (só os itens internos)
-    expect(fluxo).not.toContain('kind.fixo ? <FixedDot /> : null');
-    expect(fluxo).toContain('CONSOLIDADO');
-  });
 
   test('bug 1 → v18: saldo do dia no escopo das contas ativadas (lista de contas + IN)', () => {
     const bal = read('src/services/BalanceService.ts');
