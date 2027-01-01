@@ -1003,7 +1003,7 @@ const WishlistResumoCard = React.memo(function WishlistResumoCard({
               />
             );
           })}
-          <Button label="Cadastrar / alterar programação ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+          <Button label="Cadastrar / alterar programação" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
         </View>
       ) : null}
     </View>
@@ -1323,12 +1323,12 @@ const SavingsResumoCard = React.memo(function SavingsResumoCard({
                 loading={efetivando}
               />
             ) : null}
-            <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+            <Button label="Cadastrar / alterar poupança" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
           </View>
         ) : (
           <View className="gap-1.5">
             <Text className="text-xs text-center text-emerald-900/70 py-1">Nenhum plano de poupança — cadastre em Ações rápidas › Poupança.</Text>
-            <Button label="Cadastrar / alterar poupança ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+            <Button label="Cadastrar / alterar poupança" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
           </View>
         )
       ) : null}
@@ -4049,7 +4049,7 @@ export default function FluxoScreen() {
           })}
         >
           <Text className="font-bold" style={{ fontSize: 14, color: '#92400E' }}>
-            Abrir fatura completa ›
+            Abrir fatura completa
           </Text>
         </Pressable>
       )}

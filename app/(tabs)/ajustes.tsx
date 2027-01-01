@@ -458,7 +458,7 @@ export default function AjustesScreen() {
         <PrefToggle label="Despensa" value={despensaOn} onChange={setDespensaOnPref} />
         <PrefToggle label="Relatórios" value={relatoriosOn} onChange={setRelatoriosOnPref} />
         <PrefToggle label="Notificações do banco" value={mensagensOn} onChange={setMensagensOnPref} />
-        <PrefToggle label="Sincronizar banco" value={sincronizarBancoOn} onChange={setSincronizarBancoOnPref} last />
+        <PrefToggle label="Conciliar" value={sincronizarBancoOn} onChange={setSincronizarBancoOnPref} last />
 
         <SectionTitle>Tela de Fluxo</SectionTitle>
         <PrefToggle label="Exibir Saldo do dia" value={showDaily} onChange={setShowDailyPref} />
@@ -488,7 +488,7 @@ export default function AjustesScreen() {
           <Button label="Conectar bancos" onPress={() => router.push('/bancos-conectar')} />
         </View>
         <Text className="text-[11.5px] text-slate-500 leading-4 mt-[9px]">
-          Sincronização gratuita, até 5 bancos. Aqui você liga cada conta ao MyFinance.
+          Sincronização gratuita, até 5 bancos. Configuração aqui; vincular conta e conciliar lançamento é na tela Conciliar.
         </Text>
       </Group>
 

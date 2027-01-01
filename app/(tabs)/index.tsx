@@ -452,7 +452,7 @@ export default function HomeScreen() {
           ) : null}
           {showSincronizarBanco ? (
             <View className="relative">
-              <HeaderAction onPress={() => router.push('/pluggy-revisao')} accessibilityLabel="Sincronizar banco">
+              <HeaderAction onPress={() => router.push('/pluggy-revisao')} accessibilityLabel="Conciliar">
                 <Ionicons name="refresh" size={22} color="#ffffff" />
               </HeaderAction>
               {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}

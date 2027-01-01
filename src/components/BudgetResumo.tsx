@@ -304,7 +304,7 @@ export const BudgetDeckCard = React.memo(function BudgetDeckCard({
         <Text className="text-xs text-center text-emerald-900/70 py-1">
           Nenhum orçamento ativo — cadastre em Ações rápidas › Orçamento.
         </Text>
-        <Button label="Cadastrar / alterar orçamento ›" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
+        <Button label="Cadastrar / alterar orçamento" variant="primary" bg="bg-[#064E3B]" onPress={onConfigure} />
       </View>
     );
   }
