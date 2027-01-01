@@ -20,7 +20,7 @@ import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { ICONS } from '../src/theme/icons';
 import { theme } from '../src/theme';
-import { displayProductName, productKey } from '../src/lib/productName';
+import { displayName, displayProductName, productKey } from '../src/lib/productName';
 import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { showToast } from '../src/lib/toast';
 import { isValidEan } from '../src/parsers/nfce';
@@ -466,7 +466,7 @@ const PendingRow = React.memo(function PendingRow({ group, onCreateNew, onIgnore
   onCreateNew: (group: PendingGroup) => void;
   onIgnore: (group: PendingGroup) => void;
 }) {
-  const sampleName = displayProductName(group.sampleDescription) || group.sampleDescription || '(sem descrição)';
+  const sampleName = displayName(group.sampleDescription) || group.sampleDescription || '(sem descrição)';
   // v201.1 — tocar no cartão abre tudo que foi capturado da nota (conferir
   // o EAN antes de classificar); tocar de novo fecha.
   const [open, setOpen] = React.useState(false);

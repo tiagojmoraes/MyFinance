@@ -5,19 +5,19 @@
  *  · CHAVE     = "cafe gourmet 500g"        (minúsculas, sem acento, sem ` • `)
  *
  * Regras (conferidas com o prompt):
- *  · v128 — o usuário ESCOLHE onde vai a bolinha digitando ` • ` ou ` - `;
- *    cada parte separada vira um qualificador e desce assim para o banco.
- *    Sem separador, o sistema quebra o nome em pedaços e remonta.
- *  · Nunca exibir nome sem ` • ` em Catálogo, Despensa, Lista de Compra e
- *    histórico. A partir daqui, `displayName()` é a única forma de renderizar.
+ *  · Classificação automática nova monta o nome semântico com ` • `.
+ *  · Nome digitado/editado pelo usuário manda: se ele tirar a bolinha,
+ *    ela não volta ao salvar nem ao exibir. Só caixa alta e espaços
+ *    sobrando são ajustados.
  *  · A chave é derivada do nome em minúscula sem acento; comparar pela chave
  *    é estável mesmo se a exibição tiver acento/caixa diferentes.
  *  · Qualificadores: 1º termo = o que é; token de tamanho (500G, 1L, 12X350ML)
  *    vira seu próprio qualificador; os demais termos do meio viram UM
  *    qualificador (previsibilidade > criatividade — não inventa palavra).
  *
- * A função `displayProductName` é o ÚNICO ponto usado nas telas para mostrar
- * nome de produto. `productKey` é o ÚNICO ponto usado para casar/cruzar.
+ * `displayName` formata texto cru/classificação automática;
+ * `displayProductName` mostra o nome já gravado sem reinventar separador.
+ * `productKey` é o ÚNICO ponto usado para casar/cruzar.
  */
 
 const SIZE_RE = /^\d+(?:[,.]\d+)?(?:X\d+(?:[,.]\d+)?)?\s*(?:KG|G|GR|L|ML|MG|UN|UNID(?:ADE)?S?)$/i;
@@ -158,15 +158,15 @@ function levenshteinSim(a: string, b: string): number {
 }
 
 /**
- * v100 — editamento pelo usuário: o usuário digita o nome SEM bullet; a tela
- * e o salvamento passam por aqui antes de gravar, garantindo que o nome
- * sempre tenha ` • `.
+ * Nome manual: exatamente o que o usuário digitou, só com caixa alta e
+ * espaços sobrando removidos. Nunca injeta ` • ` nem troca separador.
  */
 export function normalizeForSave(raw: string | null | undefined): string {
-  return displayName(raw);
+  if (!raw) return '';
+  return raw.replace(/\s+/g, ' ').trim().toUpperCase();
 }
 
-/** v100 — seletor de exibição universal para Catálogo/Despensa/Lista. */
+/** Nome já gravado: exibe como está (caixa/espaços), sem reinjetar ` • `. */
 export function displayProductName(raw: string | null | undefined): string {
-  return displayName(raw);
+  return normalizeForSave(raw);
 }

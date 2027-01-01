@@ -23,7 +23,7 @@ import type { DbDriver } from '../db/types';
 import { genId } from '../lib/id';
 import { productSimilarity, FUZZY_ASK_THRESHOLD } from '../lib/text';
 import { barcodeVariants, canonicalBarcode } from '../lib/productsCatalog';
-import { displayName, productKey } from '../lib/productName';
+import { displayName, displayProductName, productKey } from '../lib/productName';
 import { ProductRepo, ProductAliasRepo } from '../repos/catalog';
 import type { ProductRow, ProductAliasRow } from '../repos/catalog';
 import { recomputeBudgetSplitForDocs, recomputeBudgetSplitForProduct } from './nfce/budgetSplit';
@@ -56,7 +56,7 @@ export class DuplicateProductError extends Error {
   readonly productId: string;
   readonly productName: string;
   constructor(productId: string, productName: string) {
-    super(`Já existe um produto com esse nome: ${displayName(productName)}`);
+    super(`Já existe um produto com esse nome: ${displayProductName(productName)}`);
     this.name = 'DuplicateProductError';
     this.productId = productId;
     this.productName = productName;
@@ -92,7 +92,7 @@ export class ProductService {
   }
   async updateProduct(productId: string, patch: { name?: string; ean?: string | null; baseUnit?: 'G' | 'ML' | 'UN' | null; categoryId?: string | null; stockControl?: number; status?: 'ATIVO' | 'INATIVO' }): Promise<void> {
     const repoPatch: Record<string, unknown> = {};
-    if (patch.name !== undefined) repoPatch.name = patch.name; // usuário digita; exibição via displayName()
+    if (patch.name !== undefined) repoPatch.name = patch.name; // nome manual gravado como digitado
     if (patch.ean !== undefined) repoPatch.ean = patch.ean;
     if (patch.baseUnit !== undefined) repoPatch.base_unit = patch.baseUnit;
     if (patch.categoryId !== undefined) repoPatch.category_id = patch.categoryId;
@@ -131,8 +131,8 @@ export class ProductService {
   /**
    * v100 — criação MANUAL (tela `/produtos/novo` ou quando o item da NF virar
    * produto novo no Catálogo). O nome é guardado como o usuário digitou — a
-   * EXIBIÇÃO SEMPRE passa por `displayName()` (no Catálogo, Despensa, Lista,
-   * histórico). Isso mantém compat com dados antigos e evita reprocessar tudo.
+   * A tela já entrega o nome final: manual como digitado; pendente intocado
+   * com o separador semântico da classificação automática.
    */
   async createManualProduct(input: {
     name: string;
@@ -562,7 +562,7 @@ export class ProductService {
     const row: ProductRow = {
       id: genId(),
       ean: canonicalBarcode(input.ean),
-      name: input.name, // exibição sempre via displayName()
+      name: input.name,
       brand: null,
       category_id: null,
       base_unit: input.unitBase ?? null,

@@ -2,8 +2,8 @@
  * ProdutO (v100 — FORMULÁRIO ÚNICO):
  *  · /produtos/novo → cadastra um produto novo (manual OU a partir de um item
  *    de NF pendente via `?pending=...`);
- *  · /produtos/ID → edita (nome com ` • ` gerado pelo sistema — o usuário
- *    digita só conteúdo), categoria ▸ subcategoria, Com/Sem controle, mínimo,
+ *  · /produtos/ID → edita (nome manual fica como digitado, sem reinjetar
+ *    ` • `), categoria ▸ subcategoria, Com/Sem controle, mínimo,
  *    unidade, status Ativo/Inativo;
  *  · inativar BLOQUEIA com saldo > 0;
  *  · o mesmo formulário serve para NF + manual + edição;
@@ -23,7 +23,7 @@ import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
 import { ICONS } from '../../src/theme/icons';
 import { theme } from '../../src/theme';
-import { displayProductName, productKey, normalizeForSave } from '../../src/lib/productName';
+import { displayName, displayProductName, productKey, normalizeForSave } from '../../src/lib/productName';
 import { DuplicateProductError } from '../../src/services/ProductService';
 import { isValidEan } from '../../src/parsers/nfce';
 import { normalizeUnitToken } from '../../src/parsers/nfceText';
@@ -53,9 +53,11 @@ export default function ProdutoEditScreen() {
   const bump = useAppStore((s) => s.bump);
   const [loaded, setLoaded] = React.useState(isNew);
   const [name, setNameRaw] = React.useState(pending?.description ?? '');
-  // v122 — o campo mostra o nome com • (igual à lista); o usuário não
-  // precisa digitar a bolinha, ela já vem do nome guardado/formatado.
-  const setName = (v: string) => setNameRaw(v);
+  // Pendente intocado = classificação automática (nome semântico com •).
+  // Tocou no campo = nome manual dele, exatamente como digitado.
+  const [nameEdited, setNameEdited] = React.useState(false);
+  const setName = (v: string) => { setNameEdited(true); setNameRaw(v); };
+  const finalName = pending && !nameEdited ? displayName(name) : normalizeForSave(name);
   const [ean, setEan] = React.useState('');
   const [categoryId, setCategoryId] = React.useState<string | null>(null);
   const [subcategoryId, setSubcategoryId] = React.useState<string | null>(null);
@@ -323,7 +325,7 @@ export default function ProdutoEditScreen() {
         if (productKey(name.trim()) === productKey(linkedProductName)) {
           // mesmo produto: atualiza ele (sem tocar no EAN, que já é dele).
           await services.products.updateProduct(linkedProductId, {
-            name: normalizeForSave(name.trim()),
+            name: finalName,
             baseUnit, categoryId: finalCategoryId, stockControl, status,
           });
           await services.pantry.setLowThreshold(linkedProductId, thValid ? th : null);
@@ -339,7 +341,7 @@ export default function ProdutoEditScreen() {
         } else {
           // mudou o nome: é outro produto — cria e reaponta o lote para ele.
           const created = await services.products.createManualProduct({
-            name: normalizeForSave(name.trim()),
+            name: finalName,
             // v201.1 — nasce sem EAN: o reapontamento abaixo move o EAN da
             // nota para cá (ele pode estar preso no parecido tocado antes).
             ean: null,
@@ -358,7 +360,7 @@ export default function ProdutoEditScreen() {
         }
       } else if (isNew) {
         const created = await services.products.createManualProduct({
-          name: normalizeForSave(name.trim()),
+          name: finalName,
           // v103: EAN do item pendente (pré-preenchido) OU null; o usuário não digita.
           // v124: só se for EAN de verdade (dígito verificador válido).
           ean: pendingEan && isValidEan(pendingEan) ? pendingEan : null,
@@ -375,7 +377,7 @@ export default function ProdutoEditScreen() {
         }
       } else {
         await services.products.updateProduct(params.id!, {
-          name: normalizeForSave(name.trim()),
+          name: finalName,
           // v103: edição — preserva o EAN carregado (campo removido da tela);
           // null se o produto original não tinha EAN.
           ean: ean.trim() ? ean.trim() : null,
@@ -622,7 +624,7 @@ export default function ProdutoEditScreen() {
 
           <TextField label="Nome" value={name} onChangeText={setName} placeholder="Ex.: Café" />
           {name.trim() ? (
-            <Text className="text-xs text-slate-500">Vai ficar assim: {displayProductName(name)}</Text>
+            <Text className="text-xs text-slate-500">Vai ficar assim: {finalName}</Text>
           ) : null}
           {isNew && (suggestions.length > 0 || similar.length > 0) ? (
             <View className="gap-1">
