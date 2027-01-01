@@ -4,7 +4,6 @@
 
 import type { DbDriver } from './types';
 import { CLEAR_MOVEMENTS_SQL, CLEAR_GROUP_LINKS_SQL, CLEAR_SAVINGS_SQL, runMigrations } from './migrations';
-import { SCHEMA_V1_SQL } from './schema';
 
 /**
  * v86 — "Começar do zero AGORA" (Ajustes › Dados) e limpeza opcional do
@@ -112,12 +111,9 @@ export async function zerarTudo(db: DbDriver): Promise<void> {
     for (const t of tables) {
       await db.execAsync(`DELETE FROM "${t.name}";`);
     }
-    // Reseta o contador de versão para 0 — o próximo boot roda as migrações do zero
-    // em cima do schema já novo (v62), sem precisar de reparo.
+    // Reseta o contador de versão para 0 e reaplica o baseline v122
+    // (estrutura já existe; runMigrations só semeia unidades e marca).
     await db.execAsync('PRAGMA user_version = 0;');
-    // Recria o schema completo (que já vem com todas as colunas v62) e roda migrações
-    // v63.1: imports estáticos — await import() quebra o Jest sem --experimental-vm-modules
-    await db.execAsync(SCHEMA_V1_SQL);
     await runMigrations(db);
   } finally {
     await db.execAsync('PRAGMA foreign_keys = ON;');
