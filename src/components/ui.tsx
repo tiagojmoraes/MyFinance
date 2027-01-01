@@ -257,10 +257,13 @@ export function SlidingCollapse({ open, children, contentStyle, onTouchStart, on
   );
 }
 
-export function SectionTitle({ children, large = false }: { children: React.ReactNode; large?: boolean }) {
+export function SectionTitle({ children, large = false, sand = false }: { children: React.ReactNode; large?: boolean; sand?: boolean }) {
   // v196: `large` é o título de seção do esboço — escuro e grande
   // ("Contas", "Cartões de Crédito", "Ações rápidas" da Início).
   // O padrão (pequeno, caixa alta, cinza) continua nas outras telas.
+  if (sand) return (
+    <Text className="text-[10.5px] font-extrabold uppercase mt-3" style={{ color: '#A07C3A', letterSpacing: 0.8 }}>{children}</Text>
+  );
   return large ? (
     <Text className="text-lg font-bold text-ink mt-2">{children}</Text>
   ) : (

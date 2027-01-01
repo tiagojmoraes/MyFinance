@@ -16,7 +16,7 @@ import { BankLogo } from '../src/components/BankWallet';
 import { bankByName } from '../src/lib/banks';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
-import { showToast } from '../lib/toast';
+import { showToast } from '../src/lib/toast';
 import { formatBRL } from '../src/lib/money';
 import { ICONS } from '../src/theme/icons';
 

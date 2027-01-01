@@ -15,7 +15,7 @@
 
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
-import { showToast } from '../../lib/toast';
+import { showToast } from '../../src/lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, Button, Badge, SectionTitle, EmptyState, KeyValue, TextField, Segmented } from '../../src/components/ui';
 import { ICONS } from '../../src/theme/icons';

@@ -22,7 +22,7 @@
 import React from 'react';
 import { View, Text,  Pressable } from 'react-native';
 import { router } from 'expo-router';
-import { showToast } from '../lib/toast';
+import { showToast } from '../src/lib/toast';
 import { Screen, Card, EmptyState, ArchivedGroupHeader } from '../src/components/ui';
 import { BankLogo } from '../src/components/BankWallet';
 import { bankByName } from '../src/lib/banks';

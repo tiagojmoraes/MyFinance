@@ -662,7 +662,7 @@ export class RecurrenceService {
         [ruleId, fromYmd]
       );
       for (const tx of rows) {
-        // Libera referências cruzadas antes de apagar (OFX, despensa, NFC-e)
+        // Libera referências cruzadas antes de apagar (extrato bancário, despensa, NFC-e)
         await this.db.runAsync('UPDATE pantry_ledger SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
         await this.db.runAsync('UPDATE nfce_documents SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
         // v18 (bug 4): item de fatura da ocorrência em cartão sai ANTES da transação
@@ -690,7 +690,7 @@ export class RecurrenceService {
    * princípio do parcelado (parcelas pagas nunca são excluídas). A regra
    * recebe end_date = véspera de fromYmd: os próximos meses deixam de
    * nascer. O desprendimento de referências é o mesmo do excludeFrom
-   * (OFX, despensa, NFC-e, item de fatura em cartão + recálculo do total).
+   * (extrato bancário, despensa, NFC-e, item de fatura em cartão + recálculo do total).
    */
   async excludePendingFrom(ruleId: string, fromYmd: string): Promise<{ voided: number }> {
     const rule = await this.rules.getById(ruleId);
@@ -701,7 +701,7 @@ export class RecurrenceService {
         [ruleId, fromYmd]
       );
       for (const tx of rows) {
-        // Libera referências cruzadas antes de apagar (OFX, despensa, NFC-e)
+        // Libera referências cruzadas antes de apagar (extrato bancário, despensa, NFC-e)
         await this.db.runAsync('UPDATE pantry_ledger SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
         await this.db.runAsync('UPDATE nfce_documents SET transaction_id = NULL WHERE transaction_id = ?', [tx.id]);
         // v18 (bug 4): item de fatura da ocorrência em cartão sai ANTES da transação

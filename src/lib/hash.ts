@@ -1,5 +1,5 @@
 /**
- * SHA-256 para deduplicação de importações OFX (ARQ-003).
+ * SHA-256 para deduplicação de importações extrato bancário (ARQ-003).
  * Node (testes): globalThis.crypto.subtle. Hermes: expo-crypto.
  */
 

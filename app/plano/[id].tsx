@@ -31,7 +31,7 @@ import { MoneyInput } from '../../src/components/MoneyInput';
 import { CategorySelect, type CategoryOption } from '../../src/components/CategorySelect';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
-import { showToast } from '../../lib/toast';
+import { showToast } from '../../src/lib/toast';
 import { formatBRL } from '../../src/lib/money';
 import { ICONS } from '../../src/theme/icons';
 

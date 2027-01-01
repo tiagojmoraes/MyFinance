@@ -808,7 +808,7 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
       if (wishId && kind === 'EXPENSE') {
         await services.wishlist.markBought(wishId, tx.id);
       }
-      // v69: mensagem bancária lançada — marca na lista e CONCILIA o OFX já
+      // v69: mensagem bancária lançada — marca na lista e CONCILIA o extrato bancário já
       // importado automaticamente por data + valor (sem duplicar).
       if (msgId) {
         try {
@@ -829,7 +829,7 @@ export async function saveLancamento(services: Services, input: SaveLancamentoIn
       });
       // v41: nota no cartão também é anexada (o estoque segue os itens marcados)
       await attachNfceNote(tx.id);
-      // v69: mensagem no CARTÃO também é marcada (a conciliação com OFX
+      // v69: mensagem no CARTÃO também é marcada (a conciliação com extrato bancário
       // por data + valor fica para a fatura/extrato do banco).
       if (msgId) {
         try {

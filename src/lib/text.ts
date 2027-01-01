@@ -1,7 +1,7 @@
 /**
  * Normalização de texto e similaridade de PRODUTO (v8).
  * O fuzzy de produtos existe só como SUGESTÃO na tela "＋ Criar produto";
- * não resolve item de NF nem concilia OFX (ver productSimilarity abaixo).
+ * não resolve item de NF nem concilia extrato bancário (ver productSimilarity abaixo).
  */
 
 /** Normaliza: lowercase, remove acentos, colapsa espaços duplos/trim. */

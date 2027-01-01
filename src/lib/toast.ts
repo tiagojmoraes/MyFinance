@@ -7,7 +7,7 @@
  * da tela, que some sozinho — sem interromper, sem pedir confirmação.
  *
  * Uso nas telas:
- *   import { showToast } from '../lib/toast';
+ *   import { showToast } from './toast';
  *   showToast('Lançamento salvo');            // sucesso (padrão)
  *   showToast('Informe o valor', 'err');      // erro/validação
  *

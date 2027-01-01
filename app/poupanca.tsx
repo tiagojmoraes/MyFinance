@@ -32,7 +32,7 @@ import {
 import { budgetMonthClosed } from '../src/lib/budgetSummaryView';
 import { MoneyInput } from '../src/components/MoneyInput';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
-import { showToast } from '../lib/toast';
+import { showToast } from '../src/lib/toast';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
 import { formatBRL } from '../src/lib/money';

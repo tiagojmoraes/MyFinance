@@ -19,7 +19,7 @@ import React from 'react';
 import { Text, TextInput, View, Pressable } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Button } from './ui';
-import { showToast } from '../../lib/toast';
+import { showToast } from '../lib/toast';
 
 /** Rótulo curto do histórico: "chave …831362" ou "link …qrcode?p=…". */
 function recentLabel(value: string): string {

@@ -23,6 +23,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Button, ProgressBar } from './ui';
+import { Seal } from './Seal';
 import { formatBRL } from '../lib/money';
 import { ICONS } from '../theme/icons';
 import {
@@ -49,17 +50,6 @@ interface DeckItem {
   pct: number;
   /** Selo Aberto/Fechado só no total: é do mês, uma vez só. */
   monthSeal: boolean;
-}
-
-function Seal({ label, bg, color }: { label: string; bg: string; color: string }) {
-  return (
-    <View
-      className="rounded-full"
-      style={{ paddingHorizontal: 8, paddingVertical: 2, backgroundColor: bg }}
-    >
-      <Text className="font-extrabold" style={{ fontSize: 11, color }}>{label}</Text>
-    </View>
-  );
 }
 
 const DeckCardFace = React.memo(function DeckCardFace({

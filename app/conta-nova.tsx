@@ -20,7 +20,7 @@ import { BankBand, BankLogo, BankWalletModal } from '../src/components/BankWalle
 import { MoneyInput } from '../src/components/MoneyInput';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
-import { showToast } from '../lib/toast';
+import { showToast } from '../src/lib/toast';
 import { genId } from '../src/lib/id';
 import { todaySP, ymdToBr, addDays, nowIso } from '../src/lib/dates';
 import { formatBRL } from '../src/lib/money';

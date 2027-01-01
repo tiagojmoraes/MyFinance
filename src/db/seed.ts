@@ -98,7 +98,7 @@ export async function clearLancamentos(db: DbDriver): Promise<void> {
 
 /**
  * v62 — ZERAR TUDO (só para teste): apaga ABSOLUTAMENTE TUDO — lançamentos,
- * cadastros, produtos, despensa, NFC-e, OFX, orçamentos, poupança — e deixa
+ * cadastros, produtos, despensa, NFC-e, extrato bancário, orçamentos, poupança — e deixa
  * o banco como se fosse uma primeira abertura.
  * NÃO usa em produção com dado real. Ajustes > Zerar tudo (teste) chama isso.
  */

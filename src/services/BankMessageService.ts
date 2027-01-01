@@ -17,14 +17,14 @@
  * o Novo Lançamento já preenchido, distinguindo débito/crédito) ou "Excluir"
  * (sai do grid/lista).
  *
- * CONCILIAÇÃO COM OFX (data + valor, sem duplicar):
- *  · Lançou a notificação e o OFX vem DEPOIS? O casamento automático do
+ * CONCILIAÇÃO COM extrato bancário (data + valor, sem duplicar):
+ *  · Lançou a notificação e o extrato bancário vem DEPOIS? O casamento automático do
  *    OfxService (conta + valor + data ±10 dias) acha o lançamento e marca
  *    MATCHED_AUTO — nada vira linha nova.
- *  · O OFX já tinha sido importado ANTES e criou lançamento próprio (NEW_TX)?
- *    No instante em que a notificação é lançada, o serviço PROCURA a linha OFX
+ *  · O extrato bancário já tinha sido importado ANTES e criou lançamento próprio (NEW_TX)?
+ *    No instante em que a notificação é lançada, o serviço PROCURA a linha extrato bancário
  *    em aberto com o mesmo valor e data próxima (±3 dias) na mesma conta,
- *    APAGA o lançamento duplicado que o próprio OFX criou e vincula a linha ao
+ *    APAGA o lançamento duplicado que o próprio extrato bancário criou e vincula a linha ao
  *    lançamento do usuário (v70 — nada de dinheiro contado duas vezes).
  */
 

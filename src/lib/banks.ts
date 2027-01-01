@@ -1,7 +1,7 @@
 /** v54 — Catálogo de bancos (FEBRABAN) + bandeiras de cartão.
  *  Logo = círculo com cor da marca + iniciais (sem usar marca registrada como imagem).
  *  Isso basta para o usuário reconhecer o banco na hora de cadastrar a conta/cartão
- *  e para o OFX saber qual banco é (BANKID -> bank_code).
+ *  e para o extrato bancário saber qual banco é (BANKID -> bank_code).
  */
 export interface BankInfo {
   code: string; // FEBRABAN: "341", "260", "000"=Outro, "CASH"=Dinheiro

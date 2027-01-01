@@ -24,7 +24,7 @@ import { useDataEffect, useServices } from '../../../../../src/components/useDat
 import { useAppStore } from '../../../../../src/store/appStore';
 import { formatBRL } from '../../../../../src/lib/money';
 import { monthLabel } from '../../../../../src/lib/dates';
-import { showToast } from '../../../../../lib/toast';
+import { showToast } from '../../../../../src/lib/toast';
 
 export default function RegistrarPagamentoScreen() {
   const { id, mes } = useLocalSearchParams<{ id: string; mes: string }>();

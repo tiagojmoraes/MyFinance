@@ -96,7 +96,7 @@ describe('v72 — migração da caixinha Reserva', () => {
 
 describe('v72 — telas com o nome novo "Programação de Compra"', () => {
   test('tela da feature usa o nome novo (título, item, caixinha)', () => {
-    const src = readSrc('app/lista-desejos.tsx');
+    const src = readSrc('app/programacao.tsx');
     expect(src).toContain('>Programação de Compra</Text>');
     expect(src).toContain('Programação de Compra (fora do Saldo)');
     expect(src).not.toContain('Lista de Desejos');

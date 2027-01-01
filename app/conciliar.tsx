@@ -2,7 +2,7 @@
  * Tela Revisão da sincronização (Open Finance) — v106.
  *
  * Busca as transações dos últimos 30 dias nas contas vinculadas e classifica
- * cada uma no mesmo padrão de conciliação do OFX (DATA+VALOR): já existe,
+ * cada uma no mesmo padrão de conciliação do extrato bancário (DATA+VALOR): já existe,
  * ambígua ou nova. Parcela de cartão que já existe no plano aparece como
  * "parcela encontrada" e não cria nada. O usuário escolhe a categoria de
  * cada item novo e importa — a importação é idempotente (source PLUGGY +
@@ -79,7 +79,7 @@ import { FlowSwipeRow } from '../src/components/FlowSwipeRow';
 import { CategorySelect, type CategoryOption } from '../src/components/CategorySelect';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
-import { showToast } from '../lib/toast';
+import { showToast } from '../src/lib/toast';
 import { formatBRL } from '../src/lib/money';
 import { ymdToBr, todaySP, addDays } from '../src/lib/dates';
 import { mapPluggyAccountType, type PluggyAccount, type PluggyAccountLink, type PluggyInvestment, type PluggyReviewItem } from '../src/services/PluggyService';

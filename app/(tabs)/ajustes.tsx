@@ -6,7 +6,7 @@
  *  · v69: LAYOUT MELHORADO — cada grupo virou um cabeçalho próprio (barra com
  *    pictograma + título em caixa alta + seta), com resumo do conteúdo, cartão
  *    do corpo com divisórias e rodapé informativo; nada de lista chapada.
- *  · PREFERENCIAS: Exibir Saldo do dia · Orçamento · Poupança · OFX ·
+ *  · PREFERENCIAS: Exibir Saldo do dia · Orçamento · Poupança · extrato bancário ·
  *    Despensa · MENSAGENS BANCÁRIAS · PROGRAMAÇÃO DE COMPRA (os quatro últimos
  *    controlam o atalho na tela inicial — "AÇÕES RÁPIDAS" some se todos
  *    estiverem desligados).
@@ -25,12 +25,13 @@ import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { router } from 'expo-router';
-import { Screen, Button, KeyValue } from '../../src/components/ui';
+import { Screen, Button, KeyValue, SectionTitle } from '../../src/components/ui';
+import { Group } from '../../src/components/Group';
 import { Feather, Ionicons, MaterialCommunityIcons } from '../../src/components/icons';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
-import { showToast } from '../../lib/toast';
+import { showToast } from '../../src/lib/toast';
 import { SETTING_KEYS } from '../../src/services/SettingsService';
 
 /** v39.2: versão 100% DINÂMICA — número e etiqueta derivados SEMPRE do app.json
@@ -92,75 +93,6 @@ async function shareBackupZip(dbPath: string): Promise<void> {
   await FileSystem.deleteAsync(zipPath, { idempotent: true });
   await FileSystem.copyAsync({ from: dbPath, to: zipPath });
   await Sharing.shareAsync(zipPath, { mimeType: 'application/zip', dialogTitle: 'Backup do MyFinance' });
-}
-
-/** Ajustes "melhor 3" aprovado por Tiago em 2026-12-24 (a opção 3 de
- *  cabeçalho bege ficou feia no aparelho): card branco por grupo, areia só
- *  no quadradinho do ícone de linha e na pílula da quantidade à direita
- *  ("9 de 10", versão) — sem faixa bege, sem pontilhada âmbar e sem
- *  selo sobre o ícone. Recolher/expandir igual ao de antes. */
-function Group({ icon, title, summary, pill, children }: {
-  icon: React.ReactNode;
-  title: string;
-  summary?: string;
-  /** Quantidade/versão na pílula areia à direita, sem repetir no resumo. */
-  pill?: string;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = React.useState(false);
-  return (
-    <View
-      className="mt-3 bg-white border rounded-[18px] overflow-hidden"
-      style={{ borderColor: '#E7E0CF' }}
-    >
-      <Pressable
-        onPress={() => setOpen((v) => !v)}
-        accessibilityRole="button"
-        accessibilityLabel={`${open ? 'Recolher' : 'Expandir'} ${title}`}
-        accessibilityState={{ expanded: open }}
-        className="flex-row items-center gap-[11px] px-[14px] py-[13px] active:opacity-70"
-      >
-        <View
-          className="w-10 h-10 rounded-[13px] items-center justify-center"
-          style={{ backgroundColor: '#F7ECD4' }}
-        >
-          {icon}
-        </View>
-        <View className="flex-1 min-w-0">
-          <Text className="text-[15px] font-bold text-slate-900">{title}</Text>
-          {summary ? (
-            <Text className="text-xs font-semibold text-slate-500 mt-px" numberOfLines={1}>{summary}</Text>
-          ) : null}
-        </View>
-        {pill ? (
-          <View className="rounded-full px-[9px] py-1" style={{ backgroundColor: '#F7ECD4' }}>
-            <Text className="text-[11.5px] font-extrabold" style={{ color: '#92600A' }}>{pill}</Text>
-          </View>
-        ) : null}
-      </Pressable>
-      {open ? (
-        <View
-          className="px-[14px] pb-[13px] border-t"
-          style={{ borderColor: '#EEF2F6' }}
-        >
-          {children}
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-/** Título de seção dentro de Preferências (print aprovado: areia, caixa
- *  alta pequena). */
-function SectionTitle({ children }: { children: string }) {
-  return (
-    <Text
-      className="text-[10.5px] font-extrabold uppercase mt-3"
-      style={{ color: '#A07C3A', letterSpacing: 0.8 }}
-    >
-      {children}
-    </Text>
-  );
 }
 
 /** Linha de preferência do print aprovado: nome em negrito, interruptor à
@@ -448,25 +380,25 @@ export default function AjustesScreen() {
             (Saldo do dia, Orçamento, Poupança, Programação de Compra).
           A mensagem "As preferências ficam salvas..." saiu (a explicação longa
           e desatualizada da v68 confundia — agora a tela só mostra o que é). */}
-      <Group
+      <Group bodyGap={false}
         icon={<Feather name="settings" size={21} color="#92600A" />}
         title="Preferências"
         pill={`${totalToggles} de 9`}
         summary="Atalhos, Fluxo e segurança"
       >
-        <SectionTitle>Atalhos na tela inicial</SectionTitle>
+        <SectionTitle sand>Atalhos na tela inicial</SectionTitle>
         <PrefToggle label="Despensa" value={despensaOn} onChange={setDespensaOnPref} />
         <PrefToggle label="Relatórios" value={relatoriosOn} onChange={setRelatoriosOnPref} />
         <PrefToggle label="Notificações do banco" value={mensagensOn} onChange={setMensagensOnPref} />
         <PrefToggle label="Conciliar" value={sincronizarBancoOn} onChange={setSincronizarBancoOnPref} last />
 
-        <SectionTitle>Tela de Fluxo</SectionTitle>
+        <SectionTitle sand>Tela de Fluxo</SectionTitle>
         <PrefToggle label="Exibir Saldo do dia" value={showDaily} onChange={setShowDailyPref} />
         <PrefToggle label="Orçamento" value={budgetsOn} onChange={setBudgetsOnPref} />
         <PrefToggle label="Poupança" value={savingsOn} onChange={setSavingsOnPref} />
         <PrefToggle label="Programação de Compra" value={wishlistOn} onChange={setWishlistOnPref} last />
 
-        <SectionTitle>Segurança</SectionTitle>
+        <SectionTitle sand>Segurança</SectionTitle>
         <PrefToggle
           label="Pedir digital para entrar"
           description="Digital ou PIN do aparelho"
@@ -479,7 +411,7 @@ export default function AjustesScreen() {
       {/* v105 — BANCOS (OPEN FINANCE): sincronização gratuita para 1 usuário
           via Meu Pluggy (até 5 bancos). Configuração e vínculo de contas na
           tela própria; o segredo da Pluggy fica só no Worker. */}
-      <Group
+      <Group bodyGap={false}
         icon={<MaterialCommunityIcons name="bank" size={21} color="#92600A" />}
         title="Bancos (Open Finance)"
         summary="Sincronizar contas e cartão"
@@ -495,7 +427,7 @@ export default function AjustesScreen() {
       {/* BACKUP (2026-12-31, Tiago, print aprovado): estado, Fazer backup
           verde e Restaurar âmbar lado a lado, uma linha cada. Drive,
           opções avançadas e JSON cru saíram da tela e do código. */}
-      <Group
+      <Group bodyGap={false}
         icon={<Feather name="download" size={21} color="#92600A" />}
         title="Backup"
       >
@@ -522,7 +454,7 @@ export default function AjustesScreen() {
 
       {/* v68/v69 — DADOS: limpeza com confirmação.
           v70 (MELHORIA 2.8): texto em LINGUAGEM DE USUÁRIO, claro e sucinto. */}
-      <Group
+      <Group bodyGap={false}
         icon={<Ionicons name="folder-outline" size={21} color="#92600A" />}
         title="Dados"
         summary="Limpar lançamentos · começar do zero"
@@ -569,7 +501,7 @@ export default function AjustesScreen() {
         onClose={() => setResetConfirmOpen(false)}
       />
 
-      <Group
+      <Group bodyGap={false}
         icon={<Feather name="info" size={21} color="#92600A" />}
         title="Sobre"
         summary="MyFinance"

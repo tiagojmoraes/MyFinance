@@ -13,7 +13,7 @@ import { Screen, Card, TextField, Button, EmptyState, SectionTitle } from '../sr
 import { ICONS } from '../src/theme/icons';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
 import { useAppStore } from '../src/store/appStore';
-import { showToast } from '../lib/toast';
+import { showToast } from '../src/lib/toast';
 import { formatStockQty, parseDecimalToMilli } from '../src/lib/money';
 import { displayProductName } from '../src/lib/productName';
 

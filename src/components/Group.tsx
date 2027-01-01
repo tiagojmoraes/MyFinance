@@ -9,13 +9,17 @@
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 
-export function Group({ icon, title, summary, count, children, defaultOpen = false }: {
+export function Group({ icon, title, summary, count, pill, bodyGap = true, children, defaultOpen = false }: {
   icon: React.ReactNode;
   title: string;
   /** Resumo curto no cabeçalho, visível aberto ou recolhido. */
   summary?: string;
   /** Quantidade no selo verde-escuro à direita (sem número, sem selo). */
   count?: number;
+  /** Quantidade/versão na pílula areia à direita (Ajustes). */
+  pill?: string;
+  /** Corpo com respiro entre filhos (Ajustes usa divisórias próprias). */
+  bodyGap?: boolean;
   children: React.ReactNode;
   defaultOpen?: boolean;
 }) {
@@ -44,7 +48,11 @@ export function Group({ icon, title, summary, count, children, defaultOpen = fal
             <Text className="text-xs font-semibold text-slate-500 mt-px" numberOfLines={1}>{summary}</Text>
           ) : null}
         </View>
-        {count != null && count > 0 ? (
+        {pill ? (
+          <View className="rounded-full px-[9px] py-1" style={{ backgroundColor: '#F7ECD4' }}>
+            <Text className="text-[11.5px] font-extrabold" style={{ color: '#92600A' }}>{pill}</Text>
+          </View>
+        ) : count != null && count > 0 ? (
           <View className="rounded-full min-w-[26px] h-[26px] px-[7px] items-center justify-center bg-[#064E3B]">
             <Text className="text-[12.5px] font-extrabold text-white">{count}</Text>
           </View>
@@ -52,7 +60,7 @@ export function Group({ icon, title, summary, count, children, defaultOpen = fal
       </Pressable>
       {open ? (
         <View
-          className="px-[14px] pb-[13px] border-t gap-2"
+          className={`px-[14px] pb-[13px] border-t ${bodyGap ? 'gap-2' : ''}`}
           style={{ borderColor: '#EEF2F6' }}
         >
           {children}

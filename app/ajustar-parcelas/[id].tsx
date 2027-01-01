@@ -30,7 +30,7 @@ import { InstallmentPreview } from '../../src/components/InstallmentPreview';
 import { MoneyInput } from '../../src/components/MoneyInput';
 import { useDataEffect, useServices } from '../../src/components/useDataEffect';
 import { useAppStore } from '../../src/store/appStore';
-import { showToast } from '../../lib/toast';
+import { showToast } from '../../src/lib/toast';
 import { formatBRL } from '../../src/lib/money';
 import { todaySP } from '../../src/lib/dates';
 import { ICONS } from '../../src/theme/icons';
@@ -58,7 +58,7 @@ export default function AjustarParcelasScreen() {
   const services = useServices();
   const bump = useAppStore((s) => s.bump);
   /** Maior dataVersion gerada por ação DESTA tela (mesmo mecanismo da
-   *  Revisão, pluggy-revisao.tsx): a baixa/ajuste já recarrega na mão
+   *  Revisão, conciliar.tsx): a baixa/ajuste já recarrega na mão
    *  (loadData decide toast/volta), então o bump próprio não pode
    *  recarregar esta tela de novo — as outras recarregam ao focar. */
   const selfVersionRef = React.useRef(-1); // -1: carga inicial (versão 0) não é bump próprio

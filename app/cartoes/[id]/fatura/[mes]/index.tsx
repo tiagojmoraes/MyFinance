@@ -39,7 +39,7 @@ import Animated, {
   useAnimatedStyle, useDerivedValue, useSharedValue,
 } from 'react-native-reanimated';
 import { colors } from '../../../../../src/theme';
-import { showToast } from '../../../../../lib/toast';
+import { showToast } from '../../../../../src/lib/toast';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '../../../../../src/components/icons';
 import { Screen, Card, Badge, InstallmentPill, HeaderAction, DottedVerticalDivider, CardLimitAvailable, SearchField, NameBalloon, useNameBalloon, useTruncatedName, type NameRect } from '../../../../../src/components/ui';

@@ -181,7 +181,7 @@ export type PluggyFoundAccount =
   | { kind: 'investment'; inv: PluggyInvestment };
 
 /** Origem gravada para lançamentos da Pluggy (v110): o CHECK do banco não
- *  aceita 'PLUGGY' (src/db/schema.ts), então grava OFX_BANK/OFX_CARD com a
+ *  aceita 'PLUGGY' (src/db/schema.ts), então grava extrato bancário_BANK/extrato bancário_CARD com a
  *  marca da Pluggy na referência — a idempotência continua valendo. */
 export function pluggySourceFor(kind: 'account' | 'card' | 'investment'): 'OFX_BANK' | 'OFX_CARD' {
   return kind === 'card' ? 'OFX_CARD' : 'OFX_BANK';
@@ -1171,7 +1171,7 @@ export class PluggyService {
   }
 
   /** Busca as transações do período nas contas vinculadas e classifica cada
-   *  uma — mesmo padrão de conciliação do OFX (DATA+VALOR, v88).
+   *  uma — mesmo padrão de conciliação do extrato bancário (DATA+VALOR, v88).
    *  `categories` vem da tela (loadCategories) para a sugestão. */
   async fetchReview(
     dateFrom: string,
@@ -1266,7 +1266,7 @@ export class PluggyService {
     const importedByRef = new Map<string, string>();
     // Indexável (uq_tx_source_ref): faixa 'PLUGGY:'..'PLUGGY;' = prefixo
     // 'PLUGGY:' e só nas origens que a consulta abaixo procura
-    // (OFX_BANK/OFX_CARD + legado 'PLUGGY' com referência) — antes o
+    // (extrato bancário_BANK/extrato bancário_CARD + legado 'PLUGGY' com referência) — antes o
     // LIKE ... OR varria `transactions` inteira a cada sincronização.
     // Linhas fora disso (outra origem, 'pluggy:' minúsculo, legado sem
     // referência) geravam chave que nenhuma consulta lê.
@@ -1365,7 +1365,7 @@ export class PluggyService {
         }
 
         // Idempotência ARQ-003: já importado antes, não aparece como novo.
-        // Formato v110 (OFX_* + 'PLUGGY:<id>') ou legado ('PLUGGY').
+        // Formato v110 (extrato bancário_* + 'PLUGGY:<id>') ou legado ('PLUGGY').
         const alreadyId =
           importedByRef.get(`${pluggySourceFor(link.kind)}|${pluggyRef(tx.id)}`) ??
           importedByRef.get(`PLUGGY|${tx.id}`);
@@ -1689,7 +1689,7 @@ export class PluggyService {
     // (adiar para o fim exige mexer no TransactionService — fora daqui).
     await this.db.transactionAsync(async () => {
       // Idempotência numa consulta só (blocos de 400 referências), em vez
-      // de 2 consultas por item: formato v110 (OFX_* + 'PLUGGY:<id>') e
+      // de 2 consultas por item: formato v110 (extrato bancário_* + 'PLUGGY:<id>') e
       // legado ('PLUGGY' + id). Dentro da transação: ninguém importa no
       // meio entre a consulta e a criação.
       const refs = [

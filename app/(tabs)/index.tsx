@@ -1,12 +1,12 @@
 /** Tela Início — LIQUIDEZ ATUAL (spec v7) + CARTÕES com a fatura do mês vigente (v9).
  *  v9: seção "PRÓXIMOS COMPROMISSOS" removida; nova seção CARTÕES lista os cartões
  *  cadastrados e o valor a pagar da fatura do mês vigente (vence, status, valor).
- *  Ações Rápidas = OFX · Despensa · Programação de Compra + Orçamento/Poupança
+ *  Ações Rápidas = extrato bancário · Despensa · Programação de Compra + Orçamento/Poupança
  *  quando ligados (v72: o atalho NFC-e saiu — ler nota é só pelo Novo
  *  Lançamento, botão QR).
  *  v42 — ORÇAMENTO e POUPANÇA entram em "Ações rápidas" QUANDO o usuário liga
  *  a opção na tela Ajustes (persistida no banco — sempre visível após reabrir).
- *  v68 — NFC-e, OFX e Despensa viraram TOGGLES em Ajustes › Preferencias e a
+ *  v68 — NFC-e, extrato bancário e Despensa viraram TOGGLES em Ajustes › Preferencias e a
  *  seção "AÇÕES RÁPIDAS" só é formada com ALGUMA opção ativada — se nenhuma
  *  estiver, a seção some.
  *  v69 — NOVOS ATALHOS "Mensagens bancárias" e "Programação de Compra" (toggles em
@@ -15,7 +15,7 @@
  *  Desejos" (caixinha fora do saldo geral) com a barrinha de cada item
  *  (valor total do item, quanto já reservou e quanto falta).
  *  v173 — ao abrir o app a Início sincroniza sozinha em segundo plano
- *  (syncAll, uma vez por abertura) e o botão "Sincronizar banco" ganha a
+ *  (syncAll, uma vez por abertura) e o botão "Conciliar" ganha a
  *  bolinha vermelha com os pendentes da revisão (novos + ambíguos).
  */
 
@@ -118,17 +118,17 @@ export default function HomeScreen() {
   const [general, setGeneral] = React.useState<number | null>(null);
   const [accounts, setAccounts] = React.useState<AccountBalance[]>([]);
   const [cardsSummary, setCardsSummary] = React.useState<CardInvoiceSummary[]>([]);
-  // v68: atalhos OFX / Despensa — toggles em Ajustes › Preferencias
+  // v68: atalhos extrato bancário / Despensa — toggles em Ajustes › Preferencias
   // v72: atalho NFC-e REMOVIDO (entrada única para ler nota = Novo Lançamento)
   // v88: o padrão é DESLIGADO (na 1ª abertura nada vem ligado) e a tela
-  // inicial mostra SÓ OFX, Despensa e Notificações do banco.
-  // v158: atalho "Sincronizar banco" — LIGADO por padrão (exceção ao v88, pedido do usuário).
+  // inicial mostra SÓ extrato bancário, Despensa e Notificações do banco.
+  // v158: atalho "Conciliar" — LIGADO por padrão (exceção ao v88, pedido do usuário).
   const [showDespensa, setShowDespensa] = React.useState(false);
   // v69: atalho Mensagens bancárias + reservas por conta
   const [showMensagens, setShowMensagens] = React.useState(false);
   const [showRelatorios, setShowRelatorios] = React.useState(true);
   const [showSincronizarBanco, setShowSincronizarBanco] = React.useState(false);
-  // Ordem dos atalhos da fileira (OFX · Despensa · Mensagens), definida pelo
+  // Ordem dos atalhos da fileira (extrato bancário · Despensa · Mensagens), definida pelo
   // usuário arrastando — carregada da chave atalhosOrdem, salva a cada troca.
   const [shortcutOrder, setShortcutOrder] = React.useState<ShortcutId[]>(DEFAULT_SHORTCUT_ORDER);
   const [reservas, setReservas] = React.useState<Record<string, ReservaAccountInfo>>({});
@@ -139,7 +139,7 @@ export default function HomeScreen() {
   const [invDetails, setInvDetails] = React.useState<Record<string, { investedCents: number | null; profitCents: number | null }>>({});
   const [loading, setLoading] = React.useState(true);
   // v173 — pendentes da revisão (novos + ambíguos) para a bolinha do botão
-  // "Sincronizar banco"; zero = sem bolinha.
+  // "Conciliar"; zero = sem bolinha.
   const [pendingCount, setPendingCount] = React.useState(0);
   // v201.1 — contas/cartões/investimentos encontrados sem decisão
   // (nem vinculados, nem "não quero vincular"): somam na bolinha.
@@ -388,15 +388,15 @@ export default function HomeScreen() {
 
   // v68: "AÇÕES RÁPIDAS" só é formada se estiver alguma opção ativada —
   // se nenhuma estiver, a seção INTEIRA some.
-  // v88 (MELHORIA): a tela inicial mostra SÓ TRÊS atalhos — OFX, Despensa e
+  // v88 (MELHORIA): a tela inicial mostra SÓ TRÊS atalhos — extrato bancário, Despensa e
   // Notificações do banco. Orçamento, Poupança e Programação de Compra
   // continuam nos cards do FLUXO (ligados nos toggles de Ajustes), mas saem
   // da tela inicial.
   const anyQuickAction = showDespensa || showMensagens || showRelatorios;
   // Atalhos do esboço — numa linha só, dentro de um cartão branco, logo
-  // abaixo do hero; "Sincronizar banco" foi para o botão do hero.
+  // abaixo do hero; "Conciliar" foi para o botão do hero.
   // Orçamento saiu da fileira a pedido de Tiago (2026-12-08): a fileira
-  // é só OFX, Despensa e Mensagens (regra v88). A ordem é a que o usuário
+  // é só extrato bancário, Despensa e Mensagens (regra v88). A ordem é a que o usuário
   // definiu arrastando (shortcutOrder); atalho desligado não ocupa lugar.
   const visibleShortcuts = React.useMemo(() => {
     const isOn = (id: ShortcutId) => (id === 'despensa' ? showDespensa : id === 'relatorios' ? showRelatorios : showMensagens);
@@ -452,7 +452,7 @@ export default function HomeScreen() {
           ) : null}
           {showSincronizarBanco ? (
             <View className="relative">
-              <HeaderAction onPress={() => router.push('/pluggy-revisao')} accessibilityLabel="Conciliar">
+              <HeaderAction onPress={() => router.push('/conciliar')} accessibilityLabel="Conciliar">
                 <Ionicons name="refresh" size={22} color="#ffffff" />
               </HeaderAction>
               {/* v173 — bolinha vermelha com o nº de pendentes (só quando há algum). */}

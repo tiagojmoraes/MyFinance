@@ -31,10 +31,10 @@ export function matchBankLine(line: BankLineInput, existing: ExistingTx[], windo
 }
 
 /** v55 — PARCELAMENTO NO CARTÃO (a dúvida do usuário).
- *  Como o OFX do cartão mostra o parcelado:
+ *  Como o extrato bancário do cartão mostra o parcelado:
  *  - Compra R$ 1.200 em 3x NÃO aparece como 1 linha de 1200. Aparece como 1 linha por mês, de R$ 400 cada, com FITID diferente.
  *  - Memo é igual todo mês ("Shopee 1/3", "Shopee 2/3" ou só "Shopee").
- *  Regra: a linha OFX casa com a PARCELA (installment), não com o plano inteiro.
+ *  Regra: a linha extrato bancário casa com a PARCELA (installment), não com o plano inteiro.
  *  Se a parcela já existe na fatura (criada no lançamento parcelado), MATCHED_AUTO -> não cria nada, só marca a parcela como conciliada.
  *  Se a parcela NÃO existe (usuário não lançou o parcelado), NEW_TX -> cria item de fatura com installment_id = null + marca `is_installment_hint=true` para o usuário agrupar depois.
  *  Nunca criar 1 lançamento de R$ 1200 a partir de 3 linhas de R$ 400 — isso duplicaria.
@@ -50,5 +50,5 @@ export function matchCardInstallment(line: BankLineInput, installments: Installm
 
 /** v8 — o memo NÃO desempata mais (texto do extrato é sujo). Data+valor
  *  decidem; candidatos empatados na data ficam AMBIGUOUS e o usuário decide
- *  na tela de OFX. `matchBankLine` é o único match (conta e cartão).
+ *  na tela de extrato bancário. `matchBankLine` é o único match (conta e cartão).
  */

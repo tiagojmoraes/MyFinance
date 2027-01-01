@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   -- já estão DENTRO do saldo e não somam de novo.
   initial_balance_date TEXT,
   include_in_general_balance INTEGER NOT NULL DEFAULT 1,
-  -- v54: amarração com o OFX do banco — código FEBRABAN (ex. 341 = Itaú) e
+  -- v54: amarração com o extrato bancário do banco — código FEBRABAN (ex. 341 = Itaú) e
   -- últimos 4 dígitos da conta (ACCTID). Preenchidos no cadastro/importação.
   bank_code TEXT,
   bank_acct_last4 TEXT,

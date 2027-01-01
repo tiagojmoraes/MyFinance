@@ -23,7 +23,7 @@ import React from 'react';
 import { View, Text,  Pressable, TextInput } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '../src/components/icons';
-import { showToast } from '../lib/toast';
+import { showToast } from '../src/lib/toast';
 import { Screen, Card, TextField, Button, Segmented, EmptyState, SectionTitle, CountBadge } from '../src/components/ui';
 import { ConfirmDialog } from '../src/components/ConfirmDialog';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';

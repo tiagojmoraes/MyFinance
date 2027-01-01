@@ -19,7 +19,7 @@ import { useAppStore } from '../src/store/appStore';
 import { type AccountRow } from '../src/repos/accounts';
 import { bankByName, BANKS_BY_CODE } from '../src/lib/banks';
 import { nowIso } from '../src/lib/dates';
-import { showToast } from '../lib/toast';
+import { showToast } from '../src/lib/toast';
 import { genId } from '../src/lib/id';
 import { ICONS } from '../src/theme/icons';
 

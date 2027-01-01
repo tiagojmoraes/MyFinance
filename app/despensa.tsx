@@ -15,7 +15,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '../src/components/icons';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
-import { showToast } from '../lib/toast';
+import { showToast } from '../src/lib/toast';
 import { Screen, Card, EmptyState } from '../src/components/ui';
 import { ICONS } from '../src/theme/icons';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';

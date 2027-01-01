@@ -34,7 +34,7 @@
 
 import React from 'react';
 import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-native';
-import { showToast } from '../lib/toast';
+import { showToast } from '../src/lib/toast';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, TextField, Select, Button, DateField, Segmented, QrGlyph, CountBadge } from '../src/components/ui';
 import { ScopeConfirmDialog } from '../src/components/ScopeConfirmDialog';
@@ -196,7 +196,7 @@ export default function LancamentoScreen() {
   const [dupFrom, setDupFrom] = React.useState<string | null>(null);
   /** v69: mensagem bancária vinda da tela "Mensagens bancárias" (botão Lançar) —
    *  preenche o formulário (débito/crédito, valor, data e descrição); ao SALVAR,
-   *  a mensagem é marcada como lançada e o OFX já importado é conciliado
+   *  a mensagem é marcada como lançada e o extrato bancário já importado é conciliado
    *  automaticamente por data + valor. */
   const [msgId, setMsgId] = React.useState<string | null>(null);
   const [msgInfo, setMsgInfo] = React.useState<{ kind: 'DEBIT' | 'CREDIT'; sender: string | null } | null>(null);

@@ -40,6 +40,7 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Screen, Card, EmptyState, ProgressBar, CountBadge } from '../src/components/ui';
+import { Seal } from '../src/components/Seal';
 import { BarrinhasIcon, CardMesMovimento, CardStackCollapse } from '../src/components/CardMesMovimento';
 import { ICONS } from '../src/theme/icons';
 import { useDataEffect, useServices } from '../src/components/useDataEffect';
@@ -52,22 +53,6 @@ import {
 import type { BudgetRow, BudgetMonthSummary } from '../src/services/BudgetService';
 
 const MONTHS_LONG = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-
-function Seal({ over }: { over: boolean }) {
-  return (
-    <View
-      className="rounded-full"
-      style={{
-        paddingHorizontal: 8, paddingVertical: 2,
-        backgroundColor: over ? '#FFE4E6' : '#D1FAE5',
-      }}
-    >
-      <Text className="font-extrabold" style={{ fontSize: 11, color: over ? '#9F1239' : '#065F46' }}>
-        {over ? 'Fora' : 'Dentro'}
-      </Text>
-    </View>
-  );
-}
 
 /** Saldo com sinal explícito: +R$ 208,74 dentro, -R$ 49,98 fora. */
 function saldoLabel(cents: number): string {
@@ -98,7 +83,7 @@ const SubCard = React.memo(function SubCard({
         <Text className="font-bold text-slate-900 flex-1" style={{ fontSize: 15 }} numberOfLines={1}>
           {sub.icon ? `${sub.icon} ` : ''}{sub.name}
         </Text>
-        <Seal over={over} />
+        <Seal label={over ? 'Fora' : 'Dentro'} bg={over ? '#FFE4E6' : '#D1FAE5'} color={over ? '#9F1239' : '#065F46'} />
         <View className="items-end">
           <Text className="font-bold" style={{ fontSize: 9.5, letterSpacing: 0.8, color: '#94A3B8' }}>SALDO</Text>
           <Text
@@ -184,7 +169,7 @@ function TotalCard({ summary, pct, over, brief }: {
       title="Orçamento do mês"
       briefTitle="Orçamento"
       icon={<BarrinhasIcon />}
-      seal={<Seal over={over} />}
+      seal={<Seal label={over ? 'Fora' : 'Dentro'} bg={over ? '#FFE4E6' : '#D1FAE5'} color={over ? '#9F1239' : '#065F46'} />}
       sub={(
         <>
           <Text className="font-extrabold">Orçado</Text>{' '}
@@ -404,7 +389,7 @@ export default function OrcamentoScreen() {
                       <Text className="font-extrabold text-slate-700 tabular-nums">{formatBRL(g.spentCents)}</Text>
                     </Text>
                   </View>
-                  <Seal over={over} />
+                  <Seal label={over ? 'Fora' : 'Dentro'} bg={over ? '#FFE4E6' : '#D1FAE5'} color={over ? '#9F1239' : '#065F46'} />
                   </View>
                   {/* Barra dentro do alvo: o card inteiro parece
                       tocável, então o card inteiro toca. */}

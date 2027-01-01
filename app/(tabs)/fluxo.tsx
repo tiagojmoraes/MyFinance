@@ -129,7 +129,7 @@ import { LancamentoRow } from '../../src/components/LancamentoRow'; // v67 (BUG 
 import { BudgetDeckCard } from '../../src/components/BudgetResumo';
 import { budgetCategoryGroups } from '../../src/lib/budgetSummaryView';
 import { FlowSwipeRow, type SwipeAction } from '../../src/components/FlowSwipeRow'; // v68: swipe das linhas
-import { showToast } from '../../lib/toast';
+import { showToast } from '../../src/lib/toast';
 import { MonthScroller, MONTH_SCROLLER_COLLAPSE_DELTA, MONTH_SCROLLER_COLLAPSE_RANGE, createSortDirStore, type SortDirStore } from '../../src/components/MonthScroller';
 import {
   resumoMesInitial, resumoMesPress, resumoMesResetScroll,
@@ -3273,7 +3273,7 @@ export default function FluxoScreen() {
   };
 
   /** v11 (Req 1): pode alterar? lançamentos SIMPLES (conta, transferência, fixa,
-   *  OFX), LINHAS de grupo, o PRÓPRIO GRUPO e o CABEÇALHO do parcelamento. */
+   *  extrato bancário), LINHAS de grupo, o PRÓPRIO GRUPO e o CABEÇALHO do parcelamento. */
   const canEdit = (tx: FlowTx) =>
     tx.status !== 'VOIDED' && (tx.kind === 'SIMPLE' || isGroup(tx) || tx.source_system === 'INSTALLMENT');
 
@@ -3604,7 +3604,7 @@ export default function FluxoScreen() {
   );
 
   /** v14: MESMO card para todo lançamento comum (à vista, fixa, transferência,
-   *  OFX, NFC-e e as LINHAS do grupo — com recuo tracejado). */
+   *  extrato bancário, NFC-e e as LINHAS do grupo — com recuo tracejado). */
   const renderTxCard = (tx: FlowTx, opts: { child?: boolean; childLast?: boolean; demo?: boolean; dayLast?: boolean } = {}) => {
     // Continuação do consolidado (Tiago, 2026-12-29): linha histórica
     // dentro do grupo desenha IGUAL dezembro — parcela vira pílula
@@ -4128,7 +4128,7 @@ React.useEffect(() => {
   return () => clearTimeout(t);
 }, [wishOpen, wishClassOpen]);
 const configureWish = React.useCallback(() => {
-  router.push({ pathname: '/lista-desejos', params: { month } });
+  router.push({ pathname: '/programacao', params: { month } });
 }, [month]);
 const configureSavings = React.useCallback(() => router.push('/poupanca'), []);
 const configureBudget = React.useCallback(() => {
@@ -4175,7 +4175,7 @@ const configureBudget = React.useCallback(() => {
   //  · o botão dentro do card virou "Cadastrar / alterar programação ›".
   const wishlistCard = buildModule('programacao') && showWishlistCard ? (
     <WishlistResumoCard
-      key="card-lista-desejos"
+      key="card-programacao"
       wishClasses={wishClasses}
       wishMonthPlan={wishMonthPlan}
       month={month}

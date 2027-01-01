@@ -328,7 +328,7 @@ export class TransactionService {
     // movimento na data ANTIGA: o saldo do dia antigo passava a considerar o
     // valor (o usuário via "saldo geral" no lugar do saldo do dia). Idempotente.
     //  · só movimentos de transações SIMPLES com conta (à vista, transferência,
-    //    ocorrência de fixa em conta, linha de consolidado, OFX);
+    //    ocorrência de fixa em conta, linha de consolidado, extrato bancário);
     //  · parcela (installment_id) e pagamento de fatura (invoice_payment_id)
     //    têm data própria legítima — ficam fora.
     //
@@ -989,7 +989,7 @@ export class TransactionService {
    * v9 — STATUS PAGO / NÃO PAGO (Recebido / Não Recebido):
    *  - paid = true  -> CONFIRMED + garante o movimento financeiro (entra no saldo).
    *  - paid = false -> PENDING + VOID dos movimentos (vira previsão; sai do saldo).
-   * Aplica-se a despesa/receita SIMPLES em CONTA (à vista, fixa, OFX). Compras no
+   * Aplica-se a despesa/receita SIMPLES em CONTA (à vista, fixa, extrato bancário). Compras no
    * cartão, transferências e grupos consolidados têm ciclo próprio (fatura/moves)
    * e não passam por aqui.
    */
@@ -1078,7 +1078,7 @@ export class TransactionService {
 
   /**
    * v9 — ALTERAR (editar lançamento do Fluxo). Aplica-se a lançamentos SIMPLE
-   * (à vista em conta, no cartão, transferência, OFX e ocorrência de conta fixa).
+   * (à vista em conta, no cartão, transferência, extrato bancário e ocorrência de conta fixa).
    *  - Conta: atualiza transação + movimento (conta, valor, data).
    *  - Cartão: atualiza transação e reavalia o item da fatura; se o mês de
    *    referência mudar, o item migra para a fatura correta (com regra de corte
