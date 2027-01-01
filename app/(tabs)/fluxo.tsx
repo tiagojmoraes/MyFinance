@@ -130,7 +130,6 @@ import { BudgetDeckCard } from '../../src/components/BudgetResumo';
 import { budgetCategoryGroups } from '../../src/lib/budgetSummaryView';
 import { FlowSwipeRow, type SwipeAction } from '../../src/components/FlowSwipeRow'; // v68: swipe das linhas
 import { showToast } from '../../lib/toast';
-import { startLoad } from '../../src/lib/perf';
 import { MonthScroller, MONTH_SCROLLER_COLLAPSE_DELTA, MONTH_SCROLLER_COLLAPSE_RANGE, createSortDirStore, type SortDirStore } from '../../src/components/MonthScroller';
 import {
   resumoMesInitial, resumoMesPress, resumoMesResetScroll,
@@ -152,7 +151,6 @@ const AnimatedFlashList = Animated.createAnimatedComponent(FlashList) as typeof 
 const RESUMO_EASING = ReanimatedEasing.bezier(0.32, 0.72, 0, 1);
 import { formatBRL } from '../../src/lib/money';
 import { mergeDailyAdjust } from '../../src/lib/monthEndBalance';
-import { diffExtrato } from '../../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
 import { todaySP, monthOf, ymdToBr, dayLabelExtenso, lastDayNumberOf, normalizeYmd, wasShiftedToBusinessDay, dayInMonth, monthAdd, addDays, daysBetween, addMonths } from '../../src/lib/dates';
 import {
   groupMonthDate,
@@ -1861,9 +1859,6 @@ export default function FluxoScreen() {
     const isCurrent = () => isCurrentRaw() && monthRef.current === month;
     // Foto sendo montada estágio a estágio; guardada no fim da carga.
     const snap: Partial<FluxoSnapshot> = { focusTick };
-    // v86: cronômetro por estágio — em desenvolvimento sai uma linha
-    // `[perf] Fluxo · …` no terminal do Metro (em produção é no-op).
-    const perf = startLoad('Fluxo');
     // v24: `isCurrent` em TODOS os estágios - carga antiga nunca sobrescreve
     // carga nova (era a fonte do saldo do dia instável ao editar datas).
     // Carga que já nasceu substituída (cliques repetidos na seta do
@@ -1972,7 +1967,6 @@ export default function FluxoScreen() {
         maintenanceGlobalRef.current = true;
       }
       if (!isCurrent()) return false;
-      perf.lap('manutenção');
       // v41 (DESEMPENHO): a LISTA (lançamentos, faturas, parcelas e grupos) não
       // depende dos cards — carrega EM PARALELO com a cadeia de cards/saldo, em
       // vez de esperar todas as etapas dela. Só depende da manutenção acima.
@@ -2029,7 +2023,6 @@ export default function FluxoScreen() {
       } catch (err) {
         console.warn('[Fluxo] preferências falharam:', err);
       }
-      perf.lap('preferências');
 
       if (!isCurrent()) return false;
       const { allRows, invRows, instRows, built } = await listPromise;
@@ -2061,7 +2054,6 @@ export default function FluxoScreen() {
       snap.accountInst = (instRows as unknown as InstAgg[]).filter((i) => !instIds.has(i.installmentId));
       snap.groupMonths = gm;
       snap.childrenMap = childrenByGroup;
-      perf.lap('lista+grupos');
 
       // Transitória sincronizada ANTES dos estágios paralelos: ela é o link
       // compra-no-crédito → fechamento do mês. Sincronizar como efeito
@@ -2124,21 +2116,6 @@ export default function FluxoScreen() {
           }
           try {
             let dd: DailyDual | null = (await svc.statement.getDailyBalancesDual(month, dataVersion, scopeContas)) ?? null;
-            if (__DEV__ && dd) {
-              // v34 — PARIDADE (temporário): compara com o caminho antigo e, em
-              // qualquer divergência, MANTÉM o número antigo na tela. Zero
-              // diferença no log = pode remover este bloco.
-              try {
-                const legacy = await svc.balance.getDailyBalancesDual(month, dataVersion);
-                const diffs = diffExtrato(dd, legacy);
-                if (diffs.length > 0) {
-                  console.warn(`[paridade] ${month}: extrato != balance`, diffs);
-                  dd = legacy;
-                }
-              } catch {
-                // diagnóstico best-effort: nunca derruba a carga da tela
-              }
-            }
             const out = dd ?? { efetivado: {}, previsto: {} };
             snap.dailyBal = out;
             return;
@@ -2289,7 +2266,6 @@ export default function FluxoScreen() {
         await stageFn();
         if (!isCurrent()) return false;
       }
-      perf.lap('cards');
       // Guarda a foto completa: voltar a este mês pinta sem banco.
       if (isCurrent()) {
         const full: FluxoSnapshot = {
@@ -2329,7 +2305,6 @@ export default function FluxoScreen() {
       // v24: qualquer que seja o desfecho (erro incluído), a tela nunca fica
       // presa no "Carregando..." — e uma carga abandonada não mexe no loading.
       if (isCurrent()) setLoadPending(false);
-      perf.end();
     }
     return true;
   }, [loadMonth, focusTick], 'Fluxo', 0);

@@ -35,7 +35,6 @@ import { useFocusEffect } from 'expo-router';
 import { getServices, type Services } from '../services';
 import { useAppStore } from '../store/appStore';
 import { enqueueLoad } from '../lib/loadQueue';
-import { startLoad } from '../lib/perf';
 import { todaySP } from '../lib/dates';
 
 export function useServices(): Services {
@@ -124,7 +123,6 @@ export function useDataEffect(
       // Chave = nome da tela: carga pendente da mesma tela é substituída
       // pela mais nova (navegação rápida não enfileira mês intermediário).
       enqueueLoad(async () => {
-        const perf = startLoad(label ?? 'tela');
         try {
           await services.ready;
           if (!isCurrent()) return;
@@ -137,7 +135,6 @@ export function useDataEffect(
             loadedKeyRef.current = depsKey;
             loadedDayRef.current = day;
           }
-          perf.end();
         } catch (err) {
           // Uma carga que falha NUNCA deixa a tela em estado velho travado:
           // registra e deixa a próxima carga (bump/foco) recompor tudo.

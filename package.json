@@ -9,14 +9,9 @@
     "test": "jest",
     "test:all": "jest --no-coverage --silent",
     "build:apk": "eas build -p android --profile preview",
-    "dev": "concurrently \"node tools/servidor-nfce.js\" \"expo start -c\"",
-    "dev:pc": "node tools/servidor-nfce.js",
+    "dev": "expo start -c",
     "dev:expo": "expo start -c",
-    "check": "node tools/check-inicializacao.js",
-    "fix:limpo": "node tools/check-inicializacao.js --fix",
-    "dev:servidor": "node tools/servidor-nfce.js",
-    "dev:expo8082": "expo start -c --port 8082",
-    "dev:separado": "echo Use 2 terminais: 1) npm run dev:servidor  2) npm run dev:expo8082"
+    "dev:expo8082": "expo start -c --port 8082"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

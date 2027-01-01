@@ -71,39 +71,3 @@ export function buildExtrato(input: ExtratoInput): ExtratoDual {
     openingPrevisto: input.openingPrevisto,
   };
 }
-
-/**
- * v34 — conferência de PARIDADE entre dois extratos.
- *
- * A abertura pode diferir de propósito (o livro-razão guarda o saldo LÍQUIDO
- * do mês anterior, o extrato bruto guarda o BRUTO) — a tela re-baseia os dias
- * pelo delta da abertura (`app/fluxo.tsx`), então o que precisa bater é a
- * SÉRIE A PARTIR DA ABERTURA. Devolve as divergências (vazio = idêntico).
- */
-export function diffExtrato(
-  a: { efetivado: Record<string, number>; previsto: Record<string, number>; openingEfetivado?: number; openingPrevisto?: number },
-  b: { efetivado: Record<string, number>; previsto: Record<string, number>; openingEfetivado?: number; openingPrevisto?: number },
-  limit = 20
-): string[] {
-  const out: string[] = [];
-  const aOpenEfet = a.openingEfetivado ?? 0;
-  const bOpenEfet = b.openingEfetivado ?? 0;
-  const aOpenPrev = a.openingPrevisto ?? 0;
-  const bOpenPrev = b.openingPrevisto ?? 0;
-  const days = Array.from(
-    new Set([...Object.keys(a.efetivado), ...Object.keys(b.efetivado)])
-  ).sort();
-  for (const d of days) {
-    const aEfet = (a.efetivado[d] ?? 0) - aOpenEfet;
-    const bEfet = (b.efetivado[d] ?? 0) - bOpenEfet;
-    const aPrev = (a.previsto[d] ?? 0) - aOpenPrev;
-    const bPrev = (b.previsto[d] ?? 0) - bOpenPrev;
-    if (aEfet !== bEfet) out.push(`${d} efetivado ${aEfet} != ${bEfet}`);
-    if (aPrev !== bPrev) out.push(`${d} previsto ${aPrev} != ${bPrev}`);
-    if (out.length >= limit) {
-      out.push('… (mais divergências)');
-      break;
-    }
-  }
-  return out;
-}
