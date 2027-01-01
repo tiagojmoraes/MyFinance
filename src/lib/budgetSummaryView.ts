@@ -68,11 +68,6 @@ export function budgetTone(pct: number): BudgetTone {
   return 'verde';
 }
 
-/** Percentual como ele lê: estourou mostra só o quanto passou. */
-export function budgetPctLabel(pct: number): string {
-  return pct > 100 ? `+${pct - 100}%` : `${pct}%`;
-}
-
 function subRows(items: BudgetSummaryItem[]): BudgetSubRow[] {
   const withBreakdown = items.filter((i) => i.subBreakdown?.length);
   if (withBreakdown.length > 0) {

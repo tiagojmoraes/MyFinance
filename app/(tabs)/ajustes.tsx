@@ -401,7 +401,6 @@ export default function AjustesScreen() {
     }
     setResetting(true);
     try {
-      const { resetUserData } = require('../../src/db/seed') as typeof import('../../src/db/seed');
       await services.data.resetUserData();
       bump();
       showToast('Dados apagados — o app está vazio (só as categorias que você cadastrou)');

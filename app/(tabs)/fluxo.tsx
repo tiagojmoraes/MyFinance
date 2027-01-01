@@ -121,7 +121,7 @@ import Animated, {
   useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { Screen, Card, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar, CountBadge, SlidingCollapse, SearchField, NameBalloon, useNameBalloon, useTruncatedName } from '../../src/components/ui';
+import { Screen, Button, EmptyState, FixedDot, InstallmentPill, ProgressBar, CountBadge, SlidingCollapse, SearchField, NameBalloon, useNameBalloon, useTruncatedName } from '../../src/components/ui';
 import { CalendarioIcon, DinheiroIcon } from '../../src/components/CardMesMovimento';
 import { Ionicons } from '../../src/components/icons';
 import { ConfirmDialog } from '../../src/components/ConfirmDialog';
@@ -151,7 +151,6 @@ const AnimatedFlashList = Animated.createAnimatedComponent(FlashList) as typeof 
 // o arranque do out(cubic) (vídeo 2026-12-29, "nem soft").
 const RESUMO_EASING = ReanimatedEasing.bezier(0.32, 0.72, 0, 1);
 import { formatBRL } from '../../src/lib/money';
-import { orcadoGastoLinha } from '../../src/lib/fluxoFormat'; // v69: linha única com % por movimento | v94: sem Previsto
 import { mergeDailyAdjust } from '../../src/lib/monthEndBalance';
 import { diffExtrato } from '../../src/lib/extrato'; // v34: paridade extrato × balance em __DEV__
 import { todaySP, monthOf, ymdToBr, dayLabelExtenso, lastDayNumberOf, normalizeYmd, wasShiftedToBusinessDay, dayInMonth, monthAdd, addDays, daysBetween, addMonths } from '../../src/lib/dates';
