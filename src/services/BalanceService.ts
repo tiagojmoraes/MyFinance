@@ -19,6 +19,8 @@
 
 import type { DbDriver } from '../db/types';
 import { todaySP, lastDayOfMonth, monthRange } from '../lib/dates';
+import { buildExtrato } from '../lib/extrato';
+import { StatementService } from './StatementService';
 
 /** Subfiltro SQL reutilizável: movimento só conta DA ÂNCORA da própria conta em diante. */
 /** Livro do Fluxo (Prev./Efet. por dia) anda pela DATA DO LANÇAMENTO
@@ -278,11 +280,14 @@ export class BalanceService {
     }
     return this.computeDailyBalancesDual(month);
   }
+  /** Motor único do dual: mês avulso é o extrato com abertura bruta
+   *  (StatementService), provado idêntico ao cálculo histórico mês a
+   *  mês no backup real. A faixa abaixo lê as fontes uma vez só e
+   *  acumula com a mesma fórmula (buildExtrato). */
+  private statement: StatementService | null = null;
   private async computeDailyBalancesDual(month: string): Promise<DailyBalancesDual> {
-    const [ys, ms] = month.split('-');
-    const endDate = `${month}-${String(lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10))).padStart(2, '0')}`;
-    const data = await this.fetchDualRows(endDate);
-    return this.buildDual(month, data);
+    this.statement ??= new StatementService(this.db, null);
+    return this.statement.getDailyBalancesDualGross(month);
   }
 
   /** Faixa inteira numa leitura só (salto de ano no Fluxo): as 6
@@ -293,11 +298,44 @@ export class BalanceService {
     const [ys, ms] = toMonth.split('-');
     const endDate = `${toMonth}-${String(lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10))).padStart(2, '0')}`;
     const data = await this.fetchDualRows(endDate, contas);
+    const netByDate = new Map<string, number>();
+    for (const r of data.movesRows) netByDate.set(r.d, r.net);
+    const pend = new Map<string, number>();
+    const addPend = (d: string, net: number) => pend.set(d, (pend.get(d) ?? 0) + net);
+    for (const r of data.pendTxRows) addPend(r.d, r.net);
+    for (const r of data.pendTransfRows) addPend(r.d, r.net);
+    for (const r of data.pendInstRows) addPend(r.d, r.net);
+    for (const r of data.pendInvRows) addPend(r.d, -r.due);
+    const netSorted = [...netByDate.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    const pendSorted = [...pend.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    let ni = 0, pi = 0, runningPre = 0, carryPre = 0;
     const out = new Map<string, DailyBalancesDual>();
     let m = fromMonth;
     for (let guard = 0; guard < 1200 && m <= toMonth; guard++) {
-      out.set(m, this.buildDual(m, data));
+      const monthStart = `${m}-01`;
+      while (ni < netSorted.length && netSorted[ni][0] < monthStart) runningPre += netSorted[ni++][1];
+      while (pi < pendSorted.length && pendSorted[pi][0] < monthStart) carryPre += pendSorted[pi++][1];
       const [y, mm] = m.split('-').map(Number);
+      const lastDay = lastDayOfMonth(y, mm);
+      const mEnd = `${m}-${String(lastDay).padStart(2, '0')}`;
+      let s0Pre = 0;
+      const initialByDay: Record<string, number> = {};
+      for (const c of data.contas) {
+        if (!c.initial_balance_date || c.initial_balance_date < monthStart) s0Pre += c.initial_balance_cents;
+        else if (c.initial_balance_date <= mEnd) initialByDay[c.initial_balance_date] = (initialByDay[c.initial_balance_date] ?? 0) + c.initial_balance_cents;
+      }
+      const efet: Record<string, number> = {};
+      const prev: Record<string, number> = {};
+      for (const [d, net] of netByDate) if (d >= monthStart && d <= mEnd) efet[d] = net;
+      for (const [d, net] of pend) if (d >= monthStart && d <= mEnd) prev[d] = net;
+      const openingEfetivado = data.contas.length === 0 ? 0 : s0Pre + runningPre;
+      out.set(m, buildExtrato({
+        month: m, lastDay,
+        openingEfetivado,
+        openingPrevisto: data.contas.length === 0 ? 0 : openingEfetivado + carryPre,
+        initialByDay: data.contas.length === 0 ? {} : initialByDay,
+        deltas: { efetivado: efet, previsto: prev },
+      }));
       m = mm === 12 ? `${y + 1}-01` : `${y}-${String(mm + 1).padStart(2, '0')}`;
     }
     return out;
@@ -442,78 +480,4 @@ export class BalanceService {
     return { contas, movesRows, pendTxRows, pendTransfRows, pendInstRows, pendInvRows };
   }
 
-  private buildDual(month: string, data: Awaited<ReturnType<BalanceService['fetchDualRows']>>): DailyBalancesDual {
-    const { contas, movesRows, pendTxRows, pendTransfRows, pendInstRows, pendInvRows } = data;
-    const [ys, ms] = month.split('-');
-    const lastDay = lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10));
-    const endDate = `${month}-${String(lastDay).padStart(2, '0')}`;
-    // v20: o saldo inicial entra na CONTAGEM só a partir da âncora da conta.
-    //  · s0Pre: âncoras nulas ("desde sempre") ou anteriores ao mês visto;
-    //  · s0ByDay: âncoras DENTRO do mês — entram no dia delas;
-    //  · âncora depois do fim do mês: a conta não compõe este mês.
-    const monthStart = `${month}-01`;
-    let s0Pre = 0;
-    const s0ByDay = new Map<string, number>();
-    for (const c of contas) {
-      if (!c.initial_balance_date || c.initial_balance_date < monthStart) {
-        s0Pre += c.initial_balance_cents;
-      } else if (c.initial_balance_date <= endDate) {
-        s0ByDay.set(c.initial_balance_date, (s0ByDay.get(c.initial_balance_date) ?? 0) + c.initial_balance_cents);
-      }
-    }
-    const outEfetivado: Record<string, number> = {};
-    const outPrevisto: Record<string, number> = {};
-    if (contas.length === 0) {
-      // Sem conta no escopo: os dois saldos ficam em 0,00 em todos os dias
-      for (let d = 1; d <= lastDay; d++) {
-        const ymd = `${month}-${String(d).padStart(2, '0')}`;
-        outEfetivado[ymd] = 0;
-        outPrevisto[ymd] = 0;
-      }
-      return { efetivado: outEfetivado, previsto: outPrevisto, openingEfetivado: 0, openingPrevisto: 0 };
-    }
-    // ---------- 1) REALIZADO → mapa por dia ----------
-    const netByDate = new Map<string, number>();
-    for (const r of movesRows) netByDate.set(r.d, r.net);
-
-    // ---------- 2) PENDÊNCIAS (RPA) → mapa por dia ----------
-    const pend = new Map<string, number>();
-    const addPend = (d: string, net: number) => pend.set(d, (pend.get(d) ?? 0) + net);
-    for (const r of pendTxRows) addPend(r.d, r.net);
-    for (const r of pendTransfRows) addPend(r.d, r.net);
-    for (const r of pendInstRows) addPend(r.d, r.net);
-    for (const r of pendInvRows) addPend(r.d, -r.due);
-
-    // ---------- 3) ACUMULA dia a dia ----------
-    // Pendências anteriores ao mês entram como carry inicial (valem para o mês todo).
-    let carry = 0;
-    for (const [d, net] of pend) if (d < `${month}-01`) carry += net;
-
-    // v25 (BUG "saldo do dia instável / não comporta alteração de datas"):
-    // os movimentos CONFIRMED ENTRE a âncora e o mês visto (histórico real dos
-    // meses anteriores) precisam entrar no acumulador — antes o running começava
-    // só no s0Pre e somava movimentos DENTRO do mês: ao ver um mês futuro
-    // (ex.: dezembro com histórico real em novembro) o saldo do dia "esquecia"
-    // todo o efetivado anterior ao mês e nunca batia. O filtro de âncora já
-    // veio da query (ANCHOR_FILTER_FM) — aqui entra exatamente o que falta.
-    let running = s0Pre;
-    for (const [d, net] of netByDate) if (d < `${month}-01`) running += net;
-    // v70 (BUG 1.3) — ABERTURA do mês: o que JÁ estava acumulado antes do dia 1
-    // (saldo inicial + histórico + pendências anteriores). Com a Poupança
-    // "Fechamento do Mês", esse valor é RETIDO para a poupança no fim de cada
-    // mês — os meses subsequentes NÃO podem começar o "Saldo do dia Previsto"
-    // com ele. O Fluxo usa estes números para zerar o carregado (o mês passa a
-    // contar só com os movimentos DE DENTRO do mês visto).
-    const openingEfetivado = running;
-    const openingPrevisto = running + carry;
-    for (let day = 1; day <= lastDay; day++) {
-      const ymd = `${month}-${String(day).padStart(2, '0')}`;
-      running += s0ByDay.get(ymd) ?? 0;
-      running += netByDate.get(ymd) ?? 0;
-      carry += pend.get(ymd) ?? 0;
-      outEfetivado[ymd] = running;
-      outPrevisto[ymd] = running + carry;
-    }
-    return { efetivado: outEfetivado, previsto: outPrevisto, openingEfetivado, openingPrevisto };
-  }
 }

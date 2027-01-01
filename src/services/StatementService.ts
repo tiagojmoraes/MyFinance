@@ -61,7 +61,7 @@ interface DeltaRow {
 export class StatementService {
   constructor(
     private db: DbDriver,
-    private monthLedger: MonthLedgerService
+    private monthLedger: MonthLedgerService | null
   ) {}
 
   /** v49 — mesmo contrato de cache do BalanceService (dataVersion). */
@@ -111,7 +111,14 @@ export class StatementService {
     };
   }
 
-  private async compute(month: string, contasPre?: ScopeAccount[]): Promise<ExtratoDual> {
+  /** Abertura BRUTA sempre (sem livro): mesmo número do dual histórico
+   *  do BalanceService, provado idêntico mês a mês no backup real.
+   *  É o caminho de quem precisa da abertura bruta (poupança/livro). */
+  async getDailyBalancesDualGross(month: string, contas?: ScopeAccount[]): Promise<ExtratoDual> {
+    return this.compute(month, contas, true);
+  }
+
+  private async compute(month: string, contasPre?: ScopeAccount[], gross = false): Promise<ExtratoDual> {
     const [ys, ms] = month.split('-');
     const lastDay = lastDayOfMonth(parseInt(ys, 10), parseInt(ms, 10));
     const monthStart = `${month}-01`;
@@ -150,7 +157,7 @@ export class StatementService {
     }
 
     // ---------- 1) ABERTURA: livro-razão (O(1)) ou agregação bruta ----------
-    const ledgerOpening = await this.monthLedger.getMonthOpening(month).catch(() => null);
+    const ledgerOpening = gross ? null : await this.monthLedger?.getMonthOpening(month).catch(() => null);
     // PARADIGMA: abertura Efetivada é base pura (confirmados) — livro
     // VELHO contaminava jan/27 com 443,65, por isso ela vinha sempre da
     // agregação bruta sobre o histórico inteiro. Rodada 4 (2026-12-25):
